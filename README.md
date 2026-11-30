@@ -338,9 +338,12 @@ A module contributes nothing that needs a missing field. These modules use
 the contract:
 - `SceneModule` registers the undoable object operators `object.add`,
   `object.delete`, `object.set_transform` and `object.rename`. Transform
-  commits from one drag merge into one undo step.
+  commits from one drag merge into one undo step. A transform or name equal
+  to the stored one adds no undo step.
 - `InspectorModule` adds the Outliner to the primary side bar and Properties
-  to the secondary side bar. Properties needs the content element.
+  to the secondary side bar. Properties needs the content element. A field
+  commits on Enter or when it loses focus, and only after the user edits it.
+  A focused field without an edit follows undo and redo.
 - `ViewportModule` shows the document's cubes in a `ViewportView`, drawn on
   the shared device by a `TestSceneRenderer`. It needs the device, the backend
   and the content element. Place its `view()` in the editor area every frame.
@@ -351,10 +354,18 @@ the contract:
 
 Module panes live in the host's content document. Put
 `design_tokens_stylesheet()` from `rmlui_visual/design_tokens.hpp` first in
-that document, so the panes use the workbench's tokens. Keep the content
-context at the framebuffer size with a dp ratio of the frame's scale times its
-framebuffer scale, and call `refresh_design_metrics()` on the document body
-when that ratio changes.
+that document, so the panes use the workbench's tokens. That sheet holds the
+dark values on `body` and the light values on `body.light`, so give the
+content body the `light` class while `Frame::light` is set and
+`Frame::contrast` is empty, the rule the workbench applies to its own body.
+Keep the content context at the framebuffer size with a dp ratio of the
+frame's scale times its framebuffer scale, and call `refresh_design_metrics()`
+on the document body when that ratio changes.
+
+The panes bring markup but no stylesheet. Style the Properties form with
+rules for `.property`, `.property label` and `.property input`, and its empty
+message with `.properties-empty`. The studio's sheet in
+`apps/studio/src/studio_stylesheet.hpp` styles them with tokens only.
 
 ### Studio
 
