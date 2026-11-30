@@ -1,0 +1,139 @@
+#include <rmlui_visual/scene.hpp>
+
+#include "check.hpp"
+
+using namespace rmlui_visual;
+
+namespace {
+
+struct Fixture {
+    Document document;
+    UndoStack undo{document};
+    ActionRegistry actions;
+    OperatorRegistry operators{document, undo, actions};
+    ContextKeyService keys;
+    ViewLayout layout{{}};
+    WorkbenchController views{layout, actions, keys};
+    Selection selection;
+    ModuleContext context{operators, document, selection, views, layout};
+    SceneModule scene;
+
+    Fixture() { scene.attach(context); }
+    ~Fixture() { scene.detach(context); }
+
+    std::string name(std::string_view object) const {
+        const auto* value = document.get(object, object_name_property);
+        return value ? std::get<std::string>(*value) : std::string();
+    }
+    Transform transform(std::string_view object) const {
+        const auto* value = document.get(object, object_transform_property);
+        return value ? std::get<Transform>(*value) : Transform{};
+    }
+    bool move(std::string_view object, double x, std::int64_t gesture = 0) {
+        Transform moved;
+        moved.translation.x = x;
+        OperatorParams params{{"object", std::string(object)}, {"transform", moved}};
+        if (gesture) params["gesture"] = gesture;
+        return operators.run(set_transform_operator, params);
+    }
+};
+
+using Objects = std::vector<std::string>;
+
+void add_creates_numbered_cubes() {
+    Fixture f;
+    check(f.operators.run(add_object_operator) && f.operators.run(add_object_operator), "add did not run");
+    check(f.document.objects() == Objects({"cube-1", "cube-2"}), "objects are not cube-1 and cube-2");
+    check(f.document.type("cube-1") == cube_object_type && f.document.type("cube-2") == cube_object_type,
+        "objects are not cubes");
+    check(f.name("cube-1") == "Cube 1" && f.name("cube-2") == "Cube 2", "cubes are misnamed");
+    check(f.transform("cube-1") == Transform{} && f.transform("cube-2") == Transform{}, "transform is not identity");
+    check(f.undo.undo() && f.document.objects() == Objects({"cube-1"}), "undo did not leave only cube-1");
+}
+
+void add_reuses_the_smallest_free_number() {
+    Fixture f;
+    f.operators.run(add_object_operator);
+    f.operators.run(add_object_operator);
+    f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}});
+    f.operators.run(add_object_operator);
+    check(f.document.contains("cube-1") && f.document.objects().back() == "cube-1", "newest is not cube-1");
+}
+
+void delete_uses_the_context_item() {
+    Fixture f;
+    f.operators.run(add_object_operator);
+    f.move("cube-1", 4);
+    f.operators.run(rename_object_operator, {{"object", std::string("cube-1")}, {"name", std::string("Box")}});
+    ActionContext item;
+    item.item = "cube-1";
+    check(f.actions.invoke(delete_object_operator, item) && !f.document.contains("cube-1"), "delete did not remove");
+    check(f.undo.undo() && f.document.contains("cube-1"), "undo did not restore");
+    check(f.name("cube-1") == "Box" && f.transform("cube-1").translation.x == 4, "undo lost name or transform");
+}
+
+void delete_without_a_target_is_disabled() {
+    Fixture f;
+    const auto status = f.actions.status(delete_object_operator);
+    check(!status.enabled && status.disabled_reason == "Select an object to delete.", "delete is not disabled");
+}
+
+void one_gesture_is_one_undo_step() {
+    Fixture f;
+    f.operators.run(add_object_operator);
+    f.undo.clear();
+    f.move("cube-1", 1, 1);
+    f.move("cube-1", 2, 1);
+    f.move("cube-1", 3, 1);
+    check(f.undo.undo() && f.transform("cube-1") == Transform{}, "gesture 1 was more than one step");
+    check(!f.undo.can_undo(), "gesture 1 left extra steps");
+    f.move("cube-1", 1, 2);
+    f.move("cube-1", 2, 3);
+    check(f.undo.undo() && f.transform("cube-1").translation.x == 1, "gesture 3 merged with gesture 2");
+    check(f.undo.undo() && f.transform("cube-1") == Transform{}, "gesture 2 did not undo");
+}
+
+void rename_trims_and_ignores_empty_names() {
+    Fixture f;
+    f.operators.run(add_object_operator);
+    f.undo.clear();
+    f.operators.run(rename_object_operator, {{"object", std::string("cube-1")}, {"name", std::string("  Box  ")}});
+    check(f.name("cube-1") == "Box", "name was not trimmed");
+    f.operators.run(rename_object_operator, {{"object", std::string("cube-1")}, {"name", std::string("   ")}});
+    check(f.name("cube-1") == "Box", "empty name changed the object");
+    check(f.undo.undo() && f.name("cube-1") == "Cube 1", "undo did not restore the name");
+}
+
+void deleting_the_selection_clears_it() {
+    Fixture f;
+    f.operators.run(add_object_operator);
+    f.operators.run(add_object_operator);
+    f.selection.object = "cube-1";
+    f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}});
+    check(f.selection.object == "cube-1", "unrelated delete cleared the selection");
+    f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}});
+    check(f.selection.object.empty(), "selection was not cleared");
+}
+
+void detach_removes_the_operators() {
+    Fixture f;
+    f.scene.detach(f.context);
+    check(!f.actions.describe(add_object_operator) && !f.operators.run(add_object_operator), "detach left operators");
+    f.scene.attach(f.context);
+    check(f.actions.describe(add_object_operator) && f.operators.run(add_object_operator), "second attach failed");
+}
+
+}
+
+int main() {
+    return run_cases("scene_test.cpp", {
+        {"add_creates_numbered_cubes", add_creates_numbered_cubes},
+        {"add_reuses_the_smallest_free_number", add_reuses_the_smallest_free_number},
+        {"delete_uses_the_context_item", delete_uses_the_context_item},
+        {"delete_without_a_target_is_disabled", delete_without_a_target_is_disabled},
+        {"one_gesture_is_one_undo_step", one_gesture_is_one_undo_step},
+        {"rename_trims_and_ignores_empty_names", rename_trims_and_ignores_empty_names},
+        {"deleting_the_selection_clears_it", deleting_the_selection_clears_it},
+        {"detach_removes_the_operators", detach_removes_the_operators},
+    });
+}

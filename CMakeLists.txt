@@ -174,6 +174,7 @@ if(RMLUI_VISUAL_BUILD_DAWN)
 endif()
 if(RMLUI_VISUAL_BUILD_MODULES)
   add_subdirectory(core/module)
+  add_subdirectory(modules/scene)
 endif()
 
 if(RMLUI_VISUAL_NOTICE_DIRECTORY)

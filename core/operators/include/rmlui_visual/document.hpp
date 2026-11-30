@@ -68,8 +68,8 @@ class Document {
     };
     std::map<std::string, Object, std::less<>> objects_;
     std::vector<std::string> order_;
-    std::map<std::size_t, std::function<void(const DocumentChange&)>> listeners_;
-    std::size_t next_token_ = 1;
+    mutable std::map<std::size_t, std::function<void(const DocumentChange&)>> listeners_;
+    mutable std::size_t next_token_ = 1;
 
 public:
     bool contains(std::string_view id) const;
@@ -78,8 +78,9 @@ public:
     const DocumentValue* get(std::string_view id, std::string_view property) const;
     // Validates every edit before changing anything, so a throw leaves the document untouched.
     Change apply(const Change& change);
-    std::size_t subscribe(std::function<void(const DocumentChange&)> listener);
-    void unsubscribe(std::size_t token);
+    // Observing is not editing, so a module holding the read-only document can subscribe.
+    std::size_t subscribe(std::function<void(const DocumentChange&)> listener) const;
+    void unsubscribe(std::size_t token) const;
 };
 
 }

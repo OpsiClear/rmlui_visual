@@ -192,13 +192,13 @@ Change Document::apply(const Change& change) {
     return reverse;
 }
 
-std::size_t Document::subscribe(std::function<void(const DocumentChange&)> listener) {
+std::size_t Document::subscribe(std::function<void(const DocumentChange&)> listener) const {
     if (!listener) throw std::invalid_argument("A listener needs a function");
     const auto token = next_token_++;
     listeners_.emplace(token, std::move(listener));
     return token;
 }
 
-void Document::unsubscribe(std::size_t token) { listeners_.erase(token); }
+void Document::unsubscribe(std::size_t token) const { listeners_.erase(token); }
 
 }
