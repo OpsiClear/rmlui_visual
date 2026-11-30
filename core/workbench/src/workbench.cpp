@@ -118,11 +118,13 @@ std::string default_markup(const Options& options) {
 class WorkbenchSystem final : public SystemInterface_GLFW {
     GLFWwindow* window_;
     GLFWcursor* horizontal_resize_;
+    std::function<void(std::string_view)> log_;
 
 public:
-    explicit WorkbenchSystem(GLFWwindow* window)
+    WorkbenchSystem(GLFWwindow* window, std::function<void(std::string_view)> log)
         : SystemInterface_GLFW(window), window_(window),
-          horizontal_resize_(window ? glfwCreateStandardCursor(GLFW_HRESIZE_CURSOR) : nullptr) {}
+          horizontal_resize_(window ? glfwCreateStandardCursor(GLFW_HRESIZE_CURSOR) : nullptr),
+          log_(std::move(log)) {}
 
     ~WorkbenchSystem() override {
         if (horizontal_resize_) glfwDestroyCursor(horizontal_resize_);
@@ -143,9 +145,16 @@ public:
         else SystemInterface_GLFW::SetMouseCursor(name);
     }
 
+    // Errors and warnings logged while a document loads fail the load. Later ones go to Options::log, or to
+    // RmlUi's default log without it.
     bool LogMessage(Rml::Log::Type type, const Rml::String& text) override {
-        if (loading && type <= Rml::Log::LT_WARNING && diagnostic.size() < 8192)
-            diagnostic += text + "\n";
+        if (loading) {
+            if (type <= Rml::Log::LT_WARNING && diagnostic.size() < 8192) diagnostic += text + "\n";
+            return true;
+        }
+        if (type > Rml::Log::LT_WARNING) return true;
+        if (!log_) return Rml::SystemInterface::LogMessage(type, text);
+        log_(text);
         return true;
     }
 };
@@ -750,7 +759,7 @@ struct Workbench::Impl final : Rml::EventListener {
     }
 
     Impl(GLFWwindow* window, Options configuration)
-        : options(std::move(configuration)), system(window), accessibility(window),
+        : options(std::move(configuration)), system(window, options.log), accessibility(window),
           icon_instancer(options.build_icon, frame.icon_revision), states(options.controls.size()) {}
 
     ~Impl() {

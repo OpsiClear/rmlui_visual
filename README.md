@@ -199,6 +199,10 @@ and call `render(width, height, content)` to draw both contexts. Set
 `Frame::blocked` while a host modal is open so the host draws over the
 workbench. Route input to the context that owns the pointer press or keyboard
 focus. The GLFW backend supports the `ew-resize` cursor for host controls.
+Pass `Options::log` to receive the errors and warnings that RmlUi logs outside
+document loading, such as features the render backend does not support.
+Without it they go to RmlUi's default log, which is the debugger output on
+Windows.
 
 For a custom theme and layout, pass an RML and RCSS file in `DocumentFiles`.
 To follow Windows contrast themes, sample `system_contrast_colors()` on the

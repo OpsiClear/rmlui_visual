@@ -124,6 +124,9 @@ struct Options {
     std::optional<DocumentFiles> document;
     float activity_tooltip_gap = 8, toolbar_tooltip_gap = 6;
     bool render_drop_indicator = true;
+    // Receives RmlUi errors and warnings logged outside document loading. Without it they go to
+    // RmlUi's default log, which is the debugger output on Windows.
+    std::function<void(std::string_view message)> log;
 };
 
 // The OpenGL constructor needs the window's OpenGL context current during creation,

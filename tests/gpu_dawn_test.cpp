@@ -4,7 +4,9 @@
 
 #include "check.hpp"
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Log.h>
 #include <RmlUi/Core/Mesh.h>
 #include <RmlUi/Core/MeshUtilities.h>
@@ -14,17 +16,20 @@
 #include <GLFW/glfw3.h>
 #include <webgpu/webgpu.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <typeinfo>
 #include <utility>
 #include <vector>
@@ -142,10 +147,11 @@ struct DawnWorkbench {
     DawnBackend* backend = nullptr;
     std::unique_ptr<Workbench> workbench;
 
-    DawnWorkbench() {
+    explicit DawnWorkbench(std::function<void(std::string_view)> log = {}) {
         Options options;
         options.controls = {{"reset", Section::Toolbar, 0, "R"}};
         options.fonts = {{font.data(), font.size(), "Workbench Sans"}};
+        options.log = std::move(log);
         auto owned = std::make_unique<DawnBackend>(gpu());
         backend = owned.get();
         workbench = std::make_unique<Workbench>(hidden.window, std::move(options), std::move(owned));
@@ -505,6 +511,34 @@ int main(int argc, char** argv) {
             // .workbench-collection has a border radius and overflow-y: auto, so its rows draw through a clip mask.
             check(near(at(320, 52), 0x2a, 0x2d, 0x2e, 255, 2), "The selected row is not --color-hover");
             check(near(at(320, 200), 0x1f, 0x1f, 0x1f, 255, 2), "The list background is not --color-bg");
+            check_no_device_errors();
+        }},
+        {"workbench_log_receives_backend_warnings", [] {
+            // Declared before the workbench, so that it outlives every message.
+            std::vector<std::string> logged;
+            DawnWorkbench dawn([&](std::string_view message) { logged.emplace_back(message); });
+            auto& workbench = *dawn.workbench;
+            workbench.update(Frame{900, 600}, std::vector<ControlState>(1));
+            // RmlUi compiles the blur filter when it first renders the host document's element.
+            auto* content = Rml::CreateContext("filtered-content", {900, 600});
+            check(content, "The host content context was not created");
+            auto* document = content->LoadDocumentFromMemory("<rml><head><style>"
+                "body { display: block; width: 100%; height: 100%; }"
+                "div { display: block; width: 64px; height: 64px; filter: blur(2px); }"
+                "</style></head><body><div/></body></rml>");
+            check(document, "The filtered host document did not load");
+            document->Show();
+            for (int frame = 0; frame < 2; ++frame) {
+                content->Update();
+                check(gpu().begin_frame(900, 600), "No offscreen frame");
+                workbench.render(900, 600, *content);
+                gpu().end_frame();
+            }
+            Rml::RemoveContext("filtered-content");
+            const auto filters = std::count_if(logged.begin(), logged.end(), [](const std::string& message) {
+                return message.find("DawnBackend does not support filters") != std::string::npos;
+            });
+            check(filters == 1, "Options::log did not receive the filter warning exactly once");
             check_no_device_errors();
         }},
     });
