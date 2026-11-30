@@ -1,4 +1,6 @@
 #include "status_bar_view.hpp"
+#include "design_tokens.hpp"
+#include "icon_markup.hpp"
 
 #include <RmlUi/Core/ElementUtilities.h>
 #include <cmath>
@@ -111,7 +113,11 @@ void StatusBarView::fit() {
     };
     const auto width = [&](std::size_t i, const std::string& label) {
         if (label.empty()) return 0.f;
-        return static_cast<float>(Rml::ElementUtilities::GetStringWidth(elements_[i], label)) + decoration(elements_[i]) + 1;
+        std::size_t icons = 0;
+        const auto text = label_text(label, &icons);
+        const auto icon_width = icons ? static_cast<float>(icons) * design_metric(*elements_[i], "--size-icon-s") : 0.f;
+        return static_cast<float>(Rml::ElementUtilities::GetStringWidth(elements_[i], text)) + icon_width +
+            decoration(elements_[i]) + 1;
     };
     float remaining = root_->GetBox().GetSize(Rml::BoxArea::Content).x;
     const auto action_width = [&](bool compact) {
@@ -135,7 +141,7 @@ void StatusBarView::fit() {
         if (visible <= decoration(element) || label.empty()) element->SetProperty("display", "none");
         else {
             element->RemoveProperty("display");
-            element->SetInnerRML(escaped(label));
+            element->SetInnerRML(label_markup(label));
             set_px(element, "width", visible);
             remaining -= visible;
         }

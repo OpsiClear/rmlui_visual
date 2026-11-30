@@ -409,6 +409,74 @@ public:
     void clear() override { ++counts_->clears; }
 };
 
+// "$(name)" in a glyph or label renders a Material Symbols icon; other text stays literal.
+void verify_icons(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    const auto document = [] { return Rml::GetContext("rmlui-visual-workbench")->GetDocument(0); };
+    const auto icons_in = [](Rml::Element* root) {
+        Rml::ElementList found;
+        root->GetElementsByClassName(found, "icon");
+        return found;
+    };
+    {
+        auto options = sample_options(font);
+        options.controls.push_back({"icon-tool", Section::Toolbar, 0, "$(search)"});
+        Workbench workbench(window, std::move(options));
+        const Frame frame{900, 600};
+        workbench.update(frame, std::vector<ControlState>(7));
+        workbench.place_rail(0, 0, 600);
+        workbench.place_toolbar(240, 0, 660);
+        auto* button = document()->GetElementById("icon-tool");
+        check(button && button->GetInnerRML().find('$') == std::string::npos && icons_in(button).size() == 1,
+            "A toolbar glyph $(search) did not become an icon span");
+        check(icons_in(button).front()->GetBox().GetSize(Rml::BoxArea::Content).y == 16.f * frame.scale,
+            "A toolbar icon is not 16 px tall");
+        const auto bounds = workbench.bounds("icon-tool");
+        glViewport(0, 0, frame.width, frame.height);
+        glClearColor(1, 0, 1, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        workbench.render(frame.width, frame.height);
+        const int width = static_cast<int>(bounds.width), height = static_cast<int>(bounds.height);
+        std::vector<unsigned char> pixels(static_cast<std::size_t>(width) * height * 4);
+        glReadPixels(static_cast<int>(bounds.x), frame.height - static_cast<int>(bounds.y) - height, width, height,
+            GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        bool drawn = false;
+        for (std::size_t i = 4; i < pixels.size(); i += 4)
+            drawn = drawn || !std::equal(pixels.begin(), pixels.begin() + 3, pixels.begin() + i);
+        check(drawn, "The toolbar icon drew no pixel over the toolbar background");
+
+    }
+    {
+        auto options = sample_options(font);
+        options.controls.clear();
+        Workbench workbench(window, std::move(options));
+        const Frame frame{900, 600};
+        workbench.update(frame, {});
+        workbench.set_activity({{"act-icon", "Search", "$(search)"}});
+        workbench.place_rail(0, 0, 600);
+        auto* activity = document()->GetElementById("act-icon");
+        const auto spans = activity ? icons_in(activity) : Rml::ElementList{};
+        check(spans.size() == 1 && spans.front()->GetBox().GetSize(Rml::BoxArea::Content).y == 24.f * frame.scale,
+            "An activity icon is not 24 px tall");
+
+        const Rect slot{0, 576, 900, 24};
+        workbench.place_status_bar(slot, {"icons/status", "Status Bar", {{"ok", "$(check) Ready"}, {"bad", "$(nope) Ready"}}});
+        auto* ok = document()->GetElementById(status_control_id("ok"));
+        check(ok && icons_in(ok).size() == 1 && ok->GetInnerRML().find("Ready") != std::string::npos &&
+            ok->GetInnerRML().find('$') == std::string::npos,
+            "A status label $(check) Ready did not render one icon and text");
+        auto* bad = document()->GetElementById(status_control_id("bad"));
+        check(bad && icons_in(bad).empty() && bad->GetInnerRML().find("$(nope) Ready") != std::string::npos,
+            "An unknown status icon name did not show literally");
+    }
+    auto options = sample_options(font);
+    options.controls.push_back({"bad-icon", Section::Toolbar, 0, "$(nope)"});
+    std::string message;
+    try { Workbench(window, std::move(options)); }
+    catch (const std::invalid_argument& error) { message = error.what(); }
+    check(message == "Unknown icon: nope", "An unknown control icon did not throw");
+    std::puts("Glyphs and labels rendered $(name) icons");
+}
+
 void verify_custom_backend(GLFWwindow* window, const std::vector<unsigned char>& font) {
     std::string rejected;
     try { Workbench(window, sample_options(font), nullptr); }
@@ -816,6 +884,7 @@ int main(int argc, char** argv) {
             verify_editor_context(window.get(), font);
             verify_token_override(window.get(), font);
             verify_custom_backend(window.get(), font);
+            verify_icons(window.get(), font);
         }
     } catch (const std::exception& e) {
         glfwTerminate();

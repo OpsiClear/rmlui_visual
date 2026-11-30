@@ -1,4 +1,5 @@
 #include <rmlui_visual/workbench.hpp>
+#include <rmlui_visual/icons.hpp>
 #include <rmlui_visual/workbench_layout.hpp>
 #include <rmlui_visual/view_stack.hpp>
 #include <rmlui_visual/widget_manager.hpp>
@@ -328,6 +329,7 @@ struct Notes {
             return ActionStatus{true, available, false, available ? "" : "This draft is unavailable."};
         });
         extensions.restore_disabled(disabled);
+        extensions.register_icon_names([](std::string_view name) { return icon_codepoint(name).has_value(); });
         extensions.register_sidebar(primary, extension_primary);
         extensions.register_sidebar(secondary, extension_secondary);
         extensions.reserve_shortcuts([this](auto key) {

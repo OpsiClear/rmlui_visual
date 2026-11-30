@@ -188,6 +188,10 @@ button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; }
 /* Icons center on their button with auto margins, so a size change never needs new offsets. */
 .control-icon { display: block; position: absolute; left: 0; right: 0; top: 0; bottom: 0; margin: auto;
     width: var(--size-icon-s); height: var(--size-icon-s); pointer-events: none; }
+/* Material Symbols icons from "$(name)" tokens. The line height equals the icon size. */
+.icon { display: inline-block; font-family: "Material Symbols"; font-size: var(--size-icon-s); line-height: var(--size-icon-s);
+    width: var(--size-icon-s); height: var(--size-icon-s); text-align: center; font-weight: normal; }
+.activity .icon { font-size: var(--size-icon-l); line-height: var(--size-icon-l); width: var(--size-icon-l); height: var(--size-icon-l); }
 /* Activity destinations: muted at rest, full contrast when selected or hovered. */
 .activity button { width: 100%; height: var(--size-rail); font-size: var(--font-glyph-l); line-height: var(--line-rail);
     border-radius: 0; color: var(--color-fg-muted); }

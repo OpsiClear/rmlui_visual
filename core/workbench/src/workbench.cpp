@@ -6,6 +6,7 @@
 #include "contrast_stylesheet.hpp"
 #include "default_stylesheet.hpp"
 #include "design_tokens.hpp"
+#include "icon_markup.hpp"
 #include "opengl_backend.hpp"
 #include "quick_pick_view.hpp"
 #include "rml_document.hpp"
@@ -58,6 +59,7 @@ void validate_options(const Options& options) {
             (options.document && control.required_since > options.document->latest_schema))
             throw std::invalid_argument("Invalid schema version for workbench control: " + control.id);
     }
+    for (const auto& control : options.controls) glyph_markup(control.glyph);
     if (options.build_icon &&
         (!valid_id(options.icon_element) || options.icon_element.find('-') == std::string::npos))
         throw std::invalid_argument("A workbench icon element needs a hyphenated tag name");
@@ -88,7 +90,7 @@ std::string default_markup(const Options& options) {
             markup += "<" + options.icon_element + " class=\"control-icon\" name=\"" +
                 control.id + "\" />";
         else
-            markup += escaped(control.glyph);
+            markup += glyph_markup(control.glyph);
         markup += "</button>";
     };
     for (const auto& control : options.controls)
@@ -306,7 +308,7 @@ struct HeaderMount {
             if (!classes.empty()) classes.pop_back();
             markup += "<button id=\"" + escaped(view_mount_control_id(mount, item.id)) + "\"" +
                 (classes.empty() ? std::string{} : " class=\"" + classes + "\"") + ">" +
-                escaped(item.glyph.empty() ? item.title : item.glyph) + "</button>";
+                (item.glyph.empty() ? escaped(item.title) : glyph_markup(item.glyph)) + "</button>";
         }
         if (row) markup += "</div>";
         root->SetInnerRML(markup);
@@ -624,7 +626,7 @@ struct ActionBarMount {
         for (const auto& item : items) {
             const auto id = "action-bar:" + std::string(mount) + ":" + item.id;
             markup += "<button id=\"" + escaped(id) + "\">" +
-                escaped(item.glyph.empty() ? item.label : item.glyph) + "</button>";
+                (item.glyph.empty() ? escaped(item.label) : glyph_markup(item.glyph)) + "</button>";
         }
         root->SetInnerRML(markup);
         buttons.clear();
@@ -656,7 +658,7 @@ std::vector<Rml::Element*> render_activity(Rml::Element* root, const std::vector
         markup += "<button id=\"" + item.id + "\"><span class=\"active-indicator\" /><span class=\"focus-ring\" />";
         if (options.build_icon && item.glyph.empty())
             markup += "<" + options.icon_element + " class=\"control-icon\" name=\"" + item.id + "\" />";
-        else markup += escaped(item.glyph);
+        else markup += glyph_markup(item.glyph);
         if (!item.badge.empty()) {
             markup += "<span class=\"activity-badge";
             if (item.badge_alert) markup += " alert";

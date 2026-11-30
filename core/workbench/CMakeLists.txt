@@ -24,6 +24,7 @@ add_library(rmlui_visual_workbench STATIC
   src/design_tokens.cpp
   src/extension_manager.cpp
   src/glfw_input.cpp
+  src/icon_markup.cpp
   src/icons.cpp
   src/media_widgets.cpp
   src/opengl_backend.cpp
