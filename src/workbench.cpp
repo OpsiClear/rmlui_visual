@@ -4,6 +4,7 @@
 #include "collection_view.hpp"
 #include "contrast_stylesheet.hpp"
 #include "default_stylesheet.hpp"
+#include "design_tokens.hpp"
 #include "quick_pick_view.hpp"
 #include "rml_document.hpp"
 #include "status_bar_view.hpp"
@@ -1247,7 +1248,8 @@ bool Workbench::reload() {
         if (files && files->resolve_stylesheet) css = files->resolve_stylesheet(std::move(css));
         const auto head = markup.find("</head>");
         if (head == std::string::npos) throw std::runtime_error("Workspace RML requires a head");
-        markup.insert(head, std::string("<style>") + view_header_stylesheet + collection_stylesheet + status_bar_stylesheet + css + contrast_stylesheet + "</style>");
+        markup.insert(head, std::string("<style>") + design_tokens_stylesheet() + view_header_stylesheet + collection_stylesheet +
+            status_bar_stylesheet + css + contrast_stylesheet + "</style>");
         p.system.diagnostic.clear();
         p.system.loading = true;
         // Both files are read natively. A virtual URL avoids drive letters
@@ -1434,7 +1436,10 @@ void Workbench::update(const Frame& frame, const std::vector<ControlState>& stat
     }
     p.frame = frame;
     p.context->SetDimensions({std::max(1, static_cast<int>(width)), std::max(1, static_cast<int>(height))});
-    p.context->SetDensityIndependentPixelRatio(scale);
+    if (p.context->GetDensityIndependentPixelRatio() != scale) {
+        p.context->SetDensityIndependentPixelRatio(scale);
+        refresh_design_metrics(*p.document);
+    }
     for (auto& [mount, collection] : p.collections) {
         collection.submitted = false;
         collection.position(frame.framebuffer_scale);

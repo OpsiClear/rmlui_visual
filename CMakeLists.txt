@@ -157,6 +157,7 @@ add_library(rmlui_visual_workbench STATIC
   src/collection_view.cpp
   src/contrast.cpp
   src/contrast_stylesheet.cpp
+  src/design_tokens.cpp
   src/extension_manager.cpp
   src/glfw_input.cpp
   src/media_widgets.cpp

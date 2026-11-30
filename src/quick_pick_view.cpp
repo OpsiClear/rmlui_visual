@@ -1,5 +1,6 @@
 #include "quick_pick_view.hpp"
 #include "contrast_stylesheet.hpp"
+#include "design_tokens.hpp"
 #include "rml_document.hpp"
 #include "search_text.hpp"
 
@@ -101,7 +102,7 @@ body.contrast #quick-pick-submit:disabled { color: var(--workbench-contrast-disa
 )rcss";
 
 std::string markup(std::string_view family, std::string_view stylesheet) {
-    return std::string("<rml><head><style>") + styles + std::string(stylesheet) + contrast_stylesheet +
+    return std::string("<rml><head><style>") + design_tokens_stylesheet() + styles + std::string(stylesheet) + contrast_stylesheet +
         "</style></head><body style=\"font-family: " + escaped(family) + "\">"
         "<div id=\"quick-pick\" role=\"dialog\" aria-modal=\"true\">"
         "<div id=\"quick-pick-controls\" />"
@@ -413,7 +414,10 @@ Rect QuickPickView::present(const Frame& frame, const std::vector<CommandContrib
     ratio_ = frame.framebuffer_scale;
     context_->SetDimensions({std::max(1, static_cast<int>(frame.width * ratio_)),
         std::max(1, static_cast<int>(frame.height * ratio_))});
-    context_->SetDensityIndependentPixelRatio(frame.scale * ratio_);
+    if (context_->GetDensityIndependentPixelRatio() != frame.scale * ratio_) {
+        context_->SetDensityIndependentPixelRatio(frame.scale * ratio_);
+        refresh_design_metrics(*document_);
+    }
     document_->SetClass("light", frame.light && !frame.contrast);
     if (contrast_ != frame.contrast) {
         apply_contrast(*document_, frame.contrast);

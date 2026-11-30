@@ -1057,7 +1057,8 @@ void verify_settings(Workbench& workbench, const std::filesystem::path& packages
 
 void verify_toolbar_overflow(Workbench& workbench) {
     Notes notes;
-    const Frame wide{800, 600, 2}, narrow{115, 600, 2};
+    // Narrow leaves less than the title's share plus one --size-control command.
+    const Frame wide{800, 600, 2}, narrow{96, 600, 2};
     const auto present = [&](Frame frame) {
         notes.present(workbench, frame);
         const auto tabs = workbench.view_header_bounds(editor_headers[0]);
@@ -1709,7 +1710,8 @@ void verify_status_progress(Workbench& workbench) {
         std::array<unsigned char, 4> first{}, last{};
         glReadPixels(static_cast<int>(row.x + 40), pixel_y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, first.data());
         glReadPixels(static_cast<int>(row.x + row.width - 40), pixel_y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, last.data());
-        if (first[0] < 120 && first[1] > 145 && first[2] > 220) {
+        // The fill uses the dark theme's --color-accent: clearly blue rather than an exact value.
+        if (first[2] > 200 && first[2] > first[0] + 60 && first[1] > 145) {
             filled = true;
             unfilled |= last[2] < 100;
         }
