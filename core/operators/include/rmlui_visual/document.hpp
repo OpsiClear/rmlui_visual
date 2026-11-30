@@ -25,8 +25,8 @@ struct Transform {
     bool operator!=(const Transform& other) const { return !(*this == other); }
 };
 
-using PropertyValue = std::variant<bool, std::int64_t, double, std::string, Vec3, Transform>;
-using Properties = std::map<std::string, PropertyValue, std::less<>>;
+using DocumentValue = std::variant<bool, std::int64_t, double, std::string, Vec3, Transform>;
+using Properties = std::map<std::string, DocumentValue, std::less<>>;
 
 // The objects and property names one apply() touched, each listed once.
 struct DocumentChange {
@@ -41,7 +41,7 @@ public:
         Kind kind = Kind::Set;
         std::string id, type, property;
         Properties properties;
-        PropertyValue value;
+        DocumentValue value;
         // Where Create inserts the object in creation order; npos appends. Remove inverses record it.
         std::size_t position = static_cast<std::size_t>(-1);
     };
@@ -53,7 +53,7 @@ public:
     Change& create(std::string id, std::string type, Properties properties = {},
         std::size_t position = static_cast<std::size_t>(-1));
     Change& remove(std::string id);
-    Change& set(std::string id, std::string property, PropertyValue value);
+    Change& set(std::string id, std::string property, DocumentValue value);
     Change& unset(std::string id, std::string property);
     Change& append(const Change& other);
     bool empty() const { return edits_.empty(); }
@@ -75,7 +75,7 @@ public:
     bool contains(std::string_view id) const;
     std::string_view type(std::string_view id) const;
     std::vector<std::string> objects() const;
-    const PropertyValue* get(std::string_view id, std::string_view property) const;
+    const DocumentValue* get(std::string_view id, std::string_view property) const;
     // Validates every edit before changing anything, so a throw leaves the document untouched.
     Change apply(const Change& change);
     std::size_t subscribe(std::function<void(const DocumentChange&)> listener);

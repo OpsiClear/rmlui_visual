@@ -26,7 +26,7 @@ Change& Change::remove(std::string id) {
     return *this;
 }
 
-Change& Change::set(std::string id, std::string property, PropertyValue value) {
+Change& Change::set(std::string id, std::string property, DocumentValue value) {
     Edit edit;
     edit.kind = Kind::Set;
     edit.id = std::move(id);
@@ -60,7 +60,7 @@ std::string_view Document::type(std::string_view id) const {
 
 std::vector<std::string> Document::objects() const { return order_; }
 
-const PropertyValue* Document::get(std::string_view id, std::string_view property) const {
+const DocumentValue* Document::get(std::string_view id, std::string_view property) const {
     const auto found = objects_.find(id);
     if (found == objects_.end()) return nullptr;
     const auto value = found->second.properties.find(property);

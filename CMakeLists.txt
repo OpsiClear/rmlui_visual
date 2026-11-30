@@ -8,6 +8,7 @@ option(RMLUI_VISUAL_BUILD_EXAMPLE "Build the standalone workbench example" ${PRO
 option(RMLUI_VISUAL_INSTALL "Install the rmlui_visual CMake package" ${PROJECT_IS_TOP_LEVEL})
 option(RMLUI_VISUAL_BUILD_TESTS "Build and register the workbench tests" ${PROJECT_IS_TOP_LEVEL})
 option(RMLUI_VISUAL_BUILD_DAWN "Build the Dawn device and renderer from VispyNativeSDK" OFF)
+option(RMLUI_VISUAL_BUILD_MODULES "Build the module contract and the linked modules" OFF)
 set(rmlui_visual_bundled_glfw OFF)
 set(rmlui_visual_bundled_freetype OFF)
 set(rmlui_visual_bundled_rmlui OFF)
@@ -171,6 +172,9 @@ add_subdirectory(core/workbench)
 if(RMLUI_VISUAL_BUILD_DAWN)
   add_subdirectory(core/gpu_dawn)
 endif()
+if(RMLUI_VISUAL_BUILD_MODULES)
+  add_subdirectory(core/module)
+endif()
 
 if(RMLUI_VISUAL_NOTICE_DIRECTORY)
   include(cmake/InstallNotices.cmake)
@@ -211,6 +215,11 @@ if(RMLUI_VISUAL_BUILD_TESTS)
     "quoted[.]cpp:1: model may not include[ \n]+rmlui_visual/workbench[.]hpp")
   add_boundary_fixture(boundaries_reject_dawn boundary_fixture_dawn
     "dawn[.]cpp:1: workbench may not include[ \n]+webgpu/webgpu[.]h")
+  add_boundary_fixture(boundaries_reject_module_dependency boundary_fixture_layers
+    "scene[.]cpp:1: scene may not include[ 
+]+rmlui_visual/inspector[.]hpp")
+  add_boundary_fixture(boundaries_reject_app_private_include boundary_fixture_layers
+    "main[.]cpp:1: studio may not include")
   add_test(NAME boundaries_accept_unresolved_quoted
     COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/boundary_fixture_quoted_ok -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
   add_subdirectory(tests)
