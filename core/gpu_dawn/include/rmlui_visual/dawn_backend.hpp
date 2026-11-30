@@ -10,9 +10,12 @@ namespace rmlui_visual {
 
 class GpuDevice;
 
-// Draws RmlUi with WebGPU into GpuDevice::frame(). It supports compiled geometry, generated and TGA file
-// textures, scissor regions, transforms and clip masks. Layers, filters and shaders are unsupported: each kind
-// logs one RmlUi warning and draws nothing.
+// Draws RmlUi with WebGPU into GpuDevice::frame(). It supports compiled geometry, generated, TGA file and registered
+// textures, scissor regions, transforms and clip masks. Layers, filters and shaders are unsupported, and each kind
+// logs one RmlUi warning per backend. Geometry drawn while a layer is pushed reaches nothing, a saved layer is a
+// transparent texture, and filters, mask images and shaders are null handles. So an element with filter or
+// mask-image draws nothing, backdrop-filter has no effect, gradient decorators draw nothing, and a box-shadow
+// element loses its shadow along with its own background and border, which RmlUi draws into the shadow's layer.
 class DawnBackend final : public RenderBackend {
     struct Impl;
     std::unique_ptr<Impl> impl_;
