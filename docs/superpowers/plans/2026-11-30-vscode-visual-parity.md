@@ -36,10 +36,10 @@ run through `uv run` (development-time generators only), CMake, CTest.
 | A2 | A1 | `parity-themes` |
 | A3 | A1 | `parity-loader` (parallel with A2) |
 | A4 | A2, A3 | `parity-themes` |
-| B1, then B2 | — | `parity-icons` |
+| B1, then B2, then B3 | — | `parity-icons` |
 | C1 | — | `parity-titlebar` |
 | C2 | C1, B2, D2 | `parity-titlebar` |
-| C3 | C2 | `parity-titlebar` |
+| C3 | C2, B3 | `parity-titlebar` |
 | D1 | — | `parity-restyle` |
 | D2 | D1, A4 | `parity-restyle` |
 | D4, then D5, then D6 | D2, B2 | `parity-restyle` |
@@ -556,6 +556,43 @@ std::string label_markup(std::string_view label);
 
 ---
 
+### Task B3: Icons for host documents
+
+Added after the downstream host's migration plan surveyed its needs (ruling P17).
+
+**Files:**
+- Modify: `third_party/material-symbols/icons.txt` and the regenerated subset files,
+  `core/workbench/src/workbench.cpp` (`Workbench::reload`, for controls in a host document),
+  `core/model/include/rmlui_visual/quick_pick.hpp` (`CommandContribution`), `core/workbench/src/quick_pick_view.cpp`
+  (menu rows), `README.md`
+- Test: `tests/icons_test.cpp`, `examples/workbench.cpp`
+
+**Interfaces:** `CommandContribution` gains `bool checked = false;`, appended as its last field.
+
+**Behavior:**
+- `icons.txt` gains fit_screen, restart_alt, save, note_add, link, content_copy, content_paste, download, upload,
+  arrow_back, arrow_forward, select_all, deselect, arrow_selector_tool, rectangle, circle, pentagon, polyline,
+  scatter_plot, shape_line, donut_large, image, format_shapes, check_circle and biotech. The generator reruns, and a
+  name the pinned font lacks fails it.
+- In a host's `DocumentFiles` document, a control element with no children renders its `Control::glyph` through
+  `glyph_markup` when the document loads, so hosts write `$(name)` instead of codepoints. An element with children
+  keeps the host's markup.
+- A checked `CommandContribution` shows a 16 px `$(check)` in its menu row's leading slot. Unchecked rows keep the slot
+  empty, so labels align, as in VS Code's menus.
+
+- [ ] **Step 1: Write the failing checks:**
+  - `icon_codepoint("biotech")` has a value;
+  - a workbench with a custom document whose control element is empty, for a Control with glyph `$(search)`,
+    renders one `.icon` span in it;
+  - a view menu with one checked and one unchecked row shows exactly one `.icon` check, and both labels start at the
+    same x.
+- [ ] **Step 2: Build and confirm the failure** — `icon_codepoint("biotech")` is empty.
+- [ ] **Step 3: Implement**, and rerun `uv run tools/material_symbols/subset.py` with the same input files.
+- [ ] **Step 4: Verify** — `VERIFY` passes.
+- [ ] **Step 5: Commit** — `workbench: host icon names, glyphs in host documents, checked menu rows`
+
+---
+
 ### Task C1: Title bar hit testing (`model`)
 
 **Files:**
@@ -602,7 +639,8 @@ TitleBarRegion hit_test_title_bar(const TitleBarGeometry& geometry, float x, flo
 
 **Files:**
 - Create: `core/workbench/src/title_bar_frame.hpp`, `core/workbench/src/title_bar_frame.cpp` (Win32; a no-op on
-  other platforms), `core/workbench/src/title_bar_stylesheet.hpp` (title bar and command center rules)
+  other platforms), `core/workbench/src/title_bar_stylesheet.hpp` (title bar and command center rules, prepended to
+  every document, hosts' own `DocumentFiles` documents included, as the icon sheet is)
 - Modify: `core/workbench/include/rmlui_visual/workbench.hpp`, `core/workbench/src/workbench.cpp`
   (`Workbench::place_command_center`, `command_center_control`), `core/workbench/src/default_stylesheet.hpp` (remove
   the command center rules), `core/workbench/src/design_tokens.cpp` (window-control tokens),
