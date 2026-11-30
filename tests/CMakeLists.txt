@@ -6,6 +6,10 @@ add_executable(jobs_test jobs_test.cpp)
 target_link_libraries(jobs_test PRIVATE rmlui_visual::jobs)
 add_test(NAME jobs COMMAND jobs_test)
 
+add_executable(title_bar_test title_bar_test.cpp)
+target_link_libraries(title_bar_test PRIVATE rmlui_visual::model)
+add_test(NAME title_bar COMMAND title_bar_test)
+
 if(RMLUI_VISUAL_BUILD_DAWN)
   add_executable(gpu_dawn_test gpu_dawn_test.cpp)
   target_link_libraries(gpu_dawn_test PRIVATE rmlui_visual::gpu_dawn RmlUi::Core glfw)
