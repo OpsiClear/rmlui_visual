@@ -1,0 +1,123 @@
+#include <rmlui_visual/color_theme.hpp>
+
+#include "check.hpp"
+
+#include <stdexcept>
+
+namespace {
+
+using namespace rmlui_visual;
+
+ColorDefaults same(const ColorValue& value) { return {value, value, value, value}; }
+
+ThemeColor hex(const char* text) { return *parse_theme_color(text); }
+
+std::string resolved(const ResolvedColors& colors, const char* id) {
+    auto found = colors.find(id);
+    return found == colors.end() ? "none" : css_color(found->second);
+}
+
+}
+
+int main() {
+    return run_cases("color_theme_test", {
+        {"parses_vscode_hex_forms", [] {
+            check(parse_theme_color("#abc") == ThemeColor{170, 187, 204, 1}, "#RGB");
+            check(css_color(*parse_theme_color("#AABBCCDD")) == "#aabbccdd", "#RRGGBBAA round trip");
+            check(!parse_theme_color("abc") && !parse_theme_color("#ab") && !parse_theme_color("#gggggg"), "invalid forms");
+            check(css_color(*parse_theme_color("#f008")) == "#ff000088", "#RGBA");
+        }},
+        {"transforms_match_vscode", [] {
+            ColorRegistry registry;
+            registry.add("a", same(literal(hex("#808080"))));
+            registry.add("white", same(literal(hex("#ffffff"))));
+            registry.add("t", same(transparent(reference("white"), 0.5)));
+            registry.add("d", same(darken(reference("a"), 0.5)));
+            registry.add("l", same(lighten(literal(hex("#404040")), 0.5)));
+            registry.add("o", same(opaque(literal(hex("#ffffff40")), literal(hex("#000000")))));
+            registry.add("one", same(one_of({no_color(), reference("a")})));
+            registry.add("op", same(opacity(literal(hex("#ff000080")), 1.0)));
+            registry.add("cond", same(if_defined_then_else("x", literal(hex("#111111")), literal(hex("#222222")))));
+            // mix: r = 0 + (255 - 0) * 0.25 = 63.75, truncated to 63 as VS Code's RGBA constructor does.
+            registry.add("mix", same(mix(literal(hex("#000000")), literal(hex("#ffffff")), 0.25)));
+            // less_prominent(#808080, #000000, 0.5, 0.5): #808080 is not darker than black, so getDarkerColor darkens
+            // it by 0.5 * (lum - 0) / lum = 0.5. HSL lightness 0.502 becomes 0.251, which is 64 per channel, and
+            // transparent(0.5) gives alpha 128.
+            registry.add("lp", same(less_prominent(reference("a"), literal(hex("#000000")), 0.5, 0.5)));
+            // With no background the color is made transparent by factor * transparency = 0.25, which is 64.
+            registry.add("lp_none", same(less_prominent(reference("a"), no_color(), 0.5, 0.5)));
+
+            // VS Code divides 0 by 0 for black on black, and NaN lightness becomes channel 0 in the RGBA constructor.
+            registry.add("lp_black", same(less_prominent(literal(hex("#000000")), literal(hex("#000000")), 0.3, 0.6)));
+
+            ColorTheme theme;
+            auto colors = resolve_colors(registry, theme);
+            check(resolved(colors, "lp_black") == "#00000099", "less_prominent black on black");
+            check(resolved(colors, "t") == "#ffffff80", "transparent");
+            check(resolved(colors, "d") == "#404040ff", "darken");
+            check(resolved(colors, "l") == "#606060ff", "lighten");
+            check(resolved(colors, "o") == "#404040ff", "opaque");
+            check(resolved(colors, "one") == "#808080ff", "one_of");
+            check(resolved(colors, "op") == "#ff0000ff", "opacity");
+            check(resolved(colors, "cond") == "#222222ff", "else branch when x is unset");
+            check(resolved(colors, "mix") == "#3f3f3fff", "mix");
+            check(resolved(colors, "lp") == "#40404080", "less_prominent");
+            check(resolved(colors, "lp_none") == "#80808040", "less_prominent without background");
+
+            theme.colors["x"] = hex("#ffffff");
+            check(resolved(resolve_colors(registry, theme), "cond") == "#111111ff", "then branch when the theme sets x");
+        }},
+        {"lookup_order_and_types", [] {
+            ColorRegistry registry;
+            registry.add("c", {literal(hex("#111111")), literal(hex("#eeeeee")), literal(hex("#222222")),
+                literal(hex("#dddddd"))});
+            registry.add("unset", same(no_color()));
+            ColorTheme theme;
+            check(resolved(resolve_colors(registry, theme), "c") == "#111111ff", "dark default");
+            check(resolved(resolve_colors(registry, theme), "unset") == "none", "no default");
+            theme.type = ColorThemeType::Light;
+            check(resolved(resolve_colors(registry, theme), "c") == "#eeeeeeff", "light default");
+            theme.type = ColorThemeType::HighContrastDark;
+            check(resolved(resolve_colors(registry, theme), "c") == "#222222ff", "hc dark default");
+            theme.type = ColorThemeType::HighContrastLight;
+            check(resolved(resolve_colors(registry, theme), "c") == "#ddddddff", "hc light default");
+            theme.colors["c"] = hex("#123456");
+            check(resolved(resolve_colors(registry, theme), "c") == "#123456ff", "theme overrides default");
+            ColorCustomizations customizations{{"c", hex("#654321")}};
+            check(resolved(resolve_colors(registry, theme, customizations), "c") == "#654321ff", "customization wins");
+        }},
+        {"default_customization_hides_theme_color", [] {
+            ColorRegistry registry;
+            registry.add("x", same(literal(hex("#111111"))));
+            registry.add("cond", same(if_defined_then_else("x", literal(hex("#aaaaaa")), literal(hex("#bbbbbb")))));
+            ColorTheme theme;
+            theme.colors["x"] = hex("#123456");
+            check(resolved(resolve_colors(registry, theme), "x") == "#123456ff", "theme color");
+            check(resolved(resolve_colors(registry, theme), "cond") == "#aaaaaaff", "defined by the theme");
+            ColorCustomizations customizations{{"x", std::nullopt}};
+            auto colors = resolve_colors(registry, theme, customizations);
+            check(resolved(colors, "x") == "#111111ff", "registry default applies");
+            check(resolved(colors, "cond") == "#bbbbbbff", "ID is undefined");
+        }},
+        {"cycles_resolve_to_nothing", [] {
+            ColorRegistry registry;
+            registry.add("a", same(reference("b")));
+            registry.add("b", same(reference("a")));
+            registry.add("ok", same(literal(hex("#010203"))));
+            auto colors = resolve_colors(registry, ColorTheme{});
+            check(!colors.count("a") && !colors.count("b"), "cycle members are absent");
+            check(resolved(colors, "ok") == "#010203ff", "other IDs still resolve");
+        }},
+        {"registry_rejects_duplicates", [] {
+            ColorRegistry registry;
+            registry.add("a", same(no_color()));
+            bool threw = false;
+            try {
+                registry.add("a", same(no_color()));
+            } catch (const std::invalid_argument&) {
+                threw = true;
+            }
+            check(threw && registry.contains("a") && registry.ids().size() == 1, "duplicate ID");
+        }},
+    });
+}

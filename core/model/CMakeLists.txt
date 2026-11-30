@@ -2,6 +2,7 @@ add_library(rmlui_visual_model STATIC
   src/actions.cpp
   src/activity_bar.cpp
   src/collection.cpp
+  src/color_theme.cpp
   src/context_keys.cpp
   src/editor_tabs.cpp
   src/grid.cpp
