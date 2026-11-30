@@ -1,0 +1,12 @@
+add_library(rmlui_visual_inspector STATIC
+  src/inspector_model.cpp
+  src/inspector_module.cpp
+  src/properties_pane.cpp)
+add_library(rmlui_visual::inspector ALIAS rmlui_visual_inspector)
+set_target_properties(rmlui_visual_inspector PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME inspector)
+target_compile_features(rmlui_visual_inspector PUBLIC cxx_std_17)
+target_include_directories(rmlui_visual_inspector PUBLIC
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+target_include_directories(rmlui_visual_inspector PRIVATE src)
+target_link_libraries(rmlui_visual_inspector PUBLIC rmlui_visual::module rmlui_visual::scene)
+target_link_libraries(rmlui_visual_inspector PRIVATE RmlUi::Core)

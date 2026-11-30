@@ -175,6 +175,7 @@ endif()
 if(RMLUI_VISUAL_BUILD_MODULES)
   add_subdirectory(core/module)
   add_subdirectory(modules/scene)
+  add_subdirectory(modules/inspector)
 endif()
 
 if(RMLUI_VISUAL_NOTICE_DIRECTORY)

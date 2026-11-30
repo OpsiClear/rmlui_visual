@@ -21,4 +21,8 @@ if(RMLUI_VISUAL_BUILD_MODULES)
   add_executable(scene_test scene_test.cpp)
   target_link_libraries(scene_test PRIVATE rmlui_visual::scene)
   add_test(NAME scene COMMAND scene_test)
+
+  add_executable(inspector_test inspector_test.cpp)
+  target_link_libraries(inspector_test PRIVATE rmlui_visual::inspector)
+  add_test(NAME inspector COMMAND inspector_test)
 endif()
