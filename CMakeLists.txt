@@ -17,6 +17,7 @@ if((RMLUI_VISUAL_INSTALL OR PROJECT_IS_TOP_LEVEL) AND NOT DEFINED RMLUI_VISUAL_N
 endif()
 
 add_subdirectory(core/model)
+add_subdirectory(core/operators)
 
 if(RMLUI_VISUAL_NOTICE_DIRECTORY)
   install(FILES third_party/utf8proc/LICENSE.md DESTINATION "${RMLUI_VISUAL_NOTICE_DIRECTORY}/utf8proc")
@@ -169,4 +170,5 @@ if(RMLUI_VISUAL_BUILD_TESTS)
   add_test(NAME boundaries_detect_violation
     COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/boundary_fixture -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
   set_tests_properties(boundaries_detect_violation PROPERTIES WILL_FAIL TRUE)
+  add_subdirectory(tests)
 endif()

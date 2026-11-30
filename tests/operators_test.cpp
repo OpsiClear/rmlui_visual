@@ -1,0 +1,294 @@
+#include <rmlui_visual/actions.hpp>
+#include <rmlui_visual/document.hpp>
+#include <rmlui_visual/operators.hpp>
+
+#include "check.hpp"
+
+#include <stdexcept>
+
+using namespace rmlui_visual;
+
+namespace {
+
+Transform moved(double x) {
+    Transform transform;
+    transform.translation.x = x;
+    return transform;
+}
+
+const Transform* transform_of(const Document& document) {
+    const auto* value = document.get("cube", "transform");
+    return value ? std::get_if<Transform>(value) : nullptr;
+}
+
+void add_cube(Document& document) {
+    Change change;
+    change.create("cube", "mesh", {{"name", std::string("Cube")}, {"transform", moved(1)}});
+    document.apply(change);
+}
+
+Change move_to(double x) {
+    Change change;
+    change.set("cube", "transform", moved(x));
+    return change;
+}
+
+void apply_returns_inverse() {
+    Document document;
+    Change create;
+    create.create("cube", "mesh", {{"name", std::string("Cube")}});
+    document.apply(create);
+    check(document.contains("cube") && document.type("cube") == "mesh", "created");
+    check(document.get("cube", "transform") == nullptr, "absent property is null");
+    const auto inverse = document.apply(move_to(5));
+    check(*transform_of(document) == moved(5), "set");
+    document.apply(inverse);
+    check(document.get("cube", "transform") == nullptr, "inverse removes the new property");
+    const auto inverse2 = document.apply(move_to(2));
+    document.apply(move_to(3));
+    document.apply(inverse2);
+    check(document.get("cube", "transform") == nullptr, "inverse of the first set");
+    bool threw = false;
+    try { document.type("missing"); } catch (const std::invalid_argument&) { threw = true; }
+    check(threw, "type of an unknown id throws");
+}
+
+void apply_is_all_or_none() {
+    Document document;
+    add_cube(document);
+    Change change;
+    change.set("cube", "transform", moved(9)).set("missing", "transform", moved(9));
+    bool threw = false;
+    try { document.apply(change); } catch (const std::invalid_argument&) { threw = true; }
+    check(threw, "invalid edit throws");
+    check(*transform_of(document) == moved(1), "cube unchanged");
+    Change duplicate;
+    duplicate.create("other", "mesh").create("cube", "mesh");
+    threw = false;
+    try { document.apply(duplicate); } catch (const std::invalid_argument&) { threw = true; }
+    check(threw && !document.contains("other"), "failed create leaves nothing behind");
+}
+
+void listeners_get_ids_and_properties() {
+    Document document;
+    add_cube(document);
+    int calls = 0;
+    DocumentChange seen;
+    const auto token = document.subscribe([&](const DocumentChange& change) {
+        ++calls;
+        seen = change;
+    });
+    document.apply(move_to(4));
+    check(calls == 1, "notified once");
+    check(seen.objects == std::vector<std::string>{"cube"}, "object ids");
+    check(seen.properties == std::vector<std::string>{"transform"}, "property names");
+    document.unsubscribe(token);
+    document.apply(move_to(5));
+    check(calls == 1, "unsubscribed");
+}
+
+void undo_restores_removed_object() {
+    Document document;
+    UndoStack undo(document);
+    Change create;
+    create.create("cube", "mesh", {{"name", std::string("Cube")}, {"transform", moved(3)}, {"visible", true}});
+    undo.commit("Create", create);
+    Change remove;
+    remove.remove("cube");
+    undo.commit("Delete", remove);
+    check(!document.contains("cube"), "removed");
+    check(undo.undo(), "undo");
+    check(document.contains("cube") && document.type("cube") == "mesh", "object back");
+    check(std::get<std::string>(*document.get("cube", "name")) == "Cube", "name back");
+    check(*transform_of(document) == moved(3), "transform back");
+    check(std::get<bool>(*document.get("cube", "visible")), "visible back");
+    check(undo.redo(), "redo");
+    check(!document.contains("cube"), "removed again");
+}
+
+void drag_merges_into_one_step() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    undo.commit("Move", move_to(2), "drag:cube");
+    undo.commit("Move", move_to(3), "drag:cube");
+    undo.commit("Move", move_to(4), "drag:cube");
+    check(*transform_of(document) == moved(4), "applied");
+    check(undo.undo(), "undo");
+    check(*transform_of(document) == moved(1), "back to the value before the first commit");
+    check(!undo.can_undo(), "one step");
+    check(undo.redo(), "redo");
+    check(*transform_of(document) == moved(4), "redo applies every merged change");
+}
+
+void group_is_one_step() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    undo.begin_group("Nudge");
+    undo.begin_group("Inner");
+    undo.commit("A", move_to(2));
+    undo.end_group();
+    undo.commit("B", move_to(3));
+    undo.end_group();
+    check(undo.undo_label() == "Nudge", "outermost label");
+    check(undo.undo(), "undo");
+    check(*transform_of(document) == moved(1), "both reverted");
+    check(!undo.can_undo(), "one step");
+    bool threw = false;
+    try { undo.end_group(); } catch (const std::logic_error&) { threw = true; }
+    check(threw, "end_group without begin throws");
+}
+
+void empty_group_adds_nothing() {
+    Document document;
+    UndoStack undo(document);
+    undo.begin_group("Nothing");
+    undo.end_group();
+    check(!undo.can_undo(), "no step");
+}
+
+void undo_inside_open_group_throws() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    undo.commit("Move", move_to(2));
+    undo.begin_group("Open");
+    bool threw = false;
+    try { undo.undo(); } catch (const std::logic_error&) { threw = true; }
+    check(threw, "undo throws");
+    threw = false;
+    try { undo.redo(); } catch (const std::logic_error&) { threw = true; }
+    check(threw, "redo throws");
+}
+
+void limit_drops_oldest() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document, 2);
+    undo.commit("A", move_to(2));
+    undo.commit("B", move_to(3));
+    undo.commit("C", move_to(4));
+    check(undo.undo() && undo.undo(), "two steps");
+    check(!undo.can_undo(), "oldest dropped");
+    check(*transform_of(document) == moved(2), "state after the dropped step");
+}
+
+void operator_registers_action() {
+    Document document;
+    UndoStack undo(document);
+    ActionRegistry actions;
+    OperatorRegistry operators(document, undo, actions);
+    add_cube(document);
+    operators.add({"scene.rename", "Rename", "Scene"}, [](const Document&, const OperatorParams&, const ActionContext&) {
+        Change change;
+        change.set("cube", "name", std::string("Renamed"));
+        return change;
+    });
+    check(actions.invoke("scene.rename"), "invoked");
+    check(std::get<std::string>(*document.get("cube", "name")) == "Renamed", "executed");
+    check(undo.undo_label() == "Rename", "label is the title");
+    check(!operators.run("scene.unknown"), "unknown operator");
+    bool threw = false;
+    try { operators.add({"scene.rename", "Again", "Scene"}, {}); } catch (const std::invalid_argument&) { threw = true; }
+    check(threw, "operator needs an execute function");
+}
+
+void poll_disables_run_and_action() {
+    Document document;
+    UndoStack undo(document);
+    ActionRegistry actions;
+    OperatorRegistry operators(document, undo, actions);
+    add_cube(document);
+    int executed = 0;
+    operators.add({"scene.move", "Move", "Scene"}, [&](const Document&, const OperatorParams&, const ActionContext&) {
+        ++executed;
+        return move_to(7);
+    }, [](const Document&, const ActionContext&) {
+        ActionStatus status;
+        status.enabled = false;
+        status.disabled_reason = "Nothing selected.";
+        return status;
+    });
+    check(!operators.run("scene.move"), "run refused");
+    check(executed == 0 && !undo.can_undo(), "nothing executed");
+    check(!actions.status("scene.move").enabled, "action disabled");
+}
+
+void throwing_operator_changes_nothing() {
+    Document document;
+    UndoStack undo(document);
+    ActionRegistry actions;
+    OperatorRegistry operators(document, undo, actions);
+    add_cube(document);
+    operators.add({"scene.fail", "Fail", "Scene"}, [](const Document&, const OperatorParams&, const ActionContext&) -> Change {
+        throw std::runtime_error("boom");
+    });
+    bool threw = false;
+    try { operators.run("scene.fail"); } catch (const std::runtime_error&) { threw = true; }
+    check(threw, "exception reaches the caller");
+    check(*transform_of(document) == moved(1), "document unchanged");
+    check(!undo.can_undo(), "no undo step");
+}
+
+void undo_redo_actions() {
+    Document document;
+    UndoStack undo(document);
+    ActionRegistry actions;
+    OperatorRegistry operators(document, undo, actions);
+    add_cube(document);
+    check(actions.status("edit.undo").disabled_reason == "Nothing to undo.", "undo reason");
+    check(actions.status("edit.redo").disabled_reason == "Nothing to redo.", "redo reason");
+    const auto described = actions.describe("edit.undo");
+    check(described && described->definition.title == "Undo" && described->definition.category == "Edit" &&
+        described->definition.shortcut == "Ctrl+Z", "undo definition");
+    check(actions.describe("edit.redo")->definition.shortcut == "Ctrl+Shift+Z", "redo shortcut");
+    operators.add({"scene.move", "Move", "Scene"}, [](const Document&, const OperatorParams&, const ActionContext&) {
+        return move_to(8);
+    });
+    check(operators.run("scene.move"), "run");
+    check(*transform_of(document) == moved(8), "moved");
+    check(actions.status("edit.undo").enabled, "undo enabled");
+    check(actions.invoke("edit.undo"), "invoke undo");
+    check(*transform_of(document) == moved(1), "reverted");
+    check(actions.invoke("edit.redo"), "invoke redo");
+    check(*transform_of(document) == moved(8), "redone");
+}
+
+void destructor_removes_actions() {
+    Document document;
+    UndoStack undo(document);
+    ActionRegistry actions;
+    {
+        OperatorRegistry operators(document, undo, actions);
+        operators.add({"scene.noop", "Noop", "Scene"}, [](const Document&, const OperatorParams&, const ActionContext&) {
+            return Change();
+        });
+        check(actions.describe("edit.undo").has_value(), "registered");
+        check(operators.run("scene.noop") && !undo.can_undo(), "empty change records no step");
+    }
+    check(!actions.describe("edit.undo").has_value(), "edit.undo removed");
+    check(!actions.describe("edit.redo").has_value(), "edit.redo removed");
+    check(!actions.describe("scene.noop").has_value(), "operator action removed");
+}
+
+}
+
+int main() {
+    return run_cases("operators_test.cpp", {
+        {"apply_returns_inverse", apply_returns_inverse},
+        {"apply_is_all_or_none", apply_is_all_or_none},
+        {"listeners_get_ids_and_properties", listeners_get_ids_and_properties},
+        {"undo_restores_removed_object", undo_restores_removed_object},
+        {"drag_merges_into_one_step", drag_merges_into_one_step},
+        {"group_is_one_step", group_is_one_step},
+        {"empty_group_adds_nothing", empty_group_adds_nothing},
+        {"undo_inside_open_group_throws", undo_inside_open_group_throws},
+        {"limit_drops_oldest", limit_drops_oldest},
+        {"operator_registers_action", operator_registers_action},
+        {"poll_disables_run_and_action", poll_disables_run_and_action},
+        {"throwing_operator_changes_nothing", throwing_operator_changes_nothing},
+        {"undo_redo_actions", undo_redo_actions},
+        {"destructor_removes_actions", destructor_removes_actions},
+    });
+}

@@ -9,9 +9,10 @@ endif()
 set(allowed
   "model=model"
   "extensions=model+extensions"
-  "workbench=model+extensions+workbench")
-# Targets that must stay free of RmlUi and GLFW.
-set(headless_targets model extensions)
+  "workbench=model+extensions+workbench"
+  "operators=model+operators")
+# Targets that must stay free of RmlUi, GLFW and Dawn.
+set(headless_targets model extensions operators)
 
 set(targets "")
 foreach(entry IN LISTS allowed)
@@ -56,7 +57,7 @@ foreach(target IN LISTS targets)
       set(open "${CMAKE_MATCH_1}")
       set(what "${CMAKE_MATCH_2}")
       set(bad "")
-      if(target IN_LIST headless_targets AND (what MATCHES "^(RmlUi|GLFW)/" OR what MATCHES "RmlUi_"))
+      if(target IN_LIST headless_targets AND (what MATCHES "^(RmlUi|GLFW|dawn|webgpu)/" OR what MATCHES "RmlUi_"))
         set(bad "${what}")
       elseif(open STREQUAL "<" AND what MATCHES "^rmlui_visual/(.+)$")
         set(header "${CMAKE_MATCH_1}")
