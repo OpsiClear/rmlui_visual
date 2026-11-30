@@ -1,7 +1,9 @@
 #pragma once
 
 #include <rmlui_visual/render_backend.hpp>
+#include <webgpu/webgpu.h>
 
+#include <cstdint>
 #include <memory>
 
 namespace rmlui_visual {
@@ -28,6 +30,12 @@ public:
     void begin_frame(int width, int height) override;
     void end_frame() override;
     void clear() override;
+
+    // Wraps a texture created on the same device as an RmlUi texture handle, without copying. The texture needs
+    // TextureBinding usage and an RGBA8Unorm or BGRA8Unorm format. Release the handle before the texture.
+    std::uintptr_t register_texture(WGPUTexture texture);
+    // Returns false for a handle that register_texture() did not return or that was already released.
+    bool release_texture(std::uintptr_t handle);
 };
 
 }

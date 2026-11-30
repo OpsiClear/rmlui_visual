@@ -12,10 +12,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <unordered_map>
-#include <utility>
+#include <unordered_set>
 #include <vector>
 
 namespace rmlui_visual {
@@ -36,6 +38,21 @@ constexpr std::size_t tga_header_size = 18;
 struct Geometry {
     wgpu::Buffer vertices, indices;
     std::uint32_t index_count = 0;
+};
+
+// A texture's bind group. A registered texture also holds a reference to the host's texture, which only
+// release_texture() drops.
+struct BoundTexture {
+    wgpu::BindGroup group;
+    wgpu::Texture registered;
+};
+
+// The pipelines share the shader, vertex layout and blending, and differ in how they use the stencil.
+struct Pipelines {
+    // Geometry with the clip mask disabled, and geometry where the stencil equals the reference value.
+    wgpu::RenderPipeline unclipped, clipped;
+    // Clip mask writes, which replace the stencil with the reference value or increment it, and write no color.
+    wgpu::RenderPipeline replace, increment;
 };
 
 // Premultiplied RGBA rows, top row first.
@@ -94,16 +111,17 @@ wgpu::Sampler create_sampler(const wgpu::Device& device, wgpu::AddressMode addre
     return device.CreateSampler(&descriptor);
 }
 
-wgpu::RenderPipeline create_pipeline(const wgpu::Device& device, wgpu::TextureFormat format,
+Pipelines create_pipelines(const wgpu::Device& device, wgpu::TextureFormat format,
         const wgpu::BindGroupLayout (&layouts)[2]) {
     wgpu::ShaderSourceWGSL source;
     source.code = geometry_shader;
     wgpu::ShaderModuleDescriptor module_descriptor;
     module_descriptor.nextInChain = &source;
     const auto module = device.CreateShaderModule(&module_descriptor);
-    wgpu::PipelineLayoutDescriptor layout;
-    layout.bindGroupLayoutCount = 2;
-    layout.bindGroupLayouts = layouts;
+    wgpu::PipelineLayoutDescriptor layout_descriptor;
+    layout_descriptor.bindGroupLayoutCount = 2;
+    layout_descriptor.bindGroupLayouts = layouts;
+    const auto layout = device.CreatePipelineLayout(&layout_descriptor);
 
     wgpu::VertexAttribute attributes[3];
     attributes[0].format = wgpu::VertexFormat::Float32x2;
@@ -129,39 +147,50 @@ wgpu::RenderPipeline create_pipeline(const wgpu::Device& device, wgpu::TextureFo
     wgpu::BlendState blend;
     blend.color = over;
     blend.alpha = over;
-    wgpu::ColorTargetState target;
-    target.format = format;
-    target.blend = &blend;
-    wgpu::FragmentState fragment;
-    fragment.module = module;
-    fragment.entryPoint = "fragment_main";
-    fragment.targetCount = 1;
-    fragment.targets = &target;
 
-    // Every pass has a stencil attachment for clip masks. Geometry neither tests nor writes it.
-    wgpu::StencilFaceState keep;
-    keep.compare = wgpu::CompareFunction::Always;
-    keep.failOp = wgpu::StencilOperation::Keep;
-    keep.depthFailOp = wgpu::StencilOperation::Keep;
-    keep.passOp = wgpu::StencilOperation::Keep;
-    wgpu::DepthStencilState stencil;
-    stencil.format = wgpu::TextureFormat::Stencil8;
-    stencil.depthWriteEnabled = wgpu::OptionalBool::False;
-    stencil.depthCompare = wgpu::CompareFunction::Always;
-    stencil.stencilFront = keep;
-    stencil.stencilBack = keep;
+    // Every pass has a stencil attachment for clip masks. Each pipeline tests it with compare and applies
+    // operation where the test passes.
+    const auto create = [&](const char* label, wgpu::CompareFunction compare, wgpu::StencilOperation operation) {
+        wgpu::ColorTargetState target;
+        target.format = format;
+        target.blend = &blend;
+        // Clip mask writes leave the color untouched, as in RenderInterface_GL3.
+        if (operation != wgpu::StencilOperation::Keep) target.writeMask = wgpu::ColorWriteMask::None;
+        wgpu::FragmentState fragment;
+        fragment.module = module;
+        fragment.entryPoint = "fragment_main";
+        fragment.targetCount = 1;
+        fragment.targets = &target;
 
-    wgpu::RenderPipelineDescriptor descriptor;
-    descriptor.label = "DawnBackend geometry";
-    descriptor.layout = device.CreatePipelineLayout(&layout);
-    descriptor.vertex.module = module;
-    descriptor.vertex.entryPoint = "vertex_main";
-    descriptor.vertex.bufferCount = 1;
-    descriptor.vertex.buffers = &vertices;
-    descriptor.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
-    descriptor.depthStencil = &stencil;
-    descriptor.fragment = &fragment;
-    return device.CreateRenderPipeline(&descriptor);
+        wgpu::StencilFaceState face;
+        face.compare = compare;
+        face.failOp = wgpu::StencilOperation::Keep;
+        face.depthFailOp = wgpu::StencilOperation::Keep;
+        face.passOp = operation;
+        wgpu::DepthStencilState stencil;
+        stencil.format = wgpu::TextureFormat::Stencil8;
+        stencil.depthWriteEnabled = wgpu::OptionalBool::False;
+        stencil.depthCompare = wgpu::CompareFunction::Always;
+        stencil.stencilFront = face;
+        stencil.stencilBack = face;
+
+        wgpu::RenderPipelineDescriptor descriptor;
+        descriptor.label = label;
+        descriptor.layout = layout;
+        descriptor.vertex.module = module;
+        descriptor.vertex.entryPoint = "vertex_main";
+        descriptor.vertex.bufferCount = 1;
+        descriptor.vertex.buffers = &vertices;
+        descriptor.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
+        descriptor.depthStencil = &stencil;
+        descriptor.fragment = &fragment;
+        return device.CreateRenderPipeline(&descriptor);
+    };
+    using wgpu::CompareFunction, wgpu::StencilOperation;
+    return {create("DawnBackend geometry", CompareFunction::Always, StencilOperation::Keep),
+            create("DawnBackend clipped geometry", CompareFunction::Equal, StencilOperation::Keep),
+            create("DawnBackend clip mask replace", CompareFunction::Always, StencilOperation::Replace),
+            create("DawnBackend clip mask increment", CompareFunction::Always, StencilOperation::IncrementClamp)};
 }
 
 }
@@ -172,13 +201,17 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
     wgpu::Queue queue;
     // Group 0 holds a draw's uniforms and group 1 its texture, as in geometry_shader.
     wgpu::BindGroupLayout layouts[2];
-    wgpu::RenderPipeline pipeline;
+    Pipelines pipelines;
     // RmlUi's textures repeat, as in its OpenGL renderer, because tiled decorators scale texture coordinates past 1.
     wgpu::Sampler repeat_sampler;
+    // A registered texture is one image on one quad, where repeating would bleed each edge into the opposite one.
+    wgpu::Sampler clamp_sampler;
     // Bound for untextured geometry, so that one shader draws both kinds.
     wgpu::BindGroup white;
+    // Covers the frame in clip space when drawn with an identity transform.
+    Geometry frame_quad;
     std::unordered_map<Rml::CompiledGeometryHandle, Geometry> geometries;
-    std::unordered_map<Rml::TextureHandle, wgpu::BindGroup> textures;
+    std::unordered_map<Rml::TextureHandle, BoundTexture> textures;
     std::uintptr_t next_handle = 1;
     wgpu::Buffer uniform_buffer;
     wgpu::BindGroup uniform_group;
@@ -187,6 +220,8 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
     std::vector<DrawUniforms> uniforms;
     wgpu::Texture stencil;
     wgpu::TextureView stencil_view;
+    // The unsupported kinds of rendering that have logged their warning.
+    std::unordered_set<std::string_view> warned;
     // Set between begin_frame() and end_frame().
     wgpu::TextureView target;
     wgpu::CommandEncoder encoder;
@@ -195,6 +230,9 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
     Rml::Matrix4f projection = Rml::Matrix4f::Identity(), transform = Rml::Matrix4f::Identity();
     bool scissor_enabled = false;
     Rml::Rectanglei scissor;
+    // While the clip mask is enabled, geometry draws where the stencil equals stencil_reference.
+    bool clip_mask_enabled = false;
+    std::uint32_t stencil_reference = 0;
 
     explicit Impl(GpuDevice& owner) : gpu(owner), device(owner.device()), queue(owner.queue()) {
         wgpu::BindGroupLayoutEntry uniform_entry;
@@ -213,10 +251,14 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
         texture_entries[1].visibility = wgpu::ShaderStage::Fragment;
         texture_entries[1].sampler.type = wgpu::SamplerBindingType::Filtering;
         layouts[1] = create_layout(device, texture_entries, 2);
-        pipeline = create_pipeline(device, static_cast<wgpu::TextureFormat>(gpu.frame_format()), layouts);
+        pipelines = create_pipelines(device, static_cast<wgpu::TextureFormat>(gpu.frame_format()), layouts);
         repeat_sampler = create_sampler(device, wgpu::AddressMode::Repeat);
+        clamp_sampler = create_sampler(device, wgpu::AddressMode::ClampToEdge);
         const Rml::byte texel[] = {255, 255, 255, 255};
         white = create_texture(texel, {1, 1});
+        const Rml::Vertex corners[] = {{{-1, -1}}, {{1, -1}}, {{1, 1}}, {{-1, 1}}};
+        const int corner_indices[] = {0, 1, 2, 0, 2, 3};
+        frame_quad = create_geometry({corners, std::size(corners)}, {corner_indices, std::size(corner_indices)});
         create_uniform_buffer(initial_uniform_slots);
     }
 
@@ -227,6 +269,27 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
         auto buffer = device.CreateBuffer(&descriptor);
         queue.WriteBuffer(buffer, 0, data, size);
         return buffer;
+    }
+
+    Geometry create_geometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices) const {
+        Geometry geometry;
+        geometry.vertices = upload(wgpu::BufferUsage::Vertex, vertices.data(), vertices.size() * sizeof(Rml::Vertex));
+        geometry.indices = upload(wgpu::BufferUsage::Index, indices.data(), indices.size() * sizeof(int));
+        geometry.index_count = static_cast<std::uint32_t>(indices.size());
+        return geometry;
+    }
+
+    wgpu::BindGroup bind_texture(const wgpu::TextureView& view, const wgpu::Sampler& sampler) const {
+        wgpu::BindGroupEntry entries[2];
+        entries[0].binding = 0;
+        entries[0].textureView = view;
+        entries[1].binding = 1;
+        entries[1].sampler = sampler;
+        wgpu::BindGroupDescriptor group;
+        group.layout = layouts[1];
+        group.entryCount = 2;
+        group.entries = entries;
+        return device.CreateBindGroup(&group);
     }
 
     // Returns the bind group of a new RGBA8Unorm texture holding premultiplied pixels.
@@ -243,16 +306,7 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
         rows.bytesPerRow = w * 4;
         rows.rowsPerImage = h;
         queue.WriteTexture(&destination, pixels, std::size_t{w} * h * 4, &rows, &descriptor.size);
-        wgpu::BindGroupEntry entries[2];
-        entries[0].binding = 0;
-        entries[0].textureView = texture.CreateView();
-        entries[1].binding = 1;
-        entries[1].sampler = repeat_sampler;
-        wgpu::BindGroupDescriptor group;
-        group.layout = layouts[1];
-        group.entryCount = 2;
-        group.entries = entries;
-        return device.CreateBindGroup(&group);
+        return bind_texture(texture.CreateView(), repeat_sampler);
     }
 
     void create_uniform_buffer(std::size_t slots) {
@@ -273,12 +327,12 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
     }
 
     // Adds a draw's uniforms and returns their dynamic offset.
-    std::uint32_t add_uniforms(Rml::Vector2f translation) {
-        DrawUniforms draw{};
-        std::memcpy(draw.transform, transform.data(), sizeof draw.transform);
-        draw.translation[0] = translation.x;
-        draw.translation[1] = translation.y;
-        uniforms.push_back(draw);
+    std::uint32_t add_uniforms(const Rml::Matrix4f& matrix, Rml::Vector2f translation) {
+        DrawUniforms slot{};
+        std::memcpy(slot.transform, matrix.data(), sizeof slot.transform);
+        slot.translation[0] = translation.x;
+        slot.translation[1] = translation.y;
+        uniforms.push_back(slot);
         if (uniforms.size() > uniform_slots) {
             // The draws recorded so far keep the full buffer, so it receives their uniforms before it is replaced.
             queue.WriteBuffer(uniform_buffer, 0, uniforms.data(), uniform_slots * sizeof(DrawUniforms));
@@ -302,6 +356,23 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
         return true;
     }
 
+    // Draws with the bound pipeline, inside the scissor that apply_scissor() set.
+    void draw(const Geometry& geometry, const Rml::Matrix4f& matrix, Rml::Vector2f translation,
+            const wgpu::BindGroup& image) {
+        const auto offset = add_uniforms(matrix, translation);
+        pass.SetBindGroup(0, uniform_group, 1, &offset);
+        pass.SetBindGroup(1, image);
+        pass.SetVertexBuffer(0, geometry.vertices);
+        pass.SetIndexBuffer(geometry.indices, wgpu::IndexFormat::Uint32);
+        pass.DrawIndexed(geometry.index_count);
+    }
+
+    // Binds the pipeline for geometry, which tests the stencil while the clip mask is enabled.
+    void bind_geometry_pipeline() {
+        pass.SetPipeline(clip_mask_enabled ? pipelines.clipped : pipelines.unclipped);
+        pass.SetStencilReference(stencil_reference);
+    }
+
     void open_pass(wgpu::LoadOp load) {
         wgpu::RenderPassColorAttachment color;
         color.view = target;
@@ -318,7 +389,7 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
         descriptor.colorAttachments = &color;
         descriptor.depthStencilAttachment = &mask;
         pass = encoder.BeginRenderPass(&descriptor);
-        pass.SetPipeline(pipeline);
+        bind_geometry_pipeline();
     }
 
     void begin(const GpuFrame& frame) {
@@ -327,6 +398,8 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
         projection = frame_projection(width, height);
         transform = projection;
         scissor_enabled = false;
+        clip_mask_enabled = false;
+        stencil_reference = 0;
         uniforms.clear();
         target = wgpu::Texture(frame.texture).CreateView();
         const auto w = static_cast<std::uint32_t>(width), h = static_cast<std::uint32_t>(height);
@@ -353,13 +426,16 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
         queue.Submit(1, &commands);
     }
 
+    // Logs the first use of each kind of rendering that the backend does not support, and returns a null handle.
+    std::uintptr_t unsupported(const char* kind) {
+        if (warned.insert(kind).second)
+            Rml::Log::Message(Rml::Log::LT_WARNING, "DawnBackend does not support %s", kind);
+        return 0;
+    }
+
     Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex> vertices,
             Rml::Span<const int> indices) override {
-        Geometry geometry;
-        geometry.vertices = upload(wgpu::BufferUsage::Vertex, vertices.data(), vertices.size() * sizeof(Rml::Vertex));
-        geometry.indices = upload(wgpu::BufferUsage::Index, indices.data(), indices.size() * sizeof(int));
-        geometry.index_count = static_cast<std::uint32_t>(indices.size());
-        geometries.emplace(next_handle, std::move(geometry));
+        geometries.emplace(next_handle, create_geometry(vertices, indices));
         return next_handle++;
     }
 
@@ -372,15 +448,9 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
         if (texture) {
             const auto found = textures.find(texture);
             if (found == textures.end()) return;
-            image = &found->second;
+            image = &found->second.group;
         }
-        if (!apply_scissor()) return;
-        const auto offset = add_uniforms(translation);
-        pass.SetBindGroup(0, uniform_group, 1, &offset);
-        pass.SetBindGroup(1, *image);
-        pass.SetVertexBuffer(0, geometry->second.vertices);
-        pass.SetIndexBuffer(geometry->second.indices, wgpu::IndexFormat::Uint32);
-        pass.DrawIndexed(geometry->second.index_count);
+        if (apply_scissor()) draw(geometry->second, transform, translation, *image);
     }
 
     void ReleaseGeometry(Rml::CompiledGeometryHandle handle) override { geometries.erase(handle); }
@@ -404,7 +474,7 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
 
     Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i size) override {
         if (size.x <= 0 || size.y <= 0 || source.size() != static_cast<std::size_t>(size.x) * size.y * 4) return 0;
-        textures.emplace(next_handle, create_texture(source.data(), size));
+        textures.emplace(next_handle, BoundTexture{create_texture(source.data(), size), {}});
         return next_handle++;
     }
 
@@ -412,8 +482,55 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
     void EnableScissorRegion(bool enable) override { scissor_enabled = enable; }
     void SetScissorRegion(Rml::Rectanglei region) override { scissor = region; }
 
+    void EnableClipMask(bool enable) override {
+        clip_mask_enabled = enable;
+        if (pass) bind_geometry_pipeline();
+    }
+
+    // Ports RenderInterface_GL3::RenderToClipMask. Set resets the stencil to 0 and marks its geometry 1, and
+    // SetInverse resets it to 1 and marks its geometry 0, so that geometry then draws where the stencil is 1.
+    // Intersect increments the stencil under its geometry, and geometry then draws one value higher.
+    void RenderToClipMask(Rml::ClipMaskOperation operation, Rml::CompiledGeometryHandle handle,
+            Rml::Vector2f translation) override {
+        const bool intersect = operation == Rml::ClipMaskOperation::Intersect;
+        stencil_reference = intersect ? stencil_reference + 1 : 1;
+        if (!pass || !apply_scissor()) return;
+        if (intersect) {
+            pass.SetPipeline(pipelines.increment);
+        } else {
+            // WebGPU cannot clear the stencil inside a pass, so a frame quad resets it inside the scissor.
+            const std::uint32_t mark = operation == Rml::ClipMaskOperation::Set ? 1 : 0;
+            pass.SetPipeline(pipelines.replace);
+            pass.SetStencilReference(1 - mark);
+            draw(frame_quad, Rml::Matrix4f::Identity(), {}, white);
+            pass.SetStencilReference(mark);
+        }
+        const auto geometry = geometries.find(handle);
+        if (geometry != geometries.end()) draw(geometry->second, transform, translation, white);
+        bind_geometry_pipeline();
+    }
+
     void SetTransform(const Rml::Matrix4f* matrix) override {
         transform = matrix ? projection * *matrix : projection;
+    }
+
+    Rml::LayerHandle PushLayer() override { return unsupported("layers"); }
+    void CompositeLayers(Rml::LayerHandle, Rml::LayerHandle, Rml::BlendMode,
+            Rml::Span<const Rml::CompiledFilterHandle>) override {
+        unsupported("layers");
+    }
+    void PopLayer() override { unsupported("layers"); }
+    Rml::TextureHandle SaveLayerAsTexture() override { return unsupported("layers"); }
+    Rml::CompiledFilterHandle SaveLayerAsMaskImage() override { return unsupported("layers"); }
+    Rml::CompiledFilterHandle CompileFilter(const Rml::String&, const Rml::Dictionary&) override {
+        return unsupported("filters");
+    }
+    Rml::CompiledShaderHandle CompileShader(const Rml::String&, const Rml::Dictionary&) override {
+        return unsupported("shaders");
+    }
+    void RenderShader(Rml::CompiledShaderHandle, Rml::CompiledGeometryHandle, Rml::Vector2f,
+            Rml::TextureHandle) override {
+        unsupported("shaders");
     }
 };
 
@@ -440,6 +557,27 @@ void DawnBackend::clear() {
     if (!impl.pass) return;
     impl.pass.End();
     impl.open_pass(wgpu::LoadOp::Clear);
+}
+
+std::uintptr_t DawnBackend::register_texture(WGPUTexture texture) {
+    auto& impl = *impl_;
+    const wgpu::Texture wrapped(texture);
+    const auto format = wrapped ? wrapped.GetFormat() : wgpu::TextureFormat::Undefined;
+    if ((format != wgpu::TextureFormat::RGBA8Unorm && format != wgpu::TextureFormat::BGRA8Unorm) ||
+            !(wrapped.GetUsage() & wgpu::TextureUsage::TextureBinding))
+        throw std::invalid_argument(
+                "register_texture needs an RGBA8Unorm or BGRA8Unorm texture with TextureBinding usage");
+    const auto group = impl.bind_texture(wrapped.CreateView(), impl.clamp_sampler);
+    impl.textures.emplace(impl.next_handle, BoundTexture{group, wrapped});
+    return impl.next_handle++;
+}
+
+bool DawnBackend::release_texture(std::uintptr_t handle) {
+    auto& textures = impl_->textures;
+    const auto found = textures.find(handle);
+    if (found == textures.end() || !found->second.registered) return false;
+    textures.erase(found);
+    return true;
 }
 
 }

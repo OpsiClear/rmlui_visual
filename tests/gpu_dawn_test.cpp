@@ -4,11 +4,15 @@
 
 #include "check.hpp"
 
+#include <RmlUi/Core/Core.h>
+#include <RmlUi/Core/Log.h>
 #include <RmlUi/Core/Mesh.h>
 #include <RmlUi/Core/MeshUtilities.h>
 #include <RmlUi/Core/RenderInterface.h>
+#include <RmlUi/Core/SystemInterface.h>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#include <webgpu/webgpu.h>
 
 #include <array>
 #include <cstddef>
@@ -145,6 +149,20 @@ struct DawnWorkbench {
         auto owned = std::make_unique<DawnBackend>(gpu());
         backend = owned.get();
         workbench = std::make_unique<Workbench>(hidden.window, std::move(options), std::move(owned));
+    }
+};
+
+// Records RmlUi's log messages while it is the system interface. Destruction restores the previous interface.
+struct RecordingLog final : Rml::SystemInterface {
+    Rml::SystemInterface* previous = Rml::GetSystemInterface();
+    std::vector<std::pair<Rml::Log::Type, std::string>> messages;
+
+    RecordingLog() { Rml::SetSystemInterface(this); }
+    ~RecordingLog() override { Rml::SetSystemInterface(previous); }
+
+    bool LogMessage(Rml::Log::Type type, const Rml::String& message) override {
+        messages.emplace_back(type, message);
+        return true;
     }
 };
 
@@ -356,6 +374,137 @@ int main(int argc, char** argv) {
                 "LoadTexture did not flip, reorder and premultiply the TGA pixels");
             render.ReleaseGeometry(quad);
             render.ReleaseTexture(texture);
+            check_no_device_errors();
+        }},
+        {"clip_mask_set_intersect_and_inverse", [] {
+            using Rml::ClipMaskOperation;
+            using Operations = std::vector<std::pair<ClipMaskOperation, Rml::CompiledGeometryHandle>>;
+            DawnBackend backend(gpu());
+            auto& render = backend.render_interface();
+            const auto full = compile(backend, rect(0, 0, 64, 32, red));
+            const auto a = compile(backend, rect(0, 0, 32, 32, red));
+            const auto b = compile(backend, rect(16, 0, 64, 32, red));
+            // Each frame enables the clip mask, renders the operations into it and draws a full-frame red quad.
+            const auto clip = [&](const Operations& operations) {
+                draw(backend, 64, 32, black, [&] {
+                    render.EnableClipMask(true);
+                    for (const auto& [operation, geometry] : operations)
+                        render.RenderToClipMask(operation, geometry, {});
+                    render.RenderGeometry(full, {}, 0);
+                });
+            };
+            clip({{ClipMaskOperation::Set, a}});
+            check(near(at(16, 16), 255, 0, 0, 255) && near(at(48, 16), 0, 0, 0, 255),
+                "Set did not clip to its geometry");
+            clip({{ClipMaskOperation::Set, a}, {ClipMaskOperation::Intersect, b}});
+            check(near(at(24, 8), 255, 0, 0, 255) && near(at(8, 8), 0, 0, 0, 255) && near(at(48, 8), 0, 0, 0, 255),
+                "Intersect did not clip to both geometries");
+            clip({{ClipMaskOperation::SetInverse, a}});
+            check(near(at(48, 16), 255, 0, 0, 255) && near(at(16, 16), 0, 0, 0, 255),
+                "SetInverse did not clip to the outside of its geometry");
+            // A second Set within a frame replaces the first mask, and Intersect also narrows an inverse mask.
+            clip({{ClipMaskOperation::Set, b}, {ClipMaskOperation::Set, a}});
+            check(near(at(16, 16), 255, 0, 0, 255) && near(at(48, 16), 0, 0, 0, 255),
+                "Set did not replace the earlier mask");
+            clip({{ClipMaskOperation::SetInverse, a}, {ClipMaskOperation::Intersect, b}});
+            check(near(at(48, 8), 255, 0, 0, 255) && near(at(8, 8), 0, 0, 0, 255) && near(at(24, 8), 0, 0, 0, 255),
+                "Intersect did not narrow an inverse mask");
+            draw(backend, 64, 32, black, [&] {
+                render.EnableClipMask(true);
+                render.RenderToClipMask(ClipMaskOperation::Set, a, {});
+                render.EnableClipMask(false);
+                render.RenderGeometry(full, {}, 0);
+            });
+            check(near(at(16, 16), 255, 0, 0, 255) && near(at(48, 16), 255, 0, 0, 255),
+                "Geometry stayed clipped after EnableClipMask(false)");
+            render.ReleaseGeometry(full);
+            render.ReleaseGeometry(a);
+            render.ReleaseGeometry(b);
+            check_no_device_errors();
+        }},
+        {"registered_texture_draws_without_copy", [] {
+            DawnBackend backend(gpu());
+            auto& render = backend.render_interface();
+            WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
+            descriptor.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+            descriptor.dimension = WGPUTextureDimension_2D;
+            descriptor.size = {4, 4, 1};
+            descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+            const auto texture = wgpuDeviceCreateTexture(gpu().device(), &descriptor);
+            // Writes one color into each column of the 4x4 texture, from left to right.
+            const auto fill = [&](const std::array<Pixel, 4>& columns) {
+                std::vector<std::uint8_t> texels;
+                for (int row = 0; row < 4; ++row)
+                    for (const auto& color : columns) texels.insert(texels.end(), color.begin(), color.end());
+                WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+                destination.texture = texture;
+                WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+                layout.bytesPerRow = 16;
+                layout.rowsPerImage = 4;
+                wgpuQueueWriteTexture(gpu().queue(), &destination, texels.data(), texels.size(), &layout,
+                    &descriptor.size);
+            };
+            const Pixel green_texel{0, 255, 0, 255}, red_texel{255, 0, 0, 255};
+            fill({green_texel, green_texel, green_texel, green_texel});
+            const auto handle = backend.register_texture(texture);
+            const auto quad = compile(backend, rect(0, 0, 40, 40, {255, 255, 255, 255}));
+            const auto draw_quad = [&] {
+                draw(backend, 64, 64, black, [&] { render.RenderGeometry(quad, {}, handle); });
+            };
+            draw_quad();
+            check(near(at(20, 20), 0, 255, 0, 255), "The registered texture did not draw");
+            // Texels written after registration reach the next frame. The new right column stays out of the left
+            // edge, where repeat addressing would blend it in.
+            fill({green_texel, green_texel, green_texel, red_texel});
+            draw_quad();
+            check(near(at(0, 20), 0, 255, 0, 255), "The registered texture repeated past its edge");
+            check(near(at(39, 20), 255, 0, 0, 255), "The registered texture was copied");
+            check(backend.release_texture(handle) && !backend.release_texture(handle),
+                "release_texture did not release the handle exactly once");
+            descriptor.usage = WGPUTextureUsage_CopyDst;
+            const auto unbindable = wgpuDeviceCreateTexture(gpu().device(), &descriptor);
+            check(throws<std::invalid_argument>([&] { backend.register_texture(unbindable); }),
+                "register_texture accepted a texture without TextureBinding usage");
+            wgpuTextureRelease(unbindable);
+            render.ReleaseGeometry(quad);
+            wgpuTextureRelease(texture);
+            check_no_device_errors();
+        }},
+        {"unsupported_features_warn_once", [] {
+            RecordingLog recorded;
+            DawnBackend backend(gpu());
+            auto& render = backend.render_interface();
+            // Whether the call returns 0 and logs exactly one warning that names the kind.
+            const auto warns_once = [&](const char* kind, const auto& call) {
+                const auto logged = recorded.messages.size();
+                const bool zero = call() == 0;
+                return zero && recorded.messages.size() == logged + 1 &&
+                    recorded.messages.back().first == Rml::Log::LT_WARNING &&
+                    recorded.messages.back().second.find(std::string("DawnBackend does not support ") + kind) !=
+                        std::string::npos;
+            };
+            check(warns_once("layers", [&] { return render.PushLayer(); }), "PushLayer did not warn once about layers");
+            check(warns_once("filters", [&] { return render.CompileFilter("blur", {}); }),
+                "CompileFilter did not warn once about filters");
+            check(warns_once("shaders", [&] { return render.CompileShader("linear-gradient", {}); }),
+                "CompileShader did not warn once about shaders");
+            const auto logged = recorded.messages.size();
+            check(render.PushLayer() == 0 && recorded.messages.size() == logged, "A second PushLayer warned again");
+            check_no_device_errors();
+        }},
+        {"collection_renders_inside_its_clip_mask", [] {
+            DawnWorkbench dawn;
+            auto& workbench = *dawn.workbench;
+            workbench.update(Frame{900, 600}, std::vector<ControlState>(1));
+            const CollectionSnapshot snapshot{"probe", "Probe", CollectionState::Ready, {}, {{"a", "A"}, {"b", "B"}}};
+            workbench.place_collection(snapshot, {40, 40, 300, 200}, "probe");
+            check(workbench.select_collection_row("a", "probe"), "Row a of the probe collection was not selected");
+            check(gpu().begin_frame(900, 600), "No offscreen frame");
+            workbench.render(900, 600);
+            gpu().end_frame();
+            // .workbench-collection has a border radius and overflow-y: auto, so its rows draw through a clip mask.
+            check(near(at(320, 52), 0x2a, 0x2d, 0x2e, 255, 2), "The selected row is not --color-hover");
+            check(near(at(320, 200), 0x1f, 0x1f, 0x1f, 255, 2), "The list background is not --color-bg");
             check_no_device_errors();
         }},
     });
