@@ -30,23 +30,24 @@ build-notes/Release/workbench_notes examples/notes/resources/IBMPlexSans-Regular
 - `examples/workbench.cpp`: `verify_models()` covers the headless model (ViewLayout, QuickPick, Grid, layout serialization). `verify()` and `verify_editor_context()` cover the rendered workbench.
 - `examples/notes/notes.cpp` (about 3k lines) is the main integration test. It covers extensions, the native provider module, collections, editor groups, preferences and the extension manager.
 - To run one check, temporarily run only the function you need from `run()`, or add the case to it. There is no test filter.
-- `ctest` is registered only when Notes is built against an *installed* SDK (`WORKBENCH_SOURCE` empty). The README describes that install-and-consume flow, which tests packaging.
+- Run `ctest --test-dir build -C Release` for the top-level tests (`design_tokens_literals`, `boundaries`, `boundaries_detect_violation`).
+- Notes registers its own `ctest` only when built against an *installed* SDK (`WORKBENCH_SOURCE` empty). The README describes that install-and-consume flow, which tests packaging.
 - `workbench_notes_accessibility_check` is a Windows-only `EXCLUDE_FROM_ALL` target. It drives UI Automation against a running Notes process that has the Command Palette open.
 
 Useful CMake options: `RMLUI_VISUAL_BUILD_WORKBENCH=OFF` builds the model library only, with no fetches except utf8proc, which is vendored. `RMLUI_VISUAL_BUILD_EXAMPLE` and `RMLUI_VISUAL_INSTALL` default on only at top level. Set `RMLUI_VISUAL_RMLUI_SOURCE_DIR` when the host's `RmlUi::Core` comes from an installed package, because the GL3/GLFW backend `.cpp` files are compiled from RmlUi's source tree.
 
 ## Architecture
 
-Three static libraries are layered strictly. Each new `.cpp` file must be added to the right target's list in `CMakeLists.txt`.
+Three static libraries are layered strictly. Each lives in `core/<target>/` with public headers in `core/<target>/include/rmlui_visual/`, sources and private headers in `core/<target>/src/`, and its own `CMakeLists.txt`. Each new `.cpp` file must be added to that target's list. The `boundaries` CTest (`cmake/CheckBoundaries.cmake`) fails when a target includes a header of a target it may not depend on (the allowed-dependency map is a list at the top of the script; extend it when adding a target), when a quoted include leaves `core/<target>/src` or `include`, or when model or extensions include RmlUi or GLFW. `boundaries_detect_violation` runs it on `tests/boundary_fixture` and must fail.
 
 1. **`rmlui_visual::model`** is headless, depends only on the standard library and vendored utf8proc, and has no RmlUi or GL. It holds the pure state and geometry: `ViewLayout` (views.hpp: containers, view areas, selection, open/collapse state, `serialize()`/`restore()` with a versioned layout format), `WorkbenchLayout`, `SplitView`, `Grid`, the `EditorGroups<Id>` template (header-only), `ActionRegistry` with `ContextKeyService`/`WhenClause` (`when`/`enablement` rules), `QuickPick` matching, `Settings`, `ShortcutProfile`, and `fold_search_text()` for Unicode case-folded search. Keep RmlUi and GLFW includes out of this layer, because hosts link it alone.
-2. **`rmlui_visual::extensions`** = model + nlohmann_json (private). `Extensions` loads `*.rvis.json` packages, qualifies their IDs with the package ID, and binds commands and views to host-registered providers and capabilities. `extension_store.cpp` is the on-disk package store (`.packages`, one retained rollback manifest). `native_provider.cpp` loads trusted in-process C modules through the C ABI in `include/rmlui_visual/provider_plugin.h` (`rvis_provider_get_api_v1`). `examples/notes/draft_index.c` is the reference module.
-3. **`rmlui_visual::workbench`** = extensions + RmlUi + GLFW + OpenGL. `Workbench` (`src/workbench.cpp`, the largest file) owns the single process-wide RmlUi runtime (`Rml::Initialise`/`Shutdown`) and a retained RML document. Hosts call `update(frame, states)`, then `place_*()` per region, then `render()`, and drain results with `take_*()` (commands, view commands, placements, accessibility requests). Most widgets are split into a model part and a view part (`quick_pick.cpp` and `quick_pick_view.cpp`, collection and `collection_view.cpp`, status bar and `status_bar_view.cpp`). Windows UI Automation lives in `window_accessibility.cpp`.
+2. **`rmlui_visual::extensions`** = model + nlohmann_json (private). `Extensions` loads `*.rvis.json` packages, qualifies their IDs with the package ID, and binds commands and views to host-registered providers and capabilities. `core/extensions/src/extension_store.cpp` is the on-disk package store (`.packages`, one retained rollback manifest). `native_provider.cpp` loads trusted in-process C modules through the C ABI in `core/extensions/include/rmlui_visual/provider_plugin.h` (`rvis_provider_get_api_v1`). `examples/notes/draft_index.c` is the reference module.
+3. **`rmlui_visual::workbench`** = extensions + RmlUi + GLFW + OpenGL. `Workbench` (`core/workbench/src/workbench.cpp`, the largest file) owns the single process-wide RmlUi runtime (`Rml::Initialise`/`Shutdown`) and a retained RML document. Hosts call `update(frame, states)`, then `place_*()` per region, then `render()`, and drain results with `take_*()` (commands, view commands, placements, accessibility requests). Most widgets are split into a model part and a view part (`quick_pick.cpp` and `quick_pick_view.cpp`, collection and `collection_view.cpp`, status bar and `status_bar_view.cpp`). Windows UI Automation lives in `window_accessibility.cpp`.
 
 Retained-UI conventions that span files:
 - Controls, views, commands and collection rows are identified by **stable string IDs**, and everything is dispatched by ID. Layout snapshots and accessibility depend on those IDs not changing.
-- The default RML markup is generated in `workbench.cpp`, and default RCSS is embedded as raw strings in `src/default_stylesheet.hpp` and `src/contrast_stylesheet.*` (Windows high-contrast palette). There are no external resource files at runtime. A custom `DocumentFiles` document must have `<body id="workspace" schema="N">` and the `activity`/`toolbar`/`tooltip` elements. `Control::required_since` gates controls by schema version.
-- `src/rml_document.hpp` has the shared helpers for writing RmlUi elements: `escaped()` for markup, and `set_px()`/`place()`, which skip unchanged properties to avoid relayout.
+- The default RML markup is generated in `workbench.cpp`, and default RCSS is embedded as raw strings in `core/workbench/src/default_stylesheet.hpp` and `core/workbench/src/contrast_stylesheet.*` (Windows high-contrast palette). There are no external resource files at runtime. A custom `DocumentFiles` document must have `<body id="workspace" schema="N">` and the `activity`/`toolbar`/`tooltip` elements. `Control::required_since` gates controls by schema version.
+- `core/workbench/src/rml_document.hpp` has the shared helpers for writing RmlUi elements: `escaped()` for markup, and `set_px()`/`place()`, which skip unchanged properties to avoid relayout.
 - Hosts own their data. Collections take immutable `shared_ptr<const CollectionSnapshot>`, which the host replaces only when the data changes. Captured actions (`ActionTarget`, row contexts) are revalidated at invoke time against the current scope and document ID.
 
 ## Code style
@@ -57,7 +58,7 @@ There is no `.clang-format`. Match the existing code, which follows these rules 
 - Indent with 4 spaces and never tabs. Put opening braces on the same line, K&R style. A wrapped parameter list or expression continues with 8 spaces, a double indent.
 - Keep lines within about 120 columns. Nearly the whole tree fits, but the code is dense: short guards stay on one line, as in `if (found == end) return false;`. Use braces only when the body has more than one statement.
 - Write `case` labels at the same indent as their `switch`.
-- Put spaces around binary operators in library code. The `check(...)` assertions in `examples/` are terser, but don't copy that into `src/`.
+- Put spaces around binary operators in library code. The `check(...)` assertions in `examples/` are terser, but don't copy that into `core/*/src/`.
 - Wrap all code in `namespace rmlui_visual {` … `}` without indenting the contents. The closing brace takes no comment. File-local helpers go in an anonymous `namespace {` and not in `static` functions.
 
 **Naming**
@@ -67,8 +68,8 @@ There is no `.clang-format`. Match the existing code, which follows these rules 
 - Host-facing verbs follow fixed patterns: `place_*()` lays out a region this frame, `take_*()` drains queued results, `set_*()`/`use_*()` attach state or services, and `register_*()` declares a capability before discovery.
 
 **Headers and includes**
-- Every C++ header uses `#pragma once`. Public headers in `include/rmlui_visual/` must not include RmlUi or GLFW. Use forward declarations such as `struct GLFWwindow;` and `namespace Rml { class Context; }`, or hide the dependency behind `struct Impl; std::unique_ptr<Impl> impl_;`, as in `Workbench`, `RmlPanes` and `GlfwInput`.
-- In a `.cpp`, includes go in this order: the matching public header first, then other `<rmlui_visual/...>` headers, then private `"..."` headers from `src/`, then third-party headers (RmlUi, GLFW, json), then a blank line and the standard headers. Sort each group alphabetically.
+- Every C++ header uses `#pragma once`. Public headers in `core/*/include/rmlui_visual/` must not include RmlUi or GLFW. Use forward declarations such as `struct GLFWwindow;` and `namespace Rml { class Context; }`, or hide the dependency behind `struct Impl; std::unique_ptr<Impl> impl_;`, as in `Workbench`, `RmlPanes` and `GlfwInput`.
+- In a `.cpp`, includes go in this order: the matching public header first, then other `<rmlui_visual/...>` headers, then private `"..."` headers from the target's `src/`, then third-party headers (RmlUi, GLFW, json), then a blank line and the standard headers. Sort each group alphabetically.
 - Aggregate data types are `struct`s with public fields and default member initializers (`bool open = true;`). Use `class` only for types with invariants. Classes list private nested types and members first, then `public:`.
 
 **Types and APIs**
@@ -91,7 +92,7 @@ There is no `.clang-format`. Match the existing code, which follows these rules 
 - Additions must be new versioned symbols. Don't change existing structs.
 
 **Design tokens**
-- Tokens are RCSS custom properties defined in `src/design_tokens.cpp`: metric and dark-theme color tokens on `body`, light-theme colors on `body.light`. The workbench prepends that sheet to every document.
+- Tokens are RCSS custom properties defined in `core/workbench/src/design_tokens.cpp`: metric and dark-theme color tokens on `body`, light-theme colors on `body.light`. The workbench prepends that sheet to every document.
 - Embedded RCSS holds no literal colors and no `dp` lengths outside that table. Add a token instead of a literal.
 - Colors switch per theme only through `body.light` token values, never through `.light ...` override rules. One accent color, `--color-accent`, marks selection, focus and progress. New colors are role tokens named `--color-*`.
 - The `design_tokens_literals` CTest (`cmake/CheckDesignTokens.cmake`) fails on any hex color, `rgb(`, `rgba(`, number followed by `dp`, or `.light` selector in the embedded sheets.

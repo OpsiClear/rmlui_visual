@@ -16,18 +16,7 @@ if((RMLUI_VISUAL_INSTALL OR PROJECT_IS_TOP_LEVEL) AND NOT DEFINED RMLUI_VISUAL_N
   set(RMLUI_VISUAL_NOTICE_DIRECTORY "${CMAKE_INSTALL_DATADIR}/rmlui_visual/licenses")
 endif()
 
-add_library(rmlui_visual_model STATIC src/actions.cpp src/activity_bar.cpp src/collection.cpp src/context_keys.cpp
-  src/editor_tabs.cpp src/grid.cpp src/split_view.cpp src/views.cpp
-  src/view_header.cpp src/workbench_layout.cpp src/quick_pick.cpp src/search_text.cpp src/settings.cpp src/shortcuts.cpp
-  third_party/utf8proc/utf8proc.c)
-add_library(rmlui_visual::model ALIAS rmlui_visual_model)
-set_target_properties(rmlui_visual_model PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME model)
-target_compile_features(rmlui_visual_model PUBLIC cxx_std_17)
-target_compile_definitions(rmlui_visual_model PRIVATE UTF8PROC_STATIC)
-target_include_directories(rmlui_visual_model PRIVATE third_party/utf8proc)
-target_include_directories(rmlui_visual_model PUBLIC
-  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
-  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+add_subdirectory(core/model)
 
 if(RMLUI_VISUAL_NOTICE_DIRECTORY)
   install(FILES third_party/utf8proc/LICENSE.md DESTINATION "${RMLUI_VISUAL_NOTICE_DIRECTORY}/utf8proc")
@@ -57,11 +46,7 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
   set(workbench_json_source "${json_SOURCE_DIR}")
 endif()
 
-add_library(rmlui_visual_extensions STATIC src/extension_store.cpp src/extensions.cpp src/native_provider.cpp)
-add_library(rmlui_visual::extensions ALIAS rmlui_visual_extensions)
-set_target_properties(rmlui_visual_extensions PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME extensions)
-target_link_libraries(rmlui_visual_extensions PUBLIC rmlui_visual::model
-  PRIVATE "$<BUILD_INTERFACE:nlohmann_json::nlohmann_json>" ${CMAKE_DL_LIBS})
+add_subdirectory(core/extensions)
 
 if(NOT TARGET glfw)
   set(GLFW_BUILD_DOCS OFF)
@@ -154,37 +139,7 @@ if(NOT rmlui_source)
 endif()
 
 find_package(OpenGL REQUIRED)
-add_library(rmlui_visual_workbench STATIC
-  src/collection_view.cpp
-  src/contrast.cpp
-  src/contrast_stylesheet.cpp
-  src/design_tokens.cpp
-  src/extension_manager.cpp
-  src/glfw_input.cpp
-  src/media_widgets.cpp
-  src/preferences_editor.cpp
-  src/property_panel.cpp
-  src/quick_pick_view.cpp
-  src/rml_panes.cpp
-  src/status_bar_view.cpp
-  src/view_stack.cpp
-  src/widget_manager.cpp
-  src/widgets.cpp
-  src/window_accessibility.cpp
-  src/workbench.cpp
-  "${rmlui_source}/Backends/RmlUi_Renderer_GL3.cpp"
-  "${rmlui_source}/Backends/RmlUi_Platform_GLFW.cpp")
-add_library(rmlui_visual::workbench ALIAS rmlui_visual_workbench)
-set_target_properties(rmlui_visual_workbench PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME workbench)
-target_compile_features(rmlui_visual_workbench PUBLIC cxx_std_17)
-target_include_directories(rmlui_visual_workbench PRIVATE "${rmlui_source}/Backends")
-target_link_libraries(rmlui_visual_workbench PUBLIC rmlui_visual::extensions PRIVATE RmlUi::Core glfw OpenGL::GL)
-if(WIN32)
-  target_link_libraries(rmlui_visual_workbench PRIVATE uiautomationcore oleaut32 comctl32 user32)
-endif()
-if(MSVC)
-  target_compile_options(rmlui_visual_workbench PRIVATE /utf-8)
-endif()
+add_subdirectory(core/workbench)
 
 if(RMLUI_VISUAL_NOTICE_DIRECTORY)
   include(cmake/InstallNotices.cmake)
@@ -209,4 +164,9 @@ if(RMLUI_VISUAL_BUILD_TESTS)
   enable_testing()
   add_test(NAME design_tokens_literals
     COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckDesignTokens.cmake)
+  add_test(NAME boundaries
+    COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
+  add_test(NAME boundaries_detect_violation
+    COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/boundary_fixture -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
+  set_tests_properties(boundaries_detect_violation PROPERTIES WILL_FAIL TRUE)
 endif()

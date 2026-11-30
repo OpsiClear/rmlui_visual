@@ -5,10 +5,10 @@ if(NOT ROOT)
 endif()
 
 set(sheets
-  src/default_stylesheet.hpp
-  src/status_bar_view.hpp
-  src/quick_pick_view.cpp
-  src/contrast_stylesheet.hpp)
+  core/workbench/src/default_stylesheet.hpp
+  core/workbench/src/status_bar_view.hpp
+  core/workbench/src/quick_pick_view.cpp
+  core/workbench/src/contrast_stylesheet.hpp)
 set(hex "[0-9a-fA-F]")
 set(patterns
   "#${hex}${hex}${hex}(${hex}(${hex}(${hex}(${hex}(${hex})?)?)?)?)?([^0-9a-zA-Z_-]|$)"

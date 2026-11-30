@@ -1,8 +1,8 @@
 #include "quick_pick_view.hpp"
+#include <rmlui_visual/search_text.hpp>
 #include "contrast_stylesheet.hpp"
 #include "design_tokens.hpp"
 #include "rml_document.hpp"
-#include "search_text.hpp"
 
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/ElementUtilities.h>

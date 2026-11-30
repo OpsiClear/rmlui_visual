@@ -1,4 +1,4 @@
-#include "search_text.hpp"
+#include <rmlui_visual/search_text.hpp>
 #include <utf8proc.h>
 
 #include <algorithm>

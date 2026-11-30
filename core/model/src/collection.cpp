@@ -1,5 +1,5 @@
 #include <rmlui_visual/collection.hpp>
-#include "search_text.hpp"
+#include <rmlui_visual/search_text.hpp>
 
 #include <algorithm>
 #include <stdexcept>

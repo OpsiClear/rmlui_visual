@@ -389,7 +389,7 @@ module also supplies the draft row menu. Conditions on that view and its
 commands can use `provider.<key>` with a Boolean or a declared choice. The
 workbench reads the current values when presenting and invoking an action.
 
-Use [provider_plugin.h](include/rmlui_visual/provider_plugin.h) to build a
+Use [provider_plugin.h](core/extensions/include/rmlui_visual/provider_plugin.h) to build a
 native module. Export `rvis_provider_get_api_v1` with the package and source
 IDs. The module projects the flat source rows, supplies typed context and
 decides action availability. The workbench copies display rows and retains

@@ -11,12 +11,14 @@ function(rmlui_visual_install_target component)
 endfunction()
 
 rmlui_visual_install_target(model)
-install(DIRECTORY include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(DIRECTORY core/model/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(FILES README.md DESTINATION "${rmlui_visual_resource_dir}")
 
 if(RMLUI_VISUAL_BUILD_WORKBENCH)
   rmlui_visual_install_target(extensions)
   rmlui_visual_install_target(workbench)
+  install(DIRECTORY core/extensions/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+  install(DIRECTORY core/workbench/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
   set(notes_dir "${rmlui_visual_resource_dir}/examples/notes")
   install(FILES examples/notes/CMakeLists.txt examples/notes/notes.cpp
     examples/notes/accessibility_check.cpp examples/notes/draft_index.c DESTINATION "${notes_dir}")

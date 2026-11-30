@@ -1,5 +1,5 @@
 #include <rmlui_visual/quick_pick.hpp>
-#include "search_text.hpp"
+#include <rmlui_visual/search_text.hpp>
 
 #include <algorithm>
 #include <tuple>

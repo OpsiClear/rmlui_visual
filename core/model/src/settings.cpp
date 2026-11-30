@@ -1,6 +1,6 @@
 #include <rmlui_visual/settings.hpp>
 
-#include "search_text.hpp"
+#include <rmlui_visual/search_text.hpp>
 #include <algorithm>
 #include <cmath>
 #include <iomanip>

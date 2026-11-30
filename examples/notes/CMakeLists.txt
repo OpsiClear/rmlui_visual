@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 project(workbench_notes LANGUAGES C CXX)
 
 set(workbench_source "")
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../include/rmlui_visual/workbench.hpp")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../core/workbench/include/rmlui_visual/workbench.hpp")
   set(workbench_source "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 endif()
 set(WORKBENCH_SOURCE "${workbench_source}" CACHE PATH
@@ -20,7 +20,7 @@ add_library(workbench_notes_draft_index MODULE draft_index.c)
 target_compile_features(workbench_notes_draft_index PRIVATE c_std_11)
 target_compile_definitions(workbench_notes_draft_index PRIVATE RVIS_PROVIDER_MODULE)
 target_include_directories(workbench_notes_draft_index PRIVATE
-  "$<TARGET_PROPERTY:rmlui_visual::model,INTERFACE_INCLUDE_DIRECTORIES>")
+  "$<TARGET_PROPERTY:rmlui_visual::extensions,INTERFACE_INCLUDE_DIRECTORIES>")
 set_target_properties(workbench_notes_draft_index PROPERTIES C_VISIBILITY_PRESET hidden)
 
 add_executable(workbench_notes notes.cpp)
