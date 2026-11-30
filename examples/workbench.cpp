@@ -425,7 +425,8 @@ class RecordingBackend final : public RenderBackend {
     Interface interface_;
 
 public:
-    explicit RecordingBackend(std::shared_ptr<BackendCounts> counts) : counts_(std::move(counts)), interface_(*counts_) {}
+    explicit RecordingBackend(std::shared_ptr<BackendCounts> counts)
+        : counts_(std::move(counts)), interface_(*counts_) {}
     ~RecordingBackend() override { counts_->destroyed = true; }
     Rml::RenderInterface& render_interface() override { return interface_; }
     void begin_frame(int width, int height) override {
