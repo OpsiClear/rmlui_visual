@@ -13,6 +13,8 @@ add_library(rmlui_visual_model STATIC
   src/split_view.cpp
   src/view_header.cpp
   src/views.cpp
+  src/vscode_builtin_themes.cpp
+  src/vscode_color_registry.cpp
   src/workbench_layout.cpp
   "${PROJECT_SOURCE_DIR}/third_party/utf8proc/utf8proc.c")
 add_library(rmlui_visual::model ALIAS rmlui_visual_model)

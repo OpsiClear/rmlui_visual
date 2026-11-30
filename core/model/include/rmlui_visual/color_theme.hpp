@@ -79,4 +79,11 @@ using ResolvedColors = std::map<std::string, ThemeColor, std::less<>>;
 ResolvedColors resolve_colors(const ColorRegistry& registry, const ColorTheme& theme,
     const ColorCustomizations& customizations = {});
 
+// The registered defaults of every VS Code color ID listed in tools/vscode_themes/color_ids.txt, and of every ID those
+// defaults refer to, as VS Code 1.148.0 registers them.
+const ColorRegistry& vscode_color_registry();
+enum class BuiltinTheme { Dark2026, Light2026, HighContrastDark, HighContrastLight };
+// The theme's own colors after following its include chain, as VS Code 1.148.0 ships it.
+const ColorTheme& builtin_color_theme(BuiltinTheme theme);
+
 }

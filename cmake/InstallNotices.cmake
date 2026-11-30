@@ -1,5 +1,6 @@
 set(root "${RMLUI_VISUAL_NOTICE_DIRECTORY}")
 install(FILES LICENSE DESTINATION "${root}/rmlui_visual")
+install(FILES third_party/vscode/LICENSE.txt DESTINATION "${root}/vscode")
 install(FILES "${rmlui_source}/LICENSE.txt" DESTINATION "${root}/rmlui")
 rmlui_visual_dependency_source(freetype_source freetype Freetype::Freetype docs/FTL.TXT)
 if(freetype_source)
