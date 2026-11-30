@@ -1,4 +1,5 @@
 #include "collection_view.hpp"
+#include "design_tokens.hpp"
 #include "rml_document.hpp"
 
 #include <cmath>
@@ -151,7 +152,8 @@ bool CollectionView::position(float ratio) {
     if (box_.height > 0) changed |= set_px(root_, "height", box_.height * ratio);
     if (!ready()) return changed;
 
-    const auto pitch = std::max(1.f, std::round((two_lines_ ? 44.f : 28.f) *
+    const auto line = design_metric(*root_, "--size-row");
+    const auto pitch = std::max(1.f, std::round((two_lines_ ? 2.f * line : line) *
         root_->GetContext()->GetDensityIndependentPixelRatio()));
     if (row_height_ != pitch) {
         restore_scroll_ = scroll_rows();

@@ -306,6 +306,17 @@ Unicode text and keys through `input_quick_pick()` while the picker is open.
 `quick_pick_caret()` provides a logical position for the host's IME window.
 Render the picker in the host's popup layer with `render_quick_pick()`.
 
+Pass the room the picker may use as the `limits` of `place_quick_pick()`, such
+as the window width and the height below the title bar. The picker takes
+`min(limits.width, --size-quick-pick, 62 % of the window width)` and centers
+in `limits`. `--size-quick-pick` is 600dp, and a host stylesheet overrides it.
+A host with a command center passes a `limits.y` 6dp below the top of the
+window, so the picker opens over the command center. Rows are 22dp tall, or
+44dp with a detail line. A category change starts a 30dp separator row that
+shows the category. `quick_pick_bounds()` reports it with
+`QuickPickPart::Separator` for the first row of the new category. In a menu a
+category change starts an 11dp separator without a label.
+
 The matcher searches titles, categories, keywords, IDs and shortcut hints,
 with case-insensitive matching for ASCII text. Arrow keys skip disabled rows.
 Enter or a click accepts a stable ID from `take_quick_pick_result()`. Escape,

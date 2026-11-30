@@ -452,7 +452,7 @@ struct Notes {
         if (!workbench.quick_pick_open())
             if (const auto view = focused_view(workbench); !view.empty()) command_center_view = view;
         const Rect viewport{0, 0, static_cast<float>(frame.width), static_cast<float>(frame.height)};
-        WorkbenchInsets insets{28 * frame.scale,
+        WorkbenchInsets insets{35 * frame.scale,
             sidebar_mode && layout.activity_bar_position() == ActivityBarPosition::Side ? workbench.rail_width() : 0,
             status_height * frame.scale};
         WorkbenchLayout test_geom(viewport, insets);
@@ -634,11 +634,11 @@ struct Notes {
         if (!workbench.quick_pick_open()) return;
         frame = appearance(frame);
         std::vector<CommandContribution> items;
-        const float width = std::min(400.f * frame.scale, static_cast<float>(frame.width) - 24);
+        const float width = std::max(1.f, static_cast<float>(frame.width) - 24);
         const auto place = [&] {
             const auto center = workbench.view_header_bounds(command_center_mount);
-            const auto y = std::max(30.f, center.y + center.height + 8);
-            workbench.place_quick_pick(items, {(frame.width - width) * .5f, y, width, frame.height * .65f});
+            const auto y = center.height > 0 ? 6.f * frame.scale : 30.f;
+            workbench.place_quick_pick(items, {12, y, width, frame.height * .65f});
         };
         if (preferences.active()) {
             const float room = std::max(1.f,static_cast<float>(frame.width)-24);
@@ -1066,8 +1066,9 @@ void verify_settings(Workbench& workbench, const std::filesystem::path& packages
 
 void verify_toolbar_overflow(Workbench& workbench) {
     Notes notes;
+    notes.notes.front().title = "A";
     // Narrow leaves less than the title's share plus one --size-control command.
-    const Frame wide{800, 600, 2}, narrow{96, 600, 2};
+    const Frame wide{800, 600, 2}, narrow{84, 600, 2};
     const auto present = [&](Frame frame) {
         notes.present(workbench, frame);
         const auto tabs = workbench.view_header_bounds(editor_headers[0]);
@@ -1075,6 +1076,12 @@ void verify_toolbar_overflow(Workbench& workbench) {
             "Camera checklist", "More tools");
     };
     present(wide);
+    const auto strip = workbench.view_header_bounds(editor_headers[0]);
+    const auto first_tab = workbench.bounds(draft_control(0, "draft-1", Action::View));
+    const auto first_close = workbench.bounds(draft_control(0, "draft-1", Action::EditorClose));
+    check(strip.height == 35 * wide.scale, "The editor tab strip is not 35 high");
+    check(first_tab.width > 0 && first_close.x + first_close.width - first_tab.x == 120 * wide.scale &&
+        first_close.width == 28 * wide.scale, "A short editor tab is not 120 wide with a 28 wide close slot");
     const auto full = workbench.bounds("notes.new");
     check(full.width > 0 && workbench.bounds(toolbar_title_id).width > 0 && workbench.toolbar_overflow().empty(),
         "A wide editor hid its title or toolbar command");
@@ -1111,9 +1118,9 @@ void verify_command_center(Workbench& workbench) {
     const auto commands = command_center_control(CommandCenterAction::CommandPalette);
     const auto geometry = [&](const Frame& frame) {
         const auto left = workbench.bounds(search), right = workbench.bounds(commands);
-        check(left.width > 0 && right.width >= 28 * frame.scale && left.x >= 0 &&
+        check(left.width > 0 && right.width >= 22 * frame.scale && left.x >= 0 &&
             left.x + left.width <= right.x && right.x + right.width <= frame.width + 1 &&
-            left.y >= 0 && right.y + right.height <= 28 * frame.scale,
+            left.y >= 0 && right.y + right.height <= 35 * frame.scale,
             "The command center controls did not fit on the same top row");
     };
     const auto click = [&](const std::string& id) {
@@ -1164,7 +1171,7 @@ void verify_command_center(Workbench& workbench) {
     workbench.clear_focus();
     workbench.input({bounds.x + 10, bounds.y + 10});
     auto tip = workbench.bounds("tooltip");
-    check(tip.height > 0 && tip.y >= bounds.y + bounds.height && tip.y >= 28 * wide.scale,
+    check(tip.height > 0 && tip.y >= bounds.y + bounds.height && tip.y >= 35 * wide.scale,
         "The clipped tab's pointer tooltip covered the top bar");
     place_tab(530, 100);
     check(workbench.focus_control(tab), "Could not focus the clipped bottom tab");
@@ -1384,7 +1391,7 @@ void verify_collection(Workbench& workbench, Notes& notes) {
         workbench.collection_selection("notes.archive").empty(), "The error state lost focus or exposed a row");
     workbench.hide_collection("notes.archive");
     check(!workbench.keyboard_active() && workbench.focused_control().empty(), "The hidden collection still owns focus");
-    check(workbench.bounds(archive).height == 0 && !workbench.contains(150, status_box.y + status_box.height / 2),
+    check(workbench.bounds(archive).height == 0 && !workbench.contains(150, status_box.y + status_box.height * .75f),
         "The hidden collection still owns pointer input");
     std::cout << "Independent Notes rendered drafts, outline and empty archive; stable duplicate IDs, pointer, keyboard, reload, scroll, loading and error passed\n";
 }
@@ -1898,6 +1905,14 @@ void verify_stacked_views(Workbench& workbench) {
     check(first.height > 100 && second.height > 100 && first.y + first.height < second.y &&
             workbench.bounds(note_row(draft, "draft-1")).height > 0 && workbench.bounds(note_row(outline, "lens")).height > 0,
         "The shared container must mount both live collections");
+    const auto section_mount = "stack.notes.writing." + std::string(draft);
+    const auto header_box = workbench.view_header_bounds(section_mount);
+    const auto section_box = workbench.bounds(id(draft));
+    const auto later_box = workbench.bounds(id(draft, Action::Later));
+    check(header_box.height == 22 * frame.scale && section_box.height == 22 * frame.scale &&
+        later_box.height == 22 * frame.scale && later_box.y + later_box.height <= header_box.y + header_box.height + .5f &&
+        section_box.y >= header_box.y - .5f, "A stack section header is not 22 high or its buttons overflow it");
+    check(workbench.bounds(note_row(outline, "lens")).height == 22 * frame.scale, "A one-line row pitch is not 22");
     const auto sash = notes.writing.sections().front().sash;
     const float x = sash.x + 10, y = sash.y + sash.height / 2;
     event({x, y, 0, true});

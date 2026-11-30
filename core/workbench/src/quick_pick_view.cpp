@@ -18,11 +18,12 @@ namespace {
 constexpr auto context_name = "rmlui-visual-quick-pick";
 constexpr char styles[] = R"rcss(
 #quick-pick { position: absolute; box-sizing: border-box; overflow: hidden;
-    padding: var(--space-3); border: var(--border-width) var(--color-border-strong); border-radius: var(--radius-l);
+    padding: var(--space-3); border: var(--border-width) var(--color-border-strong); border-radius: var(--radius-xxl);
     background-color: var(--color-surface); color: var(--color-fg); font-size: var(--font-body); pointer-events: auto; }
-#quick-pick-search { display: block; width: 100%; height: var(--size-control); box-sizing: border-box;
+#quick-pick.view-menu { padding: var(--space-2) 0; border-radius: var(--radius-xl); }
+#quick-pick-search { display: block; width: 100%; height: var(--size-input); box-sizing: border-box;
     margin-bottom: var(--space-2); padding: var(--space-2) var(--space-3); border: var(--border-width) var(--color-border);
-    border-radius: var(--radius); background-color: var(--color-bg); color: var(--color-fg); cursor: text; tab-index: auto; }
+    line-height: var(--line-body); border-radius: var(--radius-l); background-color: var(--color-bg); color: var(--color-fg); cursor: text; tab-index: auto; }
 #quick-pick-search:focus { border-color: var(--color-accent); }
 #quick-pick-search:placeholder-shown { color: var(--color-fg-muted); }
 #quick-pick.view-menu #quick-pick-search { display: none; }
@@ -46,10 +47,18 @@ constexpr char styles[] = R"rcss(
 /* A one-line row is exactly --size-row: one row line plus its top and bottom borders. */
 #quick-pick .quick-pick-row { position: relative; display: block; box-sizing: border-box; width: 100%;
     padding: 0 var(--space-3); line-height: var(--line-row); border: var(--border-width) transparent;
-    border-left-width: var(--border-indicator); border-radius: var(--radius-s); tab-index: none; word-break: break-word;
+    border-left-width: var(--border-indicator); border-radius: var(--radius-row); tab-index: none; word-break: break-word;
     pointer-events: auto; }
-/* The separator is a top border, which a rounded corner would draw as arcs at the right edge. */
-#quick-pick .quick-pick-row.category-start { border-top-color: var(--color-border); border-radius: 0; }
+#quick-pick.view-menu .quick-pick-row { min-height: var(--size-menu-item); line-height: var(--line-menu-item);
+    margin: 0 var(--space-2); width: auto; border-radius: var(--radius-l); white-space: nowrap; }
+#quick-pick.view-menu .quick-pick-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#quick-pick .menu-separator { display: block; height: var(--size-menu-separator); pointer-events: none; }
+#quick-pick .menu-separator-line { display: block; height: var(--border-width); margin: var(--space-menu-separator) 0;
+    background-color: var(--color-border); }
+#quick-pick .quick-pick-separator { display: block; box-sizing: border-box; height: var(--size-quick-pick-separator);
+    padding: 0 var(--space-3); border-top: var(--border-width) var(--color-border); color: var(--color-fg-muted);
+    font-size: var(--font-caption); line-height: var(--line-quick-pick-separator); white-space: nowrap; overflow: hidden;
+    pointer-events: none; }
 #quick-pick .quick-pick-row.available { cursor: pointer; }
 #quick-pick .quick-pick-row.available:hover { background-color: var(--color-hover); }
 #quick-pick .quick-pick-row.selected { background-color: var(--color-hover); border-left-color: var(--color-accent); }
@@ -69,11 +78,12 @@ body.contrast #quick-pick .quick-pick-row.selected .quick-pick-check.checked,
 body.contrast #quick-pick .quick-pick-row.available:hover .quick-pick-check.checked {
     background-color: var(--workbench-contrast-highlight-text); }
 #quick-pick .quick-pick-shortcut { display: block; flex-shrink: 0; margin-left: auto;
-    padding: 0 var(--space-2); border: var(--border-width) var(--color-border-strong); border-radius: var(--radius-s);
-    background-color: var(--color-bg); color: var(--color-fg-muted); font-size: var(--font-caption);
-    line-height: var(--line-tight); white-space: nowrap; }
+    padding: var(--space-chip-y) var(--space-chip-x); border: var(--border-width) var(--color-border-strong);
+    border-radius: var(--radius-row); background-color: var(--color-bg); color: var(--color-fg-muted);
+    font-size: var(--font-caption); line-height: var(--font-caption); white-space: nowrap; }
 #quick-pick .quick-pick-reason, #quick-pick .quick-pick-empty { display: block; color: var(--color-fg-muted);
     font-size: var(--font-body); }
+#quick-pick .quick-pick-reason { line-height: var(--line-detail); }
 #quick-pick .quick-pick-empty { padding: var(--space-2) var(--space-3); word-break: break-word; }
 body.contrast #quick-pick-controls button, body.contrast #quick-pick-submit { color: var(--workbench-contrast-text);
     background-color: var(--workbench-contrast-window); border-color: var(--workbench-contrast-text); }
@@ -266,14 +276,22 @@ bool QuickPickView::refresh() {
     const auto terms = search_words(folded_query);
     std::string contents;
     std::string_view prev_category;
+    // A separator is a list child of its own, so rows record where their element sits.
+    std::vector<std::pair<int, int>> positions;
+    int children = 0;
     for (const auto index : model_.results()) {
         const auto& item = items_[index];
-        const bool category_start = !menu() && !item.category.empty() && !prev_category.empty() &&
-            item.category != prev_category;
+        const bool category_start = !item.category.empty() && !prev_category.empty() && item.category != prev_category;
         prev_category = item.category;
+        int separator = -1;
+        if (category_start) {
+            separator = children++;
+            contents += menu() ? "<div class=\"menu-separator\" role=\"separator\"><div class=\"menu-separator-line\" /></div>"
+                               : "<div class=\"quick-pick-separator\" role=\"separator\">" + escaped(item.category) + "</div>";
+        }
+        positions.emplace_back(separator, children++);
         contents += menu() ? "<div role=\"menuitem\" class=\"quick-pick-row " : "<div role=\"option\" class=\"quick-pick-row ";
         contents += item.enabled ? "available" : "unavailable";
-        if (category_start) contents += " category-start";
         contents += item.enabled ? "\">" : "\" aria-disabled=\"true\">";
         contents += "<div class=\"quick-pick-caption\">";
         if (multiple()) contents += "<span class=\"quick-pick-check\" />";
@@ -316,8 +334,11 @@ bool QuickPickView::refresh() {
     if (contents.empty()) contents = "<div class=\"quick-pick-empty\" role=\"status\">" + escaped(empty_) + "</div>";
     list_->SetInnerRML(contents);
     rows_.clear();
+    separators_.clear();
     for (const auto index : model_.results()) {
-        auto* row = list_->GetChild(static_cast<int>(rows_.size()));
+        const auto [separator, child] = positions[rows_.size()];
+        separators_.push_back(separator < 0 ? nullptr : list_->GetChild(separator));
+        auto* row = list_->GetChild(child);
         row->SetId("quick-pick-row-" + std::to_string(index));
         row->SetAttribute("pick-index", static_cast<int>(index));
         rows_.push_back(row);
@@ -419,7 +440,9 @@ Rect QuickPickView::present(const Frame& frame, const std::vector<CommandContrib
             const auto& box = element->GetBox();
             return box.GetSize(Rml::BoxArea::Border).x - box.GetSize(Rml::BoxArea::Content).x;
         };
-        const float row_chrome = rows_.empty() ? 0.f : chrome(rows_.front());
+        // Menu rows keep side margins outside their border box.
+        const float row_chrome = rows_.empty() ? 0.f :
+            rows_.front()->GetBox().GetSize(Rml::BoxArea::Margin).x - rows_.front()->GetBox().GetSize(Rml::BoxArea::Content).x;
         float width = metric("--size-menu-min");
         for (const auto& item : items_) {
             const auto label = item.category.empty() ? item.title : item.category + " · " + item.title;
@@ -436,6 +459,12 @@ Rect QuickPickView::present(const Frame& frame, const std::vector<CommandContrib
         below = limits.y + limits.height - bottom_start;
         above = top_end - limits.y;
         area.height = std::max(1.f, std::max(below, above));
+    } else {
+        // The limits are the room the host allows. The palette takes its token width, at most 62% of the window.
+        const auto metric = [&](const char* name) { return design_metric(*document_, name) * frame.scale; };
+        const float width = std::min({limits.width, metric("--size-quick-pick"), .62f * static_cast<float>(frame.width)});
+        area.x = limits.x + (limits.width - width) * .5f;
+        area.width = width;
     }
     place(surface_, {area.x, area.y, area.width, 0}, ratio_);
     set_px(surface_, "max-height", area.height * ratio_);
@@ -556,6 +585,10 @@ Rect QuickPickView::bounds(std::string_view id, QuickPickPart part) const {
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         if (items_[model_.results()[i]].id != id) continue;
         auto* element = rows_[i];
+        if (part == QuickPickPart::Separator) {
+            if (!separators_[i]) return {};
+            element = separators_[i];
+        }
         if (part == QuickPickPart::Reason) element = element->GetChild(1);
         if (part == QuickPickPart::Shortcut) {
             element = element->GetChild(0)->GetLastChild();
