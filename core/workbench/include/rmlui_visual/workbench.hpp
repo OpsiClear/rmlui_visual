@@ -124,8 +124,11 @@ struct Options {
     std::optional<DocumentFiles> document;
     float activity_tooltip_gap = 8, toolbar_tooltip_gap = 6;
     bool render_drop_indicator = true;
-    // Receives RmlUi errors and warnings logged outside document loading. Without it they go to
-    // RmlUi's default log, which is the debugger output on Windows.
+    // Receives the errors and warnings that RmlUi logs outside the workbench's own document loading,
+    // including the load diagnostics of the host's content documents and a Debug RmlUi's asserts. It can
+    // run inside ~Workbench, so whatever it captures must outlive the workbench. Without it the messages
+    // go to RmlUi's default log, which is the debugger output on Windows and stderr elsewhere, and an
+    // assert is logged as text instead of opening a dialog.
     std::function<void(std::string_view message)> log;
 };
 

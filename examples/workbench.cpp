@@ -10,6 +10,16 @@
 #include <rmlui_visual/workbench_layout.hpp>
 #include <rmlui_visual/widget_manager.hpp>
 #include <RmlUi/Core.h>
+#ifdef _WIN32
+// Before GLFW, which keeps its own APIENTRY otherwise.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
@@ -452,6 +462,46 @@ void verify_custom_backend(GLFWwindow* window, const std::vector<unsigned char>&
     std::puts("Workbench rendered through a host backend");
 }
 
+#ifdef _WIN32
+// Stops and counts every window that the calling thread tries to create while this lives. On Windows, RmlUi's
+// default log shows an assert in a task-modal dialog, which would block the check until someone closed it.
+class WindowBlocker {
+    static inline int blocked_ = 0;
+    HHOOK hook_;
+
+    static LRESULT CALLBACK block(int code, WPARAM wparam, LPARAM lparam) {
+        if (code != HCBT_CREATEWND) return CallNextHookEx(nullptr, code, wparam, lparam);
+        ++blocked_;
+        return 1;
+    }
+
+public:
+    WindowBlocker() : hook_(SetWindowsHookExW(WH_CBT, block, nullptr, GetCurrentThreadId())) { blocked_ = 0; }
+    ~WindowBlocker() { if (hook_) UnhookWindowsHookEx(hook_); }
+    WindowBlocker(const WindowBlocker&) = delete;
+    WindowBlocker& operator=(const WindowBlocker&) = delete;
+    bool active() const { return hook_ != nullptr; }
+    int blocked() const { return blocked_; }
+};
+#endif
+
+// Without Options::log, RmlUi's messages go to its default log. An assert must reach it as text and let execution
+// continue, as in a Debug build of RmlUi, where a failed RMLUI_ASSERT calls Rml::Assert().
+void verify_default_log(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    Workbench workbench(window, sample_options(font),
+        std::make_unique<RecordingBackend>(std::make_shared<BackendCounts>()));
+#ifdef _WIN32
+    WindowBlocker dialogs;
+    check(dialogs.active(), "Cannot watch the check's thread for dialogs");
+#endif
+    const bool resumed = Rml::Assert("Probe assert from the example check", __FILE__, __LINE__);
+#ifdef _WIN32
+    check(dialogs.blocked() == 0, "An RmlUi assert without Options::log opened a dialog");
+#endif
+    check(resumed, "An RmlUi assert without Options::log stopped execution");
+    std::puts("RmlUi asserts without a log callback do not block");
+}
+
 // A host stylesheet is appended after the token sheet, so redefining a token there must reach the layout.
 void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>& font) {
     const auto directory = std::filesystem::temp_directory_path() / "rmlui_visual_token_override";
@@ -838,6 +888,7 @@ int main(int argc, char** argv) {
             verify_editor_context(window.get(), font);
             verify_token_override(window.get(), font);
             verify_custom_backend(window.get(), font);
+            verify_default_log(window.get(), font);
         }
     } catch (const std::exception& e) {
         glfwTerminate();

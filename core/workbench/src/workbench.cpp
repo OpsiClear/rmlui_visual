@@ -146,15 +146,16 @@ public:
     }
 
     // Errors and warnings logged while a document loads fail the load. Later ones go to Options::log, or to
-    // RmlUi's default log without it.
+    // RmlUi's default log without it. An assert goes there as an error, because on Windows the default log shows
+    // an assert in a modal dialog that blocks the host.
     bool LogMessage(Rml::Log::Type type, const Rml::String& text) override {
         if (loading) {
             if (type <= Rml::Log::LT_WARNING && diagnostic.size() < 8192) diagnostic += text + "\n";
             return true;
         }
         if (type > Rml::Log::LT_WARNING) return true;
-        if (!log_) return Rml::SystemInterface::LogMessage(type, text);
-        log_(text);
+        if (log_) log_(text);
+        else Rml::SystemInterface::LogMessage(type == Rml::Log::LT_ASSERT ? Rml::Log::LT_ERROR : type, text);
         return true;
     }
 };

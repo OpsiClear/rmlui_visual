@@ -193,8 +193,9 @@ another renderer, such as the `DawnBackend` described in
 [Dawn renderer and modules](#dawn-renderer-and-modules). The two-argument
 constructor uses OpenGL 3.3.
 
-Keep the GLFW OpenGL context current when constructing, rendering and
-destroying the workbench. The framework owns a single active RmlUi runtime.
+With the two-argument constructor, keep the window's OpenGL context current
+when constructing, rendering and destroying the workbench. The framework owns
+a single active RmlUi runtime.
 For an app with its own RML documents, create a content context after the
 workbench and remove it before destroying the workbench. Update the content
 context at framebuffer dimensions, leave the workbench regions transparent,
@@ -205,9 +206,11 @@ focus. The GLFW backend supports the `ew-resize` cursor for host controls.
 Pass `Options::log` to receive the errors and warnings that RmlUi logs outside
 the workbench's own document loading, such as features the render backend
 does not support. They include the load diagnostics of the host's content
-documents. Without it they go to RmlUi's default log, which is the debugger
-output on Windows. The callback can run inside `~Workbench`, so keep everything
-it captures alive until the workbench is destroyed.
+documents and, with a Debug build of RmlUi, its asserts. Without it they go to
+RmlUi's default log, which is the debugger output on Windows and stderr on
+other platforms. An assert is logged there as text instead of opening a
+dialog. The callback can run inside `~Workbench`, so keep everything it
+captures alive until the workbench is destroyed.
 
 For a custom theme and layout, pass an RML and RCSS file in `DocumentFiles`.
 To follow Windows contrast themes, sample `system_contrast_colors()` on the
