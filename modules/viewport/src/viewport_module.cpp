@@ -1,0 +1,79 @@
+#include <rmlui_visual/viewport.hpp>
+#include <rmlui_visual/scene.hpp>
+#include <rmlui_visual/test_scene_renderer.hpp>
+
+#include <memory>
+#include <stdexcept>
+#include <variant>
+
+namespace rmlui_visual {
+namespace {
+
+constexpr auto view_id = "viewport";
+
+}
+
+ViewportModule::ViewportModule() = default;
+ViewportModule::~ViewportModule() = default;
+
+std::string_view ViewportModule::id() const { return "viewport"; }
+
+void ViewportModule::attach(ModuleContext& context) {
+    if (context_) throw std::logic_error("Module is already attached: viewport");
+    if (context.gpu && context.renderer && context.content) {
+        auto renderer = std::make_unique<TestSceneRenderer>(*context.gpu, context.document, context.selection);
+        auto view = std::make_unique<ViewportView>(*context.gpu, *context.renderer, *renderer);
+        view->mount(*context.content, view_id);
+        view->on_object_drag([this](const Vec3& offset, std::int64_t gesture, bool finished) {
+            drag_object(offset, gesture, finished);
+        });
+        renderer_ = std::move(renderer);
+        view_ = std::move(view);
+    }
+    view_gesture_ = 0;
+    object_.clear();
+    start_.reset();
+    context_ = &context;
+}
+
+void ViewportModule::detach(ModuleContext&) {
+    if (!context_) return;
+    // The view releases its texture registration and draws with the renderer, so it goes first.
+    view_.reset();
+    renderer_.reset();
+    start_.reset();
+    context_ = nullptr;
+}
+
+ViewportView* ViewportModule::view() { return view_.get(); }
+
+void ViewportModule::drag_object(const Vec3& offset, std::int64_t gesture, bool finished) {
+    const auto& document = context_->document;
+    if (gesture != view_gesture_) {
+        view_gesture_ = gesture;
+        gesture_ = next_gesture_++;
+        object_ = context_->selection.object;
+        start_.reset();
+        const auto* value = document.get(object_, object_transform_property);
+        if (const auto* transform = value ? std::get_if<Transform>(value) : nullptr) start_ = *transform;
+    }
+    // An object that disappears ends the drag's edits, so a new object that reuses its ID stays put.
+    if (start_ && !document.contains(object_)) start_.reset();
+    if (start_) {
+        auto moved = *start_;
+        moved.translation = {moved.translation.x + offset.x, moved.translation.y + offset.y,
+            moved.translation.z + offset.z};
+        const auto* current = document.get(object_, object_transform_property);
+        const auto* now = current ? std::get_if<Transform>(current) : nullptr;
+        // An unchanged transform would only add an empty undo step.
+        if (!now || *now != moved)
+            context_->operators.run(set_transform_operator,
+                {{"object", object_}, {"transform", moved}, {"gesture", gesture_}});
+    }
+    if (finished) {
+        view_gesture_ = 0;
+        start_.reset();
+    }
+}
+
+}
