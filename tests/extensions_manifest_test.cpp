@@ -1,7 +1,6 @@
 #include "check.hpp"
 
 #include <rmlui_visual/extensions.hpp>
-#include <rmlui_visual/icons.hpp>
 #include <rmlui_visual/views.hpp>
 
 #include <filesystem>
@@ -33,7 +32,6 @@ Result load(const std::string& text) {
     ViewLayout layout({{"files", ViewArea::PrimarySideBar}});
     ActionRegistry actions;
     Extensions extensions(layout, actions);
-    extensions.register_icon_names([](std::string_view name) { return icon_codepoint(name).has_value(); });
     extensions.register_sidebar(ViewArea::PrimarySideBar, "files");
     extensions.discover(directory);
     Result result;
@@ -58,6 +56,11 @@ int main() {
             check(result.error == "An extension activity icon needs a known Material Symbols name.",
                 ("An unknown activity icon was not rejected: " + result.error).c_str());
             check(result.destinations.empty(), "A rejected manifest contributed an activity destination");
+        }},
+        {"unregistered host rejects an unknown icon", [] {
+            // load() registers nothing: validation never depends on a host call.
+            check(load(manifest(7, ", \"activityIcon\": \"nope\"")).error ==
+                "An extension activity icon needs a known Material Symbols name.", "A bare host accepted an unknown icon");
         }},
         {"version 6 stays valid", [] {
             const auto result = load(manifest(6, ", \"activityGlyph\": \"D\""));

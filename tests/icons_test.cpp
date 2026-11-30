@@ -16,6 +16,17 @@ int main() {
             check(!icon_codepoint("not_an_icon"), "unknown name has no codepoint");
             check(!icon_codepoint(""), "empty name has no codepoint");
         }},
+        {"accessible names strip icons", [] {
+            const auto name = [](const char* text) {
+                return AccessibleControl("id", "", text, AccessibleRole::Button, {}).name;
+            };
+            check(name("$(check) Ready") == "Ready", "Leading icon was not stripped");
+            check(name("Ready $(check)") == "Ready", "Trailing icon was not stripped");
+            check(name("Save $(check) now") == "Save now", "Inner icon left two spaces");
+            check(name("$(nope) Ready") == "$(nope) Ready", "An unknown token must stay literal");
+            check(name("Plain") == "Plain" && name("") == "", "Plain names changed");
+            check(strip_icons("$(search)").empty(), "An icon-only label did not strip to nothing");
+        }},
         {"font bytes", [] {
             const auto font = icon_font();
             check(font.data && font.size > 0, "font has bytes");

@@ -402,9 +402,10 @@ until the conflict clears. The menu and palette use the same effective label
 and action availability as keyboard dispatch.
 
 Version 7 adds `container.activityIcon`, a Material Symbols name such as `description`, for a primary sidebar.
-`activity_destinations()` returns it as the glyph `$(description)`. Call `register_icon_names()` with a check such as
-`icon_codepoint(name).has_value()` before discovery, and a manifest with an unknown name reports an error. Without
-that call, any name made of `a-z`, `0-9` and `_` is accepted, and the workbench throws when it renders an unknown name.
+`activity_destinations()` returns it as the glyph `$(description)`. The library validates the name when it loads the
+manifest, and an unknown name appears as a manifest error in `installed()`. `icon_codepoint()` in
+`<rmlui_visual/icon_names.hpp>` looks names up without linking the workbench. Accessible names drop `$(name)` tokens,
+so a status item `$(check) Ready` reads as "Ready".
 Versions 1-6 load unchanged.
 
 Version 6 allows a package to implement a live collection in a native module.

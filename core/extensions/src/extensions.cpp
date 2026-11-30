@@ -1,4 +1,5 @@
 #include <rmlui_visual/extensions.hpp>
+#include <rmlui_visual/icon_names.hpp>
 #include "extension_store.hpp"
 #include "native_provider.hpp"
 
@@ -257,9 +258,7 @@ Conditions parse_conditions(const Package& package, const Json& command, const c
     return matches;
 }
 
-using IconCheck = std::function<bool(std::string_view)>;
-
-void parse_package(Package& package, std::string_view manifest, const IconCheck& icon_known) {
+void parse_package(Package& package, std::string_view manifest) {
     const auto data = parse_json(manifest);
     if (!data.is_object()) throw std::runtime_error("Expected an extension object");
     const auto& version = data.at("apiVersion");
@@ -296,7 +295,7 @@ void parse_package(Package& package, std::string_view manifest, const IconCheck&
                 const bool named = std::all_of(icon.begin(), icon.end(), [](char c) {
                     return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
                 });
-                if (package.info.area != ViewArea::PrimarySideBar || !named || (icon_known && !icon_known(icon)))
+                if (package.info.area != ViewArea::PrimarySideBar || !named || !icon_codepoint(icon))
                     throw std::runtime_error("An extension activity icon needs a known Material Symbols name.");
                 package.info.activity_icon = std::move(icon);
             }
@@ -401,7 +400,7 @@ void parse_package(Package& package, std::string_view manifest, const IconCheck&
     }
 }
 
-std::vector<Package> scan_directory(const std::filesystem::path& directory, const IconCheck& icon_known) {
+std::vector<Package> scan_directory(const std::filesystem::path& directory) {
     if (directory.empty()) return {};
     if (!directory.is_absolute()) throw std::runtime_error("UI extension directory must be an absolute path");
     if (!std::filesystem::exists(directory)) return {};
@@ -413,7 +412,7 @@ std::vector<Package> scan_directory(const std::filesystem::path& directory, cons
         package.info.manifest = entry.path();
         try {
             package.record.current = detail::read_extension_file(entry.path(), detail::manifest_limit);
-            parse_package(package, *package.record.current, icon_known);
+            parse_package(package, *package.record.current);
         }
         catch (const std::exception& error) { package.info.error = error.what(); }
         packages.push_back(std::move(package));
@@ -424,7 +423,7 @@ std::vector<Package> scan_directory(const std::filesystem::path& directory, cons
     return packages;
 }
 
-void describe_previous(Package& package, const IconCheck& icon_known) {
+void describe_previous(Package& package) {
     auto& info = package.info;
     info.can_rollback = false;
     info.rollback_version.reset();
@@ -432,7 +431,7 @@ void describe_previous(Package& package, const IconCheck& icon_known) {
     if (!package.record.previous) return;
     Package previous;
     try {
-        parse_package(previous, *package.record.previous, icon_known);
+        parse_package(previous, *package.record.previous);
         if (previous.info.id != info.id) throw std::runtime_error("The previous manifest has a different extension ID");
         info.can_rollback = true;
         info.rollback_version = previous.info.version;
@@ -446,7 +445,7 @@ void describe_previous(Package& package, const IconCheck& icon_known) {
     }
 }
 
-std::vector<Package> scan_managed(const std::filesystem::path& root, const IconCheck& icon_known) {
+std::vector<Package> scan_managed(const std::filesystem::path& root) {
     std::vector<Package> packages;
     const auto directory = detail::extension_record_directory(root);
     if (!std::filesystem::is_directory(directory)) return packages;
@@ -462,14 +461,14 @@ std::vector<Package> scan_managed(const std::filesystem::path& root, const IconC
             parse_record(package.record);
             package.info.present = package.record.current.has_value();
             if (package.record.current) {
-                parse_package(package, *package.record.current, icon_known);
+                parse_package(package, *package.record.current);
                 if (package.info.id != id) throw std::runtime_error("Stored extension ID differs from its package record");
             }
         } catch (const std::exception& error) {
             package.info.id = id;
             package.info.error = error.what();
         }
-        describe_previous(package, icon_known);
+        describe_previous(package);
         packages.push_back(std::move(package));
     }
     std::sort(packages.begin(), packages.end(), [](const auto& a, const auto& b) { return a.info.id < b.info.id; });
@@ -522,7 +521,6 @@ struct Extensions::State : std::enable_shared_from_this<Extensions::State> {
     ViewLayout& layout;
     ActionRegistry& actions;
     std::function<void(std::string_view)> on_reveal;
-    IconCheck icon_known;
     bool scanned = false, blocked = false, changing = false;
     std::filesystem::path directory;
     std::map<std::string, Record, std::less<>> records;
@@ -859,7 +857,7 @@ struct Extensions::State : std::enable_shared_from_this<Extensions::State> {
     }
 
     void commit(Package package) {
-        describe_previous(package, icon_known);
+        describe_previous(package);
         auto staged = prepare(package);
         const auto& id = package.info.id;
         auto manifest = detail::extension_record_directory(directory) / (id + ".json");
@@ -966,11 +964,6 @@ void Extensions::register_sidebar(ViewArea area, std::string container) {
         throw std::invalid_argument("Unknown or duplicate extension sidebar destination");
 }
 
-void Extensions::register_icon_names(std::function<bool(std::string_view)> known) {
-    if (state_->scanned) throw std::logic_error("Register the icon names before discovery");
-    state_->icon_known = std::move(known);
-}
-
 void Extensions::discover(const std::filesystem::path& directory) {
     auto& state = *state_;
     if (state.scanned) throw std::logic_error("UI extension discovery has already run");
@@ -978,8 +971,8 @@ void Extensions::discover(const std::filesystem::path& directory) {
     if (directory.empty()) return;
     std::vector<Package> legacy, managed;
     try {
-        legacy = scan_directory(directory, state.icon_known);
-        managed = scan_managed(directory, state.icon_known);
+        legacy = scan_directory(directory);
+        managed = scan_managed(directory);
         state.directory = directory;
     } catch (const std::exception& error) {
         ExtensionInfo diagnostic{directory, {}, {}, error.what()};
@@ -1023,7 +1016,7 @@ ExtensionChange Extensions::install(const std::filesystem::path& manifest) {
             throw std::runtime_error("Choose a local .rvis.json manifest");
         auto bytes = detail::read_extension_file(manifest, detail::manifest_limit);
         Package package;
-        parse_package(package, bytes, state.icon_known);
+        parse_package(package, bytes);
         const auto previous = state.records.find(package.info.id);
         if (previous != state.records.end()) {
             const auto& record = previous->second;
@@ -1074,7 +1067,7 @@ ExtensionChange Extensions::rollback(std::string_view id) {
         if (found == state.records.end() || !found->second.previous)
             throw std::runtime_error("There is no previous extension version to restore");
         Package package;
-        parse_package(package, *found->second.previous, state.icon_known);
+        parse_package(package, *found->second.previous);
         if (package.info.id != id) throw std::runtime_error("The previous manifest has a different extension ID");
         package.record = {found->second.previous, found->second.current, found->second.disk};
         state.commit(std::move(package));

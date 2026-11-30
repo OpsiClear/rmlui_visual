@@ -90,9 +90,6 @@ public:
         std::string source_id, NativeProviderSource source);
     void register_action(std::string id, ActionRegistry::Handler invoke, ActionRegistry::Availability status = {});
     void register_sidebar(ViewArea area, std::string container);
-    // Reports whether a Material Symbols name exists. Without it, a manifest accepts any well-formed name.
-    // Call before discovery.
-    void register_icon_names(std::function<bool(std::string_view)> known);
     // Call once before restoring the portable layout.
     void discover(const std::filesystem::path& directory);
     // Local mutations and callbacks run on the UI thread between presentations.
