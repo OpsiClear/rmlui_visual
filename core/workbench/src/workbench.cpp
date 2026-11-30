@@ -1351,6 +1351,7 @@ bool Workbench::reload() {
             const auto* parent = control.section == Section::Toolbar ? toolbar : rail;
             if (!button || button->GetTagName() != "button" || !belongs_to(button, parent))
                 throw std::runtime_error("Workspace button missing or misplaced: " + control.id);
+            if (!button->HasChildNodes() && !control.glyph.empty()) button->SetInnerRML(glyph_markup(control.glyph));
             const auto& state = p.states[buttons.size()];
             apply_state(button, state, {state.label, state.enabled, state.selected, state.visible}, true);
             buttons.push_back(button);

@@ -11,6 +11,11 @@ int main() {
             check(icon_codepoint("close") == char32_t{0xE5CD}, "close codepoint");
             check(icon_codepoint("minimize").has_value(), "minimize is in the subset");
             check(icon_codepoint("3d_rotation").has_value(), "3d_rotation is in the subset");
+            for (const char* name : {"fit_screen", "restart_alt", "save", "note_add", "link", "content_copy",
+                    "content_paste", "download", "upload", "arrow_back", "arrow_forward", "select_all", "deselect",
+                    "arrow_selector_tool", "rectangle", "circle", "pentagon", "polyline", "scatter_plot",
+                    "shape_line", "donut_large", "image", "format_shapes", "check_circle", "biotech"})
+                check(icon_codepoint(name).has_value(), "A host icon name is not in the subset");
         }},
         {"unknown name", [] {
             check(!icon_codepoint("not_an_icon"), "unknown name has no codepoint");

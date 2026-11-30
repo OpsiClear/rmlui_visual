@@ -55,6 +55,8 @@ constexpr char styles[] = R"rcss(
 #quick-pick.view-menu .quick-pick-row { min-height: var(--size-menu-item); line-height: var(--line-menu-item);
     margin: 0 var(--space-2); width: auto; border-radius: var(--radius-l); white-space: nowrap; }
 #quick-pick.view-menu .quick-pick-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#quick-pick .menu-check { display: block; flex-shrink: 0; width: var(--size-icon-s); height: var(--size-icon-s);
+    margin-right: var(--space-2); }
 #quick-pick .menu-separator { display: block; height: var(--size-menu-separator); pointer-events: none; }
 #quick-pick .menu-separator-line { display: block; height: var(--border-width); margin: var(--space-menu-separator) 0;
     background-color: var(--color-border); }
@@ -131,16 +133,16 @@ Rml::Input::KeyIdentifier editing_key(QuickPickKey key) {
 QuickPickView::Item::Item(const CommandContribution& item)
     : id(item.id), title(item.title), category(item.category), shortcut(item.shortcut),
       keywords(item.keywords), reason(item.disabled_reason), detail(item.detail), enabled(item.enabled),
-      priority(item.priority) {}
+      priority(item.priority), checked(item.checked) {}
 
 bool QuickPickView::Item::matches(const CommandContribution& item) const {
     return id == item.id && title == item.title && category == item.category && shortcut == item.shortcut &&
         keywords == item.keywords && reason == item.disabled_reason && detail == item.detail &&
-        enabled == item.enabled && priority == item.priority;
+        enabled == item.enabled && priority == item.priority && checked == item.checked;
 }
 
 CommandContribution QuickPickView::Item::view() const {
-    return {id, title, category, shortcut, enabled, keywords, reason, detail, priority};
+    return {id, title, category, shortcut, enabled, keywords, reason, detail, priority, checked};
 }
 
 std::string QuickPickView::Item::description() const {
@@ -298,6 +300,7 @@ bool QuickPickView::refresh() {
         contents += item.enabled ? "\">" : "\" aria-disabled=\"true\">";
         contents += "<div class=\"quick-pick-caption\">";
         if (multiple()) contents += "<span class=\"quick-pick-check\" />";
+        if (menu()) contents += std::string("<span class=\"menu-check\">") + (item.checked ? label_markup("$(check)") : "") + "</span>";
         contents += "<span class=\"quick-pick-label\">";
         if (!item.category.empty()) contents += "<span class=\"quick-pick-category\">" + escaped(item.category) + " · </span>";
         const std::string_view title = item.title;

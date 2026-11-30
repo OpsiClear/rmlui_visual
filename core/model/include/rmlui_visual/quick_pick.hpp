@@ -15,6 +15,8 @@ struct CommandContribution {
     std::string_view disabled_reason{};
     std::string_view detail{};
     std::size_t priority = 0;
+    // A view menu shows a check in the row's leading slot. Other presentations ignore it.
+    bool checked = false;
 };
 
 enum class QuickPickPresentation { Picker, Menu, Search };

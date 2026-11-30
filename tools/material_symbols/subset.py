@@ -47,7 +47,7 @@ def main(argv):
         subprocess.run([sys.executable, "-m", "fontTools.subset", str(font), "--unicodes=" + unicodes,
                         "--layout-features=", "--no-hinting", "--output-file=" + str(subset)], check=True)
         subprocess.run([sys.executable, "-m", "fontTools.varLib.instancer", str(subset), *AXES, "--static",
-                        "-o", str(OUT / "MaterialSymbolsOutlined-subset.ttf")], check=True)
+                        "--no-recalc-timestamp", "-o", str(OUT / "MaterialSymbolsOutlined-subset.ttf")], check=True)
 
     (OUT / "codepoints.txt").write_text("".join("%s %04x\n" % (n, table[n]) for n in names), newline="\n")
 
