@@ -16,3 +16,7 @@ endif()
 add_executable(color_theme_test color_theme_test.cpp)
 target_link_libraries(color_theme_test PRIVATE rmlui_visual::model)
 add_test(NAME color_theme COMMAND color_theme_test)
+
+add_executable(theme_loader_test theme_loader_test.cpp)
+target_link_libraries(theme_loader_test PRIVATE rmlui_visual::extensions)
+add_test(NAME theme_loader COMMAND theme_loader_test "${CMAKE_CURRENT_SOURCE_DIR}/theme_fixtures")

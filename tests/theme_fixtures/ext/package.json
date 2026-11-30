@@ -1,0 +1,12 @@
+{
+    "name": "fixture-themes",
+    "contributes": {
+        "themes": [
+            { "label": "Light One", "id": "light-one", "uiTheme": "vs", "path": "./themes/light.json" },
+            { "label": "Dark One", "id": "dark-one", "uiTheme": "vs-dark", "path": "./themes/dark.json" },
+            { "label": "HC Dark", "id": "hc-dark", "uiTheme": "hc-black", "path": "./themes/hc.json" },
+            { "label": "HC Light", "id": "hc-light", "uiTheme": "hc-light", "path": "./themes/hcl.json" },
+            { "label": "Unspecified", "path": "./themes/none.json" }
+        ]
+    }
+}

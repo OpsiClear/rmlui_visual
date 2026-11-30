@@ -1,4 +1,5 @@
-add_library(rmlui_visual_extensions STATIC src/extension_store.cpp src/extensions.cpp src/native_provider.cpp)
+add_library(rmlui_visual_extensions STATIC src/extension_store.cpp src/extensions.cpp src/native_provider.cpp
+  src/color_theme_loader.cpp)
 add_library(rmlui_visual::extensions ALIAS rmlui_visual_extensions)
 set_target_properties(rmlui_visual_extensions PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME extensions)
 target_include_directories(rmlui_visual_extensions PUBLIC

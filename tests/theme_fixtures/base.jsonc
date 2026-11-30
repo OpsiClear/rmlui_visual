@@ -1,0 +1,12 @@
+{
+    // A comment.
+    "name": "Base",
+    "type": "light",
+    "colors": {
+        "editor.background": "#112233",
+        "editor.foreground": "#ffffff",
+        "statusBar.background": "#445566",
+        "badge.background": "#abc", /* block comment */
+        "ignored.number": 5,
+    },
+}

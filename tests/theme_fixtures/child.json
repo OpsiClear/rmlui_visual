@@ -1,0 +1,8 @@
+{
+    "include": "./base.jsonc",
+    "colors": {
+        "editor.foreground": "#000000",
+        "statusBar.background": "default",
+        "bad.color": "#12"
+    }
+}
