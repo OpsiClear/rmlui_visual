@@ -47,7 +47,7 @@ using OperatorParams = std::map<std::string, DocumentValue, std::less<>>;
 class OperatorRegistry {
 public:
     using Execute = std::function<Change(const Document&, const OperatorParams&, const ActionContext&)>;
-    using Poll = std::function<ActionStatus(const Document&, const ActionContext&)>;
+    using Poll = std::function<ActionStatus(const Document&, const OperatorParams&, const ActionContext&)>;
     using MergeKey = std::function<std::string(const OperatorParams&, const ActionContext&)>;
 
 private:

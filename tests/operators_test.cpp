@@ -239,7 +239,7 @@ void poll_disables_run_and_action() {
     operators.add({"scene.move", "Move", "Scene"}, [&](const Document&, const OperatorParams&, const ActionContext&) {
         ++executed;
         return move_to(7);
-    }, [](const Document&, const ActionContext&) {
+    }, [](const Document&, const OperatorParams&, const ActionContext&) {
         ActionStatus status;
         status.enabled = false;
         status.disabled_reason = "Nothing selected.";

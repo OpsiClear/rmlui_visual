@@ -78,6 +78,15 @@ void delete_without_a_target_is_disabled() {
     check(!status.enabled && status.disabled_reason == "Select an object to delete.", "delete is not disabled");
 }
 
+void delete_is_disabled_without_a_target_among_objects() {
+    Fixture f;
+    f.operators.run(add_object_operator);
+    const auto status = f.actions.status(delete_object_operator);
+    check(!status.enabled && status.disabled_reason == "Select an object to delete.", "delete is enabled");
+    check(f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}}, ActionContext{}) &&
+        !f.document.contains("cube-1"), "delete by parameter did not run");
+}
+
 void one_gesture_is_one_undo_step() {
     Fixture f;
     f.operators.run(add_object_operator);
@@ -131,6 +140,7 @@ int main() {
         {"add_reuses_the_smallest_free_number", add_reuses_the_smallest_free_number},
         {"delete_uses_the_context_item", delete_uses_the_context_item},
         {"delete_without_a_target_is_disabled", delete_without_a_target_is_disabled},
+        {"delete_is_disabled_without_a_target_among_objects", delete_is_disabled_without_a_target_among_objects},
         {"one_gesture_is_one_undo_step", one_gesture_is_one_undo_step},
         {"rename_trims_and_ignores_empty_names", rename_trims_and_ignores_empty_names},
         {"deleting_the_selection_clears_it", deleting_the_selection_clears_it},

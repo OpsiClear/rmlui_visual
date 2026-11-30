@@ -46,14 +46,22 @@ Change delete_object(const Document& document, const OperatorParams& params, con
     return change;
 }
 
-ActionStatus delete_status(const Document& document, const ActionContext& context) {
+ActionStatus target_status(const Document& document, const OperatorParams& params, const ActionContext& context,
+    const char* reason) {
     ActionStatus status;
-    // Parameters are not visible here, so a direct run names its object and the document must hold one.
-    if (document.objects().empty() || (!context.item.empty() && !document.contains(context.item))) {
+    if (!document.contains(target_of(params, context))) {
         status.enabled = false;
-        status.disabled_reason = "Select an object to delete.";
+        status.disabled_reason = reason;
     }
     return status;
+}
+
+ActionStatus delete_status(const Document& document, const OperatorParams& params, const ActionContext& context) {
+    return target_status(document, params, context, "Select an object to delete.");
+}
+
+ActionStatus object_status(const Document& document, const OperatorParams& params, const ActionContext& context) {
+    return target_status(document, params, context, "Select an object.");
 }
 
 Change set_transform(const Document& document, const OperatorParams& params, const ActionContext& context) {
@@ -96,8 +104,9 @@ void SceneModule::attach(ModuleContext& context) {
     operators.add({add_object_operator, "Add Cube", category, "", "", {{"palette", 1, 0}}}, add_cube);
     operators.add({delete_object_operator, "Delete Object", category, "", "", {{"palette", 1, 1}}}, delete_object,
         delete_status);
-    operators.add({set_transform_operator, "Set Transform", category}, set_transform, {}, set_transform_merge_key);
-    operators.add({rename_object_operator, "Rename Object", category}, rename_object);
+    operators.add({set_transform_operator, "Set Transform", category}, set_transform, object_status,
+        set_transform_merge_key);
+    operators.add({rename_object_operator, "Rename Object", category}, rename_object, object_status);
     subscription_ = context.document.subscribe([&context](const DocumentChange&) {
         if (!context.selection.object.empty() && !context.document.contains(context.selection.object))
             context.selection.object.clear();

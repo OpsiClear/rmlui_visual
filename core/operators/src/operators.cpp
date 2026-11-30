@@ -36,7 +36,7 @@ void OperatorRegistry::add(ActionDefinition definition, Execute execute, Poll po
         std::move(merge_key)});
     actions_.add_contextual(std::move(definition),
         [this, id](const ActionContext& context) { run(id, {}, context); },
-        [this, entry](const ActionContext& context) { return entry->poll ? entry->poll(document_, context) : ActionStatus(); });
+        [this, entry](const ActionContext& context) { return entry->poll ? entry->poll(document_, {}, context) : ActionStatus(); });
     entries_.emplace(id, std::move(entry));
 }
 
@@ -52,7 +52,7 @@ bool OperatorRegistry::run(std::string_view id, const OperatorParams& params, co
     const auto found = entries_.find(id);
     if (found == entries_.end()) return false;
     const auto entry = found->second;
-    if (entry->poll && !entry->poll(document_, context).enabled) return false;
+    if (entry->poll && !entry->poll(document_, params, context).enabled) return false;
     const auto change = entry->execute(document_, params, context);
     if (change.empty()) return true;
     undo_.commit(entry->title, change, entry->merge_key ? entry->merge_key(params, context) : std::string());
