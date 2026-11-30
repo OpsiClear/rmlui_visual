@@ -238,6 +238,8 @@ view. A region can display controls from the application's `ActionRegistry`
 alongside those built-in actions. `focus_view_header()` enters the selected
 tab and `hide_view_header()` releases the header's hit area and focus.
 Use compact placement to keep each declared header row on one line. A
+A glyph or label written as `$(name)` draws that Material Symbols icon: a glyph must be exactly one token, and a label may
+mix tokens with text (unknown names in a label stay literal; an unknown glyph name throws `std::invalid_argument`).
 `ViewHeaderItem` can display a short glyph while retaining its full label
 for hover and keyboard focus. A host can use the returned control bounds
 to expose overflowed tabs in its action picker.
@@ -388,7 +390,7 @@ default shortcuts. [Document Tools](examples/notes/extensions/org.rmlui-visual.d
 uses one stacked container and the same host capability ID in Notes and other hosts. The container uses the package ID and title. Its area can be
 `primarySidebar`, `secondarySidebar` or `panel`. Presentation can be
 `tabs` or `stacked`. A primary sidebar can supply an `activityGlyph`
-using one capital letter. Without a container declaration the package opens
+using one capital letter (or an `activityIcon` in version 7). Without a container declaration the package opens
 in the Panel with tabs. Hosts register sidebar support and add the declared
 rail entries from `activity_destinations()`.
 
@@ -411,6 +413,14 @@ Ctrl, Alt, Shift, Super order. Use `reserve_shortcuts()` for host bindings and
 Host bindings take priority. Conflicting active package defaults are suppressed
 until the conflict clears. The menu and palette use the same effective label
 and action availability as keyboard dispatch.
+
+Version 7 adds `container.activityIcon`, a Material Symbols name such as `description`, for a primary sidebar.
+`activity_destinations()` returns it as the glyph `$(description)`. The library validates the name when it loads the
+manifest, and an unknown name appears as a manifest error in `installed()`. `icon_codepoint()` in
+`<rmlui_visual/icon_names.hpp>` looks names up without linking the workbench. Status items and Quick Pick rows render tokens as icons, so their accessible
+names drop them: `$(check) Ready` reads as "Ready", and an icon-only status item takes its description. `\$(name)`
+displays the literal `$(name)`.
+Versions 1-6 load unchanged.
 
 Version 6 allows a package to implement a live collection in a native module.
 The [Draft Index](examples/notes/extensions/org.rmlui-visual.draft-index.rvis.json)

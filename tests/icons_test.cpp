@@ -16,6 +16,32 @@ int main() {
             check(!icon_codepoint("not_an_icon"), "unknown name has no codepoint");
             check(!icon_codepoint(""), "empty name has no codepoint");
         }},
+        {"strip icons", [] {
+            check(strip_icons("$(check) Ready") == "Ready", "Leading icon was not stripped");
+            check(strip_icons("Ready $(check)") == "Ready", "Trailing icon was not stripped");
+            check(strip_icons("Save $(check) now") == "Save now", "Inner icon left two spaces");
+            check(strip_icons("a$(check)b") == "ab", "Icon between words changed the spacing");
+            check(strip_icons("$(nope) Ready") == "$(nope) Ready", "An unknown token must stay literal");
+            check(strip_icons("Plain") == "Plain" && strip_icons("").empty(), "Plain text changed");
+            check(strip_icons("$(search)").empty(), "An icon-only label did not strip to nothing");
+        }},
+        {"escaped token", [] {
+            const auto segments = parse_icon_label("\\$(check) x $(check)");
+            check(segments.size() == 2 && segments[0].icon.empty() && segments[0].text == "$(check) x " &&
+                segments[1].icon == "check", "An escaped token did not display literally");
+            check(strip_icons("\\$(check) Ready") == "$(check) Ready", "An escaped token was stripped from a name");
+            check(strip_icons("\\$(check) $(check) Ready") == "$(check) Ready", "A real token next to an escaped one");
+        }},
+        {"accessible control keeps its name", [] {
+            check(AccessibleControl("id", "", "$(check) Tests", AccessibleRole::Tab, {}).name == "$(check) Tests",
+                "AccessibleControl must not rewrite a name that displays literally");
+        }},
+        {"icon-only fallback name", [] {
+            check(accessible_icon_name("$(check)", "Notifications $(check)") == "Notifications",
+                "An icon-only label did not fall back to its description");
+            check(accessible_icon_name("$(check) Ready", "ignored") == "Ready", "A named label used the fallback");
+            check(accessible_icon_name("$(check)", "").empty(), "No fallback left a name");
+        }},
         {"font bytes", [] {
             const auto font = icon_font();
             check(font.data && font.size > 0, "font has bytes");

@@ -1,4 +1,5 @@
 #include <rmlui_visual/extensions.hpp>
+#include <rmlui_visual/icon_names.hpp>
 #include "extension_store.hpp"
 #include "native_provider.hpp"
 
@@ -267,15 +268,17 @@ void parse_package(Package& package, std::string_view manifest) {
         package.info.version = text_field(data, "version", 32);
         package_version(package.info.version);
     }
-    if (!version.is_number_integer() || version < 1 || version > 6)
+    if (!version.is_number_integer() || version < 1 || version > 7)
         throw std::runtime_error("Unsupported UI extension API version");
     const bool declarative = version >= 5;
     const bool supports_native = version >= 6;
+    const bool supports_icons = version >= 7;
     if (declarative) {
         check_fields(data, {"apiVersion", "id", "title", "version", "container", "views", "commands", "settings"});
         if (data.contains("container")) {
             const auto& group = data.at("container");
-            check_fields(group, {"area", "presentation", "activityGlyph"});
+            if (supports_icons) check_fields(group, {"area", "presentation", "activityGlyph", "activityIcon"});
+            else check_fields(group, {"area", "presentation", "activityGlyph"});
             package.info.area = contribution_area(text_field(group, "area", 24));
             const auto presentation = text_field(group, "presentation", 12);
             if (presentation != "tabs" && presentation != "stacked")
@@ -286,6 +289,13 @@ void parse_package(Package& package, std::string_view manifest) {
                 if (package.info.area != ViewArea::PrimarySideBar || glyph.front() < 'A' || glyph.front() > 'Z')
                     throw std::runtime_error("An extension activity glyph needs a primary sidebar and one capital letter");
                 package.info.activity_glyph = std::move(glyph);
+            }
+            if (group.contains("activityIcon")) {
+                auto icon = text_field(group, "activityIcon", 64);
+                const auto token = parse_icon_label("$(" + icon + ")");
+                if (package.info.area != ViewArea::PrimarySideBar || token.size() != 1 || token.front().icon != icon)
+                    throw std::runtime_error("An extension activity icon needs a known Material Symbols name.");
+                package.info.activity_icon = std::move(icon);
             }
         }
         parse_settings(package, data);
@@ -1075,7 +1085,8 @@ std::vector<ExtensionInfo> Extensions::installed() const {
 std::vector<ActivityDestination> Extensions::activity_destinations() const {
     std::vector<ActivityDestination> destinations;
     for (const auto& info : state_->packages)
-        if (info.present && info.error.empty() && !info.activity_glyph.empty()) destinations.push_back({info.id, info.activity_glyph});
+        if (info.present && info.error.empty() && (!info.activity_glyph.empty() || !info.activity_icon.empty()))
+            destinations.push_back({info.id, info.activity_icon.empty() ? info.activity_glyph : "$(" + info.activity_icon + ")"});
     return destinations;
 }
 

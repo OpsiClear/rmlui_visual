@@ -1,21 +1,9 @@
-# The icon font and its name table are generated into the build tree from the committed subset.
+# The icon font is embedded into the build tree from the committed subset. The name table lives in the model target.
 include("${PROJECT_SOURCE_DIR}/cmake/EmbedBinary.cmake")
 set(icon_directory "${PROJECT_SOURCE_DIR}/third_party/material-symbols")
 set(icon_generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
 rmlui_visual_embed_binary("${icon_generated}/icon_font.cpp" rmlui_visual_icon_font_data
   "${icon_directory}/MaterialSymbolsOutlined-subset.ttf")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${icon_directory}/codepoints.txt")
-file(STRINGS "${icon_directory}/codepoints.txt" icon_lines)
-list(SORT icon_lines COMPARE STRING)
-set(icon_table "")
-foreach(line IN LISTS icon_lines)
-  string(REPLACE " " ";" parts "${line}")
-  list(GET parts 0 icon_name)
-  list(GET parts 1 icon_code)
-  string(APPEND icon_table "    {\"${icon_name}\", 0x${icon_code}},
-")
-endforeach()
-file(CONFIGURE OUTPUT "${icon_generated}/icon_table.inc" CONTENT "${icon_table}" @ONLY)
 
 add_library(rmlui_visual_workbench STATIC
   src/collection_view.cpp
@@ -24,6 +12,7 @@ add_library(rmlui_visual_workbench STATIC
   src/design_tokens.cpp
   src/extension_manager.cpp
   src/glfw_input.cpp
+  src/icon_markup.cpp
   src/icons.cpp
   src/media_widgets.cpp
   src/opengl_backend.cpp

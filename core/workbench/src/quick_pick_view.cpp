@@ -1,7 +1,10 @@
 #include "quick_pick_view.hpp"
+#include <rmlui_visual/icon_names.hpp>
 #include <rmlui_visual/search_text.hpp>
 #include "contrast_stylesheet.hpp"
+#include "default_stylesheet.hpp"
 #include "design_tokens.hpp"
+#include "icon_markup.hpp"
 #include "rml_document.hpp"
 
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
@@ -96,7 +99,7 @@ body.contrast #quick-pick-submit:disabled { color: var(--workbench-contrast-disa
 )rcss";
 
 std::string markup(std::string_view family, std::string_view stylesheet) {
-    return std::string("<rml><head><style>") + design_tokens_stylesheet() + styles + std::string(stylesheet) + contrast_stylesheet +
+    return std::string("<rml><head><style>") + design_tokens_stylesheet() + icon_stylesheet + styles + std::string(stylesheet) + contrast_stylesheet +
         "</style></head><body style=\"font-family: " + escaped(family) + "\">"
         "<div id=\"quick-pick\" role=\"dialog\" aria-modal=\"true\">"
         "<div id=\"quick-pick-controls\" />"
@@ -316,14 +319,17 @@ bool QuickPickView::refresh() {
             }
             return out;
         };
-        const auto matches = search_match_ranges(title, terms, presentation_ == QuickPickPresentation::Search);
+        // A title with icon tokens shows without match highlighting, so a match never splits a token.
+        const bool has_icons = title.find("$(") != std::string_view::npos;
+        const auto matches = has_icons ? std::vector<std::pair<std::size_t, std::size_t>>{}
+            : search_match_ranges(title, terms, presentation_ == QuickPickPresentation::Search);
         std::size_t offset = 0;
         for (const auto& [first, last] : matches) {
             contents += escaped_inline(title.substr(offset, first - offset), offset > 0, true);
             contents += "<span class=\"quick-pick-match\">" + escaped(title.substr(first, last - first)) + "</span>";
             offset = last;
         }
-        contents += escaped_inline(title.substr(offset), !matches.empty(), false) + "</span>";
+        contents += (has_icons ? label_markup(title) : escaped_inline(title.substr(offset), !matches.empty(), false)) + "</span>";
         if (!item.shortcut.empty())
             contents += "<span class=\"quick-pick-shortcut\">" + escaped(item.shortcut) + "</span>";
         contents += "</div>";
@@ -646,7 +652,7 @@ void QuickPickView::describe_accessibility(AccessibilityFrame& frame) const {
         const auto index = model_.results()[i];
         const auto& item = items_[index];
         auto& row = frame.controls.emplace_back(list + "/" + item.id, parent,
-            item.category.empty() ? item.title : item.category + " · " + item.title,
+            item.category.empty() ? strip_icons(item.title) : item.category + " · " + strip_icons(item.title),
             menu() ? AccessibleRole::MenuItem : multiple() ? AccessibleRole::CheckBox : AccessibleRole::ListItem,
             intersect(element_rect(rows_[i], ratio_), clip));
         row.enabled = item.enabled;

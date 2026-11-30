@@ -16,7 +16,7 @@ struct ExtensionInfo {
     std::string id, title, error;
     bool enabled = false;
     ViewArea area = ViewArea::Panel;
-    std::string activity_glyph;
+    std::string activity_glyph, activity_icon;
     std::string version;
     bool present = true;
     bool can_remove = false;

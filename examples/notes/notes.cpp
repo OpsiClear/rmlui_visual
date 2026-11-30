@@ -2549,7 +2549,7 @@ void verify_extension_lifecycle(Workbench& workbench, const std::filesystem::pat
     } cleanup{root, fixture};
     std::ifstream input(directory / (std::string(package) + ".rvis.json"), std::ios::binary);
     std::string manifest{std::istreambuf_iterator<char>(input), {}};
-    const auto version = manifest.find("\"apiVersion\": 5");
+    const auto version = manifest.find("\"apiVersion\": 7");
     check(version != std::string::npos, "Read the packaged Document Tools manifest");
     const auto write_manifest = [&](const fs::path& path, std::string_view bytes) {
         std::ofstream output(path, std::ios::binary);
@@ -2560,11 +2560,11 @@ void verify_extension_lifecycle(Workbench& workbench, const std::filesystem::pat
     };
     const auto payload = [&](const char* name, const char* declaration) {
         auto bytes = manifest;
-        bytes.replace(version, std::string_view("\"apiVersion\": 5").size(), declaration);
+        bytes.replace(version, std::string_view("\"apiVersion\": 7").size(), declaration);
         return write_manifest(fixture / name, bytes);
     };
-    const auto first = payload("first.rvis.json", "\"apiVersion\": 5, \"version\": \"1.0.0\"");
-    const auto next = payload("next.rvis.json", "\"apiVersion\": 5, \"version\": \"2.0.0\"");
+    const auto first = payload("first.rvis.json", "\"apiVersion\": 7, \"version\": \"1.0.0\"");
+    const auto next = payload("next.rvis.json", "\"apiVersion\": 7, \"version\": \"2.0.0\"");
     const auto bad = payload("future.rvis.json", "\"apiVersion\": 99, \"version\": \"3.0.0\"");
     constexpr auto duplicate = "org.rmlui-visual.second-document";
     constexpr auto unavailable = "org.rmlui-visual.future-document";

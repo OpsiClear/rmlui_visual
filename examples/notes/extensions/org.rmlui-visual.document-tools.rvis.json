@@ -1,11 +1,11 @@
 {
-  "apiVersion": 5,
+  "apiVersion": 7,
   "id": "org.rmlui-visual.document-tools",
   "title": "Document Tools",
   "container": {
     "area": "primarySidebar",
     "presentation": "stacked",
-    "activityGlyph": "D"
+    "activityIcon": "description"
   },
   "settings": [
     {
