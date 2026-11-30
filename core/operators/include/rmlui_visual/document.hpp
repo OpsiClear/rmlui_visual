@@ -42,13 +42,16 @@ public:
         std::string id, type, property;
         Properties properties;
         PropertyValue value;
+        // Where Create inserts the object in creation order; npos appends. Remove inverses record it.
+        std::size_t position = static_cast<std::size_t>(-1);
     };
 
 private:
     std::vector<Edit> edits_;
 
 public:
-    Change& create(std::string id, std::string type, Properties properties = {});
+    Change& create(std::string id, std::string type, Properties properties = {},
+        std::size_t position = static_cast<std::size_t>(-1));
     Change& remove(std::string id);
     Change& set(std::string id, std::string property, PropertyValue value);
     Change& unset(std::string id, std::string property);

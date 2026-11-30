@@ -106,6 +106,25 @@ void undo_restores_removed_object() {
     check(!document.contains("cube"), "removed again");
 }
 
+void undo_restores_creation_order() {
+    Document document;
+    UndoStack undo(document);
+    Change create;
+    create.create("a", "mesh").create("b", "mesh").create("c", "mesh");
+    undo.commit("Create", create);
+    const std::vector<std::string> original{"a", "b", "c"};
+    check(document.objects() == original, "created in order");
+    Change remove;
+    remove.remove("a").remove("c");
+    undo.commit("Delete", remove);
+    check(document.objects() == std::vector<std::string>{"b"}, "removed");
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        check(undo.undo() && document.objects() == original, "order restored by undo");
+        check(undo.redo() && document.objects() == std::vector<std::string>{"b"}, "redo removes again");
+    }
+    check(undo.undo() && document.objects() == original, "order restored after cycles");
+}
+
 void drag_merges_into_one_step() {
     Document document;
     add_cube(document);
@@ -119,6 +138,22 @@ void drag_merges_into_one_step() {
     check(!undo.can_undo(), "one step");
     check(undo.redo(), "redo");
     check(*transform_of(document) == moved(4), "redo applies every merged change");
+}
+
+void merge_undoes_later_properties() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    undo.commit("Edit", move_to(2), "drag:cube");
+    Change color;
+    color.set("cube", "color", std::string("red")).create("extra", "mesh");
+    undo.commit("Edit", color, "drag:cube");
+    check(undo.undo(), "undo");
+    check(*transform_of(document) == moved(1), "transform reverted");
+    check(document.get("cube", "color") == nullptr, "later property reverted");
+    check(!document.contains("extra"), "later object reverted");
+    check(!undo.can_undo(), "one step");
+    check(undo.redo() && document.contains("extra") && document.get("cube", "color"), "redo applies both");
 }
 
 void group_is_one_step() {
@@ -281,6 +316,8 @@ int main() {
         {"listeners_get_ids_and_properties", listeners_get_ids_and_properties},
         {"undo_restores_removed_object", undo_restores_removed_object},
         {"drag_merges_into_one_step", drag_merges_into_one_step},
+        {"merge_undoes_later_properties", merge_undoes_later_properties},
+        {"undo_restores_creation_order", undo_restores_creation_order},
         {"group_is_one_step", group_is_one_step},
         {"empty_group_adds_nothing", empty_group_adds_nothing},
         {"undo_inside_open_group_throws", undo_inside_open_group_throws},

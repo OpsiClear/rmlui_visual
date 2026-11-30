@@ -21,7 +21,10 @@ void UndoStack::commit(std::string label, const Change& change, std::string_view
     }
     steps_.resize(cursor_);
     if (mergeable_ && !merge_key.empty() && !steps_.empty() && steps_.back().merge_key == merge_key) {
+        // The inverse undoes the newest commit first.
         steps_.back().forward.append(change);
+        inverse.append(steps_.back().inverse);
+        steps_.back().inverse = std::move(inverse);
         return;
     }
     steps_.push_back(Step{std::move(label), std::string(merge_key), change, std::move(inverse)});

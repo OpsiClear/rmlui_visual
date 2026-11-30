@@ -7,12 +7,13 @@
 
 namespace rmlui_visual {
 
-Change& Change::create(std::string id, std::string type, Properties properties) {
+Change& Change::create(std::string id, std::string type, Properties properties, std::size_t position) {
     Edit edit;
     edit.kind = Kind::Create;
     edit.id = std::move(id);
     edit.type = std::move(type);
     edit.properties = std::move(properties);
+    edit.position = position;
     edits_.push_back(std::move(edit));
     return *this;
 }
@@ -69,7 +70,7 @@ const PropertyValue* Document::get(std::string_view id, std::string_view propert
 Change Document::apply(const Change& change) {
     // Edits run against copies of the touched objects. A nullopt entry marks a removed object.
     std::map<std::string, std::optional<Object>, std::less<>> working;
-    std::vector<std::string> created;
+    auto order = order_;
     std::vector<Change::Edit> inverse;
     DocumentChange report;
     const auto note_object = [&](const std::string& id) {
@@ -102,7 +103,8 @@ Change Document::apply(const Change& change) {
             auto& object = current(edit.id);
             if (object) throw std::invalid_argument("Duplicate object ID: " + edit.id);
             object = Object{edit.type, edit.properties};
-            created.push_back(edit.id);
+            const auto at = std::min(edit.position, order.size());
+            order.insert(order.begin() + static_cast<std::ptrdiff_t>(at), edit.id);
             for (const auto& entry : edit.properties) note_property(entry.first);
             Change::Edit undo;
             undo.kind = Change::Kind::Remove;
@@ -117,6 +119,9 @@ Change Document::apply(const Change& change) {
             undo.id = edit.id;
             undo.type = object.type;
             undo.properties = object.properties;
+            const auto slot = std::find(order.begin(), order.end(), edit.id);
+            undo.position = static_cast<std::size_t>(slot - order.begin());
+            order.erase(slot);
             for (const auto& entry : object.properties) note_property(entry.first);
             inverse.push_back(std::move(undo));
             current(edit.id) = std::nullopt;
@@ -157,24 +162,17 @@ Change Document::apply(const Change& change) {
     }
 
     for (auto& entry : working) {
-        if (!entry.second) {
-            if (objects_.erase(entry.first)) order_.erase(std::find(order_.begin(), order_.end(), entry.first));
-        } else if (const auto stored = objects_.find(entry.first); stored != objects_.end()) {
-            stored->second = std::move(*entry.second);
-        }
+        if (entry.second) objects_.insert_or_assign(entry.first, std::move(*entry.second));
+        else objects_.erase(entry.first);
     }
-    // Objects enter the creation order as the change created them.
-    for (const auto& id : created) {
-        const auto made = working.find(id);
-        if (made == working.end() || !made->second || contains(id)) continue;
-        objects_.emplace(id, std::move(*made->second));
-        order_.push_back(id);
-    }
+    order_ = std::move(order);
 
     Change reverse;
     for (auto it = inverse.rbegin(); it != inverse.rend(); ++it) {
         switch (it->kind) {
-        case Change::Kind::Create: reverse.create(std::move(it->id), std::move(it->type), std::move(it->properties)); break;
+        case Change::Kind::Create:
+            reverse.create(std::move(it->id), std::move(it->type), std::move(it->properties), it->position);
+            break;
         case Change::Kind::Remove: reverse.remove(std::move(it->id)); break;
         case Change::Kind::Set: reverse.set(std::move(it->id), std::move(it->property), std::move(it->value)); break;
         case Change::Kind::Unset: reverse.unset(std::move(it->id), std::move(it->property)); break;
