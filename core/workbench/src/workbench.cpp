@@ -105,7 +105,8 @@ std::string default_markup(const Options& options) {
     std::optional<unsigned> group;
     for (const auto* control : toolbar) {
         if (group != control->group) {
-            if (group) markup += "</div>";
+            if (group) markup += "</div><div id=\"toolbar-divider-" + std::to_string(*group) +
+                "\" class=\"toolbar-divider\" aria-hidden=\"true\" />";
             markup += "<div class=\"toolbar-group\" role=\"group\">";
             group = control->group;
         }
@@ -296,6 +297,7 @@ struct HeaderMount {
             if (!item.view_tab().empty() || !item.editor_tab().empty() || !item.container_tab().empty()) classes += "view-tab ";
             if (!item.editor_tab().empty()) classes += "editor-tab ";
             if (item.is_command()) classes += "view-command ";
+            if (item.is_order_action()) classes += "view-order ";
             if (item.stack_section()) classes += "stack-section ";
             if (!item.editor_close().empty()) {
                 classes += "view-close ";
@@ -1619,6 +1621,8 @@ Rect Workbench::bounds(std::string_view id) const {
     const auto& p = *impl_;
     if (id == "tooltip") return p.button_bounds(p.tooltip);
     if (id == toolbar_title_id) return p.button_bounds(p.toolbar_title);
+    if (id.rfind("toolbar-divider-", 0) == 0 && p.toolbar_element)
+        return p.button_bounds(p.toolbar_element->GetOwnerDocument()->GetElementById(std::string(id)));
     if (auto* button = p.find_button(id)) return p.button_bounds(button);
     if (auto* item = p.status.element(id)) return p.button_bounds(item);
     for (const auto& [mount, collection] : p.collections) {

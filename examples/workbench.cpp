@@ -525,6 +525,8 @@ void verify(Workbench& workbench, std::vector<ControlState> states) {
         return workbench.take_commands();
     };
     check(workbench.bounds("toggle-details").height == 22, "A toolbar button is not 22 high");
+    const auto divider = workbench.bounds("toolbar-divider-0");
+    check(divider.width == 1 && divider.height == 16, "The toolbar divider is not 1 x 16");
     check(click("find") == std::vector<std::string>{"find"}, "Activity contribution did not dispatch");
     check(click("theme") == std::vector<std::string>{"theme"}, "Utility contribution did not dispatch");
     check(click("toggle-details") == std::vector<std::string>{"toggle-details"}, "Toolbar contribution did not dispatch");
@@ -561,11 +563,30 @@ void verify(Workbench& workbench, std::vector<ControlState> states) {
     workbench.place_status_bar({}, {});
 
     workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
+    const std::string long_label(80, 'W');
+    workbench.place_view_menu({{"a", "Go", "Edit", ""}, {"b", long_label, "View", "", false, "", "Unavailable right now."},
+        {"c", "Stop", "View", ""}}, {800, 10, 20, 20}, {0, 0, 900, 600});
+    const auto menu_a = workbench.quick_pick_bounds("a"), menu_b = workbench.quick_pick_bounds("b"),
+        menu_c = workbench.quick_pick_bounds("c");
+    const auto menu_reason = workbench.quick_pick_bounds("b", QuickPickPart::Reason);
+    const auto menu_gap = workbench.quick_pick_bounds("b", QuickPickPart::Separator);
+    check(menu_a.height == 24 && menu_gap.height == 11 && menu_c.y >= menu_b.y + menu_b.height &&
+        menu_reason.height > 0 && menu_reason.y >= menu_b.y && menu_reason.y + menu_reason.height <= menu_b.y + menu_b.height + .5f &&
+        menu_b.height == 46 && menu_b.x + menu_b.width <= 900,
+        "A menu row with a reason overflowed, or a menu group separator is not 11 high");
+    workbench.close_quick_pick();
+    workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
     const auto short_menu = workbench.place_view_menu({{"a", "Go", "", ""}}, {800, 10, 20, 20}, {0, 0, 900, 600});
     check(short_menu.width == 160, "A short view menu is not 160 wide");
     workbench.close_quick_pick();
     workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
-    workbench.place_quick_pick({{"resume", "Resume", "", ""}}, {0, 0, 900, 600});
+    workbench.place_quick_pick({{"resume", "Resume", "Docs", ""},
+        {"other", "Other", "Notes", "", true, "", "", "A detail line"}}, {0, 0, 900, 600});
+    check(workbench.quick_pick_bounds().height == 28, "The Quick Pick search field is not 28 high");
+    check(workbench.quick_pick_bounds("other", QuickPickPart::Separator).height == 30 &&
+        workbench.quick_pick_bounds("resume", QuickPickPart::Separator).height == 0 &&
+        workbench.quick_pick_bounds("other").height == 44 && workbench.quick_pick_bounds("resume").height == 22,
+        "A Quick Pick separator is not 30 high or a row pitch is not 22 and 44");
     // The search field fills the surface inside its 8 dp padding and 1 dp borders.
     check(workbench.quick_pick_bounds().width + 18 == 558, "Quick Pick is not min(600, 62%) of a 900 wide window");
     workbench.close_quick_pick();

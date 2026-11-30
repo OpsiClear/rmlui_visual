@@ -28,7 +28,7 @@ class QuickPickView final : private Rml::EventListener {
     std::vector<Rml::Element*> buttons_;
     std::vector<Item> items_;
     std::vector<CommandContribution> commands_;
-    std::vector<Rml::Element*> rows_;
+    std::vector<Rml::Element*> rows_, separators_;
     QuickPick model_;
     std::optional<QuickPickResult> result_;
     std::string query_, empty_, accessibility_id_;

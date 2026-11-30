@@ -33,7 +33,8 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
 .workbench-view-header button.editor-tab:hover { color: var(--color-fg); background-color: var(--color-hover); }
 .workbench-view-header button.editor-tab.selected { color: var(--color-fg); background-color: var(--color-bg);
     border-top-color: var(--color-accent); }
-.workbench-view-header button.view-command, .workbench-view-header button.view-menu { height: var(--size-control);
+.workbench-view-header button.view-command, .workbench-view-header button.view-menu,
+.workbench-view-header button.view-order { height: var(--size-control);
     border-top-width: var(--border-width); line-height: var(--line-control); border-radius: var(--radius-l);
     background-color: transparent; }
 .workbench-view-header button.stack-section { height: var(--size-row); line-height: var(--line-row);
@@ -186,6 +187,8 @@ button { position: relative; display: block; box-sizing: border-box; width: var(
     line-height: var(--line-control); text-align: center; color: var(--color-fg); background-color: transparent;
     border: var(--border-width) transparent; border-radius: var(--radius-l); cursor: pointer; pointer-events: auto; tab-index: auto; }
 .toolbar button { margin: 0 var(--space-1) 0 0; }
+.toolbar-divider { display: block; flex-shrink: 0; align-self: center; width: var(--border-width);
+    height: var(--size-toolbar-separator); margin: 0 var(--space-2); background-color: var(--color-border); }
 button:hover, button.selected { background-color: var(--color-hover); }
 .keyboard-navigation button:focus { border-color: var(--color-accent); }
 button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; }

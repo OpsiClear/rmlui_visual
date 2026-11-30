@@ -45,7 +45,7 @@ struct QuickPickHeader {
     bool search = true;
 };
 
-enum class QuickPickPart { Row, Reason, Shortcut, AcceptSelection };
+enum class QuickPickPart { Row, Reason, Shortcut, AcceptSelection, Separator };
 
 struct QuickPickResult {
     std::string id;

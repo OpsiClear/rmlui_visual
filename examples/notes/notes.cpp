@@ -1905,8 +1905,13 @@ void verify_stacked_views(Workbench& workbench) {
     check(first.height > 100 && second.height > 100 && first.y + first.height < second.y &&
             workbench.bounds(note_row(draft, "draft-1")).height > 0 && workbench.bounds(note_row(outline, "lens")).height > 0,
         "The shared container must mount both live collections");
-    check(workbench.view_header_bounds("stack.notes.writing." + std::string(draft)).height == 22 * frame.scale,
-        "A stack section header is not 22 high");
+    const auto section_mount = "stack.notes.writing." + std::string(draft);
+    const auto header_box = workbench.view_header_bounds(section_mount);
+    const auto section_box = workbench.bounds(id(draft));
+    const auto later_box = workbench.bounds(id(draft, Action::Later));
+    check(header_box.height == 22 * frame.scale && section_box.height == 22 * frame.scale &&
+        later_box.height == 22 * frame.scale && later_box.y + later_box.height <= header_box.y + header_box.height + .5f &&
+        section_box.y >= header_box.y - .5f, "A stack section header is not 22 high or its buttons overflow it");
     check(workbench.bounds(note_row(outline, "lens")).height == 22 * frame.scale, "A one-line row pitch is not 22");
     const auto sash = notes.writing.sections().front().sash;
     const float x = sash.x + 10, y = sash.y + sash.height / 2;

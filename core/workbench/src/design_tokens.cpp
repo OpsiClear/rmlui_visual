@@ -33,14 +33,16 @@ constexpr Token metric_tokens[] = {
     {"--space-icon", "6dp"},
 
     // Control heights. A row holds one line of list or status content, a
-    // control is a tab, input or toolbar button, and the rail is the activity
-    // bar. Each line token is its control minus the borders it carries, so
-    // text centers without calc().
+    // control is a toolbar or action button, a header is a title bar, side bar
+    // title, tab strip or panel title, an input is a text field, and the rail
+    // is the activity bar. Each line token is its control minus the borders it
+    // carries, so text centers without calc().
     {"--size-row", "22dp"},
     {"--line-row", "20dp"},
     {"--size-control", "22dp"},
     {"--line-control", "20dp"},
     {"--size-header", "35dp"},
+    {"--size-input", "28dp"},
     {"--line-tab", "32dp"},
     {"--size-rail", "48dp"},
     {"--line-rail", "46dp"},
@@ -64,6 +66,9 @@ constexpr Token metric_tokens[] = {
     {"--size-menu-item", "24dp"},
     {"--line-menu-item", "22dp"},
     {"--size-menu-separator", "11dp"},
+    {"--space-menu-separator", "5dp"},
+    {"--line-quick-pick-separator", "29dp"},
+    {"--line-detail", "22dp"},
     {"--size-quick-pick", "600dp"},
     {"--size-quick-pick-separator", "30dp"},
     {"--size-window-control", "46dp"},
