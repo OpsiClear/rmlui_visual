@@ -452,13 +452,20 @@ Rect QuickPickView::present(const Frame& frame, const std::vector<CommandContrib
         // Menu rows keep side margins outside their border box.
         const float row_chrome = rows_.empty() ? 0.f :
             rows_.front()->GetBox().GetSize(Rml::BoxArea::Margin).x - rows_.front()->GetBox().GetSize(Rml::BoxArea::Content).x;
+        // The check slot's margin box, so a host override of its size or margin stays right.
+        float slot = 0;
+        if (!rows_.empty()) {
+            Rml::ElementList slots;
+            rows_.front()->GetElementsByClassName(slots, "menu-check");
+            if (!slots.empty()) slot = slots.front()->GetBox().GetSize(Rml::BoxArea::Margin).x;
+        }
         float width = metric("--size-menu-min");
         for (const auto& item : items_) {
             const auto label = item.category.empty() ? item.title : item.category + " · " + item.title;
             float ink = Rml::ElementUtilities::GetStringWidth(surface_, label) / ratio_;
             if (!item.shortcut.empty())
                 ink += Rml::ElementUtilities::GetStringWidth(surface_, item.shortcut) / ratio_ + metric("--space-4");
-            width = std::max(width, ink + (chrome(surface_) + row_chrome) / ratio_);
+            width = std::max(width, ink + (chrome(surface_) + row_chrome + slot) / ratio_);
         }
         area.width = std::min({width, limits.width, metric("--size-popup-max")});
         area.x = std::clamp(anchor->x + anchor->width - area.width, limits.x, limits.x + limits.width - area.width);

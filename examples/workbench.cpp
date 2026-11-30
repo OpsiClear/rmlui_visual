@@ -626,6 +626,19 @@ void verify_icons(GLFWwindow* window, const std::vector<unsigned char>& font) {
         check(label_left("quick-pick-row-0") == label_left("quick-pick-row-1"),
             "Checked and unchecked menu labels do not start at the same x");
         workbench.close_quick_pick();
+        // A menu sized to its longest label spends the check slot too, so that label shows in full.
+        for (const std::size_t length : {24, 28, 32, 36}) {
+            workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
+            const std::string wide(length, 'm');
+            workbench.place_view_menu({{"w", wide, "", "", true, "", "", "", 0, true}, {"n", "Short", "", ""}},
+                {800, 10, 20, 20}, {0, 0, 900, 600});
+            auto* row = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0)->GetElementById("quick-pick-row-0");
+            Rml::ElementList labels;
+            if (row) row->GetElementsByClassName(labels, "quick-pick-label");
+            check(labels.size() == 1 && labels.front()->GetScrollWidth() <= labels.front()->GetClientWidth(),
+                "A menu was too narrow for its longest label next to the check slot");
+            workbench.close_quick_pick();
+        }
     }
     // An unknown icon in a header or action bar throws before any state changes, so later frames stay consistent.
     {
