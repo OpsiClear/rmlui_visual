@@ -18,8 +18,9 @@ namespace {
 constexpr auto context_name = "rmlui-visual-quick-pick";
 constexpr char styles[] = R"rcss(
 #quick-pick { position: absolute; box-sizing: border-box; overflow: hidden;
-    padding: var(--space-3); border: var(--border-width) var(--color-border-strong); border-radius: var(--radius-l);
+    padding: var(--space-3); border: var(--border-width) var(--color-border-strong); border-radius: var(--radius-xxl);
     background-color: var(--color-surface); color: var(--color-fg); font-size: var(--font-body); pointer-events: auto; }
+#quick-pick.view-menu { padding: var(--space-2) 0; border-radius: var(--radius-xl); }
 #quick-pick-search { display: block; width: 100%; height: var(--size-control); box-sizing: border-box;
     margin-bottom: var(--space-2); padding: var(--space-2) var(--space-3); border: var(--border-width) var(--color-border);
     border-radius: var(--radius); background-color: var(--color-bg); color: var(--color-fg); cursor: text; tab-index: auto; }
@@ -46,8 +47,10 @@ constexpr char styles[] = R"rcss(
 /* A one-line row is exactly --size-row: one row line plus its top and bottom borders. */
 #quick-pick .quick-pick-row { position: relative; display: block; box-sizing: border-box; width: 100%;
     padding: 0 var(--space-3); line-height: var(--line-row); border: var(--border-width) transparent;
-    border-left-width: var(--border-indicator); border-radius: var(--radius-s); tab-index: none; word-break: break-word;
+    border-left-width: var(--border-indicator); border-radius: var(--radius-row); tab-index: none; word-break: break-word;
     pointer-events: auto; }
+#quick-pick.view-menu .quick-pick-row { height: var(--size-menu-item); line-height: var(--line-menu-item);
+    margin: 0 var(--space-2); width: auto; border-radius: var(--radius-l); }
 /* The separator is a top border, which a rounded corner would draw as arcs at the right edge. */
 #quick-pick .quick-pick-row.category-start { border-top-color: var(--color-border); border-radius: 0; }
 #quick-pick .quick-pick-row.available { cursor: pointer; }
@@ -69,9 +72,9 @@ body.contrast #quick-pick .quick-pick-row.selected .quick-pick-check.checked,
 body.contrast #quick-pick .quick-pick-row.available:hover .quick-pick-check.checked {
     background-color: var(--workbench-contrast-highlight-text); }
 #quick-pick .quick-pick-shortcut { display: block; flex-shrink: 0; margin-left: auto;
-    padding: 0 var(--space-2); border: var(--border-width) var(--color-border-strong); border-radius: var(--radius-s);
-    background-color: var(--color-bg); color: var(--color-fg-muted); font-size: var(--font-caption);
-    line-height: var(--line-tight); white-space: nowrap; }
+    padding: var(--space-chip-y) var(--space-chip-x); border: var(--border-width) var(--color-border-strong);
+    border-radius: var(--radius-row); background-color: var(--color-bg); color: var(--color-fg-muted);
+    font-size: var(--font-caption); line-height: var(--font-caption); white-space: nowrap; }
 #quick-pick .quick-pick-reason, #quick-pick .quick-pick-empty { display: block; color: var(--color-fg-muted);
     font-size: var(--font-body); }
 #quick-pick .quick-pick-empty { padding: var(--space-2) var(--space-3); word-break: break-word; }
@@ -436,6 +439,12 @@ Rect QuickPickView::present(const Frame& frame, const std::vector<CommandContrib
         below = limits.y + limits.height - bottom_start;
         above = top_end - limits.y;
         area.height = std::max(1.f, std::max(below, above));
+    } else {
+        // The limits are the room the host allows. The palette takes its token width, at most 62% of the window.
+        const auto metric = [&](const char* name) { return design_metric(*document_, name) * frame.scale; };
+        const float width = std::min({limits.width, metric("--size-quick-pick"), .62f * static_cast<float>(frame.width)});
+        area.x = limits.x + (limits.width - width) * .5f;
+        area.width = width;
     }
     place(surface_, {area.x, area.y, area.width, 0}, ratio_);
     set_px(surface_, "max-height", area.height * ratio_);

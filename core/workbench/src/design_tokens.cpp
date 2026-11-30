@@ -23,15 +23,25 @@ constexpr Token metric_tokens[] = {
     {"--space-5", "16dp"},
     {"--space-6", "24dp"},
 
+    // Insets the grid cannot express: editor tab padding, status item padding and margin, keybinding chip
+    // padding and the gap after an icon.
+    {"--space-tab", "10dp"},
+    {"--space-status", "5dp"},
+    {"--space-status-margin", "3dp"},
+    {"--space-chip-y", "3dp"},
+    {"--space-chip-x", "5dp"},
+    {"--space-icon", "6dp"},
+
     // Control heights. A row holds one line of list or status content, a
     // control is a tab, input or toolbar button, and the rail is the activity
     // bar. Each line token is its control minus the borders it carries, so
     // text centers without calc().
     {"--size-row", "22dp"},
     {"--line-row", "20dp"},
-    {"--size-control", "28dp"},
-    {"--line-control", "26dp"},
-    {"--line-tab", "25dp"},
+    {"--size-control", "22dp"},
+    {"--line-control", "20dp"},
+    {"--size-header", "35dp"},
+    {"--line-tab", "32dp"},
     {"--size-rail", "48dp"},
     {"--line-rail", "46dp"},
 
@@ -45,14 +55,25 @@ constexpr Token metric_tokens[] = {
     {"--line-badge-s", "10dp"},
     {"--size-check", "12dp"},
     {"--size-swatch", "8dp"},
-    {"--size-scrollbar", "8dp"},
-    {"--size-popup-max", "320dp"},
+    {"--size-scrollbar", "10dp"},
+    {"--size-popup-max", "450dp"},
     {"--size-tab-min", "36dp"},
-    {"--size-menu-min", "120dp"},
+    {"--size-editor-tab", "120dp"},
+    {"--size-tab-close", "28dp"},
+    {"--size-menu-min", "160dp"},
+    {"--size-menu-item", "24dp"},
+    {"--line-menu-item", "22dp"},
+    {"--size-menu-separator", "11dp"},
+    {"--size-quick-pick", "600dp"},
+    {"--size-quick-pick-separator", "30dp"},
+    {"--size-window-control", "46dp"},
+    {"--size-icon-search", "14dp"},
+    {"--size-icon-toast", "18dp"},
+    {"--size-toolbar-separator", "16dp"},
 
     // Type: body is the default UI size. Glyph sizes apply to single-letter
     // fallbacks drawn in place of an icon.
-    {"--font-micro", "10dp"},
+    {"--font-micro", "9dp"},
     {"--font-caption", "11dp"},
     {"--font-small", "12dp"},
     {"--font-body", "13dp"},
@@ -69,6 +90,10 @@ constexpr Token metric_tokens[] = {
     {"--radius-s", "2dp"},
     {"--radius", "4dp"},
     {"--radius-l", "6dp"},
+    {"--radius-xl", "8dp"},
+    {"--radius-xxl", "12dp"},
+    {"--radius-row", "3dp"},
+    {"--radius-hover", "5dp"},
     {"--radius-badge", "8dp"},
     {"--radius-badge-s", "6dp"},
     {"--opacity-disabled", "0.45"},

@@ -296,6 +296,7 @@ struct HeaderMount {
             if (!item.view_tab().empty() || !item.editor_tab().empty() || !item.container_tab().empty()) classes += "view-tab ";
             if (!item.editor_tab().empty()) classes += "editor-tab ";
             if (item.is_command()) classes += "view-command ";
+            if (item.stack_section()) classes += "stack-section ";
             if (!item.editor_close().empty()) {
                 classes += "view-close ";
                 if (idx > 0 && items[idx - 1].editor_tab() == item.editor_close() && items[idx - 1].selected)
@@ -362,6 +363,9 @@ struct HeaderMount {
     bool fit_labels(float scale) {
         if (!visible) return false;
         const float tab_min = design_metric(*root, "--size-tab-min") * scale;
+        const float editor_tab_label = (design_metric(*root, "--size-editor-tab") - design_metric(*root, "--size-tab-close")) * scale;
+        const float close_slot = design_metric(*root, "--size-tab-close") * scale;
+        const float control = design_metric(*root, "--size-control") * scale;
         const float available = root->GetBox().GetSize(Rml::BoxArea::Content).x;
         const auto width = [&](std::size_t i) {
             auto* button = buttons[i];
@@ -370,12 +374,15 @@ struct HeaderMount {
             const float margin = box.GetSize(Rml::BoxArea::Margin).x - box.GetSize(Rml::BoxArea::Border).x;
             const auto& label = items[i].glyph.empty() ? items[i].title : items[i].glyph;
             const float ink = static_cast<float>(Rml::ElementUtilities::GetStringWidth(button, label));
-            return std::pair{ink + decorations + 1, margin};
+            const float label_width = ink + decorations + 1;
+            const float least = !items[i].editor_tab().empty() ? editor_tab_label :
+                !items[i].editor_close().empty() ? close_slot : 0.f;
+            return std::pair{std::max(label_width, least), margin};
         };
         bool changed = false;
         if (command_center && items.size() == 2) {
             const auto [ideal, margin] = width(1);
-            const float right = std::clamp(ideal, 28 * scale, std::max(28 * scale, available * .52f));
+            const float right = std::clamp(ideal, control, std::max(control, available * .52f));
             changed |= set_px(buttons[0], "width", std::max(1.f, available - right - width(0).second - margin));
             changed |= set_px(buttons[1], "width", right);
             return changed;

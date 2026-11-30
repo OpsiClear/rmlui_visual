@@ -6,6 +6,8 @@
 namespace rmlui_visual {
 namespace {
 
+constexpr float section_header_dp = 22; // dp: a stack section header, as --size-row
+
 bool hit(const Rect& box, float x, float y) {
     return x >= box.x && y >= box.y && x < box.x + box.width && y < box.y + box.height;
 }
@@ -39,7 +41,7 @@ const std::vector<StackSection>& ViewStack::present(Workbench& workbench, Rect b
     sections_.clear();
     const auto expanded = [&](std::string_view view) { return !layout_.view_collapsed(view); };
     const auto count = std::count_if(members.begin(), members.end(), expanded);
-    const float header = std::min(28.f * scale, bounds.height / static_cast<float>(members.size()));
+    const float header = std::min(section_header_dp * scale, bounds.height / static_cast<float>(members.size()));
     const float room = std::max(0.f, bounds.height - header * static_cast<float>(members.size()));
     const float gaps = static_cast<float>(std::max<std::ptrdiff_t>(0, count - 1));
     const float sash = gaps > 0 ? std::min(6.f * scale, room / (2 * gaps)) : 0.f;
