@@ -12,3 +12,7 @@ if(RMLUI_VISUAL_BUILD_DAWN)
   add_test(NAME gpu_dawn COMMAND gpu_dawn_test "${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf")
   set_tests_properties(gpu_dawn PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+
+add_executable(color_theme_test color_theme_test.cpp)
+target_link_libraries(color_theme_test PRIVATE rmlui_visual::model)
+add_test(NAME color_theme COMMAND color_theme_test)
