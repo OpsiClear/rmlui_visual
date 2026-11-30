@@ -11,9 +11,12 @@ set(allowed
   "extensions=model+extensions"
   "workbench=model+extensions+workbench"
   "operators=model+operators"
-  "jobs=jobs")
-# Targets that must stay free of RmlUi, GLFW and Dawn.
+  "jobs=jobs"
+  "gpu_dawn=model+extensions+workbench+gpu_dawn")
+# Targets that must stay free of RmlUi and GLFW.
 set(headless_targets model extensions operators jobs)
+# The only targets that may include Dawn's webgpu/ and dawn/ headers.
+set(gpu_targets gpu_dawn viewport)
 
 set(targets "")
 foreach(entry IN LISTS allowed)
@@ -66,7 +69,9 @@ foreach(target IN LISTS targets)
       set(open "${CMAKE_MATCH_1}")
       set(what "${CMAKE_MATCH_2}")
       set(bad "")
-      if(target IN_LIST headless_targets AND (what MATCHES "^(RmlUi|GLFW|dawn|webgpu)/" OR what MATCHES "RmlUi_"))
+      if(target IN_LIST headless_targets AND (what MATCHES "^(RmlUi|GLFW)/" OR what MATCHES "RmlUi_"))
+        set(bad "${what}")
+      elseif(NOT target IN_LIST gpu_targets AND what MATCHES "^(dawn|webgpu)/")
         set(bad "${what}")
       elseif(what MATCHES "^rmlui_visual/(.+)$")
         set(header "${CMAKE_MATCH_1}")

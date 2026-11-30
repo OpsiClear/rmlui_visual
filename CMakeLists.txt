@@ -7,6 +7,7 @@ option(RMLUI_VISUAL_BUILD_WORKBENCH "Build the GLFW/OpenGL workbench renderer" O
 option(RMLUI_VISUAL_BUILD_EXAMPLE "Build the standalone workbench example" ${PROJECT_IS_TOP_LEVEL})
 option(RMLUI_VISUAL_INSTALL "Install the rmlui_visual CMake package" ${PROJECT_IS_TOP_LEVEL})
 option(RMLUI_VISUAL_BUILD_TESTS "Build and register the workbench tests" ${PROJECT_IS_TOP_LEVEL})
+option(RMLUI_VISUAL_BUILD_DAWN "Build the Dawn device and renderer from VispyNativeSDK" OFF)
 set(rmlui_visual_bundled_glfw OFF)
 set(rmlui_visual_bundled_freetype OFF)
 set(rmlui_visual_bundled_rmlui OFF)
@@ -14,6 +15,31 @@ set(rmlui_visual_rmlui_config_dir "${CMAKE_INSTALL_LIBDIR}/cmake/RmlUi")
 
 if((RMLUI_VISUAL_INSTALL OR PROJECT_IS_TOP_LEVEL) AND NOT DEFINED RMLUI_VISUAL_NOTICE_DIRECTORY)
   set(RMLUI_VISUAL_NOTICE_DIRECTORY "${CMAKE_INSTALL_DATADIR}/rmlui_visual/licenses")
+endif()
+
+# VispyNativeSDK ships one Release build of Dawn for MSVC x64 with the /MD runtime. Every target must match it.
+if(RMLUI_VISUAL_BUILD_DAWN)
+  if(NOT RMLUI_VISUAL_BUILD_WORKBENCH)
+    message(FATAL_ERROR "RMLUI_VISUAL_BUILD_DAWN needs RMLUI_VISUAL_BUILD_WORKBENCH")
+  endif()
+  if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "RMLUI_VISUAL_BUILD_DAWN needs MSVC for x64: VispyNativeSDK is Windows-only")
+  endif()
+  get_property(rmlui_visual_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+  if(rmlui_visual_multi_config)
+    set(rmlui_visual_configurations "${CMAKE_CONFIGURATION_TYPES}")
+  else()
+    set(rmlui_visual_configurations "${CMAKE_BUILD_TYPE}")
+  endif()
+  if(NOT rmlui_visual_configurations STREQUAL "Release")
+    message(FATAL_ERROR "RMLUI_VISUAL_BUILD_DAWN needs a Release-only build: pass -DCMAKE_CONFIGURATION_TYPES=Release")
+  endif()
+  if(CMAKE_MSVC_RUNTIME_LIBRARY AND NOT CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL "MultiThreadedDLL")
+    message(FATAL_ERROR
+      "RMLUI_VISUAL_BUILD_DAWN needs CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL: VispyNativeSDK uses /MD")
+  endif()
+  add_compile_definitions(_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
+  find_package(VispyNativeSDK CONFIG REQUIRED)
 endif()
 
 add_subdirectory(core/model)
@@ -142,6 +168,9 @@ endif()
 
 find_package(OpenGL REQUIRED)
 add_subdirectory(core/workbench)
+if(RMLUI_VISUAL_BUILD_DAWN)
+  add_subdirectory(core/gpu_dawn)
+endif()
 
 if(RMLUI_VISUAL_NOTICE_DIRECTORY)
   include(cmake/InstallNotices.cmake)
@@ -180,6 +209,8 @@ if(RMLUI_VISUAL_BUILD_TESTS)
     "core/mystery has no entry in the[ \n]+allowed-dependency map")
   add_boundary_fixture(boundaries_reject_quoted_owner boundary_fixture_quoted_owner
     "quoted[.]cpp:1: model may not include[ \n]+rmlui_visual/workbench[.]hpp")
+  add_boundary_fixture(boundaries_reject_dawn boundary_fixture_dawn
+    "dawn[.]cpp:1: workbench may not include[ \n]+webgpu/webgpu[.]h")
   add_test(NAME boundaries_accept_unresolved_quoted
     COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/boundary_fixture_quoted_ok -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
   add_subdirectory(tests)

@@ -20,6 +20,18 @@ cmake -S examples/notes -B build-notes
 cmake --build build-notes --config Release
 ```
 
+The opt-in `build-dawn/` tree adds `core/gpu_dawn` (`RMLUI_VISUAL_BUILD_DAWN=ON`, default OFF), which links the Dawn library from VispyNativeSDK, staged by the sibling `vispy_vulkan` checkout. The SDK holds one Release build for MSVC x64 with the `/MD` runtime, so configure fails unless the compiler is MSVC for x64, Release is the only configuration (`CMAKE_CONFIGURATION_TYPES` for multi-config generators, `CMAKE_BUILD_TYPE` otherwise) and `CMAKE_MSVC_RUNTIME_LIBRARY` is unset or `MultiThreadedDLL`. Every target in that tree gets the SDK's `_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR` definition.
+
+```sh
+# Git Bash, from the repository root
+SDK="$(cd ../vispy_vulkan/build/native-sdk/windows-x64-release-3 && pwd -W)"
+cmake -S . -B build-dawn -G "Visual Studio 17 2022" -A x64 -DCMAKE_CONFIGURATION_TYPES=Release \
+  -DRMLUI_VISUAL_BUILD_DAWN=ON -DVispyNativeSDK_DIR="$SDK/lib/cmake/VispyNativeSDK"
+cmake --build build-dawn --config Release
+build-dawn/Release/rmlui_visual_example examples/notes/resources/IBMPlexSans-Regular.ttf --check
+ctest --test-dir build-dawn -C Release
+```
+
 Unit tests are CTest executables that use `tests/check.hpp` (`run_cases`, `check`); `tests/CMakeLists.txt` lists them. The rendered checks are the `--check` modes of the two examples. Each opens a hidden GLFW window, runs assertions through a local `check(cond, msg)` helper that throws, and exits non-zero on the first failure with the message printed. They need a desktop OpenGL context and a font file. The repo ships one at `examples/notes/resources/IBMPlexSans-Regular.ttf`.
 
 ```sh
@@ -30,7 +42,8 @@ build-notes/Release/workbench_notes examples/notes/resources/IBMPlexSans-Regular
 - `examples/workbench.cpp`: `verify_models()` covers the headless model (ViewLayout, QuickPick, Grid, layout serialization). `verify()` and `verify_editor_context()` cover the rendered workbench.
 - `examples/notes/notes.cpp` (about 3k lines) is the main integration test. It covers extensions, the native provider module, collections, editor groups, preferences and the extension manager.
 - To run one check, temporarily run only the function you need from `run()`, or add the case to it. There is no test filter.
-- Run `ctest --test-dir build -C Release` for the top-level tests (`design_tokens_literals`, `boundaries` and its fixture tests `boundaries_detect_violation`, `boundaries_reject_unmapped`, `boundaries_reject_quoted_owner`, `boundaries_accept_unresolved_quoted`, plus `operators` and `jobs`).
+- Run `ctest --test-dir build -C Release` for the top-level tests (`design_tokens_literals`, `boundaries` and its fixture tests `boundaries_detect_violation`, `boundaries_reject_unmapped`, `boundaries_reject_quoted_owner`, `boundaries_reject_dawn`, `boundaries_accept_unresolved_quoted`, plus `operators` and `jobs`).
+- `build-dawn/` also registers `gpu_dawn` (`tests/gpu_dawn_test.cpp`), which needs a Vulkan GPU. It clears offscreen frames and reads them back with `GpuDevice::read_pixels()`, and it presents to a hidden `GLFW_NO_API` window. Without a Vulkan adapter it exits 77, which CTest reports as skipped.
 - Notes registers its own `ctest` only when built against an *installed* SDK (`WORKBENCH_SOURCE` empty). The README describes that install-and-consume flow, which tests packaging.
 - `workbench_notes_accessibility_check` is a Windows-only `EXCLUDE_FROM_ALL` target. It drives UI Automation against a running Notes process that has the Command Palette open.
 
@@ -38,7 +51,7 @@ Useful CMake options: `RMLUI_VISUAL_BUILD_WORKBENCH=OFF` builds the headless lib
 
 ## Architecture
 
-Five static libraries are layered strictly. Each lives in `core/<target>/` with public headers in `core/<target>/include/rmlui_visual/`, sources and private headers in `core/<target>/src/`, and its own `CMakeLists.txt`. Each new `.cpp` file must be added to that target's list. The `boundaries` CTest (`cmake/CheckBoundaries.cmake`) fails when a target includes a header of a target it may not depend on (the allowed-dependency map is a list at the top of the script; extend it when adding a target), when a quoted include leaves `core/<target>/src` or `include`, or when a `core/` directory has no map entry, or when model, extensions, operators or jobs include RmlUi, GLFW or Dawn. The `boundaries_*` fixture tests run it on `tests/boundary_fixture*` and must report the expected message.
+Five static libraries are layered strictly. Each lives in `core/<target>/` with public headers in `core/<target>/include/rmlui_visual/`, sources and private headers in `core/<target>/src/`, and its own `CMakeLists.txt`. Each new `.cpp` file must be added to that target's list. The `boundaries` CTest (`cmake/CheckBoundaries.cmake`) fails when a target includes a header of a target it may not depend on (the allowed-dependency map is a list at the top of the script; extend it when adding a target), when a quoted include leaves `core/<target>/src` or `include`, or when a `core/` directory has no map entry, or when model, extensions, operators or jobs include RmlUi or GLFW, or when a target other than `gpu_dawn` and `viewport` includes a `webgpu/` or `dawn/` header. The `boundaries_*` fixture tests run it on `tests/boundary_fixture*` and must report the expected message.
 
 1. **`rmlui_visual::model`** is headless, depends only on the standard library and vendored utf8proc, and has no RmlUi or GL. It holds the pure state and geometry: `ViewLayout` (views.hpp: containers, view areas, selection, open/collapse state, `serialize()`/`restore()` with a versioned layout format), `WorkbenchLayout`, `SplitView`, `Grid`, the `EditorGroups<Id>` template (header-only), `ActionRegistry` with `ContextKeyService`/`WhenClause` (`when`/`enablement` rules), `QuickPick` matching, `Settings`, `ShortcutProfile`, and `fold_search_text()` for Unicode case-folded search. Keep RmlUi and GLFW includes out of this layer, because hosts link it alone.
 2. **`rmlui_visual::extensions`** = model + nlohmann_json (private). `Extensions` loads `*.rvis.json` packages, qualifies their IDs with the package ID, and binds commands and views to host-registered providers and capabilities. `core/extensions/src/extension_store.cpp` is the on-disk package store (`.packages`, one retained rollback manifest). `native_provider.cpp` loads trusted in-process C modules through the C ABI in `core/extensions/include/rmlui_visual/provider_plugin.h` (`rvis_provider_get_api_v1`). `examples/notes/draft_index.c` is the reference module.
