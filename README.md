@@ -202,7 +202,9 @@ focus. The GLFW backend supports the `ew-resize` cursor for host controls.
 Pass `Options::log` to receive the errors and warnings that RmlUi logs outside
 document loading, such as features the render backend does not support.
 Without it they go to RmlUi's default log, which is the debugger output on
-Windows.
+Windows. On `DawnBackend`, elements with `filter` or `mask-image` and gradient
+decorators draw nothing, `backdrop-filter` has no effect, and a `box-shadow`
+element draws neither its shadow nor its own background and border.
 
 For a custom theme and layout, pass an RML and RCSS file in `DocumentFiles`.
 To follow Windows contrast themes, sample `system_contrast_colors()` on the

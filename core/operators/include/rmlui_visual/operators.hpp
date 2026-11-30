@@ -40,14 +40,14 @@ public:
     void clear();
 };
 
-using OperatorParams = std::map<std::string, PropertyValue, std::less<>>;
+using OperatorParams = std::map<std::string, DocumentValue, std::less<>>;
 
 // Every document edit goes through an operator. Each one is also an action, so palettes,
 // shortcuts and menus need nothing extra.
 class OperatorRegistry {
 public:
     using Execute = std::function<Change(const Document&, const OperatorParams&, const ActionContext&)>;
-    using Poll = std::function<ActionStatus(const Document&, const ActionContext&)>;
+    using Poll = std::function<ActionStatus(const Document&, const OperatorParams&, const ActionContext&)>;
     using MergeKey = std::function<std::string(const OperatorParams&, const ActionContext&)>;
 
 private:

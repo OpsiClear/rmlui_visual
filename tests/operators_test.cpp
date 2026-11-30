@@ -239,7 +239,7 @@ void poll_disables_run_and_action() {
     operators.add({"scene.move", "Move", "Scene"}, [&](const Document&, const OperatorParams&, const ActionContext&) {
         ++executed;
         return move_to(7);
-    }, [](const Document&, const ActionContext&) {
+    }, [](const Document&, const OperatorParams&, const ActionContext&) {
         ActionStatus status;
         status.enabled = false;
         status.disabled_reason = "Nothing selected.";
@@ -290,6 +290,27 @@ void undo_redo_actions() {
     check(*transform_of(document) == moved(8), "redone");
 }
 
+void undo_and_redo_join_the_palette() {
+    Document document;
+    UndoStack undo(document);
+    ActionRegistry actions;
+    OperatorRegistry operators(document, undo, actions);
+    operators.add({"scene.add", "Add", "Scene"}, [](const Document&, const OperatorParams&, const ActionContext&) {
+        Change change;
+        change.create("cube", "mesh", {});
+        return change;
+    });
+    bool undo_listed = false, redo_listed = false;
+    for (const auto& entry : actions.actions_at("palette")) {
+        undo_listed = undo_listed || entry.definition.id == "edit.undo";
+        redo_listed = redo_listed || entry.definition.id == "edit.redo";
+    }
+    check(undo_listed && redo_listed, "undo and redo are in the palette");
+    check(!actions.status("edit.undo").enabled, "undo enabled before any commit");
+    check(operators.run("scene.add"), "operator ran");
+    check(actions.status("edit.undo").enabled, "undo disabled after a commit");
+}
+
 void destructor_removes_actions() {
     Document document;
     UndoStack undo(document);
@@ -326,6 +347,7 @@ int main() {
         {"poll_disables_run_and_action", poll_disables_run_and_action},
         {"throwing_operator_changes_nothing", throwing_operator_changes_nothing},
         {"undo_redo_actions", undo_redo_actions},
+        {"undo_and_redo_join_the_palette", undo_and_redo_join_the_palette},
         {"destructor_removes_actions", destructor_removes_actions},
     });
 }

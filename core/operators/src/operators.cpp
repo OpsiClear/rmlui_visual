@@ -12,11 +12,11 @@ OperatorRegistry::OperatorRegistry(Document& document, UndoStack& undo, ActionRe
     no_undo.disabled_reason = "Nothing to undo.";
     no_redo.enabled = false;
     no_redo.disabled_reason = "Nothing to redo.";
-    actions_.add({"edit.undo", "Undo", "Edit", "Ctrl+Z"}, [this] { undo_.undo(); },
+    actions_.add({"edit.undo", "Undo", "Edit", "Ctrl+Z", {}, {{"palette", 0, 0}}}, [this] { undo_.undo(); },
         [this, no_undo] { return undo_.can_undo() ? ActionStatus() : no_undo; });
     try {
-        actions_.add({"edit.redo", "Redo", "Edit", "Ctrl+Shift+Z"}, [this] { undo_.redo(); },
-            [this, no_redo] { return undo_.can_redo() ? ActionStatus() : no_redo; });
+        actions_.add({"edit.redo", "Redo", "Edit", "Ctrl+Shift+Z", {}, {{"palette", 0, 1}}},
+            [this] { undo_.redo(); }, [this, no_redo] { return undo_.can_redo() ? ActionStatus() : no_redo; });
     } catch (...) {
         actions_.remove("edit.undo");
         throw;
@@ -36,7 +36,7 @@ void OperatorRegistry::add(ActionDefinition definition, Execute execute, Poll po
         std::move(merge_key)});
     actions_.add_contextual(std::move(definition),
         [this, id](const ActionContext& context) { run(id, {}, context); },
-        [this, entry](const ActionContext& context) { return entry->poll ? entry->poll(document_, context) : ActionStatus(); });
+        [this, entry](const ActionContext& context) { return entry->poll ? entry->poll(document_, {}, context) : ActionStatus(); });
     entries_.emplace(id, std::move(entry));
 }
 
@@ -52,7 +52,7 @@ bool OperatorRegistry::run(std::string_view id, const OperatorParams& params, co
     const auto found = entries_.find(id);
     if (found == entries_.end()) return false;
     const auto entry = found->second;
-    if (entry->poll && !entry->poll(document_, context).enabled) return false;
+    if (entry->poll && !entry->poll(document_, params, context).enabled) return false;
     const auto change = entry->execute(document_, params, context);
     if (change.empty()) return true;
     undo_.commit(entry->title, change, entry->merge_key ? entry->merge_key(params, context) : std::string());

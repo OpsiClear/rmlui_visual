@@ -158,6 +158,48 @@ struct DawnWorkbench {
     }
 };
 
+// A host document whose body fills the frame with the page color, #204060, beneath the given elements.
+std::string host_document(std::string_view style, std::string_view elements) {
+    return "<rml><head><style>body { display: block; width: 100%; height: 100%; background-color: #204060; }" +
+        std::string(style) + "</style></head><body>" + std::string(elements) + "</body></rml>";
+}
+
+bool is_page(const Pixel& pixel) { return near(pixel, 0x20, 0x40, 0x60, 255); }
+
+// A host document in its own context, drawn over a DawnWorkbench's workbench. A blocked frame draws host content
+// last, so each render() leaves the document's pixels readable in gpu().frame(). Destroy it before the workbench.
+struct HostDocument {
+    Workbench& workbench;
+    Rml::Context* context = nullptr;
+
+    HostDocument(Workbench& owner, const std::string& rml) : workbench(owner) {
+        Frame frame{900, 600};
+        frame.blocked = true;
+        workbench.update(frame, std::vector<ControlState>(1));
+        context = Rml::CreateContext("host-content", {900, 600});
+        check(context, "The host content context was not created");
+        auto* document = context->LoadDocumentFromMemory(rml);
+        check(document, "The host document did not load");
+        document->Show();
+    }
+    ~HostDocument() { Rml::RemoveContext("host-content"); }
+    HostDocument(const HostDocument&) = delete;
+    HostDocument& operator=(const HostDocument&) = delete;
+
+    void render() {
+        context->Update();
+        check(gpu().begin_frame(900, 600), "No offscreen frame");
+        workbench.render(900, 600, *context);
+        gpu().end_frame();
+    }
+};
+
+std::ptrdiff_t count_containing(const std::vector<std::string>& messages, std::string_view text) {
+    return std::count_if(messages.begin(), messages.end(), [&](const std::string& message) {
+        return message.find(text) != std::string::npos;
+    });
+}
+
 // Records RmlUi's log messages while it is the system interface. Destruction restores the previous interface.
 struct RecordingLog final : Rml::SystemInterface {
     Rml::SystemInterface* previous = Rml::GetSystemInterface();
@@ -517,28 +559,70 @@ int main(int argc, char** argv) {
             // Declared before the workbench, so that it outlives every message.
             std::vector<std::string> logged;
             DawnWorkbench dawn([&](std::string_view message) { logged.emplace_back(message); });
-            auto& workbench = *dawn.workbench;
-            workbench.update(Frame{900, 600}, std::vector<ControlState>(1));
             // RmlUi compiles the blur filter when it first renders the host document's element.
-            auto* content = Rml::CreateContext("filtered-content", {900, 600});
-            check(content, "The host content context was not created");
-            auto* document = content->LoadDocumentFromMemory("<rml><head><style>"
-                "body { display: block; width: 100%; height: 100%; }"
-                "div { display: block; width: 64px; height: 64px; filter: blur(2px); }"
-                "</style></head><body><div/></body></rml>");
-            check(document, "The filtered host document did not load");
-            document->Show();
+            HostDocument document(*dawn.workbench,
+                host_document("div { display: block; width: 64px; height: 64px; filter: blur(2px); }", "<div/>"));
+            document.render();
+            document.render();
+            check(count_containing(logged, "DawnBackend does not support filters") == 1,
+                "Options::log did not receive the filter warning exactly once");
+            check_no_device_errors();
+        }},
+        {"box_shadow_draws_no_shadow", [] {
+            std::vector<std::string> logged;
+            DawnWorkbench dawn([&](std::string_view message) { logged.emplace_back(message); });
+            // RmlUi draws a box-shadow element's background, border and shadow into a layer at the frame's origin,
+            // saves the layer as a texture and draws that texture over the element and its shadow. It renders the
+            // layer only while the texture is missing, so the first frame matters.
+            HostDocument document(*dawn.workbench, host_document(
+                "#card { position: absolute; left: 100px; top: 100px; width: 120px; height: 80px;"
+                " background-color: #c82828; box-shadow: #000000 16px 16px 0px 8px; }"
+                "#inner { position: absolute; left: 20px; top: 20px; width: 80px; height: 40px;"
+                " background-color: #28c828; }",
+                "<div id=\"card\"><div id=\"inner\"/></div>"));
             for (int frame = 0; frame < 2; ++frame) {
-                content->Update();
-                check(gpu().begin_frame(900, 600), "No offscreen frame");
-                workbench.render(900, 600, *content);
-                gpu().end_frame();
+                document.render();
+                check(is_page(at(10, 10)), "A layer drew into the frame's corner");
+                check(is_page(at(230, 150)), "The box-shadow texture drew over the shadow");
+                // The saved layer is transparent, and it holds the element's own background too.
+                check(is_page(at(105, 105)), "The box-shadow texture drew over its element");
+                check(near(at(160, 140), 0x28, 0xc8, 0x28, 255), "The box-shadow element's content did not draw");
             }
-            Rml::RemoveContext("filtered-content");
-            const auto filters = std::count_if(logged.begin(), logged.end(), [](const std::string& message) {
-                return message.find("DawnBackend does not support filters") != std::string::npos;
-            });
-            check(filters == 1, "Options::log did not receive the filter warning exactly once");
+            check(count_containing(logged, "DawnBackend does not support layers") == 1,
+                "The layers warning did not arrive exactly once");
+            check_no_device_errors();
+        }},
+        {"layered_effects_draw_nothing", [] {
+            std::vector<std::string> logged;
+            DawnWorkbench dawn([&](std::string_view message) { logged.emplace_back(message); });
+            // The rounded box clips its children with a mask, which the filtered child applies inside its layer. A
+            // backdrop filter pops its layer before its element draws.
+            HostDocument document(*dawn.workbench, host_document(
+                "#box { position: absolute; left: 300px; top: 100px; width: 200px; height: 100px;"
+                " border-radius: 8px; overflow: hidden; background-color: #c8c828; }"
+                "#blurred { position: absolute; left: 0px; top: 0px; width: 100px; height: 100px;"
+                " background-color: #c82828; filter: blur(2px); }"
+                "#after { position: absolute; left: 100px; top: 0px; width: 100px; height: 100px;"
+                " background-color: #28c828; }"
+                "#masked { position: absolute; left: 300px; top: 250px; width: 100px; height: 100px;"
+                " background-color: #c82828; mask-image: linear-gradient(#fff, #fff); }"
+                "#backdrop { position: absolute; left: 450px; top: 250px; width: 100px; height: 100px;"
+                " background-color: #2828c8; backdrop-filter: blur(2px); }",
+                "<div id=\"box\"><div id=\"blurred\"/><div id=\"after\"/></div>"
+                "<div id=\"masked\"/><div id=\"backdrop\"/>"));
+            for (int frame = 0; frame < 2; ++frame) {
+                document.render();
+                check(near(at(350, 150), 0xc8, 0xc8, 0x28, 255), "The filtered element drew");
+                // RmlUi does not reapply that mask after the layer, so the sibling draws through it, and the box's
+                // rounded corner still clips the sibling.
+                check(near(at(450, 150), 0x28, 0xc8, 0x28, 255) && is_page(at(499, 100)),
+                    "The sibling after a filtered element lost its clip mask");
+                check(is_page(at(350, 300)), "The masked element drew");
+                check(near(at(500, 300), 0x28, 0x28, 0xc8, 255), "The element with a backdrop filter did not draw");
+            }
+            // The filter pushes a layer in every frame.
+            check(count_containing(logged, "DawnBackend does not support layers") == 1,
+                "The layers warning did not arrive exactly once");
             check_no_device_errors();
         }},
     });

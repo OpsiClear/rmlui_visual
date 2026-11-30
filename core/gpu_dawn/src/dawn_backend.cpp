@@ -233,6 +233,10 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
     // While the clip mask is enabled, geometry draws where the stencil equals stencil_reference.
     bool clip_mask_enabled = false;
     std::uint32_t stencil_reference = 0;
+    // Layers are unsupported, so geometry drawn while one is pushed reaches nothing. Clip masks still write the
+    // stencil, which RenderInterface_GL3 also shares across layers: RmlUi keeps a mask applied inside a layer after
+    // the layer pops, without applying it again.
+    int layers = 0;
 
     explicit Impl(GpuDevice& owner) : gpu(owner), device(owner.device()), queue(owner.queue()) {
         wgpu::BindGroupLayoutEntry uniform_entry;
@@ -400,6 +404,7 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
         scissor_enabled = false;
         clip_mask_enabled = false;
         stencil_reference = 0;
+        layers = 0;
         uniforms.clear();
         target = wgpu::Texture(frame.texture).CreateView();
         const auto w = static_cast<std::uint32_t>(width), h = static_cast<std::uint32_t>(height);
@@ -441,7 +446,7 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
 
     void RenderGeometry(Rml::CompiledGeometryHandle handle, Rml::Vector2f translation,
             Rml::TextureHandle texture) override {
-        if (!pass) return;
+        if (!pass || layers > 0) return;
         const auto geometry = geometries.find(handle);
         if (geometry == geometries.end()) return;
         const wgpu::BindGroup* image = &white;
@@ -514,13 +519,25 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
         transform = matrix ? projection * *matrix : projection;
     }
 
-    Rml::LayerHandle PushLayer() override { return unsupported("layers"); }
+    Rml::LayerHandle PushLayer() override {
+        ++layers;
+        return unsupported("layers");
+    }
     void CompositeLayers(Rml::LayerHandle, Rml::LayerHandle, Rml::BlendMode,
             Rml::Span<const Rml::CompiledFilterHandle>) override {
         unsupported("layers");
     }
-    void PopLayer() override { unsupported("layers"); }
-    Rml::TextureHandle SaveLayerAsTexture() override { return unsupported("layers"); }
+    void PopLayer() override {
+        unsupported("layers");
+        if (layers > 0) --layers;
+    }
+    // RmlUi keeps the saved texture, so a box-shadow's texture callback runs once, and its quad draws transparent
+    // pixels.
+    Rml::TextureHandle SaveLayerAsTexture() override {
+        unsupported("layers");
+        const Rml::byte transparent[4] = {};
+        return GenerateTexture({transparent, 4}, {1, 1});
+    }
     Rml::CompiledFilterHandle SaveLayerAsMaskImage() override { return unsupported("layers"); }
     Rml::CompiledFilterHandle CompileFilter(const Rml::String&, const Rml::Dictionary&) override {
         return unsupported("filters");

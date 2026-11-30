@@ -25,3 +25,17 @@ endif()
 add_executable(color_theme_test color_theme_test.cpp)
 target_link_libraries(color_theme_test PRIVATE rmlui_visual::model)
 add_test(NAME color_theme COMMAND color_theme_test)
+
+if(RMLUI_VISUAL_BUILD_MODULES)
+  add_executable(module_test module_test.cpp)
+  target_link_libraries(module_test PRIVATE rmlui_visual::module)
+  add_test(NAME module COMMAND module_test)
+
+  add_executable(scene_test scene_test.cpp)
+  target_link_libraries(scene_test PRIVATE rmlui_visual::scene)
+  add_test(NAME scene COMMAND scene_test)
+
+  add_executable(inspector_test inspector_test.cpp)
+  target_link_libraries(inspector_test PRIVATE rmlui_visual::inspector)
+  add_test(NAME inspector COMMAND inspector_test)
+endif()
