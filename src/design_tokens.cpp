@@ -154,11 +154,13 @@ float design_metric(Rml::Element& element, std::string_view name) {
         if (name == candidate.name) token = &candidate;
     if (!token) throw std::invalid_argument("Unknown design token: " + std::string(name));
     const auto* property = element.GetProperty(std::string(name));
-    const auto text = property ? property->ToString() : std::string();
+    if (!property) return std::strtof(token->value, nullptr);
+    const auto text = property->ToString();
     char* end = nullptr;
     const float value = std::strtof(text.c_str(), &end);
-    if (end != text.c_str() && std::string_view(end) == "dp") return value;
-    return std::strtof(token->value, nullptr);
+    if (end == text.c_str() || std::string_view(end) != "dp")
+        throw std::invalid_argument("Design token is not a dp length: " + std::string(name));
+    return value;
 }
 
 }

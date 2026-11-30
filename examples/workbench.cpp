@@ -386,7 +386,7 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
     std::ofstream(markup, std::ios::binary) << body;
     // The host sheet lays out only what this check measures: toolbar buttons sized by the token.
     std::ofstream(stylesheet, std::ios::binary) <<
-        "body { --size-control: 40dp; position: absolute; width: 100%; height: 100%; margin: 0; }\n"
+        "body { --size-control: 40dp; --size-menu-min: 80dp; position: absolute; width: 100%; height: 100%; margin: 0; }\n"
         ".activity { position: absolute; width: 48dp; }\n"
         ".toolbar { position: absolute; display: flex; }\n"
         ".toolbar-group { display: flex; }\n"
@@ -397,6 +397,12 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
     workbench.update(Frame{900, 600}, states);
     workbench.place_toolbar(240, 0, 660);
     check(workbench.bounds("reset").height == 40, "A host stylesheet could not redefine a design token");
+    // design_metric reads the token in C++: a host --size-menu-min (80dp, default 120dp) must narrow a short view menu.
+    const std::vector<CommandContribution> items{{"a", "Go", "", ""}};
+    const Rect anchor{800, 10, 20, 20}, limits{0, 0, 900, 600};
+    workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
+    const auto width = workbench.place_view_menu(items, anchor, limits).width;
+    check(width == 80, "design_metric ignored a host token override");
     std::filesystem::remove_all(directory);
     std::puts("Host stylesheet redefined a design token");
 }

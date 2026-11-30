@@ -30,6 +30,9 @@
 namespace rmlui_visual {
 namespace {
 
+constexpr float tab_close_room_dp = 42;     // dp: room kept for a tab's close button
+constexpr float toolbar_title_max_dp = 180; // dp: the toolbar title cap
+
 std::atomic_bool runtime_in_use{false};
 
 bool valid_id(std::string_view id) {
@@ -408,7 +411,7 @@ struct HeaderMount {
                         items[next].editor_close() == control.editor_tab();
                     const auto [close_width, close_margin] = pair ? width(next) : std::pair{0.f, 0.f};
                     const bool room_for_close = pair && remaining - item.margin - close_width - close_margin >=
-                        std::min(item.width, 42 * scale);
+                        std::min(item.width, tab_close_room_dp * scale);
                     const auto close_space = room_for_close ? close_width + close_margin : 0.f;
                     const float fitted = std::min(item.width, remaining - item.margin - close_space);
                     const bool fits = fitted >= std::min(item.width, tab_min) || first_visible;
@@ -836,7 +839,7 @@ struct Workbench::Impl final : Rml::EventListener {
         toolbar_more->RemoveProperty("width");
         context->Update();
         const float available = toolbar_element->GetBox().GetSize(Rml::BoxArea::Content).x;
-        const float title_room = std::min(available * .32f, 180 * frame.scale * frame.framebuffer_scale);
+        const float title_room = std::min(available * .32f, toolbar_title_max_dp * frame.scale * frame.framebuffer_scale);
         const float title_width = toolbar_caption.empty() ? 0.f : std::min(title_room,
             static_cast<float>(Rml::ElementUtilities::GetStringWidth(toolbar_title, toolbar_caption)) +
                 design_metric(*toolbar_title, "--space-3") * frame.scale * frame.framebuffer_scale);
