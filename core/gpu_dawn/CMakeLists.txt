@@ -9,6 +9,9 @@ target_include_directories(rmlui_visual_gpu_dawn PUBLIC
 target_include_directories(rmlui_visual_gpu_dawn PRIVATE src)
 target_link_libraries(rmlui_visual_gpu_dawn PUBLIC rmlui_visual::workbench vispy_native::webgpu_dawn
   PRIVATE glfw RmlUi::Core)
+# The SDK's recorded compiler flag. PUBLIC carries it to consumers in a parent project, which the root
+# CMakeLists.txt's directory-wide definition does not reach.
+target_compile_definitions(rmlui_visual_gpu_dawn PUBLIC _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
 if(MSVC)
   target_compile_options(rmlui_visual_gpu_dawn PRIVATE /utf-8)
 endif()
