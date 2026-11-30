@@ -1,4 +1,5 @@
 #include <rmlui_visual/workbench.hpp>
+#include <rmlui_visual/icons.hpp>
 #include <rmlui_visual/workbench_layout.hpp>
 
 #include "collection_view.hpp"
@@ -1251,6 +1252,10 @@ void Workbench::start(std::unique_ptr<RenderBackend> backend) {
                 Rml::Style::FontStyle::Normal, weight, font.fallback))
             throw std::runtime_error("Cannot load workbench font: " + font.family);
     }
+    const auto symbols = icon_font();
+    if (!Rml::LoadFontFace({symbols.data, symbols.size}, symbols.family, Rml::Style::FontStyle::Normal,
+            Rml::Style::FontWeight::Normal, false))
+        throw std::runtime_error("Cannot load workbench icon font");
     p.context = Rml::CreateContext("rmlui-visual-workbench", {1, 1});
     if (!p.context) throw std::runtime_error("Cannot create RmlUi workbench context");
     if (!reload()) throw std::runtime_error(p.error);
