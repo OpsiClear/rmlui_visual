@@ -61,6 +61,22 @@ bool background(const Pixel& pixel) { return near(pixel, 31, 31, 31, 1) && pixel
 // A pixel that differs from the clear color by more than 8 in some channel shows an object.
 bool shows_object(const Pixel& pixel) { return !near(pixel, 31, 31, 31, 8); }
 
+// Whether the pixel shows an unselected cube's +Z face seen face on: 255 * 0.78 * (0.35 + 0.65 * n.l), with
+// n.l = 0.5 / |(0.3, 0.8, 0.5)|, which is 135. A cube culled the wrong way shows the far face's inside there, which
+// faces away from the light, at about 70.
+bool shows_lit_front_face(const Pixel& pixel) {
+    const auto lit = static_cast<int>(std::lround(255 * 0.78 * (0.35 + 0.65 * 0.5 / std::sqrt(0.98))));
+    return near(pixel, lit, lit, lit, 2);
+}
+
+// Looks at the origin straight down -Z, so the centre pixel shows a cube's +Z face.
+ViewportCamera face_on() {
+    ViewportCamera camera;
+    camera.yaw_degrees = 0;
+    camera.pitch_degrees = 0;
+    return camera;
+}
+
 // The host state the viewport module reads, with cube-1 at the origin.
 struct Fixture {
     Document document;
@@ -261,15 +277,24 @@ int main() {
             renderer.render(target.texture, camera, target_width, target_height);
             check(shows_object(target.at(project(camera, {0, 0, 0}))), "cube-1's projected centre is background");
             check(background(target.at({2, 2})), "Pixel (2, 2) is not the background color");
-            // Face on, the centre shows the +Z face, lit by n.l = 0.5 / |(0.3, 0.8, 0.5)|. A culled front face
-            // would show the far face's inside, which faces away from the light.
-            camera.yaw_degrees = 0;
-            camera.pitch_degrees = 0;
-            renderer.render(target.texture, camera, target_width, target_height);
-            const double lit = 255 * 0.78 * (0.35 + 0.65 * 0.5 / std::sqrt(0.98));
-            const int expected = static_cast<int>(std::lround(lit));
-            check(near(target.at(project(camera, {0, 0, 0})), expected, expected, expected, 2),
+            const auto front = face_on();
+            renderer.render(target.texture, front, target_width, target_height);
+            check(shows_lit_front_face(target.at(project(front, {0, 0, 0}))),
                 "The +Z face is not lit as color * (0.35 + 0.65 * max(0, n.l))");
+            check_no_device_errors();
+        }},
+        {"mirrored_cube_keeps_its_outer_faces", [] {
+            // Scale -1 on X mirrors cube-1, which reverses its winding on screen. Mirroring is a valid transform.
+            Fixture f;
+            Transform mirrored;
+            mirrored.scale = {-1, 1, 1};
+            check(f.operators.run(set_transform_operator,
+                {{"object", std::string("cube-1")}, {"transform", mirrored}}), "object.set_transform did not run");
+            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            Target target;
+            const auto front = face_on();
+            renderer.render(target.texture, front, target_width, target_height);
+            check(shows_lit_front_face(target.at(project(front, {0, 0, 0}))), "The mirrored cube is drawn inside out");
             check_no_device_errors();
         }},
         {"moving_a_cube_moves_its_pixels", [] {

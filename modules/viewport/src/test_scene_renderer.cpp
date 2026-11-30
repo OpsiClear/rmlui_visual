@@ -116,23 +116,25 @@ Matrix3 rotation(const Vec3& degrees) {
         {-sy, cy * sx, cy * cx}}};
 }
 
-// The inverse transpose, which is the cofactor matrix over the determinant. Returns false for a singular matrix.
-bool inverse_transpose(const Matrix3& m, Matrix3& result) {
-    Matrix3 cofactors;
+// The cofactor matrix. Divided by the determinant, it is the inverse transpose.
+Matrix3 cofactors(const Matrix3& m) {
+    Matrix3 result;
     for (int row = 0; row < 3; ++row) {
         for (int column = 0; column < 3; ++column) {
             const int r0 = (row + 1) % 3, r1 = (row + 2) % 3, c0 = (column + 1) % 3, c1 = (column + 2) % 3;
-            cofactors[row][column] = m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0];
+            result[row][column] = m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0];
         }
     }
-    const double determinant = m[0][0] * cofactors[0][0] + m[0][1] * cofactors[0][1] + m[0][2] * cofactors[0][2];
-    if (!(std::abs(determinant) >= singular_determinant)) return false;
-    for (int row = 0; row < 3; ++row)
-        for (int column = 0; column < 3; ++column) result[row][column] = cofactors[row][column] / determinant;
-    return true;
+    return result;
 }
 
-CubeUniforms cube_uniforms(const std::array<float, 16>& view_projection, const Transform& transform,
+// One cube's uniforms, and whether its transform mirrors it, which reverses its winding on screen.
+struct CubeDraw {
+    CubeUniforms uniforms{};
+    bool mirrored = false;
+};
+
+CubeDraw cube_draw(const std::array<float, 16>& view_projection, const Transform& transform,
         const std::array<float, 4>& color) {
     const auto turn = rotation(transform.rotation_degrees);
     const double scale[3] = {transform.scale.x, transform.scale.y, transform.scale.z};
@@ -140,10 +142,19 @@ CubeUniforms cube_uniforms(const std::array<float, 16>& view_projection, const T
     Matrix3 linear;
     for (int row = 0; row < 3; ++row)
         for (int column = 0; column < 3; ++column) linear[row][column] = turn[row][column] * scale[column];
-    Matrix3 normal;
-    if (!inverse_transpose(linear, normal)) normal = turn;
+    const auto cofactor = cofactors(linear);
+    const double determinant =
+        linear[0][0] * cofactor[0][0] + linear[0][1] * cofactor[0][1] + linear[0][2] * cofactor[0][2];
+    // A singular matrix has no inverse transpose, so its normals fall back to the rotation alone.
+    auto normal = turn;
+    if (std::abs(determinant) >= singular_determinant) {
+        for (int row = 0; row < 3; ++row)
+            for (int column = 0; column < 3; ++column) normal[row][column] = cofactor[row][column] / determinant;
+    }
 
-    CubeUniforms uniforms{};
+    CubeDraw draw;
+    draw.mirrored = determinant < 0;
+    auto& uniforms = draw.uniforms;
     // Column-major view-projection times the model matrix, whose last column holds the translation.
     for (int column = 0; column < 4; ++column) {
         for (int row = 0; row < 4; ++row) {
@@ -158,7 +169,7 @@ CubeUniforms cube_uniforms(const std::array<float, 16>& view_projection, const T
             uniforms.normal[column * 4 + row] = static_cast<float>(normal[row][column]);
     }
     for (int channel = 0; channel < 4; ++channel) uniforms.color[channel] = color[channel];
-    return uniforms;
+    return draw;
 }
 
 wgpu::Buffer upload(const wgpu::Device& device, const wgpu::Queue& queue, wgpu::BufferUsage usage,
@@ -171,7 +182,13 @@ wgpu::Buffer upload(const wgpu::Device& device, const wgpu::Queue& queue, wgpu::
     return buffer;
 }
 
-wgpu::RenderPipeline create_pipeline(const wgpu::Device& device, const wgpu::BindGroupLayout& group) {
+// The pipelines differ only in their front face. Cubes wind counter-clockwise seen from outside, and a mirroring
+// transform reverses that on screen, so mirrored cubes keep their outer faces with clockwise front faces.
+struct Pipelines {
+    wgpu::RenderPipeline unmirrored, mirrored;
+};
+
+Pipelines create_pipelines(const wgpu::Device& device, const wgpu::BindGroupLayout& group) {
     wgpu::ShaderSourceWGSL source;
     source.code = cube_shader;
     wgpu::ShaderModuleDescriptor module_descriptor;
@@ -207,18 +224,22 @@ wgpu::RenderPipeline create_pipeline(const wgpu::Device& device, const wgpu::Bin
     depth.depthCompare = wgpu::CompareFunction::Less;
 
     wgpu::RenderPipelineDescriptor descriptor;
-    descriptor.label = "TestSceneRenderer cubes";
     descriptor.layout = device.CreatePipelineLayout(&layout_descriptor);
     descriptor.vertex.module = module;
     descriptor.vertex.entryPoint = "vertex_main";
     descriptor.vertex.bufferCount = 1;
     descriptor.vertex.buffers = &vertices;
     descriptor.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
-    descriptor.primitive.frontFace = wgpu::FrontFace::CCW;
     descriptor.primitive.cullMode = wgpu::CullMode::Back;
     descriptor.depthStencil = &depth;
     descriptor.fragment = &fragment;
-    return device.CreateRenderPipeline(&descriptor);
+    const auto create = [&](const char* label, wgpu::FrontFace front_face) {
+        descriptor.label = label;
+        descriptor.primitive.frontFace = front_face;
+        return device.CreateRenderPipeline(&descriptor);
+    };
+    return {create("TestSceneRenderer cubes", wgpu::FrontFace::CCW),
+        create("TestSceneRenderer mirrored cubes", wgpu::FrontFace::CW)};
 }
 
 }
@@ -229,13 +250,15 @@ struct TestSceneRenderer::Impl {
     const Document& document;
     const Selection& selection;
     wgpu::BindGroupLayout layout;
-    wgpu::RenderPipeline pipeline;
+    Pipelines pipelines;
     wgpu::Buffer vertices, indices;
     std::uint32_t index_count = 0;
     wgpu::Buffer uniform_buffer;
     wgpu::BindGroup uniform_group;
     std::size_t uniform_slots = 0;
+    // The current frame's cubes, in document order.
     std::vector<CubeUniforms> uniforms;
+    std::vector<bool> mirrored;
     // Recreated whenever the target's size changes.
     wgpu::Texture depth;
     wgpu::TextureView depth_view;
@@ -252,7 +275,7 @@ struct TestSceneRenderer::Impl {
         descriptor.entryCount = 1;
         descriptor.entries = &entry;
         layout = device.CreateBindGroupLayout(&descriptor);
-        pipeline = create_pipeline(device, layout);
+        pipelines = create_pipelines(device, layout);
         const auto cube = unit_cube();
         vertices = upload(device, queue, wgpu::BufferUsage::Vertex, cube.vertices.data(),
             cube.vertices.size() * sizeof(Vertex));
@@ -291,16 +314,19 @@ struct TestSceneRenderer::Impl {
         depth_view = depth.CreateView();
     }
 
-    // Collects the uniforms of every cube in document order.
+    // Collects every cube in document order.
     void collect(const ViewportCamera& camera, double aspect) {
         uniforms.clear();
+        mirrored.clear();
         const auto view_projection = camera.view_projection(aspect);
         for (const auto& id : document.objects()) {
             if (document.type(id) != cube_object_type) continue;
             const auto* value = document.get(id, object_transform_property);
             const auto* transform = value ? std::get_if<Transform>(value) : nullptr;
-            uniforms.push_back(cube_uniforms(view_projection, transform ? *transform : Transform{},
-                id == selection.object ? selected_color : base_color));
+            const auto cube = cube_draw(view_projection, transform ? *transform : Transform{},
+                id == selection.object ? selected_color : base_color);
+            uniforms.push_back(cube.uniforms);
+            mirrored.push_back(cube.mirrored);
         }
         if (uniforms.size() > uniform_slots) {
             auto slots = uniform_slots;
@@ -340,11 +366,11 @@ void TestSceneRenderer::render(WGPUTexture target, const ViewportCamera& camera,
 
     const auto encoder = impl.device.CreateCommandEncoder();
     const auto pass = encoder.BeginRenderPass(&descriptor);
-    pass.SetPipeline(impl.pipeline);
     pass.SetVertexBuffer(0, impl.vertices);
     pass.SetIndexBuffer(impl.indices, wgpu::IndexFormat::Uint16);
     for (std::size_t cube = 0; cube < impl.uniforms.size(); ++cube) {
         const auto offset = static_cast<std::uint32_t>(cube * sizeof(CubeUniforms));
+        pass.SetPipeline(impl.mirrored[cube] ? impl.pipelines.mirrored : impl.pipelines.unmirrored);
         pass.SetBindGroup(0, impl.uniform_group, 1, &offset);
         pass.DrawIndexed(impl.index_count);
     }
