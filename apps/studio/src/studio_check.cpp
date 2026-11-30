@@ -157,6 +157,22 @@ bool visible_field(Studio& studio, const char* id, std::string_view value) {
     return control && control->IsVisible(true) && control->GetValue() == value;
 }
 
+// The text that the Properties form gives one of an object's fields.
+std::string draft_of(const Studio& studio, std::string_view object, std::string_view id) {
+    for (const auto& candidate : property_fields(studio.document, object))
+        if (candidate.id == id) return candidate.draft;
+    return {};
+}
+
+// Commits a field's text as Enter does.
+void press_enter(Rml::ElementFormControl& control, const char* text) {
+    control.SetValue(text);
+    Rml::Dictionary enter;
+    enter["value"] = Rml::String(text);
+    enter["linebreak"] = true;
+    control.DispatchEvent("change", enter);
+}
+
 // Whether the Properties pane shows its empty message.
 bool shows_empty_message(Studio& studio) {
     Rml::ElementList found;
@@ -184,7 +200,7 @@ bool palette_lists(const std::vector<ActionPresentation>& actions, std::string_v
 constexpr std::array<const char*, 4> palette_actions{"edit.undo", "edit.redo", add_object_operator,
     delete_object_operator};
 
-void run_steps(Studio& studio) {
+void run_steps(Studio& studio, GLFWwindow* window) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
     const auto& document = studio.document;
@@ -260,11 +276,7 @@ void run_steps(Studio& studio) {
     const auto row_before = frame_pixels(studio, row);
     auto* name = field(studio, "inspector-name");
     check(name, "Rename: the Properties pane has no name field");
-    name->SetValue("Box");
-    Rml::Dictionary enter;
-    enter["value"] = Rml::String("Box");
-    enter["linebreak"] = true;
-    name->DispatchEvent("change", enter);
+    press_enter(*name, "Box");
     check(name_of(studio, "cube-1") == "Box" && undo.undo_label() == "Rename Object",
         "Rename: Enter in the name field did not rename cube-1");
     draw(studio);
@@ -284,6 +296,33 @@ void run_steps(Studio& studio) {
     click(studio, workbench.bounds(status_control_id("studio.last-operator")));
     check(transform_of(studio, "cube-1") == twice && undo.undo_label() == "Rename Object",
         "Properties pane: the committed field was not one undo step, or the status bar item did not undo it");
+
+    // Ctrl+Z while a field has focus. The focused field shows the undone value, so leaving it commits nothing and the
+    // redo step stays.
+    auto* location_x = field(studio, "inspector-location-x");
+    check(location_x && location_x->Focus(), "Undo with focus: the Location X field did not take focus");
+    press_enter(*location_x, "2.5");
+    check(transform_of(studio, "cube-1").translation.x == 2.5, "Undo with focus: Enter did not commit Location X");
+    draw(studio);
+    check(studio.shortcut(GLFW_KEY_Z, GLFW_PRESS, ctrl) && transform_of(studio, "cube-1") == twice,
+        "Undo with focus: Ctrl+Z did not undo the committed Location X");
+    draw(studio);
+    location_x->Blur();
+    check(transform_of(studio, "cube-1") == twice && undo.can_redo(),
+        "Undo with focus: leaving the field committed its old text again and dropped the redo step");
+    check(location_x->GetValue() == draft_of(studio, "cube-1", "inspector-location-x"),
+        "Undo with focus: the field does not show the undone Location X");
+    // The window's key callback reaches the same shortcuts through the input router.
+    const auto key = glfwSetKeyCallback(window, nullptr);
+    glfwSetKeyCallback(window, key);
+    check(key != nullptr, "Keys: the window has no key callback");
+    key(window, GLFW_KEY_Z, 0, GLFW_PRESS, ctrl_shift);
+    key(window, GLFW_KEY_Z, 0, GLFW_RELEASE, ctrl_shift);
+    check(transform_of(studio, "cube-1").translation.x == 2.5, "Keys: Ctrl+Shift+Z from the window did not redo");
+    key(window, GLFW_KEY_Z, 0, GLFW_PRESS, ctrl);
+    key(window, GLFW_KEY_Z, 0, GLFW_RELEASE, ctrl);
+    check(transform_of(studio, "cube-1") == twice, "Keys: Ctrl+Z from the window did not undo");
+    draw(studio);
 
     // Collapsing the secondary side bar hides the pane, and showing it again shows the same form.
     studio.layout.set_collapsed(ViewArea::SecondarySideBar, true);
@@ -376,7 +415,7 @@ int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font)
         options.offscreen = true;
         options.log = [&logged](std::string_view message) { logged.emplace_back(message); };
         Studio studio(window, font, std::move(options));
-        run_steps(studio);
+        run_steps(studio, window);
     } catch (const GpuUnavailable& error) {
         std::cout << "rmlui_visual_studio: skipped: " << error.what() << '\n';
         return 77;
