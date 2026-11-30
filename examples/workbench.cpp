@@ -29,6 +29,17 @@ void check(bool passed, const char* message) {
     if (!passed) throw std::runtime_error(message);
 }
 
+// RmlUi messages that a check's workbench logs outside document loading. The checks expect none.
+std::vector<std::string> logged_messages;
+
+// Fails with the first message logged since the last call.
+void check_no_messages() {
+    if (logged_messages.empty()) return;
+    const auto message = "RmlUi logged an unexpected message: " + logged_messages.front();
+    logged_messages.clear();
+    throw std::runtime_error(message);
+}
+
 Options sample_options(const std::vector<unsigned char>& font) {
     Options options;
     options.controls = {
@@ -40,6 +51,13 @@ Options sample_options(const std::vector<unsigned char>& font) {
         {"inspect", Section::Toolbar, 0, "I"},
     };
     options.fonts = {{font.data(), font.size(), "Workbench Sans"}};
+    return options;
+}
+
+// The sample options for a check, which records RmlUi messages for check_no_messages().
+Options check_options(const std::vector<unsigned char>& font) {
+    auto options = sample_options(font);
+    options.log = [](std::string_view message) { logged_messages.emplace_back(message); };
     return options;
 }
 
@@ -411,12 +429,12 @@ public:
 
 void verify_custom_backend(GLFWwindow* window, const std::vector<unsigned char>& font) {
     std::string rejected;
-    try { Workbench(window, sample_options(font), nullptr); }
+    try { Workbench(window, check_options(font), nullptr); }
     catch (const std::invalid_argument& error) { rejected = error.what(); }
     check(rejected == "A render backend is required", "A null render backend was accepted");
     auto counts = std::make_shared<BackendCounts>();
     {
-        Workbench workbench(window, sample_options(font), std::make_unique<RecordingBackend>(counts));
+        Workbench workbench(window, check_options(font), std::make_unique<RecordingBackend>(counts));
         workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
         workbench.place_rail(0, 0, 600);
         workbench.place_toolbar(240, 0, 660);
@@ -430,6 +448,7 @@ void verify_custom_backend(GLFWwindow* window, const std::vector<unsigned char>&
         check(counts->clears == 1, "Rendering host content did not clear through the backend");
     }
     check(counts->destroyed, "The workbench did not destroy its backend");
+    check_no_messages();
     std::puts("Workbench rendered through a host backend");
 }
 
@@ -439,7 +458,7 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
     std::filesystem::create_directories(directory);
     const auto markup = directory / "workspace.rml";
     const auto stylesheet = directory / "workspace.rcss";
-    auto options = sample_options(font);
+    auto options = check_options(font);
     std::string body = "<rml><head><title>Workbench</title></head><body id=\"workspace\" schema=\"1\" "
         "style=\"font-family: " + options.fonts.front().family + "\">"
         "<div id=\"activity\" class=\"activity\"><div id=\"activity-views\" class=\"activity-views\">";
@@ -473,6 +492,7 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
     const auto width = workbench.place_view_menu(items, anchor, limits).width;
     check(width == 80, "design_metric ignored a host token override");
     std::filesystem::remove_all(directory);
+    check_no_messages();
     std::puts("Host stylesheet redefined a design token");
 }
 
@@ -575,12 +595,13 @@ void verify(Workbench& workbench, std::vector<ControlState> states) {
     check(workbench.rail_width() > 0.f && workbench.rail_width() < 120.f,
         "Switching Activity Bar from Top back to Side retained stale inline width");
     workbench.render(900,600);
+    check_no_messages();
     std::puts("Standalone view and command contributions, selection, input and reload passed");
 }
 
 void verify_editor_context(GLFWwindow* window, const std::vector<unsigned char>& font) {
     {
-        auto options = sample_options(font);
+        auto options = check_options(font);
         options.controls.clear();
         Workbench badge_wb(window, std::move(options));
         Frame f{900, 600};
@@ -655,7 +676,7 @@ void verify_editor_context(GLFWwindow* window, const std::vector<unsigned char>&
         check(badge_wb.collection_bounds("list-mount").width > 0.f, "Badged collection did not mount");
         badge_wb.render(900, 600);
     }
-    auto options = sample_options(font);
+    auto options = check_options(font);
     options.controls.clear();
     Workbench workbench(window, std::move(options));
     const Frame frame{900,600};
@@ -670,6 +691,7 @@ void verify_editor_context(GLFWwindow* window, const std::vector<unsigned char>&
     check(context.get(ctx_editor_group_count) == ContextValue{3.0} &&
         context.truthy(ctx_editor_has_document) && context.truthy(ctx_multiple_editor_groups),
         "Present overwrote the host's editor context");
+    check_no_messages();
     std::puts("Workbench present preserved host editor context");
 }
 
@@ -678,7 +700,7 @@ struct Events {
 };
 
 void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify_only) {
-    Workbench workbench(window, sample_options(font));
+    Workbench workbench(window, verify_only ? check_options(font) : sample_options(font));
     std::vector<ControlState> states = {
         {"Explorer", true, true}, {"Find"}, {"Switch appearance"}, {"Toggle details"}, {"Reset layout"}, {"Inspector"}
     };

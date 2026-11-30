@@ -2840,9 +2840,12 @@ void verify_widget_management(Workbench& workbench) {
 
 void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify_only,
         const std::filesystem::path& extension_dir) {
+    // RmlUi messages that the check's workbench logs outside document loading. The check expects none.
+    std::vector<std::string> logged;
     Options options;
     options.controls = {{"notes.new", Section::Toolbar, 0, "+"}};
     options.fonts = {{font.data(), font.size(), "Notes Sans"}};
+    if (verify_only) options.log = [&logged](std::string_view message) { logged.emplace_back(message); };
     Workbench workbench(window, std::move(options));
     Notes notes(verify_only ? std::filesystem::path{} : extension_dir);
     if (verify_only) {
@@ -2872,6 +2875,7 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
         verify_outline_tree(workbench);
         verify_settings(workbench,extension_dir);
         verify_widget_management(workbench);
+        if (!logged.empty()) throw std::runtime_error("RmlUi logged an unexpected message: " + logged.front());
         return;
     }
     notes.show_sidebars();
