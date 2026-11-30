@@ -1,6 +1,7 @@
 set(root "${RMLUI_VISUAL_NOTICE_DIRECTORY}")
 install(FILES LICENSE DESTINATION "${root}/rmlui_visual")
 install(FILES "${rmlui_source}/LICENSE.txt" DESTINATION "${root}/rmlui")
+install(FILES third_party/material-symbols/LICENSE DESTINATION "${root}/material-symbols")
 rmlui_visual_dependency_source(freetype_source freetype Freetype::Freetype docs/FTL.TXT)
 if(freetype_source)
   install(FILES "${freetype_source}/docs/FTL.TXT" "${freetype_source}/docs/GPLv2.TXT"
