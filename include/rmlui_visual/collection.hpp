@@ -1,0 +1,115 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rmlui_visual {
+
+enum class CollectionState { Ready, Loading, Empty, Error };
+enum class CollectionNavigation { None, Previous, Next, First, Last, Left, Right };
+
+struct CollectionProgress {
+    std::uint64_t completed = 0, total = 0;
+    bool measured() const { return total && completed <= total; }
+    bool operator==(const CollectionProgress& other) const { return completed == other.completed && total == other.total; }
+};
+
+struct CollectionRow {
+    std::string id;
+    std::string title;
+    std::string detail;
+    std::string parent;
+    std::size_t depth = 0;
+    std::optional<bool> expanded;
+    std::optional<std::uint32_t> color;
+    std::optional<CollectionProgress> progress;
+    std::string badge;
+
+    bool operator==(const CollectionRow& other) const {
+        return id == other.id && title == other.title && detail == other.detail &&
+            parent == other.parent && depth == other.depth && expanded == other.expanded && color == other.color &&
+            progress == other.progress && badge == other.badge;
+    }
+};
+
+struct CollectionEmptyAction {
+    std::string id, label;
+    bool enabled = true;
+    bool operator==(const CollectionEmptyAction& other) const {
+        return id == other.id && label == other.label && enabled == other.enabled;
+    }
+};
+
+// A provider publishes display data on the UI thread. IDs identify the
+// collection and the items independently of their captions or order.
+struct CollectionSnapshot {
+    std::string id;
+    std::string label;
+    CollectionState state = CollectionState::Empty;
+    std::string message;
+    std::vector<CollectionRow> rows;
+    bool tree = false, filtering = false, multiple = false;
+    std::string scope;
+    bool row_actions = false;
+    std::optional<CollectionEmptyAction> empty_action;
+};
+
+enum class CollectionAction { Select, ToggleBranch, ShowActions, ActivateEmpty };
+
+struct CollectionInteraction {
+    CollectionAction action = CollectionAction::Select;
+    std::string row;
+    bool ctrl = false, shift = false;
+    std::string scope;
+};
+
+// Receives provider rows in sibling order, with parents identified by ID.
+// Projection includes the ancestors of a match and keeps collapse state while filtering.
+class CollectionTree {
+public:
+    explicit CollectionTree(std::string id, bool row_actions = false);
+    void replace(std::vector<CollectionRow>);
+    bool toggle(std::string_view id);
+    std::shared_ptr<const CollectionSnapshot> snapshot(std::string_view filter, std::string_view label,
+        std::string_view empty_message, std::string_view no_matches, bool multiple = false, std::string_view scope = {});
+
+private:
+    std::string id_, filter_, empty_, no_matches_;
+    std::vector<CollectionRow> rows_;
+    std::vector<std::size_t> parents_, order_;
+    std::vector<bool> branches_;
+    bool row_actions_;
+    std::set<std::string, std::less<>> collapsed_;
+    std::shared_ptr<const CollectionSnapshot> snapshot_;
+};
+
+struct CollectionViewport {
+    // Snapshot indices of the viewport and its overscan, excluding a retained cursor.
+    std::size_t first = 0, end = 0, rendered_rows = 0;
+};
+
+// An empty row identifies the state message. Use the mount name passed at placement.
+inline std::string collection_control_id(std::string_view collection, std::string_view row = {},
+        std::string_view mount = {}) {
+    std::string id = mount.empty() ? "collection:" : "collection[" + std::string(mount) + "]:";
+    id += collection;
+    if (!row.empty()) { id += ':'; id += row; }
+    return id;
+}
+
+inline std::string collection_disclosure_id(std::string_view collection, std::string_view row,
+        std::string_view mount = {}) {
+    return "disclosure:" + collection_control_id(collection, row, mount);
+}
+
+inline std::string collection_empty_action_id(std::string_view collection, std::string_view mount = {}) {
+    return "empty-action:" + collection_control_id(collection, {}, mount);
+}
+
+}

@@ -1,0 +1,53 @@
+#pragma once
+
+#include <rmlui_visual/settings.hpp>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+namespace rmlui_visual {
+
+enum class PropertyKind { Text, Integer, Real, Boolean, Choice };
+
+using PropertyValue = std::variant<std::string, std::int64_t, double, bool>;
+struct IntegerPropertyRange { std::int64_t minimum, maximum; };
+using PropertyRange = std::variant<std::monostate, IntegerPropertyRange, SettingRange>;
+
+struct PropertyChoice {
+    std::string value, label;
+};
+
+struct PropertyInclusion {
+    std::string id, label, checkmark;
+    bool selected = false;
+};
+
+struct PropertyField {
+    std::string id, label, draft;
+    PropertyKind kind = PropertyKind::Text;
+    PropertyRange range;
+    std::vector<PropertyChoice> choices;
+    std::optional<PropertyInclusion> inclusion;
+    std::string placeholder;
+    bool enabled = true;
+};
+
+struct PropertyValidation {
+    std::optional<PropertyValue> value;
+    std::string error;
+    explicit operator bool() const { return value.has_value(); }
+};
+
+// Render native RmlUi controls with stable IDs. A host can style .property
+// and .field-label and handle value changes and inclusion by control ID.
+std::string property_panel_markup(const std::vector<PropertyField>& fields);
+std::string property_field_markup(const PropertyField& field);
+
+// Validate on commit so the form can retain partially entered numeric drafts.
+// Callers still control persistence and whether an optional field is included.
+PropertyValidation validate_property(const PropertyField& field, std::string_view draft);
+
+}

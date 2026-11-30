@@ -1,0 +1,271 @@
+#pragma once
+
+#include <rmlui_visual/accessibility.hpp>
+#include <rmlui_visual/activity_bar.hpp>
+#include <rmlui_visual/collection.hpp>
+#include <rmlui_visual/contrast.hpp>
+#include <rmlui_visual/quick_pick.hpp>
+#include <rmlui_visual/status_bar.hpp>
+#include <rmlui_visual/view_header.hpp>
+#include <rmlui_visual/editor_tabs.hpp>
+#include <rmlui_visual/widgets.hpp>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+struct GLFWwindow;
+namespace Rml { class Context; }
+
+namespace rmlui_visual {
+
+enum class Section { Activity, Utility, Toolbar };
+inline constexpr auto toolbar_overflow_id = "workbench-toolbar-more";
+inline constexpr auto toolbar_title_id = "workbench-toolbar-title";
+inline constexpr auto command_center_mount = "command-center";
+inline constexpr float command_center_min_width = 104;
+
+enum class CommandCenterAction { QuickOpen, CommandPalette };
+
+struct CommandCenterLabels {
+    std::string_view quick_open, compact_search, command_palette, commands;
+};
+
+std::string command_center_control(CommandCenterAction action);
+
+struct Control {
+    std::string id;
+    Section section = Section::Toolbar;
+    unsigned group = 0;
+    std::string glyph;
+    unsigned required_since = 1;
+    unsigned overflow_priority = 0;
+};
+
+struct ControlState {
+    std::string_view label;
+    bool enabled = true;
+    bool selected = false;
+    bool visible = true;
+};
+
+struct ViewDropZone {
+    std::string container;
+    Rect bounds;
+    std::optional<ViewArea> home_area;
+};
+
+struct Input {
+    float x = 0, y = 0, wheel = 0;
+    bool down = false, up = false, tab = false, enter = false, space = false;
+    bool shift = false, ctrl = false;
+    CollectionNavigation collection_navigation = CollectionNavigation::None;
+    bool context_click = false, context_key = false;
+    bool cancel_view_drag = false;
+    bool middle_down = false, middle_up = false;
+};
+
+struct QuickPickInput {
+    Input pointer;
+    std::u32string_view text;
+    std::vector<QuickPickKey> keys;
+    bool alt = false;
+};
+
+struct Frame {
+    int width = 1, height = 1;
+    float scale = 1, framebuffer_scale = 1;
+    bool light = false, blocked = false;
+    std::uint64_t icon_revision = 0;
+    std::optional<ContrastColors> contrast;
+};
+
+struct FontFace {
+    const unsigned char* data;
+    std::size_t size;
+    std::string family;
+    bool fallback = false, bold = false;
+};
+
+using Color = std::array<std::uint8_t, 4>;
+
+struct IconVertex {
+    float x, y, u, v;
+    Color premultiplied;
+};
+
+struct IconMesh {
+    std::vector<IconVertex> vertices;
+    std::vector<int> triangles;
+    int texture_width = 0, texture_height = 0;
+    std::vector<unsigned char> premultiplied_rgba;
+};
+
+using IconBuilder = std::function<IconMesh(std::string_view, float width, float height, Color)>;
+
+struct DocumentFiles {
+    std::filesystem::path markup, stylesheet;
+    unsigned latest_schema = 1;
+    std::function<std::string(std::string)> resolve_stylesheet;
+};
+
+struct Options {
+    std::vector<Control> controls;
+    std::vector<FontFace> fonts;
+    IconBuilder build_icon;
+    std::string icon_element = "workbench-icon";
+    std::optional<DocumentFiles> document;
+    float activity_tooltip_gap = 8, toolbar_tooltip_gap = 6;
+    bool render_drop_indicator = true;
+};
+
+// The owning UI thread keeps the GLFW OpenGL context current during creation,
+// rendering and destruction. One workbench may own the RmlUi runtime at a time.
+// The host keeps each FontFace's bytes alive through destruction.
+class Workbench {
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+    friend class ViewStack;
+    void set_view_sash_state(std::string_view mount, std::optional<std::size_t> hovered,
+        std::optional<std::size_t> active);
+public:
+    Workbench(GLFWwindow* window, Options options);
+    ~Workbench();
+    Workbench(const Workbench&) = delete;
+    Workbench& operator=(const Workbench&) = delete;
+
+    // States follow the registered control order. Labels are copied on update.
+    void update(const Frame& frame, const std::vector<ControlState>& states);
+    void input(const Input& input, const ViewLayout* views = nullptr);
+    std::vector<std::string> take_commands();
+
+    float rail_width() const;
+    void set_activity(const std::vector<ActivityItem>& items);
+    void set_activity_position(ActivityBarPosition position, SideBarPosition sidebar = SideBarPosition::Left);
+    void place_rail(float x, float y, float height);
+    void place_rail(const Rect& bounds);
+    // A nonempty overflow label enables a single row. Overflow activation is
+    // reported by take_commands() with toolbar_overflow_id.
+    float place_toolbar(float x, float y, float width, std::string_view title = {},
+        std::string_view overflow_label = {}, bool overflow_actions = false);
+    const std::vector<std::string>& toolbar_overflow() const;
+    void set_toolbar_visible(bool visible);
+    // The slot is the available part of the host's top bar. The bar's bottom
+    // edge also marks the top of the tooltip area.
+    Rect place_command_center(const Rect& slot, const CommandCenterLabels& labels,
+        bool quick_open_enabled = true, bool palette_enabled = true);
+    std::vector<CommandCenterAction> take_command_center_actions();
+    // Status items carry captured targets. Hosts validate them before dispatch.
+    void place_status_bar(const Rect& slot, const StatusBarSnapshot&);
+    std::vector<StatusInvocation> take_status_actions();
+    bool focus_status_bar();
+    bool status_bar_focused() const;
+    // Positions the shared container header in the host's logical coordinates.
+    // The returned height leaves room to mount the selected application view.
+    float place_view_header(const std::vector<ViewHeaderItem>& items, float x, float y, float width,
+        float maximum_height = 0, std::string_view mount = {}, bool compact = false);
+    void hide_view_header(std::string_view mount = {});
+    Rect view_header_bounds(std::string_view mount = {}) const;
+    std::vector<std::string> take_view_commands(std::string_view mount = {});
+    std::vector<EditorTabGesture> take_editor_tab_gestures();
+    void place_view_sashes(std::string_view mount, const std::vector<Rect>& sashes);
+    bool focus_view_header(std::string_view mount = {});
+    bool view_header_focused(std::string_view mount = {}) const;
+    void set_view_drop_zones(std::vector<ViewDropZone> zones);
+    void set_container_drop_zones(std::vector<ContainerDropZone> zones);
+    void set_editor_drop_zones(std::vector<EditorDropZone> zones);
+    bool view_drag_active() const;
+    Rect view_drop_indicator() const;
+    std::optional<ViewPlacement> take_view_placement();
+    std::optional<ContainerPlacement> take_container_placement();
+    bool focus_view_tab(std::string_view view);
+
+    // Interactive sashes (for region splitters and N-way editor grids).
+    void place_sashes(std::string_view mount, const std::vector<SashDescriptor>& sashes);
+    std::vector<SashDelta> take_sash_deltas();
+    bool sash_active() const;
+    SashCursor sash_cursor() const;
+
+    // Breadcrumbs, overlays, and action bars.
+    float place_breadcrumbs(std::string_view mount, const Rect& slot, const std::vector<BreadcrumbItem>& items);
+    void hide_breadcrumbs(std::string_view mount);
+    std::optional<std::string> take_breadcrumb_activation(std::string_view mount);
+    Rect place_overlay(const OverlayWidgetSpec& spec, const Rect& viewport);
+    void hide_overlay(std::string_view id);
+    bool overlay_contains(float x, float y) const;
+    std::optional<OverlayEvent> take_overlay_event();
+    float place_action_bar(std::string_view mount, const Rect& slot, const std::vector<ActionBarItem>& items);
+    void hide_action_bar(std::string_view mount);
+    std::vector<std::string> take_action_bar_commands(std::string_view mount);
+    // Use a stable mount ID for each independently visible collection.
+    // The owning overload reuses an immutable snapshot until the provider replaces it.
+    void place_collection(const CollectionSnapshot&, const Rect&, std::string_view mount = {});
+    void place_collection(std::shared_ptr<const CollectionSnapshot>, const Rect&, std::string_view mount = {});
+    void hide_collection(std::string_view mount = {});
+    // Hides mounts omitted since the last update(). Their state survives hiding.
+    void finish_collections();
+    Rect collection_bounds(std::string_view mount = {}) const;
+    CollectionViewport collection_viewport(std::string_view mount = {}) const;
+    std::string_view collection_selection(std::string_view mount = {}) const;
+    // Hosts with native selection authority can apply an ID or clear the selection.
+    bool select_collection_row(std::string_view row, std::string_view mount = {}, bool reveal = false);
+    // Returns an explicit pointer or keyboard activation for the current snapshot.
+    std::optional<std::string> take_collection_activation(std::string_view mount = {});
+    // Tree disclosure and modifier-aware selection are reported to the provider.
+    std::optional<CollectionInteraction> take_collection_interaction(std::string_view mount);
+    // Queries the current native selection only for rendered rows, during this call.
+    void select_collection_rows(std::string_view primary, const std::function<bool(std::string_view)>&,
+        std::string_view mount);
+    bool focus_collection(std::string_view mount = {});
+    bool collection_focused() const;
+    bool collection_focused(std::string_view mount) const;
+    // Quick Pick owns input while open. Render it in the host's popup layer.
+    void open_quick_pick(QuickPickPrompt prompt);
+    void update_quick_pick(QuickPickPrompt, const QuickPickHeader&, std::optional<std::string_view> query = {});
+    bool quick_pick_open() const;
+    std::string_view quick_pick_query() const;
+    void close_quick_pick();
+    // Limits are in logical coordinates. Returns the actual popup height.
+    float place_quick_pick(const std::vector<CommandContribution>& items, const Rect& limits);
+    // A menu uses the same input session as Quick Pick. The limits enclose
+    // the entire menu, and the returned rectangle is its popup hit area.
+    Rect place_view_menu(const std::vector<CommandContribution>& items, const Rect& anchor, const Rect& limits);
+    void input_quick_pick(const QuickPickInput& input);
+    std::optional<QuickPickResult> take_quick_pick_result(bool keep_open = false);
+    // An empty ID returns the search field. Other IDs refer to visible rows.
+    Rect quick_pick_bounds(std::string_view id = {}, QuickPickPart part = QuickPickPart::Row) const;
+    std::optional<Rect> quick_pick_caret() const;
+    void render_quick_pick(int framebuffer_width, int framebuffer_height);
+    Rect bounds(std::string_view id) const;
+    bool contains(float x, float y) const;
+    bool focus_section(Section section);
+    bool toolbar_focused() const;
+    bool focus_control(std::string_view id);
+    std::string_view focused_control() const;
+    void clear_focus();
+    bool keyboard_active() const;
+
+    // Host controls use IDs starting with "host/". Host requests run on the
+    // UI thread and must recheck the current view and command availability.
+    // While a Quick Pick owns input, only its controls are exposed.
+    bool accessibility_observed() const;
+    void publish_accessibility(AccessibilityFrame host = {});
+    std::vector<AccessibilityRequest> take_accessibility_requests();
+
+    bool reload();
+    const std::string& error() const;
+    unsigned generation() const;
+    void render(int framebuffer_width, int framebuffer_height);
+    // Clear and render a host context and the workbench with the same renderer.
+    // Reserve transparent host regions for the workbench chrome. When the
+    // frame is blocked, host content renders last so its modal can cover it.
+    void render(int framebuffer_width, int framebuffer_height, Rml::Context& content);
+};
+
+}

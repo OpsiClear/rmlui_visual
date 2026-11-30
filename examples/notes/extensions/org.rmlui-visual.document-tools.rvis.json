@@ -1,0 +1,49 @@
+{
+  "apiVersion": 5,
+  "id": "org.rmlui-visual.document-tools",
+  "title": "Document Tools",
+  "container": {
+    "area": "primarySidebar",
+    "presentation": "stacked",
+    "activityGlyph": "D"
+  },
+  "settings": [
+    {
+      "id": "inspection",
+      "title": "Document inspection",
+      "default": "enabled",
+      "choices": ["enabled", "paused"],
+      "keywords": "inspect current document metadata"
+    }
+  ],
+  "views": [
+    {
+      "id": "summary",
+      "title": "Document Actions",
+      "rows": [
+        {"id": "details", "title": "Inspect current document", "detail": "Use the view actions, editor tools, or Command Palette"}
+      ]
+    },
+    {
+      "id": "guidance",
+      "title": "Navigation",
+      "rows": [
+        {"id": "scope", "title": "Actions follow the open document", "detail": "Open a document to use inspection"}
+      ]
+    }
+  ],
+  "commands": [
+    {"id": "open", "title": "Show Document Tools", "revealView": "summary"},
+    {
+      "id": "inspect",
+      "title": "Inspect current document",
+      "handler": "workbench.document.inspect",
+      "editor": true,
+      "view": "summary",
+      "when": {"editor.hasDocument": true},
+      "enablement": {"config.inspection": "enabled"},
+      "disabledReason": "Document inspection is paused in Settings.",
+      "shortcut": "Ctrl+Shift+F12"
+    }
+  ]
+}

@@ -1,0 +1,676 @@
+#include <rmlui_visual/workbench.hpp>
+#include <rmlui_visual/actions.hpp>
+#include <rmlui_visual/context_keys.hpp>
+#include <rmlui_visual/editor_groups.hpp>
+#include <rmlui_visual/grid.hpp>
+#include <rmlui_visual/quick_pick.hpp>
+#include <rmlui_visual/split_view.hpp>
+#include <rmlui_visual/views.hpp>
+#include <rmlui_visual/workbench_layout.hpp>
+#include <rmlui_visual/widget_manager.hpp>
+#include <GLFW/glfw3.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+
+namespace {
+using namespace rmlui_visual;
+
+void check(bool passed, const char* message) {
+    if (!passed) throw std::runtime_error(message);
+}
+
+Options sample_options(const std::vector<unsigned char>& font) {
+    Options options;
+    options.controls = {
+        {"explore", Section::Activity, 0, "E"},
+        {"find", Section::Activity, 0, "F"},
+        {"theme", Section::Utility, 0, "T"},
+        {"toggle-details", Section::Toolbar, 0, "D"},
+        {"reset", Section::Toolbar, 1, "R"},
+        {"inspect", Section::Toolbar, 0, "I"},
+    };
+    options.fonts = {{font.data(), font.size(), "Workbench Sans"}};
+    return options;
+}
+
+ViewLayout sample_views() {
+    return ViewLayout({
+        {"explore", ViewArea::PrimarySideBar},
+        {"find", ViewArea::PrimarySideBar},
+        {"inspect", ViewArea::SecondarySideBar, false},
+        {"details", ViewArea::Panel, false},
+    });
+}
+
+void verify_models() {
+    auto views = sample_views();
+    views.reveal("find");
+    views.reveal("inspect");
+    views.reveal("details");
+    check(views.selected(ViewArea::PrimarySideBar) == "find" &&
+        views.selected(ViewArea::SecondarySideBar) == "inspect" &&
+        views.selected(ViewArea::Panel) == "details", "View contributions changed other regions' selection");
+    views.close("explore");
+    views.set_collapsed(ViewArea::PrimarySideBar, true);
+    check(!views.visible("find") && views.open("find") && views.visible("inspect"),
+        "Collapsing a sidebar closed a view or hid the other sidebar");
+    views.reveal("find");
+    check(views.visible("find") && !views.visible("explore"), "Revealing a view reopened a closed sibling");
+    views.place("inspect", ViewArea::Panel);
+    views.reveal("inspect");
+    check(views.selected(ViewArea::Panel) == "inspect" && views.selected(ViewArea::PrimarySideBar) == "find",
+        "Moving a view changed the independent sidebar selection");
+
+    const std::vector<CommandContribution> commands = {
+        {"sample.inspect", "Inspect details", "View", "", false},
+        {"sample.details", "Show details", "View", "Ctrl+D"},
+        {"sample.clear", "Clear details", "Editor", ""},
+    };
+    QuickPick pick;
+    pick.update("VIEW details", commands);
+    check(pick.results().size() == 2 && pick.selected() == 1,
+        "Quick pick needs to match multiple terms and skip unavailable commands");
+    pick.move(1, commands);
+    check(pick.selected() == 1, "Keyboard selection moved to a disabled command");
+    pick.update("details", commands);
+    check(pick.selected() == 2, "Search should select the first available result");
+    pick.move(1, commands);
+    check(pick.selected() == 1, "Keyboard selection did not advance to another command");
+    pick.update("missing command", commands);
+    check(pick.results().empty() && !pick.selected(), "No match must not retain any selection");
+
+    ViewLayout grouped({{"events",ViewArea::Panel},{"details",ViewArea::Panel},{"index",ViewArea::PrimarySideBar}},
+        {{"output",ViewArea::Panel,{"details","events"}}});
+    check(grouped.selected_container(ViewArea::Panel) == "output" && grouped.selected(ViewArea::Panel) == "details",
+        "Container must honor its contributed order");
+    grouped.reveal("events");
+    grouped.set_view_collapsed("details",true);
+    check(grouped.selected(ViewArea::Panel) == "events" && grouped.visible("details") && grouped.view_collapsed("details"),
+        "Collapsing a child must leave it registered and preserve the other child's selection");
+    check(grouped.move_view("events","index",1) && grouped.container("events") == "index" &&
+        grouped.area("events") == ViewArea::PrimarySideBar,"Move a view into an existing container");
+    grouped.reset_view_location("events");
+    check(grouped.views("output") == std::vector<std::string_view>{"details","events"},"Reset one view's location and order");
+
+    const std::vector<ViewContribution> contributions = {
+        {"index",ViewArea::PrimarySideBar}, {"search",ViewArea::PrimarySideBar},
+        {"details",ViewArea::Panel}, {"events",ViewArea::Panel}, {"extra\nreadout",ViewArea::Floating}
+    };
+    const std::vector<ContainerContribution> containers = {{"output",ViewArea::Panel,{"details","events"}}};
+    ViewLayout saved(contributions,containers);
+    saved.move_container("search",ViewArea::PrimarySideBar,0);
+    saved.move_view("details","output",1);
+    saved.reveal("details");
+    saved.set_view_collapsed("events",true);
+    saved.close("extra\nreadout");
+    saved.set_collapsed(ViewArea::Panel,true);
+    saved.extent(ViewArea::Panel)={.375f,true};
+    const auto snapshot=saved.serialize();
+    check(snapshot.find_first_of("\r\n")==std::string::npos,"Stable IDs cannot extend a preference line");
+    ViewLayout reopened(contributions,containers);
+    check(reopened.restore(snapshot) && reopened.serialize()==snapshot,"Portable layout round trip");
+    check(reopened.preferred(ViewArea::PrimarySideBar)=="search" && reopened.preferred(ViewArea::Panel)=="details" &&
+        reopened.views("output")==std::vector<std::string_view>{"events","details"} && reopened.view_collapsed("events") &&
+        !reopened.open("extra\nreadout") && reopened.collapsed(ViewArea::Panel) &&
+        reopened.extent(ViewArea::Panel).fraction==.375f && reopened.extent(ViewArea::Panel).maximized,
+        "Restore region order, preferred child, hidden views and panel size");
+    ViewLayout replacement({{"index",ViewArea::PrimarySideBar},{"notes",ViewArea::PrimarySideBar}});
+    check(replacement.restore(snapshot) && replacement.selected(ViewArea::PrimarySideBar)=="index" &&
+        replacement.open("notes"),"Missing contributions fall back and new contributions retain their defaults");
+    check(!reopened.restore(snapshot.substr(0,snapshot.size()-2)) && reopened.serialize()==snapshot,
+        "Truncated layout must not partially change state");
+
+    PanelSize panel;
+    panel.resize(150,600);
+    const auto normal=panel.height(600,120,180);
+    panel.maximized=true;
+    check(panel.height(600,120,180) == 600,"Maximize panel");
+    panel.maximized=false;
+    check(normal == 150 && panel.height(600,120,180) == normal,"Restore the resized panel");
+
+    ActionRegistry actions;
+    bool available=false;
+    int invoked=0;
+    actions.add({"sample.output","Output","View",{}, {}, {{"palette",1,0},{"panel",0,0}}},
+        [&]{++invoked;},[&]{return ActionStatus{true,available,false,available?"":"Waiting for source"};});
+    const auto item=actions.actions_at("palette");
+    const auto described=actions.describe("sample.output");
+    check(item.size()==1 && item.front().group==1 && described &&
+        described->status.disabled_reason==item.front().status.disabled_reason &&
+        item.front().status.disabled_reason=="Waiting for source" &&
+        !actions.invoke("sample.output") && invoked==0,"Disabled command must stay discoverable and refuse invocation");
+    available=true;
+    check(actions.actions_at("panel").front().status.enabled && actions.invoke("sample.output") &&
+        invoked==1,"Two surfaces must use one binding and live status");
+    check(actions.remove("sample.output") && actions.actions_at("palette").empty() &&
+        !actions.describe("sample.output") && !actions.invoke("sample.output"),"Removing a contribution must retire all placements");
+
+    // ContextKeyService & WhenClause
+    ContextKeyService root_ctx;
+    root_ctx.set("panelPosition", std::string("bottom"));
+    root_ctx.set("editorGroupCount", 2.0);
+    root_ctx.set("sideBarVisible", true);
+    check(root_ctx.revision() == 3, "Context inserts did not advance revision");
+    root_ctx.set("panelPosition", "bottom");
+    root_ctx.set("editorGroupCount", ContextValue{2.0});
+    root_ctx.set(ctx_sidebar_visible, true);
+    check(root_ctx.revision() == 3 && !root_ctx.remove("missing"), "No-op context update advanced revision");
+    root_ctx.set_string(ctx_panel_position, "right");
+    check(root_ctx.revision() == 4 && root_ctx.get(ctx_panel_position) == ContextValue{std::string("right")},
+        "String context update did not store the new value");
+    root_ctx.set(ctx_panel_position, "bottom");
+    ContextKeyService transient;
+    transient.clear();
+    transient.set("", true);
+    check(transient.revision() == 0, "Empty context operations changed revision");
+    transient.set("value", false);
+    check(transient.remove("value") && transient.revision() == 2, "Context removal failed to advance revision");
+    transient.set("value", true);
+    transient.clear();
+    transient.clear();
+    check(transient.revision() == 4, "Context clear revision did not reflect the mutation");
+
+    ContextKeyService child_ctx(&root_ctx);
+    child_ctx.set("focusedView", std::string("notes.outline"));
+    const auto clause = WhenClause::parse("sideBarVisible && (panelPosition == 'bottom' || panelPosition == 'left') && focusedView in 'notes.draft, notes.outline' && editorGroupCount != 1");
+    check(clause && clause->evaluate(child_ctx), "WhenClause failed compound expression evaluation");
+    check(!WhenClause::parse("a && (b"), "Malformed WhenClause should fail to parse");
+    const auto compare = [&](std::string_view expression, bool expected) {
+        const auto condition = WhenClause::parse(expression);
+        check(condition && condition->evaluate(child_ctx) == expected, "Unexpected numeric or membership result");
+    };
+    compare("editorGroupCount > 1 && editorGroupCount >= 2 && editorGroupCount < 3 && editorGroupCount <= 2", true);
+    compare("sideBarVisible >= 1 && editorGroupCount > true", true);
+    compare("editorGroupCount >= '2' || missing < 1 || panelPosition > 0", false);
+    compare("panelPosition not in 'left, right' && missing not in 'left' && editorGroupCount not in '2'", true);
+    compare("panelPosition not in 'bottom, right'", false);
+    check(!WhenClause::parse("panelPosition not 'left'"), "Malformed negated membership parsed");
+    actions.use_context_keys(&child_ctx);
+    int ctx_hits = 0;
+    actions.add({"ctx.only", "Context Action", "View", {}, {}, {{"palette", 0, 0}}, "focusedView == 'notes.outline'", "sideBarVisible"},
+        [&] { ++ctx_hits; });
+    check(actions.status("ctx.only").visible && actions.status("ctx.only").enabled && actions.invoke("ctx.only") && ctx_hits == 1,
+        "ActionRegistry when/enablement failed when active");
+    child_ctx.set("sideBarVisible", false);
+    check(actions.status("ctx.only").visible && !actions.status("ctx.only").enabled && !actions.invoke("ctx.only"),
+        "ActionRegistry enablement did not disable action");
+    child_ctx.set("focusedView", std::string("other"));
+    check(!actions.status("ctx.only").visible && actions.actions_at("palette").empty(),
+        "ActionRegistry when clause did not hide action");
+
+    // SplitView & Grid
+    SplitView split(Orientation::Horizontal, {{"left", 40.f, 400.f, 1.f}, {"right", 40.f, 400.f, 1.f}});
+    auto split_res = split.layout({0, 0, 400, 200}, 1.f, "test");
+    check(split_res.panes.size() == 2 && split_res.sashes.size() == 1, "SplitView did not create panes and sash");
+    check(split.resize_sash(0, 60.f, 400.f, 1.f), "SplitView resize_sash failed");
+    split_res = split.layout({0, 0, 400, 200}, 1.f, "test");
+    check(split_res.panes[0].second.width > split_res.panes[1].second.width + 80.f, "SplitView resize did not shift weights");
+    split.reset_sash(0);
+    split_res = split.layout({0, 0, 400, 200}, 1.f, "test");
+    check(std::abs(split_res.panes[0].second.width - split_res.panes[1].second.width) < 1.f, "SplitView reset_sash failed");
+
+    Grid grid("0");
+    check(grid.split("0", SplitDirection::Right, "1") && grid.split("1", SplitDirection::Down, "2"),
+        "Grid failed N-way horizontal + vertical split");
+    std::vector<SashDescriptor> grid_sashes;
+    const auto grid_leaves = grid.layout({0, 0, 800, 600}, 1.f, &grid_sashes);
+    check(grid_leaves.size() == 3 && grid_sashes.size() == 2, "Grid layout did not emit 3 leaves and 2 sashes");
+    check(grid.neighbor("0", SplitDirection::Right, {0, 0, 800, 600}, 1.f) == "1", "Grid neighbor lookup failed");
+    const auto grid_saved = grid.serialize();
+    Grid grid_restored;
+    check(grid_restored.restore(grid_saved) && grid_restored.serialize() == grid_saved, "Grid serialization round-trip failed");
+    check(grid.remove("1") && grid.leaf_count() == 2 && !grid.contains("1"), "Grid remove did not collapse leaf");
+
+    // ViewLayout v4 & EditorGroups N-way split
+    auto v4 = sample_views();
+    v4.set_panel_position(PanelPosition::Right);
+    v4.set_activity_bar_position(ActivityBarPosition::Top);
+    v4.set_sidebar_position(SideBarPosition::Right);
+    const auto v4_saved = v4.serialize();
+    check(v4_saved.rfind("rmlui-visual-layout/4 ", 0) == 0, "ViewLayout did not emit v4 for non-default chrome");
+    auto v4_reopened = sample_views();
+    check(v4_reopened.restore(v4_saved) && v4_reopened.panel_position() == PanelPosition::Right &&
+        v4_reopened.activity_bar_position() == ActivityBarPosition::Top &&
+        v4_reopened.sidebar_position() == SideBarPosition::Right, "ViewLayout v4 restore failed");
+
+    v4.reveal("details");
+    for (auto position : {PanelPosition::Left, PanelPosition::Right}) {
+        v4.set_panel_position(position);
+        const auto layout = WorkbenchLayout::compose({30, 40, 900, 600}, {24, 42, 24}, v4, 1.f);
+        check(layout.panel.width > 0 && (position == PanelPosition::Left
+            ? layout.panel.x + layout.panel.width <= layout.dock_area.x
+            : layout.dock_area.x + layout.dock_area.width <= layout.panel.x),
+            "Side panel overlaps the dock");
+    }
+
+    EditorGroups<std::string> canonical;
+    check(canonical.is_canonical_two_column(), "Empty editor lost its canonical leaf");
+    canonical.open("left");
+    canonical.open("right");
+    check(canonical.split_with_tab("right", 0, SplitDirection::Right) && canonical.is_canonical_two_column(),
+        "Equal horizontal groups should be canonical");
+    std::vector<SashDescriptor> columns;
+    canonical.layout_groups({0, 0, 800, 600}, 1.f, &columns);
+    check(columns.size() == 1 && canonical.resize_sash(columns[0].id, 32.f, {0, 0, 800, 600}, 1.f) &&
+        !canonical.is_canonical_two_column(), "Resized editor was treated as an exact equal split");
+    check(canonical.reset_sash(columns[0].id) && canonical.is_canonical_two_column(),
+        "Resetting the editor sash did not restore equal columns");
+    check(canonical.close("left") && canonical.is_canonical_two_column(), "Right-only editor lost canonical identity");
+
+    EditorGroups<std::string> eg;
+    eg.open("a");
+    eg.open("b");
+    eg.open("c");
+    check(eg.split_with_tab("b", 0, SplitDirection::Down) && eg.active_groups().size() == 2 && eg.focused() == 1,
+        "EditorGroups split_with_tab failed");
+    check(!eg.is_canonical_two_column(), "Vertical editor split was treated as canonical");
+    check(eg.split_with_tab("c", 1, SplitDirection::Right) && eg.active_groups().size() == 3,
+        "EditorGroups third group split failed");
+    check(eg.close("b") && eg.active_groups().size() == 2, "Closing last tab in a split group did not collapse group");
+    check(eg.close("c") && eg.group_count() == 2 && eg.is_canonical_two_column(),
+        "Closing trailing third group did not compact back to canonical layout");
+    EditorGroups<std::string> malformed_eg;
+    check(!malformed_eg.restore_grid(
+              {{{"a"}, "a"}, {{"b"}, "b"}}, 0, {}, "rmlui-visual-grid/1 L 616263") &&
+          !malformed_eg.restore_grid(
+              {{{"a"}, "a"}, {{"b"}, "b"}}, 0, {}, "rmlui-visual-grid/1 L 3939393939393939393939393939393939393939"),
+        "Malformed grid leaf ID must fail restore_grid without throwing");
+
+    // 2. WhenClause regex + parent/child revision invalidation + Grid dotted prefix & min_leaf_size + SashController reset.
+    const auto regex_clause = WhenClause::parse("focusedView =~ /^notes\\.out/i");
+    check(regex_clause && !WhenClause::parse("focusedView =~ /[unclosed/"),
+        "WhenClause regex parser did not accept valid pattern or reject malformed regex");
+    child_ctx.set("focusedView", std::string("Notes.Outline"));
+    check(regex_clause->evaluate(child_ctx), "WhenClause regex failed case-insensitive match");
+    root_ctx.set("parentGate", false);
+    int gate_hits = 0;
+    actions.add({"ctx.gate", "Gate", "View", {}, {}, {}, "parentGate"}, [&] { ++gate_hits; });
+    check(!actions.status("ctx.gate").visible, "Parent context key did not gate child action");
+    root_ctx.set("parentGate", true);
+    check(actions.status("ctx.gate").visible && actions.invoke("ctx.gate") && gate_hits == 1,
+        "Parent context revision did not invalidate cached action status");
+
+    Grid dotted_grid("a");
+    check(dotted_grid.split("a", SplitDirection::Right, "b") && dotted_grid.split("b", SplitDirection::Down, "c"),
+        "Dotted prefix grid setup failed");
+    std::vector<SashDescriptor> dotted_sashes;
+    const auto min_leaves = dotted_grid.layout({0, 0, 120, 120}, 1.f, &dotted_sashes, "editor.grid", 48.f);
+    check(min_leaves.size() == 3 && !dotted_sashes.empty(), "Dotted prefix grid layout failed");
+    check(dotted_grid.resize_sash(dotted_sashes.front().id, 20.f, {0, 0, 120, 120}, 1.f, 48.f) &&
+          dotted_grid.reset_sash(dotted_sashes.front().id),
+        "Grid resize/reset failed with dotted sash prefix");
+    Grid clamped_grid("left");
+    clamped_grid.split("left", SplitDirection::Right, "right", 0.1f);
+    clamped_grid.resize_sash("grid:0", -200.f, {0, 0, 200, 100}, 1.f, 48.f);
+    const auto clamped_leaves = clamped_grid.layout({0, 0, 200, 100}, 1.f, nullptr, "grid", 48.f);
+    check(clamped_leaves.size() == 2 && clamped_leaves[0].bounds.width >= 47.5f,
+        "Grid::layout ignored min_leaf_size floor");
+
+    SashController sash_ctrl;
+    sash_ctrl.set_sashes("m", {{"s0", Orientation::Vertical, {10, 0, 10, 100}, {14, 0, 2, 100}, true}});
+    check(sash_ctrl.handle_pointer(15.f, 20.f, true, false, false, false) && sash_ctrl.active(),
+        "SashController failed to start drag");
+    sash_ctrl.set_sashes("m", {});
+    check(!sash_ctrl.active(), "SashController kept active drag after sash removal");
+
+    for (auto side : {PanelPosition::Left, PanelPosition::Right}) {
+        auto side_views = sample_views();
+        side_views.set_panel_position(side);
+        side_views.set_collapsed(ViewArea::Panel, true);
+        const auto side_layout = WorkbenchLayout::compose({0, 0, 900, 600}, {24, 48, 24}, side_views, 1.f);
+        const auto strip = side_layout.view_drop_area(ViewArea::Panel, PanelAlignment::FullWidth, 1.f);
+        check(strip.width > 0.f && strip.height >= side_layout.work_area.height - 1.f &&
+            (side == PanelPosition::Left ? strip.x == side_layout.work_area.x
+                                         : strip.x + strip.width == side_layout.work_area.x + side_layout.work_area.width),
+            "Collapsed side panel did not produce vertical edge drop strip");
+    }
+}
+
+void verify(Workbench& workbench, std::vector<ControlState> states) {
+    verify_models();
+    Frame frame{900,600};
+    workbench.update(frame, states);
+    workbench.place_rail(0, 0, 600);
+    workbench.place_toolbar(240, 0, 660);
+    check(workbench.focus_section(Section::Activity) && workbench.focused_control() == "explore",
+        "Keyboard can enter an activity without a pointer click");
+    Input next;
+    next.tab = true;
+    workbench.input(next);
+    check(workbench.focused_control() == "find", "Tab enters the next retained control");
+    check(workbench.reload() && workbench.focused_control() == "find", "Reload preserves the focused control by ID");
+    Input activate;
+    activate.enter = true;
+    workbench.input(activate);
+    check(workbench.take_commands() == std::vector<std::string>{"find"}, "Retained focus activates without a click");
+    workbench.clear_focus();
+    check(!workbench.keyboard_active() && workbench.focused_control().empty(), "Host can return focus to its content");
+    auto click = [&](const char* id) {
+        const auto b = workbench.bounds(id);
+        check(b.width > 0 && b.height > 0, "Contributed control has no bounds");
+        const auto x = b.x + b.width / 2, y = b.y + b.height / 2;
+        workbench.input({x,y,0,true});
+        workbench.input({x,y,0,false,true});
+        return workbench.take_commands();
+    };
+    check(click("find") == std::vector<std::string>{"find"}, "Activity contribution did not dispatch");
+    check(click("theme") == std::vector<std::string>{"theme"}, "Utility contribution did not dispatch");
+    check(click("toggle-details") == std::vector<std::string>{"toggle-details"}, "Toolbar contribution did not dispatch");
+    check(click("inspect") == std::vector<std::string>{"inspect"}, "Contributed secondary view action did not dispatch");
+    check(workbench.bounds("toggle-details").x < workbench.bounds("inspect").x &&
+        workbench.bounds("inspect").x < workbench.bounds("reset").x, "Separated contributions in the same toolbar group became split");
+
+    const Rect status_slot{0, 576, 900, 24};
+    StatusBarSnapshot status{"sample/status", "Status Bar", {
+        {"right", "Right action", {}, {}, "right-target", true, true, false, StatusAlignment::Right},
+        {"left", "Left action"}}};
+    const auto left_id = status_control_id("left");
+    const auto right_id = status_control_id("right");
+    workbench.place_status_bar(status_slot, status);
+    const auto left = workbench.bounds(left_id);
+    const auto right = workbench.bounds(right_id);
+    check(left.width > 0 && right.width > 0 && right.height > 0 && left.x + left.width < right.x &&
+        right.x + right.width >= status_slot.width - 1, "Status actions did not lay out at opposite ends");
+    check(workbench.focus_status_bar() && workbench.focused_control() == left_id,
+        "Status focus did not start from the visual left");
+    Input rightward;
+    rightward.collection_navigation = CollectionNavigation::Right;
+    workbench.input(rightward);
+    check(workbench.focused_control() == right_id, "Right did not focus the right-aligned status action");
+    click(right_id.c_str());
+    const auto status_actions = workbench.take_status_actions();
+    check(status_actions.size() == 1 && status_actions[0].id == "right" && status_actions[0].target == "right-target",
+        "Click did not dispatch the right-aligned status action");
+    check(workbench.focus_control(right_id), "Could not focus the right-aligned status action");
+    status.items.front().alignment = StatusAlignment::Left;
+    workbench.place_status_bar(status_slot, status);
+    check(workbench.focused_control() == right_id && workbench.bounds(right_id).x < workbench.bounds(left_id).x,
+        "Realigning a status item did not rebuild layout and restore focus");
+    workbench.place_status_bar({}, {});
+
+    frame.contrast = ContrastColors{0x000000, 0xffffff, 0xffffff, 0x000000, 0xb3b3b3};
+    workbench.update(frame, states);
+    workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search, "Open selected"});
+    workbench.place_quick_pick({{"resume", u8"Re\u0301sume\u0301", "Documents", "Ctrl+R"}}, {250, 80, 400, 280});
+    workbench.input_quick_pick({{}, U"R\u00c9SUM\u00c9"});
+    const auto row = workbench.quick_pick_bounds("resume");
+    const auto shortcut = workbench.quick_pick_bounds("resume", QuickPickPart::Shortcut);
+    check(row.width > 0 && shortcut.width > 0 && shortcut.x > row.x + row.width / 2 &&
+        shortcut.x + shortcut.width <= row.x + row.width, "Quick Pick did not retain the trailing shortcut keycap");
+    const auto x = row.x + row.width / 2, y = row.y + row.height / 2;
+    workbench.input_quick_pick({{x, y, 0, true}});
+    workbench.input_quick_pick({{x, y, 0, false, true}});
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+    const auto picked = workbench.take_quick_pick_result();
+    check(picked && picked->ids == std::vector<std::string>{"resume"},
+        "High-contrast Quick Pick lost the checked contribution after a Unicode filter");
+    frame.contrast.reset();
+
+    states[3].enabled = false;
+    workbench.update(frame, states);
+    check(!workbench.focus_control("toggle-details"), "Disabled control cannot acquire keyboard focus");
+    check(click("toggle-details").empty(), "Disabled contribution dispatched");
+    states[3].visible = false;
+    workbench.update(frame, states);
+    check(workbench.bounds("toggle-details").width == 0, "Hidden contribution has bounds");
+    frame.blocked = true;
+    workbench.update(frame, states);
+    check(click("find").empty(), "Blocked workbench dispatched a command");
+    workbench.set_toolbar_visible(false);
+    check(workbench.reload() && workbench.bounds("reset").width == 0, "Reload revealed the hidden toolbar");
+    workbench.set_activity_position(ActivityBarPosition::Top, SideBarPosition::Left);
+    workbench.place_rail({0, 24, 900, 28});
+    workbench.set_activity_position(ActivityBarPosition::Side, SideBarPosition::Left);
+    check(workbench.rail_width() > 0.f && workbench.rail_width() < 120.f,
+        "Switching Activity Bar from Top back to Side retained stale inline width");
+    workbench.render(900,600);
+    std::puts("Standalone view and command contributions, selection, input and reload passed");
+}
+
+void verify_editor_context(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    {
+        auto options = sample_options(font);
+        options.controls.clear();
+        Workbench badge_wb(window, std::move(options));
+        Frame f{900, 600};
+        badge_wb.update(f, {});
+        badge_wb.set_activity({
+            {"act-1", "Explorer", "E", true, "3", false},
+            {"act-2", "Search", "S", false, "!", true},
+        });
+        badge_wb.place_rail(0, 0, 600);
+        check(badge_wb.bounds("act-1").width > 0.f && badge_wb.bounds("act-2").width > 0.f,
+            "Badged activity buttons did not render");
+
+        const auto tabs = editor_tab_header({
+            {"doc-1", "Main.qpx", true, false, true, true},
+            {"doc-2", "Notes.qpx", false, true, true, false},
+        }, "More", "Close", false);
+        check(tabs.size() >= 4 && tabs[0].dirty && tabs[1].dirty && !tabs[2].dirty,
+            "editor_tab_header did not propagate dirty flag");
+        badge_wb.place_view_header(tabs, 60, 0, 500, 40, "ed-group", true);
+        const auto tab2_id = view_mount_control_id("ed-group", view_header_id(ViewHeaderAction::View, "doc-2"));
+        const auto tab2_box = badge_wb.bounds(tab2_id);
+        check(tab2_box.width > 0.f && tab2_box.height > 0.f, "Second editor tab missing bounds");
+        Input mid_down{};
+        mid_down.x = tab2_box.x + tab2_box.width * 0.5f;
+        mid_down.y = tab2_box.y + tab2_box.height * 0.5f;
+        mid_down.middle_down = true;
+        badge_wb.input(mid_down);
+        Input mid_up = mid_down;
+        mid_up.middle_down = false;
+        mid_up.middle_up = true;
+        badge_wb.input(mid_up);
+        const auto cmds = badge_wb.take_view_commands("ed-group");
+        check(cmds == std::vector<std::string>{view_header_id(ViewHeaderAction::EditorClose, "doc-2")},
+            "Middle-click on editor tab did not emit EditorClose");
+
+        // Switching between two already-open clean tabs takes the HeaderMount::sync fast path.
+        const auto clean_a = editor_tab_header({
+            {"doc-1", "Main.qpx", true, false, true, false},
+            {"doc-2", "Notes.qpx", false, false, true, false},
+        }, "More", "Close", false);
+        badge_wb.place_view_header(clean_a, 60, 0, 500, 40, "ed-clean", true);
+        const auto clean_b = editor_tab_header({
+            {"doc-1", "Main.qpx", false, false, true, false},
+            {"doc-2", "Notes.qpx", true, false, true, false},
+        }, "More", "Close", false);
+        badge_wb.place_view_header(clean_b, 60, 0, 500, 40, "ed-clean", true);
+        const auto close1 = badge_wb.bounds(view_mount_control_id("ed-clean", view_header_id(ViewHeaderAction::EditorClose, "doc-1")));
+        const auto close2 = badge_wb.bounds(view_mount_control_id("ed-clean", view_header_id(ViewHeaderAction::EditorClose, "doc-2")));
+        check(close1.width > 0.f && close2.width > 0.f, "Editor tab close bounds missing after selection switch");
+
+        OverlayWidgetSpec ov_spec;
+        ov_spec.id = "toast-check";
+        ov_spec.title = "Notice";
+        ov_spec.message = "Check";
+        ov_spec.severity = OverlaySeverity::Warning;
+        ov_spec.anchor = OverlayAnchor::BottomRight;
+        ov_spec.dismissible = true;
+        ov_spec.actions.push_back({"act", "Open", true, true});
+        const auto ov = badge_wb.place_overlay(ov_spec, {0.f, 0.f, 900.f, 600.f});
+        check(ov.width > 0.f && ov.height > 0.f, "Overlay failed to place");
+        check(badge_wb.overlay_contains(ov.x + ov.width * 0.5f, ov.y + ov.height * 0.5f),
+            "overlay_contains missed point inside visible overlay");
+        check(!badge_wb.overlay_contains(10.f, 10.f), "overlay_contains matched point outside overlay");
+        badge_wb.hide_overlay("toast-check");
+        check(!badge_wb.overlay_contains(ov.x + ov.width * 0.5f, ov.y + ov.height * 0.5f),
+            "overlay_contains matched hidden overlay");
+
+        CollectionSnapshot snap{"badged-list", "List", CollectionState::Ready, {}, {
+            {"r1", "First item", "detail", "", 0, std::nullopt, std::nullopt, std::nullopt, "42"},
+        }};
+        badge_wb.place_collection(snap, {60, 50, 300, 200}, "list-mount");
+        check(badge_wb.collection_bounds("list-mount").width > 0.f, "Badged collection did not mount");
+        badge_wb.render(900, 600);
+    }
+    auto options = sample_options(font);
+    options.controls.clear();
+    Workbench workbench(window, std::move(options));
+    const Frame frame{900,600};
+    workbench.update(frame, {});
+
+    auto layout = sample_views();
+    ActionRegistry actions;
+    ContextKeyService context;
+    WorkbenchController controller(layout, actions, context);
+    controller.sync_context_keys(&workbench, {}, 3, true);
+    controller.present(workbench, frame, {0, 48, 0});
+    check(context.get(ctx_editor_group_count) == ContextValue{3.0} &&
+        context.truthy(ctx_editor_has_document) && context.truthy(ctx_multiple_editor_groups),
+        "Present overwrote the host's editor context");
+    std::puts("Workbench present preserved host editor context");
+}
+
+struct Events {
+    Input input;
+};
+
+void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify_only) {
+    Workbench workbench(window, sample_options(font));
+    std::vector<ControlState> states = {
+        {"Explorer", true, true}, {"Find"}, {"Switch appearance"}, {"Toggle details"}, {"Reset layout"}, {"Inspector"}
+    };
+    if (verify_only) {
+        verify(workbench, states);
+        return;
+    }
+
+    Events events;
+    glfwSetWindowUserPointer(window, &events);
+    glfwSetScrollCallback(window, [](GLFWwindow* w, double, double y) {
+        static_cast<Events*>(glfwGetWindowUserPointer(w))->input.wheel += static_cast<float>(y);
+    });
+    glfwSetMouseButtonCallback(window, [](GLFWwindow* w, int button, int action, int) {
+        if (button != GLFW_MOUSE_BUTTON_LEFT) return;
+        auto& input = static_cast<Events*>(glfwGetWindowUserPointer(w))->input;
+        if (action == GLFW_PRESS) input.down = true;
+        if (action == GLFW_RELEASE) input.up = true;
+    });
+    glfwSetKeyCallback(window, [](GLFWwindow* w, int key, int, int action, int mods) {
+        if (action != GLFW_PRESS) return;
+        auto& input = static_cast<Events*>(glfwGetWindowUserPointer(w))->input;
+        input.shift = (mods & GLFW_MOD_SHIFT) != 0;
+        input.ctrl = (mods & GLFW_MOD_CONTROL) != 0;
+        if (key == GLFW_KEY_TAB) input.tab = true;
+        if (key == GLFW_KEY_ENTER) input.enter = true;
+        if (key == GLFW_KEY_SPACE) input.space = true;
+    });
+
+    auto views = sample_views();
+    bool light = false;
+    auto toggle_view = [&](std::string_view id) {
+        const auto area = views.area(id);
+        if (views.selected(area) == id) views.set_collapsed(area, true);
+        else views.reveal(id);
+    };
+    while (!glfwWindowShouldClose(window)) {
+        glfwPollEvents();
+        auto input = events.input;
+        events.input = {};
+        Frame frame;
+        int fb_width, fb_height;
+        glfwGetWindowSize(window, &frame.width, &frame.height);
+        glfwGetFramebufferSize(window, &fb_width, &fb_height);
+        if (!fb_width || !fb_height || !frame.width || !frame.height) {
+            glfwWaitEvents();
+            continue;
+        }
+        frame.framebuffer_scale = float(fb_width) / frame.width;
+        frame.light = light;
+        const auto view = views.selected(ViewArea::PrimarySideBar);
+        states[0].selected = view == "explore";
+        states[1].selected = view == "find";
+        states[3].selected = views.visible("details");
+        states[5].selected = views.visible("inspect");
+        workbench.update(frame, states);
+        workbench.take_accessibility_requests();
+        workbench.place_rail(0, 0, static_cast<float>(frame.height));
+        const float rail = workbench.rail_width();
+        const float side_width = view.empty() ? 0 : std::min(220.f, frame.width * .25f);
+        const float right_width = views.visible("inspect") ? std::min(200.f, frame.width * .25f) : 0;
+        const float editor_left = rail + side_width;
+        const float editor_width = std::max(1.f, frame.width - editor_left - right_width);
+        workbench.place_toolbar(editor_left, 0, editor_width);
+
+        double x, y;
+        glfwGetCursorPos(window, &x, &y);
+        input.x = static_cast<float>(x);
+        input.y = static_cast<float>(y);
+        workbench.input(input);
+        for (const auto& id : workbench.take_commands()) {
+            if (id == "theme") light = !light;
+            else if (id == "toggle-details") toggle_view("details");
+            else if (id == "reset") views.reset();
+            else toggle_view(id);
+        }
+        glfwSetWindowTitle(window, view == "find" ? "Workbench example / Find" : "Workbench example / Explorer");
+
+        glViewport(0, 0, fb_width, fb_height);
+        glClearColor(light ? .98f : .09f, light ? .98f : .11f, light ? .98f : .12f, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(static_cast<int>(rail * frame.framebuffer_scale), 0,
+            static_cast<int>(side_width * frame.framebuffer_scale), fb_height);
+        glClearColor(light ? .91f : .15f, light ? .93f : .17f, light ? .93f : .18f, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        if (right_width > 0) {
+            const int width = static_cast<int>(right_width * frame.framebuffer_scale);
+            glScissor(fb_width - width, 0, width, fb_height);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+        if (views.visible("details")) {
+            glScissor(static_cast<int>(editor_left * frame.framebuffer_scale), 0,
+                static_cast<int>(editor_width * frame.framebuffer_scale), fb_height / 4);
+            glClearColor(light ? .94f : .14f, light ? .95f : .16f, light ? .95f : .19f, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+        glDisable(GL_SCISSOR_TEST);
+        workbench.publish_accessibility();
+        workbench.render(fb_width, fb_height);
+        glfwSwapBuffers(window);
+    }
+    glfwSetWindowUserPointer(window, nullptr);
+}
+
+}
+
+int main(int argc, char** argv) {
+    if (argc < 2 || argc > 3 || (argc == 3 && std::string_view(argv[2]) != "--check")) {
+        std::fprintf(stderr, "Usage: rmlui_visual_example font-file [--check]\n");
+        return 2;
+    }
+    const bool verify = argc == 3;
+    try {
+        std::ifstream input(std::filesystem::u8path(argv[1]), std::ios::binary);
+        const std::vector<unsigned char> font{std::istreambuf_iterator<char>(input), {}};
+        check(!font.empty(), "Supply a readable TTF or OTF font file");
+        check(glfwInit(), "Cannot initialize GLFW");
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+#ifdef __APPLE__
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
+        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+#endif
+        if (verify) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        const std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window(
+            glfwCreateWindow(900, 600, "Workbench example", nullptr, nullptr), glfwDestroyWindow);
+        check(bool(window), "Cannot create an OpenGL window");
+        glfwMakeContextCurrent(window.get());
+        glfwSwapInterval(1);
+        run(window.get(), font, verify);
+        if (verify) verify_editor_context(window.get(), font);
+    } catch (const std::exception& e) {
+        glfwTerminate();
+        std::fprintf(stderr, "%s\n", e.what());
+        return 1;
+    }
+    glfwTerminate();
+    return 0;
+}

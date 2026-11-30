@@ -1,0 +1,50 @@
+include(CMakePackageConfigHelpers)
+
+set(rmlui_visual_config_dir "${CMAKE_INSTALL_LIBDIR}/cmake/rmlui_visual")
+set(rmlui_visual_resource_dir "${CMAKE_INSTALL_DATADIR}/rmlui_visual")
+
+function(rmlui_visual_install_target component)
+  install(TARGETS rmlui_visual_${component} EXPORT rmlui_visual_${component}_targets
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+  install(EXPORT rmlui_visual_${component}_targets NAMESPACE rmlui_visual::
+    FILE rmlui_visual-${component}-targets.cmake DESTINATION "${rmlui_visual_config_dir}")
+endfunction()
+
+rmlui_visual_install_target(model)
+install(DIRECTORY include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(FILES README.md DESTINATION "${rmlui_visual_resource_dir}")
+
+if(RMLUI_VISUAL_BUILD_WORKBENCH)
+  rmlui_visual_install_target(extensions)
+  rmlui_visual_install_target(workbench)
+  set(notes_dir "${rmlui_visual_resource_dir}/examples/notes")
+  install(FILES examples/notes/CMakeLists.txt examples/notes/notes.cpp
+    examples/notes/accessibility_check.cpp examples/notes/draft_index.c DESTINATION "${notes_dir}")
+  install(DIRECTORY examples/notes/extensions DESTINATION "${notes_dir}"
+    FILES_MATCHING PATTERN "*.rvis.json")
+  install(FILES examples/notes/resources/IBMPlexSans-Regular.ttf
+    examples/notes/resources/IBMPlexSans-OFL.txt
+    DESTINATION "${rmlui_visual_resource_dir}/fonts")
+  set(bundled_pc_files "")
+  if(rmlui_visual_bundled_glfw)
+    list(APPEND bundled_pc_files glfw3.pc)
+  endif()
+  if(rmlui_visual_bundled_freetype)
+    list(APPEND bundled_pc_files freetype2.pc)
+  endif()
+  if(bundled_pc_files)
+    configure_file(cmake/RelocateDependencyMetadata.cmake.in
+      "${CMAKE_CURRENT_BINARY_DIR}/RelocateDependencyMetadata.cmake" @ONLY)
+    install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/RelocateDependencyMetadata.cmake")
+  endif()
+endif()
+
+configure_package_config_file(cmake/rmlui_visual-config.cmake.in
+  "${CMAKE_CURRENT_BINARY_DIR}/rmlui_visual-config.cmake"
+  INSTALL_DESTINATION "${rmlui_visual_config_dir}"
+  PATH_VARS rmlui_visual_resource_dir CMAKE_INSTALL_LIBDIR rmlui_visual_rmlui_config_dir)
+write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/rmlui_visual-config-version.cmake"
+  COMPATIBILITY SameMinorVersion)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/rmlui_visual-config.cmake"
+  "${CMAKE_CURRENT_BINARY_DIR}/rmlui_visual-config-version.cmake"
+  DESTINATION "${rmlui_visual_config_dir}")

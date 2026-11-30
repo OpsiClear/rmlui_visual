@@ -1,0 +1,102 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+`rmlui_visual` is a C++17 library: a VS Code-style workbench (activity rail, sidebars, panel, editor groups, Quick Pick, status bar, extension packages) rendered with RmlUi on GLFW/OpenGL 3.3. Downstream hosts consume it, so keep public API changes compatible with external hosts. README.md is the authoritative integration guide. It documents the host-facing contracts (frame order, input routing, accessibility, extension manifest versions 1–6) in detail. Update it when behavior changes.
+
+## Build and test
+
+Dependencies (RmlUi, GLFW, FreeType, nlohmann_json) are pinned and fetched by CMake `FetchContent` unless the host already supplies the targets. The first configure needs network access. On this machine the existing `build/` and `build-notes/` trees use the multi-config Visual Studio generator, so binaries land in `Release/`.
+
+```sh
+# Library + standalone example
+cmake -S . -B build
+cmake --build build --config Release --target rmlui_visual_example
+
+# Notes example (adds the library as a subdirectory from ../..)
+cmake -S examples/notes -B build-notes
+cmake --build build-notes --config Release
+```
+
+There is no unit-test framework. Tests are the `--check` modes of the two examples. Each opens a hidden GLFW window, runs assertions through a local `check(cond, msg)` helper that throws, and exits non-zero on the first failure with the message printed. They need a desktop OpenGL context and a font file. The repo ships one at `examples/notes/resources/IBMPlexSans-Regular.ttf`.
+
+```sh
+build/Release/rmlui_visual_example examples/notes/resources/IBMPlexSans-Regular.ttf --check
+build-notes/Release/workbench_notes examples/notes/resources/IBMPlexSans-Regular.ttf --extensions examples/notes/extensions --check
+```
+
+- `examples/workbench.cpp`: `verify_models()` covers the headless model (ViewLayout, QuickPick, Grid, layout serialization). `verify()` and `verify_editor_context()` cover the rendered workbench.
+- `examples/notes/notes.cpp` (about 3k lines) is the main integration test. It covers extensions, the native provider module, collections, editor groups, preferences and the extension manager.
+- To run one check, temporarily run only the function you need from `run()`, or add the case to it. There is no test filter.
+- `ctest` is registered only when Notes is built against an *installed* SDK (`WORKBENCH_SOURCE` empty). The README describes that install-and-consume flow, which tests packaging.
+- `workbench_notes_accessibility_check` is a Windows-only `EXCLUDE_FROM_ALL` target. It drives UI Automation against a running Notes process that has the Command Palette open.
+
+Useful CMake options: `RMLUI_VISUAL_BUILD_WORKBENCH=OFF` builds the model library only, with no fetches except utf8proc, which is vendored. `RMLUI_VISUAL_BUILD_EXAMPLE` and `RMLUI_VISUAL_INSTALL` default on only at top level. Set `RMLUI_VISUAL_RMLUI_SOURCE_DIR` when the host's `RmlUi::Core` comes from an installed package, because the GL3/GLFW backend `.cpp` files are compiled from RmlUi's source tree.
+
+## Architecture
+
+Three static libraries are layered strictly. Each new `.cpp` file must be added to the right target's list in `CMakeLists.txt`.
+
+1. **`rmlui_visual::model`** is headless, depends only on the standard library and vendored utf8proc, and has no RmlUi or GL. It holds the pure state and geometry: `ViewLayout` (views.hpp: containers, view areas, selection, open/collapse state, `serialize()`/`restore()` with a versioned layout format), `WorkbenchLayout`, `SplitView`, `Grid`, the `EditorGroups<Id>` template (header-only), `ActionRegistry` with `ContextKeyService`/`WhenClause` (`when`/`enablement` rules), `QuickPick` matching, `Settings`, `ShortcutProfile`, and `fold_search_text()` for Unicode case-folded search. Keep RmlUi and GLFW includes out of this layer, because hosts link it alone.
+2. **`rmlui_visual::extensions`** = model + nlohmann_json (private). `Extensions` loads `*.rvis.json` packages, qualifies their IDs with the package ID, and binds commands and views to host-registered providers and capabilities. `extension_store.cpp` is the on-disk package store (`.packages`, one retained rollback manifest). `native_provider.cpp` loads trusted in-process C modules through the C ABI in `include/rmlui_visual/provider_plugin.h` (`rvis_provider_get_api_v1`). `examples/notes/draft_index.c` is the reference module.
+3. **`rmlui_visual::workbench`** = extensions + RmlUi + GLFW + OpenGL. `Workbench` (`src/workbench.cpp`, the largest file) owns the single process-wide RmlUi runtime (`Rml::Initialise`/`Shutdown`) and a retained RML document. Hosts call `update(frame, states)`, then `place_*()` per region, then `render()`, and drain results with `take_*()` (commands, view commands, placements, accessibility requests). Most widgets are split into a model part and a view part (`quick_pick.cpp` and `quick_pick_view.cpp`, collection and `collection_view.cpp`, status bar and `status_bar_view.cpp`). Windows UI Automation lives in `window_accessibility.cpp`.
+
+Retained-UI conventions that span files:
+- Controls, views, commands and collection rows are identified by **stable string IDs**, and everything is dispatched by ID. Layout snapshots and accessibility depend on those IDs not changing.
+- The default RML markup is generated in `workbench.cpp`, and default RCSS is embedded as raw strings in `src/default_stylesheet.hpp` and `src/contrast_stylesheet.*` (Windows high-contrast palette). There are no external resource files at runtime. A custom `DocumentFiles` document must have `<body id="workspace" schema="N">` and the `activity`/`toolbar`/`tooltip` elements. `Control::required_since` gates controls by schema version.
+- `src/rml_document.hpp` has the shared helpers for writing RmlUi elements: `escaped()` for markup, and `set_px()`/`place()`, which skip unchanged properties to avoid relayout.
+- Hosts own their data. Collections take immutable `shared_ptr<const CollectionSnapshot>`, which the host replaces only when the data changes. Captured actions (`ActionTarget`, row contexts) are revalidated at invoke time against the current scope and document ID.
+
+## Code style
+
+There is no `.clang-format`. Match the existing code, which follows these rules consistently.
+
+**Formatting**
+- Indent with 4 spaces and never tabs. Put opening braces on the same line, K&R style. A wrapped parameter list or expression continues with 8 spaces, a double indent.
+- Keep lines within about 120 columns. Nearly the whole tree fits, but the code is dense: short guards stay on one line, as in `if (found == end) return false;`. Use braces only when the body has more than one statement.
+- Write `case` labels at the same indent as their `switch`.
+- Put spaces around binary operators in library code. The `check(...)` assertions in `examples/` are terser, but don't copy that into `src/`.
+- Wrap all code in `namespace rmlui_visual {` … `}` without indenting the contents. The closing brace takes no comment. File-local helpers go in an anonymous `namespace {` and not in `static` functions.
+
+**Naming**
+- Types and `enum class` values use PascalCase (`ViewLayout`, `ViewArea::PrimarySideBar`). Functions, variables, members and files use snake_case.
+- Private data members end in a trailing underscore (`bindings_`, `impl_`). Public struct fields have no suffix.
+- Constants are `inline constexpr` with snake_case names (`toolbar_overflow_id`), never macros, except in the C ABI.
+- Host-facing verbs follow fixed patterns: `place_*()` lays out a region this frame, `take_*()` drains queued results, `set_*()`/`use_*()` attach state or services, and `register_*()` declares a capability before discovery.
+
+**Headers and includes**
+- Every C++ header uses `#pragma once`. Public headers in `include/rmlui_visual/` must not include RmlUi or GLFW. Use forward declarations such as `struct GLFWwindow;` and `namespace Rml { class Context; }`, or hide the dependency behind `struct Impl; std::unique_ptr<Impl> impl_;`, as in `Workbench`, `RmlPanes` and `GlfwInput`.
+- In a `.cpp`, includes go in this order: the matching public header first, then other `<rmlui_visual/...>` headers, then private `"..."` headers from `src/`, then third-party headers (RmlUi, GLFW, json), then a blank line and the standard headers. Sort each group alphabetically.
+- Aggregate data types are `struct`s with public fields and default member initializers (`bool open = true;`). Use `class` only for types with invariants. Classes list private nested types and members first, then `public:`.
+
+**Types and APIs**
+- Take strings as `std::string_view` and own them as `std::string`. Return `std::optional`, `bool` or an empty `{}` for a lookup that can miss. Return values by move, and use `const auto&` for loop and lookup bindings.
+- Never write `using namespace std`. `using namespace rmlui_visual;` is fine inside an anonymous namespace in the examples.
+- There is no `[[nodiscard]]` or Doxygen in the tree. Don't add them piecemeal.
+
+**Errors**
+- Contract violations at registration or construction throw `std::invalid_argument`. Examples are an empty or duplicate ID, an invalid `when` clause and a bad schema. Failures of I/O, resources or the runtime throw `std::runtime_error`.
+- Exception messages are short sentence fragments without a final period. They usually end with the offending ID: `"Duplicate action ID: " + id`.
+- Recoverable lookups and user actions don't throw. They return `false` or an empty optional, or they report the failure in a status or diagnostic. For example, `reload()` keeps the previous document, and `installed()` lists invalid manifests.
+- User-visible text, such as disabled reasons, is written as a full sentence with a period. Hosts supply most labels. Built-in strings use English as the source text and go through the host's optional `Translate` callback via a local lambda: `text("Close")` in `preferences_editor.cpp` and `extension_manager.cpp`. Follow that pattern for new built-in labels.
+
+**Comments**
+- Comments are rare, around 1 line in 80. They are plain `//` prose in full sentences. They explain a contract or a non-obvious reason and don't restate the code. A typical example sits above a struct field to say what the host is allowed to do.
+
+**C ABI (`provider_plugin.h`, `draft_index.c`)**
+- The C ABI is C11. The header uses an include guard instead of `#pragma once`, with `/* */` comments and `extern "C"`.
+- Every exported name has a `rvis_provider_` prefix and a `_v1` suffix. Strings are passed as `{data, size}` structs.
+- Additions must be new versioned symbols. Don't change existing structs.
+
+**RCSS, CMake and docs**
+- Embedded RCSS uses `dp` units and hex colors, with selectors scoped under workbench classes.
+- CMake files indent with 2 spaces and use lowercase commands. Options are named `RMLUI_VISUAL_*` and targets `rmlui_visual_*`, each with an `rmlui_visual::` alias.
+- The README uses short declarative sentences in the present tense, addressed to the host developer ("Pass…", "Use…"). It avoids marketing language and filler. Keep new sections in that voice.
+
+## Project constraints
+
+- The code is C++17. MSVC builds with `/utf-8`. Keep `POSITION_INDEPENDENT_CODE` on the targets, because hosts may link them into shared objects.
+- The license is AGPL-3.0-only. Install rules also ship third-party notices (`cmake/InstallNotices.cmake`). Keep them in sync when changing dependencies or their pinned hashes.
+- This directory is not a git repository. `build/` and `build-notes/` are generated build trees.

@@ -1,0 +1,72 @@
+#pragma once
+
+#include <rmlui_visual/workbench.hpp>
+#include <RmlUi/Core.h>
+#include <map>
+
+namespace rmlui_visual {
+
+class CollectionView {
+    struct Item {
+        std::string control;
+        Rml::Element* element = nullptr;
+        Rml::Element* disclosure = nullptr;
+    };
+
+    std::shared_ptr<const CollectionSnapshot> snapshot_;
+    std::string mount_, control_prefix_, action_control_, selected_, cursor_;
+    std::optional<CollectionInteraction> interaction_;
+    std::optional<std::size_t> cursor_index_;
+    std::map<std::size_t, Item> items_;
+    Rml::Element *root_ = nullptr, *content_ = nullptr, *status_ = nullptr, *empty_action_ = nullptr;
+    Rect box_;
+    CollectionViewport viewport_;
+    std::optional<float> restore_scroll_;
+    float row_height_ = 0;
+    bool visible_ = false, blocked_ = false, two_lines_ = false, pointer_down_ = false;
+
+    bool ready() const { return snapshot_ && snapshot_->state == CollectionState::Ready; }
+    float scroll_rows() const;
+    void rebuild();
+    void update_selection();
+    std::optional<std::size_t> row_index(std::string_view id) const;
+    std::optional<std::size_t> item_index(const Rml::Element* element) const;
+    void position_row(std::size_t index, Rml::Element*);
+    void mount_row(std::size_t index);
+    bool focus_item(std::size_t index, bool keyboard, bool reveal);
+    void reveal_item(std::size_t index);
+    bool activate_empty();
+    void remember_cursor(std::size_t index);
+    std::string accessibility_id() const;
+
+public:
+    static constexpr auto root_id = "rmlui-collection";
+    bool submitted = false;
+
+    void attach(Rml::ElementDocument&, std::string_view mount, const Frame&);
+    void present(const CollectionSnapshot&, const Rect&, const Frame&, bool keyboard);
+    void present(std::shared_ptr<const CollectionSnapshot>, const Rect&, const Frame&, bool keyboard);
+    bool position(float ratio);
+    bool sync_rows();
+    void set_blocked(bool blocked);
+    void hide();
+    bool owns(const Rml::Element*) const;
+    bool handle(const Rml::Event&);
+    void release_pointer() { pointer_down_ = false; }
+    bool focus_current(bool keyboard, bool reveal = true);
+    bool focus(std::string_view control, bool keyboard, bool reveal = true);
+    bool navigate(CollectionNavigation, Rml::Element* focus);
+    bool show_actions(const Rml::Element* target);
+    std::string_view focused_id(const Rml::Element*) const;
+    std::string_view selection() const;
+    bool select(std::string_view row, bool reveal = false);
+    void select_rows(std::string_view primary, const std::function<bool(std::string_view)>& selected);
+    std::optional<CollectionInteraction> take_interaction();
+    CollectionViewport viewport() const { return visible_ ? viewport_ : CollectionViewport{}; }
+    Rect bounds(float ratio) const;
+    Rect bounds(std::string_view control, float ratio) const;
+    void describe_accessibility(AccessibilityFrame&, float ratio, const Rml::Element* focus) const;
+    bool accessibility_request(const AccessibilityRequest&);
+};
+
+}

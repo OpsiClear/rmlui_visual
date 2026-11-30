@@ -1,0 +1,30 @@
+{
+    "apiVersion": 6,
+    "id": "org.rmlui-visual.draft-index",
+    "title": "Draft Index",
+    "views": [
+        {
+            "id": "drafts", "title": "Draft Index",
+            "nativeProvider": {
+                "source": "notes.drafts",
+                "context": {
+                    "has-drafts": "boolean",
+                    "current-kind": ["none", "draft"]
+                }
+            },
+            "moveTargets": ["primarySidebar", "secondarySidebar"]
+        }
+    ],
+    "commands": [
+        {"id": "open", "title": "Open Draft Index", "revealView": "drafts"},
+        {
+            "id": "outline",
+            "title": "Show current draft outline",
+            "providerAction": "outline",
+            "editor": true,
+            "view": "drafts",
+            "enablement": {"provider.has-drafts": true, "provider.current-kind": "draft"},
+            "disabledReason": "Open a draft to show its outline."
+        }
+    ]
+}
