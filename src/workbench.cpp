@@ -77,6 +77,8 @@ std::string default_markup(const Options& options) {
     markup += "><div id=\"activity\" class=\"activity\"><div id=\"activity-views\" class=\"activity-views\">";
     auto button = [&](const Control& control) {
         markup += "<button id=\"" + control.id + "\">";
+        if (control.section == Section::Activity || control.section == Section::Utility)
+            markup += "<span class=\"active-indicator\" aria-hidden=\"true\" />";
         if (options.build_icon && control.glyph.empty())
             markup += "<" + options.icon_element + " class=\"control-icon\" name=\"" +
                 control.id + "\" />";

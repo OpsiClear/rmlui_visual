@@ -202,24 +202,28 @@ body { position: absolute; width: 100%; height: 100%; margin: 0; pointer-events:
 .activity.top .activity-views { display: flex; flex-direction: row; overflow-y: hidden; overflow-x: auto; }
 .activity-utilities { flex-shrink: 0; }
 .activity.top .activity-utilities { display: flex; flex-direction: row; }
-.activity.top button { width: 32dp; height: 100%; line-height: 26dp; }
-.activity.top button.selected { border-left: 0; border-bottom: 2dp #58a6ff; }
-.light .activity.top button.selected { border-bottom-color: #005a9e; }
-.activity.right button.selected { border-left: 0; border-right: 3dp #58a6ff; }
-.light .activity.right button.selected { border-right-color: #005a9e; }
+.activity.top button { width: 32dp; height: 100%; font-size: 20dp; line-height: 26dp; }
+/* The marker sits outside the icon layout so selection never moves the glyph. */
+.activity .active-indicator { display: none; position: absolute; left: 0; top: 12dp; width: 2dp; height: 24dp;
+    border-radius: 1dp; background-color: #72a4dc; pointer-events: none; }
+.activity button.selected .active-indicator { display: block; }
+.activity.right .active-indicator { left: auto; right: 0; }
+.activity.top .active-indicator { left: 6dp; top: auto; bottom: 0; width: 18dp; height: 2dp; }
 .toolbar { position: absolute; display: flex; flex-wrap: wrap; padding: 4dp; box-sizing: border-box; background-color: #252526; }
 .toolbar-group { display: flex; flex-wrap: wrap; align-items: center; max-width: 100%; padding: 0 4dp; }
 button { position: relative; display: block; box-sizing: border-box; width: 36dp; height: 34dp;
     line-height: 32dp; text-align: center; color: #e6e7e9; background-color: transparent;
     border: 1dp transparent; border-radius: 3dp; cursor: pointer; pointer-events: auto; tab-index: auto; }
-.activity button { width: 100%; height: 48dp; line-height: 46dp; border-radius: 0; }
+.activity button { width: 100%; height: 48dp; font-size: 28dp; line-height: 46dp; border-radius: 0; color: #a5abb2; }
 .toolbar button { margin: 1dp; }
 button:hover, button.selected { background-color: #2a2d2e; }
-.activity button.selected { border-left: 3dp #58a6ff; }
+.activity button.selected { color: #e6e7e9; background-color: transparent; }
+.activity button:hover { color: #e6e7e9; background-color: #2a2d2e; }
 .keyboard-navigation button:focus { border-color: #58a6ff; }
 button:disabled { opacity: 0.45; cursor: unavailable; }
 .control-icon { display: block; position: absolute; left: 9dp; top: 8dp; width: 18dp; height: 18dp; pointer-events: none; }
-.activity .control-icon { left: 13dp; top: 12dp; width: 24dp; height: 24dp; }
+.activity .control-icon { left: 11dp; top: 11dp; width: 24dp; height: 24dp; }
+.activity.top .control-icon { left: 5dp; top: 3dp; width: 20dp; height: 20dp; }
 .activity .activity-badge { position: absolute; right: 5dp; bottom: 5dp; min-width: 14dp; height: 14dp;
     box-sizing: border-box; padding: 0 4dp; border-radius: 7dp; font-size: 10dp; line-height: 14dp;
     text-align: center; pointer-events: none; background-color: #72a4dc; color: #111214; }
@@ -234,7 +238,10 @@ button:disabled { opacity: 0.45; cursor: unavailable; }
 .light .toolbar { background-color: #f3f3f3; }
 .light button { color: #1f2328; }
 .light button:hover, .light button.selected { background-color: #e8eaed; }
-.light .activity button.selected { border-left-color: #005a9e; }
+.light .activity button { color: #596069; }
+.light .activity button.selected { color: #1f2328; background-color: transparent; }
+.light .activity button:hover { color: #1f2328; background-color: #e8eaed; }
+.light .activity .active-indicator { background-color: #005a9e; }
 .light.keyboard-navigation button:focus { border-color: #005a9e; }
 .light #tooltip { color: #1f2328; background-color: #f3f3f3; border-color: #e2e5e9; }
 )rcss";

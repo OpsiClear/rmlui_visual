@@ -84,6 +84,12 @@ from an installed package, set `RMLUI_VISUAL_RMLUI_SOURCE_DIR` to the source
 revision that the target was built from to supply the matching GLFW and OpenGL
 backend files.
 
+The default vertical activity bar uses 48 dp targets with centered icons. Choose
+one icon per destination from the same family and give each control a descriptive
+label for its tooltip and accessibility name. Use muted icons at rest, a brighter
+icon and a 2 × 24 dp edge marker for the selected destination, and a background
+fill on hover. Keep utility actions such as Settings at the bottom.
+
 - Use `WorkbenchController` with `ContextKeyService` and `WhenClause` to register
   containers and `ViewPaneDescriptor`s once, manage dynamic per-container
   `ViewStack`s, synchronize workbench context keys for `ActionRegistry`
