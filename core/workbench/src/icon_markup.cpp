@@ -1,81 +1,57 @@
 #include "icon_markup.hpp"
 
-#include <rmlui_visual/icons.hpp>
+#include <rmlui_visual/icon_names.hpp>
 
 #include "rml_document.hpp"
 
 #include <cstddef>
-#include <optional>
 #include <stdexcept>
 
 namespace rmlui_visual {
 namespace {
 
-struct Token {
-    std::string name;
-    std::size_t length = 0;
-};
-
-// Reads "$(name)" at the start of the text. The name matches [a-z0-9_]+.
-std::optional<Token> token_at(std::string_view text) {
-    if (text.size() < 4 || text[0] != '$' || text[1] != '(') return std::nullopt;
-    std::size_t end = 2;
-    while (end < text.size() && ((text[end] >= 'a' && text[end] <= 'z') || (text[end] >= '0' && text[end] <= '9') || text[end] == '_'))
-        ++end;
-    if (end == 2 || end >= text.size() || text[end] != ')') return std::nullopt;
-    return Token{std::string(text.substr(2, end - 2)), end + 1};
-}
-
-std::string icon_span(char32_t codepoint) {
+std::string icon_span(std::string_view name) {
     static constexpr char digits[] = "0123456789ABCDEF";
     std::string hex;
-    for (auto value = static_cast<unsigned>(codepoint); value; value >>= 4) hex.insert(hex.begin(), digits[value & 15]);
+    for (auto value = static_cast<unsigned>(*icon_codepoint(name)); value; value >>= 4)
+        hex.insert(hex.begin(), digits[value & 15]);
     return "<span class=\"icon\" aria-hidden=\"true\">&#x" + hex + ";</span>";
+}
+
+// True when the whole text has the shape "$(name)", whether or not the name is known.
+bool token_shaped(std::string_view text) {
+    if (text.size() < 4 || text.substr(0, 2) != "$(" || text.back() != ')') return false;
+    for (const char c : text.substr(2, text.size() - 3))
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false;
+    return true;
 }
 
 }
 
 std::string glyph_markup(std::string_view glyph) {
-    if (const auto token = token_at(glyph); token && token->length == glyph.size()) {
-        const auto code = icon_codepoint(token->name);
-        if (!code) throw std::invalid_argument("Unknown icon: " + token->name);
-        return icon_span(*code);
-    }
+    if (glyph_is_icon(glyph)) return icon_span(parse_icon_label(glyph).front().icon);
+    if (token_shaped(glyph)) throw std::invalid_argument("Unknown icon: " + std::string(glyph.substr(2, glyph.size() - 3)));
     return escaped(glyph);
 }
 
+bool glyph_is_icon(std::string_view glyph) {
+    const auto segments = parse_icon_label(glyph);
+    return segments.size() == 1 && !segments.front().icon.empty() && glyph.front() == '$';
+}
+
 std::string label_markup(std::string_view label) {
-    std::string markup, pending;
-    const auto flush = [&] {
-        markup += escaped(pending);
-        pending.clear();
-    };
-    for (std::size_t i = 0; i < label.size();) {
-        if (label.substr(i, 3) == "\\$(") {
-            pending += "\\$(";
-            i += 3;
-        } else if (const auto token = token_at(label.substr(i)); token && icon_codepoint(token->name)) {
-            flush();
-            markup += icon_span(*icon_codepoint(token->name));
-            i += token->length;
-        } else pending += label[i++];
-    }
-    flush();
+    std::string markup;
+    for (const auto& segment : parse_icon_label(label))
+        markup += segment.icon.empty() ? escaped(segment.text) : icon_span(segment.icon);
     return markup;
 }
 
 std::string label_text(std::string_view label, std::size_t* icons) {
     std::string text;
     if (icons) *icons = 0;
-    for (std::size_t i = 0; i < label.size();) {
-        if (label.substr(i, 3) == "\\$(") {
-            text += "\\$(";
-            i += 3;
-        } else if (const auto token = token_at(label.substr(i)); token && icon_codepoint(token->name)) {
-            i += token->length;
-            if (icons) ++*icons;
-        }
-        else text += label[i++];
+    for (const auto& segment : parse_icon_label(label)) {
+        text += segment.text;
+        if (icons && !segment.icon.empty()) ++*icons;
     }
     return text;
 }

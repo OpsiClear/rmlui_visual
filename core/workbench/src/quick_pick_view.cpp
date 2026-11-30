@@ -1,6 +1,8 @@
 #include "quick_pick_view.hpp"
+#include <rmlui_visual/icon_names.hpp>
 #include <rmlui_visual/search_text.hpp>
 #include "contrast_stylesheet.hpp"
+#include "default_stylesheet.hpp"
 #include "design_tokens.hpp"
 #include "icon_markup.hpp"
 #include "rml_document.hpp"
@@ -87,7 +89,7 @@ body.contrast #quick-pick-submit:disabled { color: var(--workbench-contrast-disa
 )rcss";
 
 std::string markup(std::string_view family, std::string_view stylesheet) {
-    return std::string("<rml><head><style>") + design_tokens_stylesheet() + styles + std::string(stylesheet) + contrast_stylesheet +
+    return std::string("<rml><head><style>") + design_tokens_stylesheet() + icon_stylesheet + styles + std::string(stylesheet) + contrast_stylesheet +
         "</style></head><body style=\"font-family: " + escaped(family) + "\">"
         "<div id=\"quick-pick\" role=\"dialog\" aria-modal=\"true\">"
         "<div id=\"quick-pick-controls\" />"
@@ -617,7 +619,7 @@ void QuickPickView::describe_accessibility(AccessibilityFrame& frame) const {
         const auto index = model_.results()[i];
         const auto& item = items_[index];
         auto& row = frame.controls.emplace_back(list + "/" + item.id, parent,
-            item.category.empty() ? item.title : item.category + " · " + item.title,
+            item.category.empty() ? strip_icons(item.title) : item.category + " · " + strip_icons(item.title),
             menu() ? AccessibleRole::MenuItem : multiple() ? AccessibleRole::CheckBox : AccessibleRole::ListItem,
             intersect(element_rect(rows_[i], ratio_), clip));
         row.enabled = item.enabled;

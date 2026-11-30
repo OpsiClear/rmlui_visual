@@ -404,8 +404,9 @@ and action availability as keyboard dispatch.
 Version 7 adds `container.activityIcon`, a Material Symbols name such as `description`, for a primary sidebar.
 `activity_destinations()` returns it as the glyph `$(description)`. The library validates the name when it loads the
 manifest, and an unknown name appears as a manifest error in `installed()`. `icon_codepoint()` in
-`<rmlui_visual/icon_names.hpp>` looks names up without linking the workbench. Accessible names drop `$(name)` tokens,
-so a status item `$(check) Ready` reads as "Ready".
+`<rmlui_visual/icon_names.hpp>` looks names up without linking the workbench. Status items and Quick Pick rows render tokens as icons, so their accessible
+names drop them: `$(check) Ready` reads as "Ready", and an icon-only status item takes its description. `\$(name)`
+displays the literal `$(name)`.
 Versions 1-6 load unchanged.
 
 Version 6 allows a package to implement a live collection in a native module.

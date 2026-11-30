@@ -292,10 +292,8 @@ void parse_package(Package& package, std::string_view manifest) {
             }
             if (group.contains("activityIcon")) {
                 auto icon = text_field(group, "activityIcon", 64);
-                const bool named = std::all_of(icon.begin(), icon.end(), [](char c) {
-                    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-                });
-                if (package.info.area != ViewArea::PrimarySideBar || !named || !icon_codepoint(icon))
+                const auto token = parse_icon_label("$(" + icon + ")");
+                if (package.info.area != ViewArea::PrimarySideBar || token.size() != 1 || token.front().icon != icon)
                     throw std::runtime_error("An extension activity icon needs a known Material Symbols name.");
                 package.info.activity_icon = std::move(icon);
             }

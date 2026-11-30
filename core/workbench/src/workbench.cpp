@@ -1,4 +1,5 @@
 #include <rmlui_visual/workbench.hpp>
+#include <rmlui_visual/icon_names.hpp>
 #include <rmlui_visual/icons.hpp>
 #include <rmlui_visual/workbench_layout.hpp>
 
@@ -83,7 +84,7 @@ std::string default_markup(const Options& options) {
         markup += " style=\"font-family: " + escaped(options.fonts.front().family) + "\"";
     markup += "><div id=\"activity\" class=\"activity\"><div id=\"activity-views\" class=\"activity-views\">";
     auto button = [&](const Control& control) {
-        markup += "<button id=\"" + control.id + "\">";
+        markup += "<button id=\"" + control.id + "\"" + (glyph_is_icon(control.glyph) ? " class=\"has-icon\"" : "") + ">";
         if (control.section == Section::Activity || control.section == Section::Utility)
             markup += "<span class=\"active-indicator\" aria-hidden=\"true\" />";
         if (options.build_icon && control.glyph.empty())
@@ -303,6 +304,7 @@ struct HeaderMount {
                 if (idx > 0 && items[idx - 1].editor_tab() == item.editor_close() && items[idx - 1].selected)
                     classes += "active-tab ";
             }
+            if (glyph_is_icon(item.glyph)) classes += "has-icon ";
             if (item.pinned) classes += "pinned ";
             if (item.dirty) classes += "dirty ";
             if (!classes.empty()) classes.pop_back();
@@ -371,7 +373,12 @@ struct HeaderMount {
             const float decorations = box.GetSize(Rml::BoxArea::Border).x - box.GetSize(Rml::BoxArea::Content).x;
             const float margin = box.GetSize(Rml::BoxArea::Margin).x - box.GetSize(Rml::BoxArea::Border).x;
             const auto& label = items[i].glyph.empty() ? items[i].title : items[i].glyph;
-            const float ink = static_cast<float>(Rml::ElementUtilities::GetStringWidth(button, label));
+            // Only a glyph that is exactly one token is an icon. A title and other glyphs show literally.
+            const auto parts = parse_icon_label(items[i].glyph);
+            const bool icon = parts.size() == 1 && !parts.front().icon.empty();
+            const std::string text = icon ? std::string{} : label;
+            const float icon_width = icon ? design_metric(*root, "--size-icon-s") * scale : 0.f;
+            const float ink = static_cast<float>(Rml::ElementUtilities::GetStringWidth(button, text)) + icon_width;
             return std::pair{ink + decorations + 1, margin};
         };
         bool changed = false;
@@ -625,7 +632,7 @@ struct ActionBarMount {
         std::string markup;
         for (const auto& item : items) {
             const auto id = "action-bar:" + std::string(mount) + ":" + item.id;
-            markup += "<button id=\"" + escaped(id) + "\">" +
+            markup += "<button id=\"" + escaped(id) + "\"" + (glyph_is_icon(item.glyph) ? " class=\"has-icon\"" : "") + ">" +
                 (item.glyph.empty() ? escaped(item.label) : glyph_markup(item.glyph)) + "</button>";
         }
         root->SetInnerRML(markup);
@@ -655,7 +662,8 @@ std::vector<Rml::Element*> render_activity(Rml::Element* root, const std::vector
         auto* existing = root->GetOwnerDocument()->GetElementById(item.id);
         if (existing == root || (existing && !belongs_to(existing, root)))
             throw std::invalid_argument("Activity ID conflicts with a workspace element: " + item.id);
-        markup += "<button id=\"" + item.id + "\"><span class=\"active-indicator\" /><span class=\"focus-ring\" />";
+        markup += "<button id=\"" + item.id + "\"" + (glyph_is_icon(item.glyph) ? " class=\"has-icon\"" : "") +
+            "><span class=\"active-indicator\" /><span class=\"focus-ring\" />";
         if (options.build_icon && item.glyph.empty())
             markup += "<" + options.icon_element + " class=\"control-icon\" name=\"" + item.id + "\" />";
         else markup += glyph_markup(item.glyph);
@@ -1194,7 +1202,8 @@ struct Workbench::Impl final : Rml::EventListener {
             return;
         }
         tooltip->SetProperty("display", "block");
-        const auto text = escaped(help.empty() ? caption : help);
+        const auto& shown = help.empty() ? caption : help;
+        const auto text = target->HasAttribute("data-icons") ? label_markup(shown) : escaped(shown);
         if (tooltip->GetInnerRML() != text) tooltip->SetInnerRML(text);
         context->Update();
         const auto size = tooltip->GetBox().GetSize(Rml::BoxArea::Border);
@@ -1277,7 +1286,7 @@ bool Workbench::reload() {
         if (files && files->resolve_stylesheet) css = files->resolve_stylesheet(std::move(css));
         const auto head = markup.find("</head>");
         if (head == std::string::npos) throw std::runtime_error("Workspace RML requires a head");
-        markup.insert(head, std::string("<style>") + design_tokens_stylesheet() + view_header_stylesheet + collection_stylesheet +
+        markup.insert(head, std::string("<style>") + design_tokens_stylesheet() + icon_stylesheet + view_header_stylesheet + collection_stylesheet +
             status_bar_stylesheet + css + contrast_stylesheet + "</style>");
         p.system.diagnostic.clear();
         p.system.loading = true;
@@ -1712,6 +1721,8 @@ float Workbench::place_view_header(const std::vector<ViewHeaderItem>& items, flo
         float maximum_height, std::string_view mount, bool compact) {
     auto& p = *impl_;
     if (items.empty()) { hide_view_header(mount); return 0; }
+    // An unknown icon throws before any state changes, so the mount never pairs new items with old buttons.
+    for (const auto& item : items) glyph_markup(item.glyph);
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) || width <= 0 ||
         !std::isfinite(maximum_height) || maximum_height < 0 || (!mount.empty() && !valid_id(mount)))
         throw std::invalid_argument("Invalid view header placement");
@@ -2025,6 +2036,7 @@ float Workbench::place_action_bar(std::string_view mount, const Rect& slot, cons
         hide_action_bar(mount);
         return 0.f;
     }
+    for (const auto& item : items) glyph_markup(item.glyph);
     auto at = p.action_bars.find(mount);
     const bool inserted = at == p.action_bars.end();
     if (inserted) at = p.action_bars.try_emplace(std::string(mount)).first;

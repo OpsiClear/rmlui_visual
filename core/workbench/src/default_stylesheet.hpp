@@ -5,6 +5,15 @@ namespace rmlui_visual {
 // These sheets use only the custom properties from design_tokens.hpp. Write a
 // new value there instead of adding a literal here, and let body.light switch
 // colors instead of adding a .light override rule.
+inline constexpr char icon_stylesheet[] = R"rcss(
+/* Material Symbols icons from "$(name)" tokens. The line height equals the icon size. */
+.icon { display: inline-block; vertical-align: middle; font-family: "Material Symbols"; font-size: var(--size-icon-s); line-height: var(--size-icon-s);
+    width: var(--size-icon-s); height: var(--size-icon-s); text-align: center; font-weight: normal; }
+/* A control whose glyph is one icon centers the icon box, so the result never depends on the text font's metrics. */
+body button.has-icon { display: flex; align-items: center; justify-content: center; }
+.activity .icon { font-size: var(--size-icon-l); line-height: var(--size-icon-l); width: var(--size-icon-l); height: var(--size-icon-l); }
+)rcss";
+
 inline constexpr char view_header_stylesheet[] = R"rcss(
 .toolbar.compact-toolbar { flex-wrap: nowrap; align-items: center; overflow: hidden; }
 .toolbar.compact-toolbar .toolbar-group { flex-wrap: nowrap; flex-shrink: 0; padding: 0; min-width: 0; }
@@ -188,10 +197,6 @@ button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; }
 /* Icons center on their button with auto margins, so a size change never needs new offsets. */
 .control-icon { display: block; position: absolute; left: 0; right: 0; top: 0; bottom: 0; margin: auto;
     width: var(--size-icon-s); height: var(--size-icon-s); pointer-events: none; }
-/* Material Symbols icons from "$(name)" tokens. The line height equals the icon size. */
-.icon { display: inline-block; font-family: "Material Symbols"; font-size: var(--size-icon-s); line-height: var(--size-icon-s);
-    width: var(--size-icon-s); height: var(--size-icon-s); text-align: center; font-weight: normal; }
-.activity .icon { font-size: var(--size-icon-l); line-height: var(--size-icon-l); width: var(--size-icon-l); height: var(--size-icon-l); }
 /* Activity destinations: muted at rest, full contrast when selected or hovered. */
 .activity button { width: 100%; height: var(--size-rail); font-size: var(--font-glyph-l); line-height: var(--line-rail);
     border-radius: 0; color: var(--color-fg-muted); }

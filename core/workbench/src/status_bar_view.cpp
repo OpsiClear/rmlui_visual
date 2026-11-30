@@ -1,4 +1,5 @@
 #include "status_bar_view.hpp"
+#include <rmlui_visual/icon_names.hpp>
 #include "design_tokens.hpp"
 #include "icon_markup.hpp"
 
@@ -95,6 +96,7 @@ void StatusBarView::present(const StatusBarSnapshot& next, Rect slot, const Fram
         if (!item.description.empty()) tooltip += " · " + item.description;
         element.SetAttribute("aria-label", item.label);
         element.SetAttribute("data-help", tooltip);
+        element.SetAttribute("data-icons", "true");
     }
     const float scale = frame.scale * frame.framebuffer_scale;
     if (fit_needed || fitted_scale_ != scale) {
@@ -115,7 +117,8 @@ void StatusBarView::fit() {
         if (label.empty()) return 0.f;
         std::size_t icons = 0;
         const auto text = label_text(label, &icons);
-        const auto icon_width = icons ? static_cast<float>(icons) * design_metric(*elements_[i], "--size-icon-s") : 0.f;
+        const auto icon_width = icons ? static_cast<float>(icons) * design_metric(*elements_[i], "--size-icon-s") *
+            elements_[i]->GetContext()->GetDensityIndependentPixelRatio() : 0.f;
         return static_cast<float>(Rml::ElementUtilities::GetStringWidth(elements_[i], text)) + icon_width +
             decoration(elements_[i]) + 1;
     };
@@ -230,7 +233,9 @@ void StatusBarView::describe(AccessibilityFrame& frame, float ratio, const Rml::
         const auto& item = snapshot_.items[i];
         const auto box = intersect(slot, element_rect(elements_[i], ratio));
         if (box.width <= 0 || box.height <= 0) continue;
-        auto& node = frame.controls.emplace_back(snapshot_.id + "/" + item.id, snapshot_.id, item.label,
+        // An icon-only item takes its name from its description.
+        auto& node = frame.controls.emplace_back(snapshot_.id + "/" + item.id, snapshot_.id,
+            accessible_icon_name(item.label, item.description),
             item.action ? AccessibleRole::Button : AccessibleRole::Text, box);
         node.help = item.description;
         node.live = item.alert;

@@ -1,7 +1,5 @@
 #pragma once
 
-#include <rmlui_visual/icon_names.hpp>
-
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -22,7 +20,6 @@ enum class AccessibleRole {
 struct AccessibleRange {double value, maximum;};
 
 struct AccessibleControl {
-    // The name drops "$(icon)" tokens, so a label written for display reads cleanly.
     // IDs identify mounted controls. Include the owner in the ID whenever
     // the same presentation can be bound to a different document or item.
     std::string id, parent, name;
@@ -38,7 +35,7 @@ struct AccessibleControl {
     std::optional<int> level;
 
     AccessibleControl(std::string id, std::string parent, std::string name, AccessibleRole role, Rect bounds)
-        : id(std::move(id)), parent(std::move(parent)), name(strip_icons(name)), role(role), bounds(bounds) {}
+        : id(std::move(id)), parent(std::move(parent)), name(std::move(name)), role(role), bounds(bounds) {}
 };
 
 struct AccessibilityFrame {

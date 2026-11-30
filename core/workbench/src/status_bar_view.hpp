@@ -43,7 +43,7 @@ inline constexpr char status_bar_stylesheet[] = R"rcss(
 .workbench-status .status-spacer { flex: 1; min-width: 0; pointer-events: none; }
 .workbench-status .status-item { box-sizing: border-box; flex-shrink: 0; padding: var(--space-1) var(--space-3);
     border: var(--border-width) transparent; border-radius: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    color: var(--color-fg); display: block; height: 100%; font-size: var(--font-small); line-height: var(--line-tight); }
+    color: var(--color-fg); display: flex; align-items: center; height: 100%; font-size: var(--font-small); line-height: var(--line-tight); }
 .workbench-status button { cursor: pointer; background-color: transparent; }
 .workbench-status button:hover { background-color: var(--color-hover); }
 .workbench-status .status-alert { color: var(--color-warning); }
