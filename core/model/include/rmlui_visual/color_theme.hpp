@@ -69,7 +69,8 @@ struct ColorTheme {
     ColorThemeType type = ColorThemeType::Dark;
     std::map<std::string, ThemeColor, std::less<>> colors;
 };
-using ColorCustomizations = std::map<std::string, ThemeColor, std::less<>>;
+// A nullopt value is VS Code's "default": it hides the theme's color so the registry default applies.
+using ColorCustomizations = std::map<std::string, std::optional<ThemeColor>, std::less<>>;
 using ResolvedColors = std::map<std::string, ThemeColor, std::less<>>;
 
 // VS Code's lookup order per ID: customizations, then the theme's colors, then the registry default for the theme's

@@ -23,19 +23,26 @@ double round_float(double number, int decimals) {
     return std::round(number * scale) / scale;
 }
 
+// Math.min and Math.max propagate NaN, and the constructors below truncate it to 0, so the clamps must too.
+double clamp(double value, double low, double high) {
+    return std::isnan(value) ? value : std::max(std::min(high, value), low);
+}
+
+double to_int(double value) { return std::isnan(value) ? 0 : std::trunc(value); }
+
 struct Rgba {
     double r = 0, g = 0, b = 0, a = 1;
     Rgba() = default;
     Rgba(double r_, double g_, double b_, double a_ = 1)
-        : r(std::trunc(std::min(255.0, std::max(0.0, r_)))), g(std::trunc(std::min(255.0, std::max(0.0, g_)))),
-          b(std::trunc(std::min(255.0, std::max(0.0, b_)))), a(round_float(std::max(std::min(1.0, a_), 0.0), 3)) {}
+        : r(to_int(clamp(r_, 0, 255))), g(to_int(clamp(g_, 0, 255))), b(to_int(clamp(b_, 0, 255))),
+          a(round_float(clamp(a_, 0, 1), 3)) {}
 };
 
 struct Hsla {
     double h, s, l, a;
     Hsla(double h_, double s_, double l_, double a_)
-        : h(std::trunc(std::max(std::min(360.0, h_), 0.0))), s(round_float(std::max(std::min(1.0, s_), 0.0), 3)),
-          l(round_float(std::max(std::min(1.0, l_), 0.0), 3)), a(round_float(std::max(std::min(1.0, a_), 0.0), 3)) {}
+        : h(to_int(clamp(h_, 0, 360))), s(round_float(clamp(s_, 0, 1), 3)), l(round_float(clamp(l_, 0, 1), 3)),
+          a(round_float(clamp(a_, 0, 1), 3)) {}
 };
 
 Hsla hsla_from_rgba(const Rgba& rgba) {
@@ -168,7 +175,10 @@ class Resolver {
     std::map<std::string, std::optional<Color>, std::less<>> memo_;
     std::set<std::string, std::less<>> active_;
 
-    bool defines(std::string_view id) const { return customizations_.count(id) || theme_.colors.count(id); }
+    bool defines(std::string_view id) const {
+        if (auto found = customizations_.find(id); found != customizations_.end()) return found->second.has_value();
+        return theme_.colors.count(id) > 0;
+    }
 
     std::optional<Color> evaluate(const ColorValue& value) {
         using Kind = ColorValue::Kind;
@@ -229,8 +239,10 @@ public:
         : registry_(registry), theme_(theme), customizations_(customizations) {}
 
     std::optional<Color> color(std::string_view id) {
-        if (auto found = customizations_.find(id); found != customizations_.end()) return to_color(found->second);
-        if (auto found = theme_.colors.find(id); found != theme_.colors.end()) return to_color(found->second);
+        auto custom = customizations_.find(id);
+        if (custom != customizations_.end() && custom->second) return to_color(*custom->second);
+        if (custom == customizations_.end())
+            if (auto found = theme_.colors.find(id); found != theme_.colors.end()) return to_color(found->second);
         if (auto found = memo_.find(id); found != memo_.end()) return found->second;
         const auto* defaults = registry_.find(id);
         if (!defaults || active_.count(id)) return std::nullopt;

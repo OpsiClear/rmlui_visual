@@ -47,8 +47,12 @@ int main() {
             // With no background the color is made transparent by factor * transparency = 0.25, which is 64.
             registry.add("lp_none", same(less_prominent(reference("a"), no_color(), 0.5, 0.5)));
 
+            // VS Code divides 0 by 0 for black on black, and NaN lightness becomes channel 0 in the RGBA constructor.
+            registry.add("lp_black", same(less_prominent(literal(hex("#000000")), literal(hex("#000000")), 0.3, 0.6)));
+
             ColorTheme theme;
             auto colors = resolve_colors(registry, theme);
+            check(resolved(colors, "lp_black") == "#00000099", "less_prominent black on black");
             check(resolved(colors, "t") == "#ffffff80", "transparent");
             check(resolved(colors, "d") == "#404040ff", "darken");
             check(resolved(colors, "l") == "#606060ff", "lighten");
@@ -81,6 +85,19 @@ int main() {
             check(resolved(resolve_colors(registry, theme), "c") == "#123456ff", "theme overrides default");
             ColorCustomizations customizations{{"c", hex("#654321")}};
             check(resolved(resolve_colors(registry, theme, customizations), "c") == "#654321ff", "customization wins");
+        }},
+        {"default_customization_hides_theme_color", [] {
+            ColorRegistry registry;
+            registry.add("x", same(literal(hex("#111111"))));
+            registry.add("cond", same(if_defined_then_else("x", literal(hex("#aaaaaa")), literal(hex("#bbbbbb")))));
+            ColorTheme theme;
+            theme.colors["x"] = hex("#123456");
+            check(resolved(resolve_colors(registry, theme), "x") == "#123456ff", "theme color");
+            check(resolved(resolve_colors(registry, theme), "cond") == "#aaaaaaff", "defined by the theme");
+            ColorCustomizations customizations{{"x", std::nullopt}};
+            auto colors = resolve_colors(registry, theme, customizations);
+            check(resolved(colors, "x") == "#111111ff", "registry default applies");
+            check(resolved(colors, "cond") == "#bbbbbbff", "ID is undefined");
         }},
         {"cycles_resolve_to_nothing", [] {
             ColorRegistry registry;
