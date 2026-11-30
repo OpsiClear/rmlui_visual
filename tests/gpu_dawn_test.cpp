@@ -1,22 +1,39 @@
+#include <rmlui_visual/dawn_backend.hpp>
 #include <rmlui_visual/gpu_device.hpp>
+#include <rmlui_visual/workbench.hpp>
 
 #include "check.hpp"
 
+#include <RmlUi/Core/Mesh.h>
+#include <RmlUi/Core/MeshUtilities.h>
+#include <RmlUi/Core/RenderInterface.h>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <typeinfo>
+#include <utility>
+#include <vector>
 
 using namespace rmlui_visual;
 
 namespace {
 
+using Pixel = std::array<std::uint8_t, 4>;
+
 std::string font_path;
+const Rml::ColourbPremultiplied red{255, 0, 0, 255};
+constexpr std::array<float, 4> black{0, 0, 0, 1}, white{1, 1, 1, 1};
 
 bool near(const std::uint8_t* pixel, int r, int g, int b, int a, int tolerance) {
     const int expected[] = {r, g, b, a};
@@ -25,12 +42,17 @@ bool near(const std::uint8_t* pixel, int r, int g, int b, int a, int tolerance) 
     return true;
 }
 
+bool near(const Pixel& pixel, int r, int g, int b, int a, int tolerance = 1) {
+    return near(pixel.data(), r, g, b, a, tolerance);
+}
+
+// Matches the exact type, because std::invalid_argument is also a std::logic_error.
 template <typename Error, typename Function>
 bool throws(Function function) {
     try {
         function();
-    } catch (const Error&) {
-        return true;
+    } catch (const Error& error) {
+        return typeid(error) == typeid(Error);
     }
     return false;
 }
@@ -63,6 +85,63 @@ struct HiddenWindow {
     }
     HiddenWindow(const HiddenWindow&) = delete;
     HiddenWindow& operator=(const HiddenWindow&) = delete;
+};
+
+// Fails with the first device error since the last call.
+void check_no_device_errors() {
+    const auto errors = gpu().take_errors();
+    if (!errors.empty()) throw std::runtime_error("Device error: " + errors.front());
+}
+
+// Reads one pixel of the current offscreen frame.
+Pixel at(int x, int y) {
+    const auto pixels = gpu().read_pixels(gpu().frame().texture, x, y, 1, 1);
+    return {pixels[0], pixels[1], pixels[2], pixels[3]};
+}
+
+// Two triangles with UVs from 0 to 1 across the rectangle.
+Rml::Mesh rect(float left, float top, float right, float bottom, Rml::ColourbPremultiplied colour) {
+    Rml::Mesh mesh;
+    Rml::MeshUtilities::GenerateQuad(mesh, {left, top}, {right - left, bottom - top}, colour);
+    return mesh;
+}
+
+Rml::CompiledGeometryHandle compile(DawnBackend& backend, const Rml::Mesh& mesh) {
+    return backend.render_interface().CompileGeometry(mesh.vertices, mesh.indices);
+}
+
+// Draws one offscreen frame through the backend.
+template <typename Body>
+void draw(DawnBackend& backend, int width, int height, std::array<float, 4> clear, Body body) {
+    check(gpu().begin_frame(width, height, clear), "No offscreen frame");
+    backend.begin_frame(width, height);
+    body();
+    backend.end_frame();
+    gpu().end_frame();
+}
+
+std::vector<unsigned char> read_font() {
+    std::ifstream file(font_path, std::ios::binary);
+    check(file.good(), "Pass the font file as the first argument");
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+// A workbench that draws through a DawnBackend on gpu(). Its system interface needs a window, so this owns a
+// hidden one, and with it GLFW. Members are destroyed in reverse order, so the workbench goes first.
+struct DawnWorkbench {
+    HiddenWindow hidden{900, 600};
+    std::vector<unsigned char> font = read_font();
+    DawnBackend* backend = nullptr;
+    std::unique_ptr<Workbench> workbench;
+
+    DawnWorkbench() {
+        Options options;
+        options.controls = {{"reset", Section::Toolbar, 0, "R"}};
+        options.fonts = {{font.data(), font.size(), "Workbench Sans"}};
+        auto owned = std::make_unique<DawnBackend>(gpu());
+        backend = owned.get();
+        workbench = std::make_unique<Workbench>(hidden.window, std::move(options), std::move(owned));
+    }
 };
 
 }
@@ -119,6 +198,154 @@ int main(int argc, char** argv) {
             glfwPollEvents();
             const int after = present_three("The window frame did not follow the resized framebuffer");
             check(after != before, "The window framebuffer did not resize");
+        }},
+        {"geometry_draws_with_translation", [] {
+            DawnBackend backend(gpu());
+            auto& render = backend.render_interface();
+            const auto quad = compile(backend, rect(0, 0, 20, 20, red));
+            draw(backend, 64, 32, black, [&] { render.RenderGeometry(quad, {10, 4}, 0); });
+            check(near(at(15, 10), 255, 0, 0, 255), "Geometry did not draw at its translation");
+            check(near(at(5, 10), 0, 0, 0, 255), "Geometry drew outside its translated rectangle");
+            // More draws than the first uniform buffer holds, so it grows during the frame. The first draw stays
+            // in the old buffer, where the frame above left {10, 4}, and the last draw lands in the new one.
+            draw(backend, 64, 32, black, [&] {
+                render.RenderGeometry(quad, {40, 4}, 0);
+                for (int i = 0; i < 1000; ++i) render.RenderGeometry(quad, {100, 4}, 0);
+                render.RenderGeometry(quad, {0, 4}, 0);
+            });
+            check(near(at(50, 10), 255, 0, 0, 255) && near(at(5, 10), 255, 0, 0, 255),
+                "Draws lost their translation when the uniform buffer grew");
+            render.ReleaseGeometry(quad);
+            check_no_device_errors();
+        }},
+        {"blending_is_premultiplied", [] {
+            DawnBackend backend(gpu());
+            auto& render = backend.render_interface();
+            const auto quad = compile(backend, rect(0, 0, 10, 10, {128, 0, 0, 128}));
+            draw(backend, 64, 32, white, [&] { render.RenderGeometry(quad, {}, 0); });
+            check(near(at(5, 5), 255, 127, 127, 255), "Blending is not premultiplied source-over");
+            render.ReleaseGeometry(quad);
+            check_no_device_errors();
+        }},
+        {"generated_texture_samples", [] {
+            DawnBackend backend(gpu());
+            auto& render = backend.render_interface();
+            const Rml::byte texels[] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+            const auto texture = render.GenerateTexture({texels, sizeof texels}, {2, 2});
+            const auto quad = compile(backend, rect(0, 0, 40, 40, {255, 255, 255, 255}));
+            draw(backend, 64, 64, black, [&] { render.RenderGeometry(quad, {}, texture); });
+            check(near(at(5, 5), 255, 0, 0, 255) && near(at(35, 5), 0, 255, 0, 255), "Top texels sampled wrongly");
+            check(near(at(5, 35), 0, 0, 255, 255) && near(at(35, 35), 255, 255, 255, 255),
+                "Bottom texels sampled wrongly");
+            render.ReleaseGeometry(quad);
+            render.ReleaseTexture(texture);
+            check_no_device_errors();
+        }},
+        {"scissor_clips_and_clamps", [] {
+            DawnBackend backend(gpu());
+            auto& render = backend.render_interface();
+            const auto quad = compile(backend, rect(0, 0, 64, 32, red));
+            const auto scissored = [&](Rml::Rectanglei region) {
+                draw(backend, 64, 32, black, [&] {
+                    render.EnableScissorRegion(true);
+                    render.SetScissorRegion(region);
+                    render.RenderGeometry(quad, {}, 0);
+                });
+            };
+            scissored(Rml::Rectanglei::FromPositionSize({56, 0}, {32, 16}));
+            check(near(at(60, 8), 255, 0, 0, 255) && near(at(40, 8), 0, 0, 0, 255), "The scissor region was ignored");
+            check(gpu().take_errors().empty(), "A scissor region past the frame edge raised device errors");
+            scissored(Rml::Rectanglei::FromPositionSize({64, 0}, {16, 16}));
+            check(near(at(60, 8), 0, 0, 0, 255), "A scissor region outside the frame drew");
+            render.ReleaseGeometry(quad);
+            check_no_device_errors();
+        }},
+        {"transform_moves_geometry", [] {
+            DawnBackend backend(gpu());
+            auto& render = backend.render_interface();
+            const auto top = compile(backend, rect(0, 0, 10, 10, red));
+            const auto bottom = compile(backend, rect(0, 20, 10, 30, red));
+            const auto translate = Rml::Matrix4f::Translate(20, 0, 0);
+            draw(backend, 64, 32, black, [&] {
+                render.SetTransform(&translate);
+                render.RenderGeometry(top, {}, 0);
+                render.SetTransform(nullptr);
+                render.RenderGeometry(bottom, {}, 0);
+            });
+            check(near(at(25, 5), 255, 0, 0, 255) && near(at(5, 5), 0, 0, 0, 255), "The transform was ignored");
+            check(near(at(5, 25), 255, 0, 0, 255) && near(at(25, 25), 0, 0, 0, 255),
+                "SetTransform(nullptr) did not restore identity");
+            render.ReleaseGeometry(top);
+            render.ReleaseGeometry(bottom);
+            check_no_device_errors();
+        }},
+        {"clear_paints_opaque_black", [] {
+            DawnBackend backend(gpu());
+            auto& render = backend.render_interface();
+            const auto quad = compile(backend, rect(0, 0, 10, 10, red));
+            draw(backend, 64, 32, white, [&] {
+                render.RenderGeometry(quad, {}, 0);
+                backend.clear();
+                render.RenderGeometry(quad, {20, 0}, 0);
+            });
+            check(near(at(5, 5), 0, 0, 0, 255), "clear() did not paint opaque black");
+            check(near(at(25, 5), 255, 0, 0, 255), "Geometry after clear() did not draw");
+            render.ReleaseGeometry(quad);
+            check_no_device_errors();
+        }},
+        {"frame_size_must_match", [] {
+            DawnBackend backend(gpu());
+            const auto begin = [&] { backend.begin_frame(10, 10); };
+            check(!gpu().begin_frame(0, 0) && !gpu().frame().texture, "A zero-size frame was acquired");
+            check(throws<std::logic_error>(begin), "begin_frame without a GPU frame did not throw std::logic_error");
+            check(gpu().begin_frame(64, 32), "No offscreen frame");
+            check(throws<std::invalid_argument>(begin), "begin_frame accepted a size that differs from the GPU frame");
+            gpu().end_frame();
+            check_no_device_errors();
+        }},
+        {"workbench_toolbar_renders_on_dawn", [] {
+            DawnWorkbench dawn;
+            auto& workbench = *dawn.workbench;
+            workbench.update(Frame{900, 600}, std::vector<ControlState>(1));
+            workbench.place_rail(0, 0, 600);
+            workbench.place_toolbar(240, 0, 660);
+            check(gpu().begin_frame(900, 600, {1, 0, 1, 1}), "No offscreen frame");
+            workbench.render(900, 600);
+            gpu().end_frame();
+            const auto reset = workbench.bounds("reset");
+            check(near(at(880, static_cast<int>(reset.y + reset.height * .5f)), 0x25, 0x25, 0x26, 255, 2),
+                "The dark toolbar is not --color-surface");
+            const auto pixels = gpu().read_pixels(gpu().frame().texture, static_cast<int>(reset.x),
+                static_cast<int>(reset.y), static_cast<int>(reset.width), static_cast<int>(reset.height));
+            // The glyph is drawn in the light --color-fg, and the font atlas leaves partly covered pixels at its
+            // edges. Untextured geometry would cover each pixel fully. Green rules out the magenta clear color.
+            int covered = 0, partly_covered = 0;
+            for (std::size_t i = 0; i < pixels.size(); i += 4) {
+                if (pixels[i] > 0x80 && pixels[i + 1] > 0x80) ++covered;
+                else if (pixels[i + 1] > 0x40) ++partly_covered;
+            }
+            check(covered > 0 && partly_covered > 0, "The toolbar glyph did not render through the font atlas");
+
+            // A 2x2 32-bit uncompressed TGA with BGRA pixels, bottom row first: blue, half-transparent white,
+            // then red, green.
+            const unsigned char tga[] = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 32, 8,
+                255, 0, 0, 255, 255, 255, 255, 128, 0, 0, 255, 255, 0, 255, 0, 255};
+            const auto directory = std::filesystem::temp_directory_path() / "rmlui_visual_dawn_backend";
+            std::filesystem::create_directories(directory);
+            const auto file = directory / "texture.tga";
+            std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(tga), sizeof tga);
+            auto& render = dawn.backend->render_interface();
+            Rml::Vector2i size;
+            const auto texture = render.LoadTexture(size, file.string());
+            std::filesystem::remove_all(directory);
+            check(texture && size == Rml::Vector2i(2, 2), "LoadTexture did not read a 32-bit TGA file");
+            const auto quad = compile(*dawn.backend, rect(0, 0, 40, 40, {255, 255, 255, 255}));
+            draw(*dawn.backend, 64, 64, black, [&] { render.RenderGeometry(quad, {}, texture); });
+            check(near(at(5, 5), 255, 0, 0, 255) && near(at(35, 35), 128, 128, 128, 255),
+                "LoadTexture did not flip, reorder and premultiply the TGA pixels");
+            render.ReleaseGeometry(quad);
+            render.ReleaseTexture(texture);
+            check_no_device_errors();
         }},
     });
 }

@@ -1,4 +1,6 @@
-add_library(rmlui_visual_gpu_dawn STATIC src/gpu_device.cpp)
+add_library(rmlui_visual_gpu_dawn STATIC
+  src/dawn_backend.cpp
+  src/gpu_device.cpp)
 add_library(rmlui_visual::gpu_dawn ALIAS rmlui_visual_gpu_dawn)
 set_target_properties(rmlui_visual_gpu_dawn PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Public headers stay C++17 and use only Dawn's C API. Sources use webgpu_cpp.h, which needs C++20.
