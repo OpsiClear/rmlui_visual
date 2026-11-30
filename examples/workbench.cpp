@@ -1,5 +1,7 @@
 #include <rmlui_visual/workbench.hpp>
 #include <rmlui_visual/actions.hpp>
+#include <rmlui_visual/color_theme.hpp>
+#include <rmlui_visual/color_theme_loader.hpp>
 #include <rmlui_visual/context_keys.hpp>
 #include <rmlui_visual/editor_groups.hpp>
 #include <rmlui_visual/grid.hpp>
@@ -354,35 +356,189 @@ void verify_models() {
     }
 }
 
-// Retained elements must take the new theme without a reload, so each frame
-// switches the theme on the same workbench and reads a toolbar background pixel.
+using Pixel = std::array<unsigned char, 4>;
+using Rgb = std::array<int, 3>;
+
+Pixel read_pixel(const Frame& frame, float x, float y) {
+    Pixel pixel{};
+    glReadPixels(static_cast<int>(x), frame.height - 1 - static_cast<int>(y), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+        pixel.data());
+    return pixel;
+}
+
+bool close_to(const Pixel& pixel, const Rgb& rgb) {
+    return std::abs(pixel[0] - rgb[0]) <= 2 && std::abs(pixel[1] - rgb[1]) <= 2 && std::abs(pixel[2] - rgb[2]) <= 2;
+}
+
+Rgb rgb(const ThemeColor& color) {
+    return {int(std::lround(color.r)), int(std::lround(color.g)), int(std::lround(color.b))};
+}
+
+// The pixel a translucent color draws over an opaque one: straight alpha blending.
+Rgb over(const ThemeColor& top, const ThemeColor& beneath) {
+    const auto blend = [&](double above, double below) { return int(std::lround(below + (above - below) * top.a)); };
+    return {blend(top.r, beneath.r), blend(top.g, beneath.g), blend(top.b, beneath.b)};
+}
+
+// Renders a frame with the toolbar placed and returns its background pixel right of the buttons.
+Pixel toolbar_pixel(Workbench& workbench, const Frame& frame, const std::vector<ControlState>& states) {
+    workbench.update(frame, states);
+    workbench.place_rail(0, 0, static_cast<float>(frame.height));
+    workbench.place_toolbar(240, 0, 660);
+    const auto reset = workbench.bounds("reset");
+    glViewport(0, 0, frame.width, frame.height);
+    glClearColor(1, 0, 1, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    workbench.render(frame.width, frame.height);
+    return read_pixel(frame, 880, reset.y + reset.height * .5f);
+}
+
+// The six classes a theme type sets on a document body, in a fixed order.
+std::string theme_classes(Rml::Element* body) {
+    std::string classes;
+    for (const char* name : {"vs", "vs-dark", "hc-black", "hc-light", "light", "contrast"})
+        if (body && body->IsClassSet(name)) classes += (classes.empty() ? "" : " ") + std::string(name);
+    return classes;
+}
+
+// Retained elements must take the new theme without a reload, so each frame switches the theme on the same
+// workbench and reads a toolbar pixel, which draws sideBar.background.
 void verify_theme_pixels(Workbench& workbench, const std::vector<ControlState>& states) {
-    const auto toolbar_pixel = [&](const Frame& frame) {
+    const auto surface = [&](const Frame& frame, const char* expected, const char* message) {
+        const auto pixel = toolbar_pixel(workbench, frame, states);
+        const auto color = workbench.theme_color("sideBar.background");
+        check(color && *color == *parse_theme_color(expected) && close_to(pixel, rgb(*color)), message);
+    };
+    Frame frame{900, 600};
+    surface(frame, "#191a1b", "The dark toolbar is not Dark 2026's sideBar.background");
+    frame.light = true;
+    surface(frame, "#fafafd", "Switching to light did not recolor the toolbar with Light 2026");
+    frame.contrast = ContrastColors{0x101010, 0xffff00, 0x00ffff, 0x000000, 0x808080};
+    surface(frame, "#101010", "Switching to high contrast did not recolor the toolbar with the window color");
+    frame.contrast.reset();
+    frame.light = false;
+    surface(frame, "#191a1b", "Leaving high contrast did not restore Dark 2026");
+}
+
+// A loaded theme, customizations and high contrast recolor the live workbench and Quick Pick, and the body classes
+// follow the theme type.
+void verify_color_themes(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto options = check_options(font);
+    const std::vector<ControlState> states(options.controls.size());
+    Workbench workbench(window, std::move(options));
+    auto* body = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
+    const auto color = [&](const char* id) {
+        const auto found = workbench.theme_color(id);
+        check(found.has_value(), "A registered color the check reads has no value");
+        return *found;
+    };
+    // Each pixel is read before the color it is compared with, because a frame can change the theme.
+    Frame frame{900, 600};
+    auto pixel = toolbar_pixel(workbench, frame, states);
+    check(close_to(pixel, rgb(color("sideBar.background"))) && theme_classes(body) == "vs-dark",
+        "Dark 2026 did not set vs-dark");
+    frame.light = true;
+    toolbar_pixel(workbench, frame, states);
+    check(theme_classes(body) == "vs light", "Light 2026 did not set vs and light");
+    frame.light = false;
+    frame.contrast = ContrastColors{0x000000, 0xffffff, 0xffff00, 0x000000, 0xa0a0a0};
+    toolbar_pixel(workbench, frame, states);
+    check(theme_classes(body) == "hc-black contrast", "Dark contrast colors did not set hc-black and contrast");
+    frame.contrast = ContrastColors{0xffffff, 0x000000, 0x0000ff, 0xffffff, 0x606060};
+    toolbar_pixel(workbench, frame, states);
+    check(theme_classes(body) == "hc-light contrast", "Light contrast colors did not set hc-light and contrast");
+    frame.contrast.reset();
+
+    // A theme file is written at check time. The second key is not a registered ID, so it gets no variable.
+    const auto directory = std::filesystem::temp_directory_path() / "rmlui_visual_color_theme";
+    std::filesystem::create_directories(directory);
+    const auto file = directory / "check-color-theme.json";
+    std::ofstream(file, std::ios::binary) <<
+        R"({"colors": {"sideBar.background": "#123456", "check.unregistered": "#ff0000"}})";
+    auto loaded = load_color_theme(file, ColorThemeType::Dark, "Check");
+    std::filesystem::remove_all(directory);
+    check(loaded.theme.has_value(), "The check theme file did not load");
+    const auto theme = std::make_shared<const ColorTheme>(std::move(*loaded.theme));
+    workbench.set_color_theme(theme);
+    check(close_to(toolbar_pixel(workbench, frame, states), {0x12, 0x34, 0x56}) &&
+        color("sideBar.background") == *parse_theme_color("#123456") && theme_classes(body) == "vs-dark",
+        "A loaded theme did not recolor the toolbar");
+    const auto& sheet = workbench.theme_stylesheet();
+    check(sheet.find("--vscode-sideBar-background: #123456ff;") != std::string::npos &&
+        sheet.find("--size-row: 22dp;") != std::string::npos && sheet.find("unregistered") == std::string::npos &&
+        !workbench.theme_color("check.unregistered"),
+        "The theme stylesheet lacks a variable or has an unregistered one");
+    check(!workbench.theme_color("nope"), "An unknown color ID has a color");
+    workbench.set_color_customizations({{"sideBar.background", parse_theme_color("#654321")}});
+    check(close_to(toolbar_pixel(workbench, frame, states), {0x65, 0x43, 0x21}),
+        "A customization did not win over the theme");
+    // A default customization hides the theme's color, so the registry's dark default applies.
+    workbench.set_color_customizations({{"sideBar.background", std::nullopt}});
+    check(close_to(toolbar_pixel(workbench, frame, states), {0x25, 0x25, 0x26}),
+        "A default customization did not restore the registry default");
+    // Contrast colors win over the host theme and customize after the host, so a host customization of an ID they
+    // set loses, while one of another ID stays.
+    workbench.set_color_customizations({{"sideBar.background", parse_theme_color("#654321")},
+        {"badge.foreground", parse_theme_color("#abcdef")}});
+    frame.contrast = ContrastColors{0x101010, 0xffff00, 0x00ffff, 0x000000, 0x808080};
+    check(close_to(toolbar_pixel(workbench, frame, states), {0x10, 0x10, 0x10}) &&
+        theme_classes(body) == "hc-black contrast" && color("badge.foreground") == *parse_theme_color("#abcdef"),
+        "Contrast colors did not win over the host theme and its customizations");
+    frame.contrast.reset();
+    workbench.set_color_customizations({});
+    check(close_to(toolbar_pixel(workbench, frame, states), {0x12, 0x34, 0x56}),
+        "Leaving contrast lost the host theme");
+
+    // The Quick Pick surface draws sideBar.background and takes a changed theme while it stays open.
+    workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
+    auto* picker = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0);
+    const auto picker_pixel = [&] {
         workbench.update(frame, states);
-        workbench.place_rail(0, 0, static_cast<float>(frame.height));
-        workbench.place_toolbar(240, 0, 660);
-        const auto reset = workbench.bounds("reset");
+        workbench.place_quick_pick({{"alpha", "Alpha", "", ""}}, {0, 0, 900, 600});
         glViewport(0, 0, frame.width, frame.height);
         glClearColor(1, 0, 1, 1);
         glClear(GL_COLOR_BUFFER_BIT);
-        workbench.render(frame.width, frame.height);
-        std::array<unsigned char, 4> pixel{};
-        glReadPixels(880, frame.height - 1 - static_cast<int>(reset.y + reset.height * .5f), 1, 1, GL_RGBA,
-            GL_UNSIGNED_BYTE, pixel.data());
-        return pixel;
+        workbench.render_quick_pick(frame.width, frame.height);
+        const auto field = workbench.quick_pick_bounds();
+        return read_pixel(frame, field.x - 4, field.y + field.height * .5f);
     };
-    const auto close_to = [](const std::array<unsigned char, 4>& pixel, int red, int green, int blue) {
-        return std::abs(pixel[0] - red) <= 2 && std::abs(pixel[1] - green) <= 2 && std::abs(pixel[2] - blue) <= 2;
-    };
-    Frame frame{900, 600};
-    check(close_to(toolbar_pixel(frame), 0x25, 0x25, 0x26), "The dark toolbar is not --color-surface");
+    check(close_to(picker_pixel(), {0x12, 0x34, 0x56}) && theme_classes(picker) == "vs-dark",
+        "The Quick Pick did not open with the host theme");
+    workbench.set_color_theme(nullptr);
     frame.light = true;
-    check(close_to(toolbar_pixel(frame), 0xf3, 0xf3, 0xf3), "Switching to light did not recolor the toolbar");
-    frame.contrast = ContrastColors{0x101010, 0xffff00, 0x00ffff, 0x000000, 0x808080};
-    check(close_to(toolbar_pixel(frame), 0x10, 0x10, 0x10), "Switching to high contrast did not recolor the toolbar");
-    frame.contrast.reset();
+    pixel = picker_pixel();
+    check(close_to(pixel, rgb(color("sideBar.background"))) && theme_classes(picker) == "vs light",
+        "The open Quick Pick did not take Light 2026");
     frame.light = false;
-    check(close_to(toolbar_pixel(frame), 0x25, 0x25, 0x26), "Leaving high contrast did not restore the dark toolbar");
+    workbench.close_quick_pick();
+
+    // translucent_colors_blend: Dark 2026's list.hoverBackground is #ffffff14, so a hovered row must blend it over the
+    // list's editor.background instead of drawing it opaque or dropping it.
+    workbench.update(frame, states);
+    const CollectionSnapshot list{"blend", "Blend", CollectionState::Ready, {}, {{"a", "Alpha"}, {"b", "Beta"}}};
+    workbench.place_collection(list, {300, 200, 300, 200}, "blend");
+    const auto row = workbench.bounds(collection_control_id("blend", "b", "blend"));
+    check(row.width > 0 && row.height > 0, "The blend collection has no second row");
+    const float x = row.x + row.width - 12, y = row.y + row.height * .5f;
+    workbench.input({x, y});
+    glViewport(0, 0, frame.width, frame.height);
+    glClear(GL_COLOR_BUFFER_BIT);
+    workbench.render(frame.width, frame.height);
+    const auto hover = color("list.hoverBackground");
+    check(hover.a < 1 && close_to(read_pixel(frame, x, y), over(hover, color("editor.background"))),
+        "translucent_colors_blend: a hovered row did not blend list.hoverBackground over editor.background");
+    workbench.hide_collection("blend");
+
+    // A high-contrast host theme without contrast colors still defines the colors the contrast rules read.
+    workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(BuiltinTheme::HighContrastDark)));
+    pixel = toolbar_pixel(workbench, frame, states);
+    check(close_to(pixel, rgb(color("editor.background"))) && theme_classes(body) == "hc-black contrast",
+        "A high-contrast host theme did not set hc-black and contrast");
+    workbench.set_color_theme(nullptr);
+    check(close_to(toolbar_pixel(workbench, frame, states), {0x19, 0x1a, 0x1b}) && theme_classes(body) == "vs-dark",
+        "Clearing the host theme did not return to Dark 2026");
+    check_no_messages();
+    std::puts("Color themes, customizations and contrast recolored the live workbench and Quick Pick");
 }
 
 struct BackendCounts {
@@ -730,7 +886,8 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
     std::ofstream(markup, std::ios::binary) << body;
     // The host sheet lays out only what this check measures: toolbar buttons sized by the token.
     std::ofstream(stylesheet, std::ios::binary) <<
-        "body { --size-control: 40dp; --size-menu-min: 80dp; position: absolute; width: 100%; height: 100%; margin: 0; }\n"
+        "body { --size-control: 40dp; --size-menu-min: 80dp; --vscode-sideBar-background: #0a0b0c;\n"
+        "    position: absolute; width: 100%; height: 100%; margin: 0; }\n"
         ".activity { position: absolute; width: 48dp; }\n"
         ".toolbar { position: absolute; display: flex; }\n"
         ".toolbar-group { display: flex; }\n"
@@ -747,6 +904,18 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
     workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
     const auto width = workbench.place_view_menu(items, anchor, limits).width;
     check(width == 80, "design_metric ignored a host token override");
+    workbench.close_quick_pick();
+    // The theme sheet stays first after a theme change, so the host sheet still wins for the variables it redefines.
+    ColorTheme theme;
+    theme.colors.emplace("sideBar.background", *parse_theme_color("#123456"));
+    workbench.set_color_theme(std::make_shared<const ColorTheme>(std::move(theme)));
+    workbench.update(Frame{900, 600}, states);
+    workbench.place_toolbar(240, 0, 660);
+    auto* workspace = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
+    const auto* surface = workspace->GetProperty("--vscode-sideBar-background");
+    check(workbench.bounds("reset").height == 40 && surface && surface->Get<Rml::String>() == "#0a0b0c" &&
+        workbench.theme_color("sideBar.background") == parse_theme_color("#123456"),
+        "A theme change let the theme sheet override the host stylesheet");
     std::filesystem::remove_all(directory);
     check_no_messages();
     std::puts("Host stylesheet redefined a design token");
@@ -1124,6 +1293,7 @@ int main(int argc, char** argv) {
         if (verify) {
             verify_editor_context(window.get(), font);
             verify_token_override(window.get(), font);
+            verify_color_themes(window.get(), font);
             verify_custom_backend(window.get(), font);
             verify_icons(window.get(), font);
         }

@@ -105,44 +105,37 @@ constexpr Token metric_tokens[] = {
     {"--opacity-secondary", "0.82"},
 };
 
-// Color roles. Surfaces step from the content background to raised chrome;
-// one accent marks selection, focus and progress.
-constexpr Token dark_tokens[] = {
-    {"--color-bg", "#1f1f1f"},
-    {"--color-surface", "#252526"},
-    {"--color-surface-rail", "#181818"},
-    {"--color-hover", "#2a2d2e"},
-    {"--color-border", "#2b2d30"},
-    {"--color-border-strong", "#3c3f44"},
-    {"--color-fg", "#e6e7e9"},
-    {"--color-fg-muted", "#9da3ab"},
-    {"--color-accent", "#72a4dc"},
-    {"--color-accent-wash", "rgba(114,164,220,0.17)"},
-    {"--color-accent-fill", "#005a9e"},
-    {"--color-on-accent-fill", "#ffffff"},
-    {"--color-on-badge", "#111214"},
-    {"--color-warning", "#d29922"},
-    {"--color-danger", "#f47067"},
-    {"--color-scrollbar", "rgba(157,163,171,0.22)"},
-    {"--color-scrollbar-active", "rgba(157,163,171,0.55)"},
+// Color roles until the embedded sheets read VS Code color IDs: each role reads
+// the variable of its VS Code counterpart, so a host that redefines that
+// variable recolors the role too.
+constexpr Token role_tokens[] = {
+    {"--color-bg", "editor.background"},
+    {"--color-surface", "sideBar.background"},
+    {"--color-surface-rail", "activityBar.background"},
+    {"--color-hover", "list.hoverBackground"},
+    {"--color-border", "sideBar.border"},
+    {"--color-border-strong", "input.border"},
+    {"--color-fg", "foreground"},
+    {"--color-fg-muted", "descriptionForeground"},
+    {"--color-accent", "focusBorder"},
+    {"--color-accent-wash", "list.activeSelectionBackground"},
+    {"--color-accent-fill", "button.background"},
+    {"--color-on-accent-fill", "button.foreground"},
+    {"--color-on-badge", "badge.foreground"},
+    {"--color-warning", "editorWarning.foreground"},
+    {"--color-danger", "errorForeground"},
+    {"--color-scrollbar", "scrollbarSlider.background"},
+    {"--color-scrollbar-active", "scrollbarSlider.activeBackground"},
 };
 
-constexpr Token light_tokens[] = {
-    {"--color-bg", "#ffffff"},
-    {"--color-surface", "#f3f3f3"},
-    {"--color-surface-rail", "#f8f8f8"},
-    {"--color-hover", "#e8eaed"},
-    {"--color-border", "#e2e5e9"},
-    {"--color-border-strong", "#c5cbd3"},
-    {"--color-fg", "#1f2328"},
-    {"--color-fg-muted", "#596069"},
-    {"--color-accent", "#005a9e"},
-    {"--color-accent-wash", "rgba(0,90,158,0.17)"},
-    {"--color-on-badge", "#ffffff"},
-    {"--color-warning", "#9a6700"},
-    {"--color-danger", "#cf222e"},
-    {"--color-scrollbar", "rgba(89,96,105,0.22)"},
-    {"--color-scrollbar-active", "rgba(89,96,105,0.55)"},
+// The contrast rules read these under every high-contrast theme. A system
+// palette sets its own values on the body, which take precedence.
+constexpr Token contrast_tokens[] = {
+    {"--workbench-contrast-window", "editor.background"},
+    {"--workbench-contrast-text", "foreground"},
+    {"--workbench-contrast-highlight", "focusBorder"},
+    {"--workbench-contrast-highlight-text", "editor.background"},
+    {"--workbench-contrast-disabled", "disabledForeground"},
 };
 
 template <std::size_t N>
@@ -156,18 +149,38 @@ void append_tokens(std::string& css, const Token (&tokens)[N]) {
     }
 }
 
+std::string color_variable(std::string_view id) {
+    std::string name = "--vscode-";
+    for (const char c : id) name += c == '.' ? '-' : c;
+    return name;
+}
+
+template <std::size_t N>
+void append_color_references(std::string& css, const Token (&tokens)[N]) {
+    for (const auto& token : tokens)
+        css += "    " + std::string(token.name) + ": var(" + color_variable(token.value) + ");\n";
+}
+
+}
+
+std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeType type) {
+    std::string css = "\nbody {\n";
+    append_tokens(css, metric_tokens);
+    for (const auto& id : vscode_color_registry().ids()) {
+        const auto found = colors.find(id);
+        const auto value = found == colors.end() ? std::string("#00000000") : css_color(found->second);
+        css += "    " + color_variable(id) + ": " + value + ";\n";
+    }
+    append_color_references(css, role_tokens);
+    if (type == ColorThemeType::HighContrastDark || type == ColorThemeType::HighContrastLight)
+        append_color_references(css, contrast_tokens);
+    css += "}\n";
+    return css;
 }
 
 const std::string& design_tokens_stylesheet() {
-    static const std::string css = [] {
-        std::string result = "\nbody {\n";
-        append_tokens(result, metric_tokens);
-        append_tokens(result, dark_tokens);
-        result += "}\nbody.light {\n";
-        append_tokens(result, light_tokens);
-        result += "}\n";
-        return result;
-    }();
+    static const std::string css = design_tokens_stylesheet(
+        resolve_colors(vscode_color_registry(), builtin_color_theme(BuiltinTheme::Dark2026)), ColorThemeType::Dark);
     return css;
 }
 

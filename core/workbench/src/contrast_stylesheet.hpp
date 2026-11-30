@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/contrast.hpp>
 
 namespace Rml { class ElementDocument; }
@@ -144,6 +145,10 @@ body.contrast .workbench-view-header button.view-close:hover {
 body.contrast #quick-pick .quick-pick-row.category-start { border-top: var(--border-width) var(--workbench-contrast-text); }
 )rcss";
 
+// The body classes follow the theme type as VS Code's do: vs, vs-dark, hc-black or hc-light. The light type also
+// sets light, and both high-contrast types set contrast.
+void apply_theme_type(Rml::ElementDocument& document, ColorThemeType type);
+// Sets the --workbench-contrast-* colors from a system palette, or removes them.
 void apply_contrast(Rml::ElementDocument& document, const std::optional<ContrastColors>& colors);
 
 }

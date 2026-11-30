@@ -1,3 +1,4 @@
+#include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/dawn_backend.hpp>
 #include <rmlui_visual/gpu_device.hpp>
 #include <rmlui_visual/workbench.hpp>
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -56,6 +58,29 @@ bool near(const std::uint8_t* pixel, int r, int g, int b, int a, int tolerance) 
 
 bool near(const Pixel& pixel, int r, int g, int b, int a, int tolerance = 1) {
     return near(pixel.data(), r, g, b, a, tolerance);
+}
+
+bool near(const Pixel& pixel, const Pixel& expected, int tolerance) {
+    return near(pixel.data(), expected[0], expected[1], expected[2], expected[3], tolerance);
+}
+
+ThemeColor active_color(const Workbench& workbench, const char* id) {
+    const auto color = workbench.theme_color(id);
+    check(color.has_value(), "A color the test reads has no value in the active theme");
+    return *color;
+}
+
+Pixel opaque(const ThemeColor& color) {
+    const auto channel = [](double value) { return static_cast<std::uint8_t>(std::lround(value)); };
+    return {channel(color.r), channel(color.g), channel(color.b), 255};
+}
+
+// The pixel a theme color draws over an opaque pixel: straight alpha blending, so an opaque color hides beneath.
+Pixel drawn_over(const ThemeColor& top, const Pixel& beneath) {
+    const auto blend = [&](double above, int below) {
+        return static_cast<std::uint8_t>(std::lround(below + (above - below) * top.a));
+    };
+    return {blend(top.r, beneath[0]), blend(top.g, beneath[1]), blend(top.b, beneath[2]), 255};
 }
 
 // Matches the exact type, because std::invalid_argument is also a std::logic_error.
@@ -390,16 +415,23 @@ int main(int argc, char** argv) {
             workbench.render(900, 600);
             gpu().end_frame();
             const auto reset = workbench.bounds("reset");
-            check(near(at(880, static_cast<int>(reset.y + reset.height * .5f)), 0x25, 0x25, 0x26, 255, 2),
-                "The dark toolbar is not --color-surface");
+            const auto surface = opaque(active_color(workbench, "sideBar.background"));
+            check(near(at(880, static_cast<int>(reset.y + reset.height * .5f)), surface, 2),
+                "The dark toolbar is not the theme's sideBar.background");
             const auto pixels = gpu().read_pixels(gpu().frame().texture, static_cast<int>(reset.x),
                 static_cast<int>(reset.y), static_cast<int>(reset.width), static_cast<int>(reset.height));
-            // The glyph is drawn in the light --color-fg, and the font atlas leaves partly covered pixels at its
-            // edges. Untextured geometry would cover each pixel fully. Green rules out the magenta clear color.
+            // The glyph is drawn in foreground, and the font atlas leaves partly covered pixels at its edges.
+            // Untextured geometry would cover each pixel fully. A pixel is covered past halfway from the toolbar
+            // color to the glyph color, and partly covered past a quarter. Green rules out the magenta clear color.
+            const auto text = opaque(active_color(workbench, "foreground"));
+            const auto toward = [&](std::uint8_t value, int channel, int quarters) {
+                const int from = surface[channel], to = text[channel];
+                return 4 * (value - from) * (to - from) > quarters * (to - from) * (to - from);
+            };
             int covered = 0, partly_covered = 0;
             for (std::size_t i = 0; i < pixels.size(); i += 4) {
-                if (pixels[i] > 0x80 && pixels[i + 1] > 0x80) ++covered;
-                else if (pixels[i + 1] > 0x40) ++partly_covered;
+                if (toward(pixels[i], 0, 2) && toward(pixels[i + 1], 1, 2)) ++covered;
+                else if (toward(pixels[i + 1], 1, 1)) ++partly_covered;
             }
             check(covered > 0 && partly_covered > 0, "The toolbar glyph did not render through the font atlas");
 
@@ -551,8 +583,11 @@ int main(int argc, char** argv) {
             workbench.render(900, 600);
             gpu().end_frame();
             // .workbench-collection has a border radius and overflow-y: auto, so its rows draw through a clip mask.
-            check(near(at(320, 52), 0x2a, 0x2d, 0x2e, 255, 2), "The selected row is not --color-hover");
-            check(near(at(320, 200), 0x1f, 0x1f, 0x1f, 255, 2), "The list background is not --color-bg");
+            // The selected row blends the translucent list.hoverBackground over the list's editor.background.
+            const auto list = opaque(active_color(workbench, "editor.background"));
+            check(near(at(320, 52), drawn_over(active_color(workbench, "list.hoverBackground"), list), 2),
+                "The selected row is not list.hoverBackground over editor.background");
+            check(near(at(320, 200), list, 2), "The list background is not editor.background");
             check_no_device_errors();
         }},
         {"workbench_log_receives_backend_warnings", [] {

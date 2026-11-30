@@ -100,9 +100,14 @@ body.contrast #quick-pick-submit:disabled { color: var(--workbench-contrast-disa
     background-color: var(--workbench-contrast-window); }
 )rcss";
 
-std::string markup(std::string_view family, std::string_view stylesheet) {
-    return std::string("<rml><head><style>") + design_tokens_stylesheet() + icon_stylesheet + styles + std::string(stylesheet) + contrast_stylesheet +
-        "</style></head><body style=\"font-family: " + escaped(family) + "\">"
+// The theme sheet goes first, so the host stylesheet can redefine any of its variables.
+std::string head(std::string_view stylesheet, std::string_view theme_sheet) {
+    return "<rml><head><style>" + std::string(theme_sheet) + icon_stylesheet + styles + std::string(stylesheet) +
+        contrast_stylesheet + "</style></head>";
+}
+
+std::string markup(std::string_view family, std::string_view stylesheet, std::string_view theme_sheet) {
+    return head(stylesheet, theme_sheet) + "<body style=\"font-family: " + escaped(family) + "\">"
         "<div id=\"quick-pick\" role=\"dialog\" aria-modal=\"true\">"
         "<div id=\"quick-pick-controls\" />"
         "<div id=\"quick-pick-message\" role=\"status\" />"
@@ -150,12 +155,16 @@ std::string QuickPickView::Item::description() const {
     return detail.empty() ? reason : reason + " · " + detail;
 }
 
-QuickPickView::QuickPickView(std::string_view family, std::string_view stylesheet)
-    : context_(Rml::CreateContext(context_name, {1, 1})) {
+QuickPickView::QuickPickView(std::string_view family, std::string_view stylesheet, std::string_view theme_sheet,
+        ColorThemeType theme_type)
+    : context_(Rml::CreateContext(context_name, {1, 1})), stylesheet_(stylesheet), theme_sheet_(theme_sheet),
+      theme_type_(theme_type) {
     if (!context_) throw std::runtime_error("Cannot create the Quick Pick context");
     try {
-        document_ = context_->LoadDocumentFromMemory(markup(family, stylesheet), "rmlui_visual/quick_pick.rml");
+        document_ = context_->LoadDocumentFromMemory(markup(family, stylesheet, theme_sheet),
+            "rmlui_visual/quick_pick.rml");
         if (!document_) throw std::runtime_error("Cannot load the Quick Pick document");
+        apply_theme_type(*document_, theme_type);
         surface_ = document_->GetElementById("quick-pick");
         search_ = rmlui_dynamic_cast<Rml::ElementFormControlInput*>(document_->GetElementById("quick-pick-search"));
         list_ = document_->GetElementById("quick-pick-results");
@@ -416,8 +425,8 @@ void QuickPickView::ProcessEvent(Rml::Event& event) {
     }
 }
 
-Rect QuickPickView::present(const Frame& frame, const std::vector<CommandContribution>& items, const Rect& limits,
-        std::optional<Rect> anchor) {
+Rect QuickPickView::present(const Frame& frame, std::string_view theme_sheet, ColorThemeType theme_type,
+        const std::vector<CommandContribution>& items, const Rect& limits, std::optional<Rect> anchor) {
     if (!open_) return {};
     if (!(limits.width > 0 && limits.height > 0) || !std::isfinite(limits.x) || !std::isfinite(limits.y) ||
         !std::isfinite(limits.width) || !std::isfinite(limits.height))
@@ -432,7 +441,12 @@ Rect QuickPickView::present(const Frame& frame, const std::vector<CommandContrib
         context_->SetDensityIndependentPixelRatio(frame.scale * ratio_);
         refresh_design_metrics(*document_);
     }
-    document_->SetClass("light", frame.light && !frame.contrast);
+    if (theme_sheet != theme_sheet_ || theme_type != theme_type_) {
+        replace_style_sheets(*document_, head(stylesheet_, theme_sheet));
+        theme_sheet_ = theme_sheet;
+        theme_type_ = theme_type;
+        apply_theme_type(*document_, theme_type);
+    }
     if (contrast_ != frame.contrast) {
         apply_contrast(*document_, frame.contrast);
         contrast_ = frame.contrast;

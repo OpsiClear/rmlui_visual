@@ -3,6 +3,7 @@
 #include <rmlui_visual/accessibility.hpp>
 #include <rmlui_visual/activity_bar.hpp>
 #include <rmlui_visual/collection.hpp>
+#include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/contrast.hpp>
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/render_backend.hpp>
@@ -151,6 +152,15 @@ public:
     void update(const Frame& frame, const std::vector<ControlState>& states);
     void input(const Input& input, const ViewLayout* views = nullptr);
     std::vector<std::string> take_commands();
+
+    // Null returns to the built-in themes, where Frame::light picks Light 2026 or Dark 2026.
+    void set_color_theme(std::shared_ptr<const ColorTheme> theme);
+    // The equivalent of VS Code's workbench.colorCustomizations; replaces the previous set.
+    void set_color_customizations(ColorCustomizations colors);
+    // The active theme's resolved color for a registered ID; nullopt for an unknown ID or no color.
+    std::optional<ThemeColor> theme_color(std::string_view id) const;
+    // Metric tokens and the active theme's --vscode-* variables, for hosts' own documents.
+    const std::string& theme_stylesheet() const;
 
     float rail_width() const;
     void set_activity(const std::vector<ActivityItem>& items);

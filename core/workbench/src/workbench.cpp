@@ -120,6 +120,69 @@ std::string default_markup(const Options& options) {
     return markup;
 }
 
+// The workbench's style element. The theme sheet goes first, so a host stylesheet can redefine any of its variables.
+std::string workbench_style(const std::string& theme_sheet, const std::string& css) {
+    return "<style>" + theme_sheet + icon_stylesheet + view_header_stylesheet + collection_stylesheet +
+        status_bar_stylesheet + css + contrast_stylesheet + "</style>";
+}
+
+// The WCAG relative luminance of an opaque 0xRRGGBB color.
+double relative_luminance(std::uint32_t rgb) {
+    const auto linear = [](std::uint32_t channel) {
+        const double value = channel / 255.0;
+        return value <= 0.03928 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear((rgb >> 16) & 0xff) + 0.7152 * linear((rgb >> 8) & 0xff) + 0.0722 * linear(rgb & 0xff);
+}
+
+struct SystemColor {
+    std::uint32_t ContrastColors::*role;
+    const char* id;
+};
+
+// The theme colors that take each system color under a contrast palette.
+constexpr SystemColor system_colors[] = {
+    {&ContrastColors::window, "editor.background"}, {&ContrastColors::window, "sideBar.background"},
+    {&ContrastColors::window, "activityBar.background"}, {&ContrastColors::window, "panel.background"},
+    {&ContrastColors::window, "titleBar.activeBackground"}, {&ContrastColors::window, "statusBar.background"},
+    {&ContrastColors::window, "quickInput.background"}, {&ContrastColors::window, "menu.background"},
+    {&ContrastColors::window, "input.background"},
+    {&ContrastColors::text, "foreground"}, {&ContrastColors::text, "editor.foreground"},
+    {&ContrastColors::text, "sideBar.foreground"}, {&ContrastColors::text, "activityBar.foreground"},
+    {&ContrastColors::text, "statusBar.foreground"}, {&ContrastColors::text, "titleBar.activeForeground"},
+    {&ContrastColors::text, "input.foreground"}, {&ContrastColors::text, "contrastBorder"},
+    {&ContrastColors::highlight, "focusBorder"}, {&ContrastColors::highlight, "contrastActiveBorder"},
+    {&ContrastColors::highlight, "list.activeSelectionBackground"}, {&ContrastColors::highlight, "button.background"},
+    {&ContrastColors::highlight_text, "list.activeSelectionForeground"},
+    {&ContrastColors::highlight_text, "button.foreground"},
+    {&ContrastColors::disabled_text, "disabledForeground"}, {&ContrastColors::disabled_text, "descriptionForeground"},
+};
+
+struct ActiveTheme {
+    ResolvedColors colors;
+    ColorThemeType type = ColorThemeType::Dark;
+};
+
+// A contrast palette wins over a host theme, as VS Code's window.autoDetectHighContrast does: it picks the built-in
+// high-contrast theme for the window color's luminance and customizes it after the host's customizations. Without
+// either, Frame::light picks Light 2026 or Dark 2026.
+ActiveTheme active_theme(const ColorTheme* host, const ColorCustomizations& customizations, const Frame& frame) {
+    if (!frame.contrast) {
+        const auto& theme = host ? *host :
+            builtin_color_theme(frame.light ? BuiltinTheme::Light2026 : BuiltinTheme::Dark2026);
+        return {resolve_colors(vscode_color_registry(), theme, customizations), theme.type};
+    }
+    const auto& palette = *frame.contrast;
+    const auto& theme = builtin_color_theme(relative_luminance(palette.window) < 0.5 ?
+        BuiltinTheme::HighContrastDark : BuiltinTheme::HighContrastLight);
+    auto colors = customizations;
+    for (const auto& [role, id] : system_colors) {
+        const auto rgb = palette.*role;
+        colors[id] = ThemeColor{double((rgb >> 16) & 0xff), double((rgb >> 8) & 0xff), double(rgb & 0xff), 1};
+    }
+    return {resolve_colors(vscode_color_registry(), theme, colors), theme.type};
+}
+
 class WorkbenchSystem final : public SystemInterface_GLFW {
     GLFWwindow* window_;
     GLFWcursor* horizontal_resize_;
@@ -760,7 +823,13 @@ struct Workbench::Impl final : Rml::EventListener {
     std::unique_ptr<QuickPickView> quick_pick;
     std::uint64_t picker_session = 0;
     std::vector<AccessibilityRequest> picker_requests, collection_requests;
-    std::string stylesheet;
+    // The live document's head up to its style element, and the host stylesheet in that element.
+    std::string document_head, stylesheet;
+    std::shared_ptr<const ColorTheme> color_theme;
+    ColorCustomizations color_customizations;
+    ResolvedColors theme_colors;
+    ColorThemeType theme_type = ColorThemeType::Dark;
+    std::string theme_sheet;
     unsigned picker_generation = 0;
     Rml::Element* hover = nullptr;
     Rect rail, toolbar;
@@ -773,14 +842,38 @@ struct Workbench::Impl final : Rml::EventListener {
     Rect place_choices(const std::vector<CommandContribution>& items, const Rect& limits,
             std::optional<Rect> anchor = {}) {
         if (!quick_pick || !quick_pick->is_open()) return {};
-        const auto box = quick_pick->present(frame, items, limits, anchor);
+        const auto box = quick_pick->present(frame, theme_sheet, theme_type, items, limits, anchor);
         for (const auto& request : std::exchange(picker_requests, {})) quick_pick->accessibility_request(request);
         return box;
     }
 
+    // Resolves the theme that next selects. A changed sheet replaces the one at the front of the live document's
+    // style sheets in place, and the Quick Pick takes it when next presented. Returns whether the sheet changed.
+    bool use_theme(const Frame& next) {
+        auto active = active_theme(color_theme.get(), color_customizations, next);
+        auto sheet = design_tokens_stylesheet(active.colors, active.type);
+        const bool changed = sheet != theme_sheet || active.type != theme_type;
+        if (changed && document)
+            replace_style_sheets(*document, document_head + workbench_style(sheet, stylesheet) + "</head>");
+        theme_colors = std::move(active.colors);
+        if (!changed) return false;
+        theme_sheet = std::move(sheet);
+        theme_type = active.type;
+        if (!document) return true;
+        apply_theme_type(*document, theme_type);
+        // The contrast classes can change borders, so placed regions measure again.
+        for (auto& [mount, header] : headers) header.placed_scale = 0;
+        for (auto& [mount, bc] : breadcrumbs) bc.placed_scale = 0;
+        for (auto& [id, ov] : overlays) ov.placed_scale = 0;
+        for (auto& [mount, bar] : action_bars) bar.placed_scale = 0;
+        return true;
+    }
+
     Impl(GLFWwindow* window, Options configuration)
         : options(std::move(configuration)), system(window, options.log), accessibility(window),
-          icon_instancer(options.build_icon, frame.icon_revision), states(options.controls.size()) {}
+          icon_instancer(options.build_icon, frame.icon_revision), states(options.controls.size()) {
+        use_theme(frame);
+    }
 
     ~Impl() {
         quick_pick.reset();
@@ -1295,8 +1388,8 @@ bool Workbench::reload() {
         if (files && files->resolve_stylesheet) css = files->resolve_stylesheet(std::move(css));
         const auto head = markup.find("</head>");
         if (head == std::string::npos) throw std::runtime_error("Workspace RML requires a head");
-        markup.insert(head, std::string("<style>") + design_tokens_stylesheet() + icon_stylesheet + view_header_stylesheet + collection_stylesheet +
-            status_bar_stylesheet + css + contrast_stylesheet + "</style>");
+        auto document_head = markup.substr(0, head);
+        markup.insert(head, workbench_style(p.theme_sheet, css));
         p.system.diagnostic.clear();
         p.system.loading = true;
         // Both files are read natively. A virtual URL avoids drive letters
@@ -1359,7 +1452,7 @@ bool Workbench::reload() {
             apply_state(button, state, {state.label, state.enabled, state.selected, state.visible}, true);
             buttons.push_back(button);
         }
-        candidate->SetClass("light", p.frame.light && !p.frame.contrast);
+        apply_theme_type(*candidate, p.theme_type);
         if (p.frame.contrast) apply_contrast(*candidate, p.frame.contrast);
         if (candidate->GetElementById(toolbar_title_id) || candidate->GetElementById(toolbar_overflow_id))
             throw std::runtime_error("Workspace uses a reserved toolbar ID");
@@ -1435,6 +1528,7 @@ bool Workbench::reload() {
         p.sync_collection_rows();
         p.restore_button(previous_focus, keyboard, false);
         if (quick_pick_open()) p.document->SetClass("keyboard-navigation", false);
+        p.document_head = std::move(document_head);
         p.stylesheet = std::move(css);
         p.error.clear();
         ++p.generation;
@@ -1458,8 +1552,7 @@ void Workbench::update(const Frame& frame, const std::vector<ControlState>& stat
         !std::isfinite(scale) || std::max(width, height) > std::numeric_limits<int>::max())
         throw std::invalid_argument("Invalid workbench frame dimensions or scale");
 
-    if (p.frame.light != frame.light || p.frame.contrast.has_value() != frame.contrast.has_value())
-        p.document->SetClass("light", frame.light && !frame.contrast);
+    if (p.frame.light != frame.light || p.frame.contrast != frame.contrast) p.use_theme(frame);
     if (p.frame.contrast != frame.contrast) apply_contrast(*p.document, frame.contrast);
     if (p.frame.scale != frame.scale || p.frame.framebuffer_scale != frame.framebuffer_scale ||
         p.frame.blocked != frame.blocked) p.toolbar_fit_dirty = true;
@@ -2275,7 +2368,7 @@ void Workbench::open_quick_pick(QuickPickPrompt prompt) {
         p.system.diagnostic.clear();
         p.system.loading = true;
         try {
-            auto picker = std::make_unique<QuickPickView>(family, p.stylesheet);
+            auto picker = std::make_unique<QuickPickView>(family, p.stylesheet, p.theme_sheet, p.theme_type);
             if (!p.system.diagnostic.empty()) throw std::runtime_error("Invalid Quick Pick resources: " + p.system.diagnostic);
             p.quick_pick = std::move(picker);
             p.picker_generation = p.generation;
@@ -2715,6 +2808,27 @@ std::vector<std::string> Workbench::take_commands() {
     pending.swap(impl_->commands);
     return pending;
 }
+
+void Workbench::set_color_theme(std::shared_ptr<const ColorTheme> theme) {
+    auto& p = *impl_;
+    p.color_theme = std::move(theme);
+    if (p.use_theme(p.frame)) p.context->Update();
+}
+
+void Workbench::set_color_customizations(ColorCustomizations colors) {
+    auto& p = *impl_;
+    p.color_customizations = std::move(colors);
+    if (p.use_theme(p.frame)) p.context->Update();
+}
+
+std::optional<ThemeColor> Workbench::theme_color(std::string_view id) const {
+    const auto& colors = impl_->theme_colors;
+    const auto found = colors.find(id);
+    if (found == colors.end() || !vscode_color_registry().contains(id)) return {};
+    return found->second;
+}
+
+const std::string& Workbench::theme_stylesheet() const { return impl_->theme_sheet; }
 
 const std::string& Workbench::error() const { return impl_->error; }
 unsigned Workbench::generation() const { return impl_->generation; }

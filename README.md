@@ -206,17 +206,80 @@ Windows. On `DawnBackend`, elements with `filter` or `mask-image` and gradient
 decorators draw nothing, `backdrop-filter` has no effect, and a `box-shadow`
 element draws neither its shadow nor its own background and border.
 
-For a custom theme and layout, pass an RML and RCSS file in `DocumentFiles`.
+For a custom layout and stylesheet, pass an RML and RCSS file in `DocumentFiles`.
 To follow Windows contrast themes, sample `system_contrast_colors()` on the
 host's appearance refresh and pass the same optional `ContrastColors` to
 `Frame::contrast` and any native controls. The workbench applies the colors
 to its retained controls and open Quick Pick in place. Clearing the palette
-restores `Frame::light`.
+restores the host's color theme, or the built-in theme that `Frame::light`
+picks.
 The document defines a `workspace` body, a numeric schema, and elements with
 the IDs `activity`, `toolbar` and `tooltip`. Put each registered button under
 its corresponding region. Set a control's `required_since` to admit older
 layouts that omitted it. Reload swaps in a validated document and keeps the
 prior live one if validation fails.
+
+## Color themes
+
+The workbench draws with a VS Code color theme. Without a host theme it uses
+the built-in Dark 2026 theme, or Light 2026 when `Frame::light` is set. Pass a
+`ColorTheme` to `set_color_theme()` to use another theme, and pass null to
+return to the built-in themes. `vscode_color_registry()` registers the color
+IDs the workbench uses, with VS Code 1.148.0's defaults. Each resolves as VS
+Code resolves it: the customization first, then the theme's own color, then
+the registry default for the theme's type.
+
+Load a VS Code theme file with `load_color_theme()` from
+`<rmlui_visual/color_theme_loader.hpp>`. It reads JSONC, follows the file's
+`include` chain, and reports a file it cannot use in `error` and its invalid
+colors in `diagnostics`. For an unpacked VS Code extension, list its themes
+with `read_theme_extension()`, then load the file of the chosen contribution
+with that contribution's type and label.
+
+```cpp
+auto loaded = load_color_theme(path, ColorThemeType::Dark, "My Theme");
+if (loaded.theme)
+    workbench.set_color_theme(std::make_shared<const ColorTheme>(std::move(*loaded.theme)));
+```
+
+`set_color_customizations()` is the equivalent of VS Code's
+`workbench.colorCustomizations` and replaces the previous set. A color
+overrides the theme's color for its ID. A `std::nullopt` value is VS Code's
+`"default"`: it hides the theme's color, so the registry default applies.
+
+`Frame::contrast` wins over a host theme, as VS Code's
+`window.autoDetectHighContrast` does. A palette whose window color has a
+relative luminance below 0.5 selects the built-in high-contrast dark theme,
+and any other palette selects high-contrast light. The palette then customizes
+that theme after the host's customizations: the window color sets its
+backgrounds, the text color its foregrounds and contrast borders, the
+highlight its focus border, selection and button backgrounds, the highlight
+text its selection and button text, and the disabled text its disabled and
+description text.
+
+`theme_color(id)` returns the active theme's resolved color for a registered
+ID, for example to draw native controls beside the workbench. It returns
+`std::nullopt` for an unknown ID or an ID without a color. A theme or the
+customizations can set IDs outside the registry. They get no variable, and
+`theme_color()` reports nothing for them.
+
+Each registered color reaches RCSS as a `--vscode-<id>` variable on `body`,
+named after its ID with `.` replaced by `-`, as in
+`--vscode-sideBar-background`. An ID without a color is `#00000000`, so a
+missing border draws nothing. The same sheet holds the metric tokens. It comes
+first in the workbench and Quick Pick documents, so a host stylesheet
+redefines any variable in its own `body { … }` rule. A change of theme,
+customizations, `Frame::light` or `Frame::contrast` replaces the sheet in the
+live documents without a reload. `theme_stylesheet()` returns the active
+sheet. Put it first in the host's own documents and replace it there after
+such a change.
+
+The body classes follow the theme type: `vs` for light, `vs-dark` for dark,
+`hc-black` for high-contrast dark and `hc-light` for high-contrast light. The
+light type also sets `light`, and both high-contrast types set `contrast`.
+Without a system palette, a high-contrast theme defines the
+`--workbench-contrast-*` colors from its editor background, foreground, focus
+border and disabled foreground.
 
 ## View and command contributions
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <rmlui_visual/color_theme.hpp>
+
 #include <string>
 #include <string_view>
 
@@ -7,12 +9,17 @@ namespace Rml { class Element; }
 
 namespace rmlui_visual {
 
-// The workbench's visual vocabulary as RCSS custom properties: spacing,
-// control sizes, type, shape and color roles for the dark theme, with
-// body.light switching the color roles. Every embedded stylesheet reads these
-// instead of writing literals, and the workbench prepends this sheet to every
-// document, so a host stylesheet can restyle the workbench by redefining them.
+// The workbench's visual vocabulary as RCSS custom properties on body:
+// spacing, control sizes, type and shape, then the colors of the built-in
+// Dark 2026 theme. Every embedded stylesheet reads these instead of writing
+// literals, and the workbench puts its theme's sheet first in every document,
+// so a host stylesheet can restyle the workbench by redefining them.
 const std::string& design_tokens_stylesheet();
+
+// The same sheet for resolved theme colors. Each registered color ID becomes one --vscode-<id> variable, with "."
+// replaced by "-", and an ID with no color is #00000000. A high-contrast type also defines the --workbench-contrast-*
+// colors from the theme, which a system contrast palette overrides on the body.
+std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeType type);
 
 // RmlUi recomputes dp lengths after a density change only for properties
 // written in dp. A value substituted from var() keeps the previous ratio.

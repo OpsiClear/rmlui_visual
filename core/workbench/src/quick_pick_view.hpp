@@ -34,6 +34,8 @@ class QuickPickView final : private Rml::EventListener {
     std::optional<QuickPickResult> result_;
     std::string query_, empty_, accessibility_id_;
     std::string selection_action_, submit_caption_;
+    std::string stylesheet_, theme_sheet_;
+    ColorThemeType theme_type_ = ColorThemeType::Dark;
     std::optional<ContrastColors> contrast_;
     float ratio_ = 1;
     QuickPickPresentation presentation_ = QuickPickPresentation::Picker;
@@ -51,7 +53,9 @@ class QuickPickView final : private Rml::EventListener {
     void ProcessEvent(Rml::Event& event) override;
 
 public:
-    QuickPickView(std::string_view family, std::string_view stylesheet);
+    // The theme sheet goes first in the document, before the host stylesheet.
+    QuickPickView(std::string_view family, std::string_view stylesheet, std::string_view theme_sheet,
+        ColorThemeType theme_type);
     ~QuickPickView() override;
     QuickPickView(const QuickPickView&) = delete;
     QuickPickView& operator=(const QuickPickView&) = delete;
@@ -61,8 +65,9 @@ public:
     bool is_open() const { return open_; }
     std::string_view query() const { return query_; }
     void close();
-    Rect present(const Frame&, const std::vector<CommandContribution>& items, const Rect& limits,
-        std::optional<Rect> anchor = {});
+    // A theme sheet or type that differs from the document's replaces it in place.
+    Rect present(const Frame&, std::string_view theme_sheet, ColorThemeType theme_type,
+        const std::vector<CommandContribution>& items, const Rect& limits, std::optional<Rect> anchor = {});
     void input(const QuickPickInput&);
     std::optional<QuickPickResult> take_result();
     Rect bounds(std::string_view id, QuickPickPart part) const;

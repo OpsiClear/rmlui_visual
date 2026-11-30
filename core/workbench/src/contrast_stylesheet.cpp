@@ -6,6 +6,16 @@
 
 namespace rmlui_visual {
 
+void apply_theme_type(Rml::ElementDocument& document, ColorThemeType type) {
+    document.SetClass("vs", type == ColorThemeType::Light);
+    document.SetClass("vs-dark", type == ColorThemeType::Dark);
+    document.SetClass("hc-black", type == ColorThemeType::HighContrastDark);
+    document.SetClass("hc-light", type == ColorThemeType::HighContrastLight);
+    document.SetClass("light", type == ColorThemeType::Light);
+    document.SetClass("contrast",
+        type == ColorThemeType::HighContrastDark || type == ColorThemeType::HighContrastLight);
+}
+
 void apply_contrast(Rml::ElementDocument& document, const std::optional<ContrastColors>& colors) {
     const std::pair<const char*, std::uint32_t ContrastColors::*> roles[] = {
         {"--workbench-contrast-window", &ContrastColors::window},
@@ -15,7 +25,6 @@ void apply_contrast(Rml::ElementDocument& document, const std::optional<Contrast
         {"--workbench-contrast-disabled", &ContrastColors::disabled_text},
     };
     if (!colors) {
-        document.SetClass("contrast", false);
         for (const auto& role : roles) document.RemoveProperty(role.first);
         return;
     }
@@ -26,7 +35,6 @@ void apply_contrast(Rml::ElementDocument& document, const std::optional<Contrast
         for (unsigned i = 0; i < 6; ++i) hex[i + 1] = digits[(rgb >> (20 - i * 4)) & 0xf];
         document.SetProperty(role.first, hex.data());
     }
-    document.SetClass("contrast", true);
 }
 
 }

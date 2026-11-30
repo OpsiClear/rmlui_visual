@@ -65,6 +65,29 @@ void check(bool value, const char* reason) {
     if (!value) throw std::runtime_error(reason);
 }
 
+ThemeColor active_color(const Workbench& workbench, const char* id) {
+    const auto color = workbench.theme_color(id);
+    check(color.has_value(), "A color the check reads has no value in the active theme");
+    return *color;
+}
+
+std::array<int, 3> rgb_of(const ThemeColor& color) {
+    return {static_cast<int>(std::lround(color.r)), static_cast<int>(std::lround(color.g)),
+        static_cast<int>(std::lround(color.b))};
+}
+
+// The pixel a theme color draws over an opaque pixel: straight alpha blending, so an opaque color hides beneath.
+std::array<int, 3> drawn_over(const ThemeColor& top, const std::array<int, 3>& beneath) {
+    const auto blend = [&](double above, int below) {
+        return static_cast<int>(std::lround(below + (above - below) * top.a));
+    };
+    return {blend(top.r, beneath[0]), blend(top.g, beneath[1]), blend(top.b, beneath[2])};
+}
+
+bool close_to(const unsigned char* pixel, const std::array<int, 3>& rgb) {
+    return std::abs(pixel[0] - rgb[0]) <= 2 && std::abs(pixel[1] - rgb[1]) <= 2 && std::abs(pixel[2] - rgb[2]) <= 2;
+}
+
 std::filesystem::path executable_path(const char* argument) {
 #ifdef _WIN32
     std::wstring name(32768, L'\0');
@@ -1299,7 +1322,10 @@ void verify(Workbench& workbench, Notes& notes) {
     check(tab.width > 50, "The rendered outline tab clipped its label");
     std::array<unsigned char, 4> pixel{};
     glReadPixels(static_cast<int>(tab.x + 4), 599-static_cast<int>(tab.y + 4), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
-    check(pixel[0] > 35 && pixel[1] > 38, "The selected Notes tab did not paint into the framebuffer");
+    // A selected tab draws list.hoverBackground over the header's sideBar.background.
+    const auto header = rgb_of(active_color(workbench, "sideBar.background"));
+    check(close_to(pixel.data(), drawn_over(active_color(workbench, "list.hoverBackground"), header)),
+        "The selected Notes tab did not paint into the framebuffer");
     frame.width = 350;
     frame.height = 300;
     frame.scale = 2;
@@ -1463,10 +1489,16 @@ void verify_quick_pick(Workbench& workbench, Notes& notes) {
     std::vector<unsigned char> pixels(static_cast<std::size_t>(row.width - 16) * 40 * 4);
     glReadPixels(static_cast<int>(row.x + 8), 600 - static_cast<int>(row.y + 45),
         static_cast<int>(row.width - 16), 40, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    std::size_t light_pixels = 0;
+    // Row text draws in foreground on the picker's sideBar.background: count pixels nearer the text color.
+    const auto text = active_color(workbench, "foreground"), surface = active_color(workbench, "sideBar.background");
+    const auto nearer_text = [](unsigned char value, double ink, double paper) {
+        return std::abs(value - ink) < std::abs(value - paper);
+    };
+    std::size_t text_pixels = 0;
     for (std::size_t i = 0; i < pixels.size(); i += 4)
-        if (pixels[i] > 145 && pixels[i + 1] > 145 && pixels[i + 2] > 145) ++light_pixels;
-    check(light_pixels > 25, "The 200% picker did not paint its row text");
+        if (nearer_text(pixels[i], text.r, surface.r) && nearer_text(pixels[i + 1], text.g, surface.g) &&
+            nearer_text(pixels[i + 2], text.b, surface.b)) ++text_pixels;
+    check(text_pixels > 25, "The 200% picker did not paint its row text");
     click("test-draft-a");
     check(notes.active_draft() == "test-draft-a" && !workbench.quick_pick_open(),
         "Pointer acceptance lost the selected draft ID");
@@ -1737,16 +1769,20 @@ void verify_status_progress(Workbench& workbench) {
     glViewport(0, 0, frame.width, frame.height);
     glClear(GL_COLOR_BUFFER_BIT);
     workbench.render(frame.width, frame.height);
+    // The track draws sideBar.border over the list's editor.background, and the fill draws focusBorder, which Dark
+    // 2026 makes translucent, over the track.
+    const auto track = drawn_over(active_color(workbench, "sideBar.border"),
+        rgb_of(active_color(workbench, "editor.background")));
+    const auto fill = drawn_over(active_color(workbench, "focusBorder"), track);
     bool filled = false, unfilled = false;
     for (int offset = 4; offset < 13; ++offset) {
         const auto pixel_y = frame.height - 1 - static_cast<int>(row.y + row.height) + offset;
         std::array<unsigned char, 4> first{}, last{};
         glReadPixels(static_cast<int>(row.x + 40), pixel_y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, first.data());
         glReadPixels(static_cast<int>(row.x + row.width - 40), pixel_y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, last.data());
-        // The fill uses the dark theme's --color-accent: clearly blue rather than an exact value.
-        if (first[2] > 200 && first[2] > first[0] + 60 && first[1] > 145) {
+        if (close_to(first.data(), fill)) {
             filled = true;
-            unfilled |= last[2] < 100;
+            unfilled |= close_to(last.data(), track);
         }
     }
     check(row.width >= 300 && filled && unfilled,"The measured collection row did not paint its partial progress");
