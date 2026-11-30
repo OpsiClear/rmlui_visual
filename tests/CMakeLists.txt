@@ -39,3 +39,7 @@ if(RMLUI_VISUAL_BUILD_MODULES)
   target_link_libraries(inspector_test PRIVATE rmlui_visual::inspector)
   add_test(NAME inspector COMMAND inspector_test)
 endif()
+
+add_executable(theme_loader_test theme_loader_test.cpp)
+target_link_libraries(theme_loader_test PRIVATE rmlui_visual::extensions)
+add_test(NAME theme_loader COMMAND theme_loader_test "${CMAKE_CURRENT_SOURCE_DIR}/theme_fixtures")
