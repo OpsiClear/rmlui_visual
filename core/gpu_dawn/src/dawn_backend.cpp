@@ -84,6 +84,16 @@ wgpu::BindGroupLayout create_layout(const wgpu::Device& device, const wgpu::Bind
     return device.CreateBindGroupLayout(&descriptor);
 }
 
+// Filters linearly, as RmlUi's OpenGL renderer does.
+wgpu::Sampler create_sampler(const wgpu::Device& device, wgpu::AddressMode address) {
+    wgpu::SamplerDescriptor descriptor;
+    descriptor.addressModeU = address;
+    descriptor.addressModeV = address;
+    descriptor.magFilter = wgpu::FilterMode::Linear;
+    descriptor.minFilter = wgpu::FilterMode::Linear;
+    return device.CreateSampler(&descriptor);
+}
+
 wgpu::RenderPipeline create_pipeline(const wgpu::Device& device, wgpu::TextureFormat format,
         const wgpu::BindGroupLayout (&layouts)[2]) {
     wgpu::ShaderSourceWGSL source;
@@ -163,7 +173,8 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
     // Group 0 holds a draw's uniforms and group 1 its texture, as in geometry_shader.
     wgpu::BindGroupLayout layouts[2];
     wgpu::RenderPipeline pipeline;
-    wgpu::Sampler sampler;
+    // RmlUi's textures repeat, as in its OpenGL renderer, because tiled decorators scale texture coordinates past 1.
+    wgpu::Sampler repeat_sampler;
     // Bound for untextured geometry, so that one shader draws both kinds.
     wgpu::BindGroup white;
     std::unordered_map<Rml::CompiledGeometryHandle, Geometry> geometries;
@@ -203,12 +214,7 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
         texture_entries[1].sampler.type = wgpu::SamplerBindingType::Filtering;
         layouts[1] = create_layout(device, texture_entries, 2);
         pipeline = create_pipeline(device, static_cast<wgpu::TextureFormat>(gpu.frame_format()), layouts);
-        wgpu::SamplerDescriptor sampling;
-        sampling.addressModeU = wgpu::AddressMode::ClampToEdge;
-        sampling.addressModeV = wgpu::AddressMode::ClampToEdge;
-        sampling.magFilter = wgpu::FilterMode::Linear;
-        sampling.minFilter = wgpu::FilterMode::Linear;
-        sampler = device.CreateSampler(&sampling);
+        repeat_sampler = create_sampler(device, wgpu::AddressMode::Repeat);
         const Rml::byte texel[] = {255, 255, 255, 255};
         white = create_texture(texel, {1, 1});
         create_uniform_buffer(initial_uniform_slots);
@@ -241,7 +247,7 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
         entries[0].binding = 0;
         entries[0].textureView = texture.CreateView();
         entries[1].binding = 1;
-        entries[1].sampler = sampler;
+        entries[1].sampler = repeat_sampler;
         wgpu::BindGroupDescriptor group;
         group.layout = layouts[1];
         group.entryCount = 2;

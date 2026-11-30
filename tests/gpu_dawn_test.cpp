@@ -34,6 +34,9 @@ using Pixel = std::array<std::uint8_t, 4>;
 std::string font_path;
 const Rml::ColourbPremultiplied red{255, 0, 0, 255};
 constexpr std::array<float, 4> black{0, 0, 0, 1}, white{1, 1, 1, 1};
+// Half a pixel of translation puts the texel centers of a 2x2 texture across a 0..40 quad on the centers of pixels
+// 10 and 30, or 5, 15, 25 and 35 when its UVs run to 2. There linear filtering returns each texel unblended.
+const Rml::Vector2f on_texel_centers{0.5f, 0.5f};
 
 bool near(const std::uint8_t* pixel, int r, int g, int b, int a, int tolerance) {
     const int expected[] = {r, g, b, a};
@@ -99,10 +102,11 @@ Pixel at(int x, int y) {
     return {pixels[0], pixels[1], pixels[2], pixels[3]};
 }
 
-// Two triangles with UVs from 0 to 1 across the rectangle.
-Rml::Mesh rect(float left, float top, float right, float bottom, Rml::ColourbPremultiplied colour) {
+// Two triangles with UVs from 0 to repeats across the rectangle.
+Rml::Mesh rect(float left, float top, float right, float bottom, Rml::ColourbPremultiplied colour, float repeats = 1) {
     Rml::Mesh mesh;
-    Rml::MeshUtilities::GenerateQuad(mesh, {left, top}, {right - left, bottom - top}, colour);
+    Rml::MeshUtilities::GenerateQuad(mesh, {left, top}, {right - left, bottom - top}, colour, {0, 0},
+        {repeats, repeats});
     return mesh;
 }
 
@@ -233,11 +237,18 @@ int main(int argc, char** argv) {
             const Rml::byte texels[] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
             const auto texture = render.GenerateTexture({texels, sizeof texels}, {2, 2});
             const auto quad = compile(backend, rect(0, 0, 40, 40, {255, 255, 255, 255}));
-            draw(backend, 64, 64, black, [&] { render.RenderGeometry(quad, {}, texture); });
-            check(near(at(5, 5), 255, 0, 0, 255) && near(at(35, 5), 0, 255, 0, 255), "Top texels sampled wrongly");
-            check(near(at(5, 35), 0, 0, 255, 255) && near(at(35, 35), 255, 255, 255, 255),
+            const auto tiled = compile(backend, rect(0, 0, 40, 40, {255, 255, 255, 255}, 2));
+            draw(backend, 64, 64, black, [&] { render.RenderGeometry(quad, on_texel_centers, texture); });
+            check(near(at(10, 10), 255, 0, 0, 255) && near(at(30, 10), 0, 255, 0, 255), "Top texels sampled wrongly");
+            check(near(at(10, 30), 0, 0, 255, 255) && near(at(30, 30), 255, 255, 255, 255),
                 "Bottom texels sampled wrongly");
+            // RmlUi's tiled decorators run UVs past 1, so the first texel appears again in each repetition.
+            draw(backend, 64, 64, black, [&] { render.RenderGeometry(tiled, on_texel_centers, texture); });
+            check(near(at(5, 5), 255, 0, 0, 255) && near(at(25, 5), 255, 0, 0, 255) &&
+                near(at(5, 25), 255, 0, 0, 255) && near(at(25, 25), 255, 0, 0, 255),
+                "The texture did not repeat past UV 1");
             render.ReleaseGeometry(quad);
+            render.ReleaseGeometry(tiled);
             render.ReleaseTexture(texture);
             check_no_device_errors();
         }},
@@ -340,8 +351,8 @@ int main(int argc, char** argv) {
             std::filesystem::remove_all(directory);
             check(texture && size == Rml::Vector2i(2, 2), "LoadTexture did not read a 32-bit TGA file");
             const auto quad = compile(*dawn.backend, rect(0, 0, 40, 40, {255, 255, 255, 255}));
-            draw(*dawn.backend, 64, 64, black, [&] { render.RenderGeometry(quad, {}, texture); });
-            check(near(at(5, 5), 255, 0, 0, 255) && near(at(35, 35), 128, 128, 128, 255),
+            draw(*dawn.backend, 64, 64, black, [&] { render.RenderGeometry(quad, on_texel_centers, texture); });
+            check(near(at(10, 10), 255, 0, 0, 255) && near(at(30, 30), 128, 128, 128, 255),
                 "LoadTexture did not flip, reorder and premultiply the TGA pixels");
             render.ReleaseGeometry(quad);
             render.ReleaseTexture(texture);
