@@ -1029,13 +1029,20 @@ glyph in `ViewHeaderItem::glyph`.
 
 **Files:**
 - Modify: `core/workbench/src/design_tokens.cpp` (shadow tokens), `core/workbench/src/default_stylesheet.hpp`,
-  `core/workbench/src/quick_pick_view.cpp`
+  `core/workbench/src/quick_pick_view.cpp`, `core/workbench/include/rmlui_visual/render_backend.hpp`,
+  `core/gpu_dawn/include/rmlui_visual/dawn_backend.hpp` and its source, `README.md`
 - Test: `examples/workbench.cpp`, `tests/gpu_dawn_test.cpp`
+
+**Interfaces:** `RenderBackend` gains `virtual bool supports_layers() const { return true; }`. `DawnBackend` returns
+false until the GPU follow-up implements layers.
 
 **Values:**
 - `--vscode-shadow-lg` is `0 0 12px` at `rgba(0, 0, 0, 0.14)`, for menus, tooltips and toasts.
 - `--vscode-shadow-xl` is `0 0 20px` at `rgba(0, 0, 0, 0.15)`, for Quick Pick.
 - Both render through RmlUi `box-shadow`, written in RmlUi's syntax.
+- When the backend reports no layer support, the theme sheet writes both tokens as `none`. RmlUi bakes an element's
+  background and border into its box-shadow texture (GPU plan ruling R13), so a shadow on Dawn would erase the
+  popup's background.
 - Scrollbars are 10 px with square sliders, filled from `scrollbarSlider.*`.
 
 - [ ] **Step 1: Write the failing check** — with Quick Pick open over a uniform background, the pixel 4 px outside
@@ -1044,9 +1051,9 @@ glyph in `ViewHeaderItem::glyph`.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Verify:**
   - `VERIFY` passes.
-  - `VERIFY_DAWN` passes. On Dawn the shadows are missing, as the spec allows: unsupported layers draw nothing (GPU
-    plan ruling R12). The log callback receives only the once-per-kind "DawnBackend does not support layers"
-    warning, which the example's log collector expects on Dawn.
+  - `VERIFY_DAWN` passes. On Dawn the popups have no shadows, as the spec allows: a pixel inside the open Quick
+    Pick equals `theme_color("quickInput.background")`, and the log callback receives no "DawnBackend does not
+    support layers" warning from the workbench's own sheets.
 - [ ] **Step 5: Commit** — `workbench: popup shadows and VS Code scrollbars`
 
 ---
