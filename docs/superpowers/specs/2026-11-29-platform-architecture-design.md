@@ -1,6 +1,6 @@
 # Platform architecture: GPU ownership, operators, jobs and modules
 
-Status: draft for approval. Date: 2026-11-29. Branch: `architecture`, based on
+Status: approved. Date: 2026-11-29. Branch: `architecture`, based on
 `design-tokens` (`c5a1cc9`).
 
 ## Intent

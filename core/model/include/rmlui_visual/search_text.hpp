@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -15,10 +16,10 @@ std::string fold_search_text(std::string_view text);
 
 inline std::vector<std::string_view> search_words(std::string_view query) {
     std::vector<std::string_view> result;
-    for (auto from = query.find_first_not_of(" 	"); from != std::string_view::npos;) {
-        const auto end = query.find_first_of(" 	", from);
+    for (auto from = query.find_first_not_of(" \t"); from != std::string_view::npos;) {
+        const auto end = query.find_first_of(" \t", from);
         result.push_back(query.substr(from, end - from));
-        from = query.find_first_not_of(" 	", end);
+        from = query.find_first_not_of(" \t", end);
     }
     return result;
 }

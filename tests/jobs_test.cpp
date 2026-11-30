@@ -2,7 +2,10 @@
 
 #include <rmlui_visual/jobs.hpp>
 
+#include <chrono>
 #include <condition_variable>
+#include <future>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -142,6 +145,31 @@ void destructor_cancels_and_joins() {
     check(!completed, "a completion ran after the system was destroyed");
 }
 
+void destroying_the_system_releases_waiters() {
+    Latch started;
+    bool ran = false, completed = false;
+    JobHandle pending;
+    {
+        JobSystem jobs{1};
+        jobs.submit<int>([&](JobProgress& progress) {
+            started.release();
+            while (!progress.cancelled()) std::this_thread::yield();
+            return 0;
+        }, [](JobResult<int>) {});
+        started.wait();
+        pending = jobs.submit<int>([&](JobProgress&) { ran = true; return 1; },
+            [&](JobResult<int>) { completed = true; });
+    }
+    // The wait runs on its own thread so a hang fails the check instead of blocking the test.
+    auto released = std::make_shared<std::promise<void>>();
+    auto done = released->get_future();
+    std::thread([pending, released] { pending.wait(); released->set_value(); }).detach();
+    check(done.wait_for(std::chrono::seconds(10)) == std::future_status::ready,
+        "wait() on a job pending at destruction never returned");
+    check(pending.finished() && pending.status().cancelled, "a pending job is not finished and cancelled");
+    check(!ran && !completed, "a job pending at destruction ran or completed");
+}
+
 }
 
 int main() {
@@ -153,5 +181,6 @@ int main() {
         {"cancel_after_finish_reports_cancelled", cancel_after_finish_reports_cancelled},
         {"completion_can_submit", completion_can_submit},
         {"destructor_cancels_and_joins", destructor_cancels_and_joins},
+        {"destroying_the_system_releases_waiters", destroying_the_system_releases_waiters},
     });
 }

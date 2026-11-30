@@ -125,6 +125,14 @@ JobSystem::~JobSystem() {
     }
     impl_->wake.notify_all();
     for (auto& thread : impl_->threads) thread.join();
+    // Jobs that never started will not run, so release anyone waiting on them.
+    for (auto& job : impl_->pending) {
+        {
+            std::lock_guard<std::mutex> lock(job.state->mutex);
+            job.state->finished = true;
+        }
+        job.state->done.notify_all();
+    }
 }
 
 void JobSystem::enqueue(std::shared_ptr<detail::JobState> state, std::function<void()> run,

@@ -51,10 +51,13 @@ target_link_libraries(my_app PRIVATE rmlui_visual::workbench)
 target_link_libraries(my_app PRIVATE glfw OpenGL::GL)
 ```
 
-Request the `model` component for the headless API, or `extensions` for
-the model and manifest loader. These components load without finding
-OpenGL. Use `RMLUI_VISUAL_BUILD_WORKBENCH=OFF` to build an installation
-containing only the model.
+Request the `model` component for the headless API, `extensions` for
+the model and manifest loader, or `jobs` for the background job system
+(`find_package(rmlui_visual 0.1 CONFIG REQUIRED COMPONENTS model jobs)`).
+These components load without finding OpenGL. The `operators` target
+(document, undoable operators and undo stack) is built in tree and is not
+part of the installed package yet. Use `RMLUI_VISUAL_BUILD_WORKBENCH=OFF` to build an installation
+containing only the headless model, operators and jobs targets.
 
 Build the installed Notes example as a separate project and run its
 desktop check. The check uses the installed font and manifests, including
@@ -75,6 +78,14 @@ subdirectory build.
 add_subdirectory(path/to/rmlui_visual)
 target_link_libraries(my_app PRIVATE rmlui_visual::workbench)
 ```
+
+Public headers live in `core/<target>/include/rmlui_visual/`, one directory
+per target. In a source build the include directories are per target, so
+link every target whose headers the host includes, for example
+`rmlui_visual::model` for `views.hpp` and `rmlui_visual::workbench` for
+`workbench.hpp`. Linking `rmlui_visual::workbench` also provides the model and
+extensions headers. An installed SDK keeps the flat `include/rmlui_visual/`
+layout, so includes do not change.
 
 The headless model requires a C++ compiler and CMake. For the renderer, the build uses existing
 `glfw`, `Freetype::Freetype` and `RmlUi::Core` targets when the host provides

@@ -156,14 +156,19 @@ struct Notes {
                         std::to_string(done) + " / " + std::to_string(count) + " drafts");
                 }
                 return {};
-            }, [this](JobResult<Result> outcome) {
-                if (outcome.value) result = std::move(*outcome.value);
-                delivered = true;
-            });
+            }, [this](JobResult<Result> outcome) { finish(std::move(outcome)); });
             delivered = false;
             total = count;
             ++generation;
             result = {};
+        }
+
+        void finish(JobResult<Result> outcome) {
+            result = {};
+            if (outcome.cancelled) result.error = "Outline check cancelled";
+            else if (!outcome.error.empty()) result.error = std::move(outcome.error);
+            else if (outcome.value) result = std::move(*outcome.value);
+            delivered = true;
         }
 
         std::string status() const {
@@ -177,7 +182,7 @@ struct Notes {
             view.scope = generation ? key() : checks_view;
             if (!result.error.empty()) {
                 view.state = CollectionState::Error;
-                view.message = "Draft " + result.draft + " · " + result.error;
+                view.message = result.draft.empty() ? result.error : "Draft " + result.draft + " · " + result.error;
             } else if (generation) {
                 view.state = CollectionState::Ready;
                 const auto progress = handle->status();
@@ -1701,6 +1706,21 @@ void verify_status_progress(Workbench& workbench) {
     check(notes.outline_check.result.error.empty() &&
         workbench.bounds(note_row(checks_view, notes.outline_check.key())).height > 0,
         "The new status action did not show the successful check");
+    {
+        JobResult<decltype(notes.outline_check)::Result> failure;
+        failure.error = "out of memory";
+        notes.outline_check.finish(std::move(failure));
+        check(notes.outline_check.result.error == "out of memory" && notes.outline_check.status() == "Outline check failed",
+            "A non-validation job error was shown as a successful outline check");
+        JobResult<decltype(notes.outline_check)::Result> cancelled;
+        cancelled.cancelled = true;
+        notes.outline_check.finish(std::move(cancelled));
+        check(!notes.outline_check.result.error.empty() && notes.outline_check.status() == "Outline check failed",
+            "A cancelled outline check was shown as successful");
+        notes.outline_check.finish({});
+        check(notes.outline_check.result.error.empty() && notes.outline_check.status() == "Outlines checked",
+            "Clearing the injected outline check outcomes failed");
+    }
 
     const std::string meter = "test.progress";
     CollectionSnapshot sample{meter, "Progress", CollectionState::Ready};

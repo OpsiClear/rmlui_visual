@@ -168,8 +168,19 @@ if(RMLUI_VISUAL_BUILD_TESTS)
     COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckDesignTokens.cmake)
   add_test(NAME boundaries
     COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
-  add_test(NAME boundaries_detect_violation
-    COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/boundary_fixture -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
-  set_tests_properties(boundaries_detect_violation PROPERTIES WILL_FAIL TRUE)
+  # Each fixture must produce its own message, so a broken script cannot satisfy these tests.
+  function(add_boundary_fixture name fixture expected)
+    add_test(NAME ${name}
+      COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/${fixture} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
+    set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
+  endfunction()
+  add_boundary_fixture(boundaries_detect_violation boundary_fixture
+    "model may not include[ \n]+rmlui_visual/workbench[.]hpp")
+  add_boundary_fixture(boundaries_reject_unmapped boundary_fixture_unmapped
+    "core/mystery has no entry in the[ \n]+allowed-dependency map")
+  add_boundary_fixture(boundaries_reject_quoted_owner boundary_fixture_quoted_owner
+    "quoted[.]cpp:1: model may not include[ \n]+rmlui_visual/workbench[.]hpp")
+  add_test(NAME boundaries_accept_unresolved_quoted
+    COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/boundary_fixture_quoted_ok -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
   add_subdirectory(tests)
 endif()
