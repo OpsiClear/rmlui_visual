@@ -5,6 +5,7 @@
 #include <rmlui_visual/collection.hpp>
 #include <rmlui_visual/contrast.hpp>
 #include <rmlui_visual/quick_pick.hpp>
+#include <rmlui_visual/render_backend.hpp>
 #include <rmlui_visual/status_bar.hpp>
 #include <rmlui_visual/view_header.hpp>
 #include <rmlui_visual/editor_tabs.hpp>
@@ -125,17 +126,20 @@ struct Options {
     bool render_drop_indicator = true;
 };
 
-// The owning UI thread keeps the GLFW OpenGL context current during creation,
-// rendering and destruction. One workbench may own the RmlUi runtime at a time.
+// The OpenGL constructor needs the window's OpenGL context current during creation,
+// rendering and destruction. Another backend states its own requirements.
+// One workbench may own the RmlUi runtime at a time.
 // The host keeps each FontFace's bytes alive through destruction.
 class Workbench {
     struct Impl;
     std::unique_ptr<Impl> impl_;
     friend class ViewStack;
+    void start(std::unique_ptr<RenderBackend> backend);
     void set_view_sash_state(std::string_view mount, std::optional<std::size_t> hovered,
         std::optional<std::size_t> active);
 public:
     Workbench(GLFWwindow* window, Options options);
+    Workbench(GLFWwindow* window, Options options, std::unique_ptr<RenderBackend> backend);
     ~Workbench();
     Workbench(const Workbench&) = delete;
     Workbench& operator=(const Workbench&) = delete;

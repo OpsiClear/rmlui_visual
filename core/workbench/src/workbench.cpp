@@ -5,6 +5,7 @@
 #include "contrast_stylesheet.hpp"
 #include "default_stylesheet.hpp"
 #include "design_tokens.hpp"
+#include "opengl_backend.hpp"
 #include "quick_pick_view.hpp"
 #include "rml_document.hpp"
 #include "status_bar_view.hpp"
@@ -14,7 +15,6 @@
 #include <RmlUi/Core/Geometry.h>
 #include <RmlUi/Core/RenderManager.h>
 #include <RmlUi_Platform_GLFW.h>
-#include <RmlUi_Renderer_GL3.h>
 
 #include <algorithm>
 #include <atomic>
@@ -669,7 +669,7 @@ struct Workbench::Impl final : Rml::EventListener {
     WorkbenchSystem system;
     WindowAccessibility accessibility;
     IconInstancer icon_instancer;
-    std::unique_ptr<RenderInterface_GL3> renderer;
+    std::unique_ptr<RenderBackend> backend;
     Rml::Context* context = nullptr;
     Rml::ElementDocument* document = nullptr;
     Rml::Element *rail_element = nullptr, *toolbar_element = nullptr, *tooltip = nullptr, *activity_element = nullptr;
@@ -738,7 +738,7 @@ struct Workbench::Impl final : Rml::EventListener {
     float top_bar_bottom = 0;
     std::string error;
     unsigned generation = 0;
-    bool claimed = false, loader = false, initialized = false;
+    bool claimed = false, initialized = false;
     bool focused = false, keyboard_navigation = false, toolbar_visible = true;
 
     Rect place_choices(const std::vector<CommandContribution>& items, const Rect& limits,
@@ -756,8 +756,7 @@ struct Workbench::Impl final : Rml::EventListener {
     ~Impl() {
         quick_pick.reset();
         if (initialized) Rml::Shutdown();
-        renderer.reset();
-        if (loader) RmlGL3::Shutdown();
+        backend.reset();
         if (claimed) {
             Rml::SetRenderInterface(nullptr);
             Rml::SetSystemInterface(nullptr);
@@ -1215,14 +1214,24 @@ Workbench::Workbench(GLFWwindow* window, Options options)
     auto& p = *impl_;
     validate_options(p.options);
     if (!window) throw std::invalid_argument("A GLFW window is required");
+    start(nullptr);
+}
+
+Workbench::Workbench(GLFWwindow* window, Options options, std::unique_ptr<RenderBackend> backend)
+    : impl_(std::make_unique<Impl>(window, std::move(options))) {
+    validate_options(impl_->options);
+    if (!window) throw std::invalid_argument("A GLFW window is required");
+    if (!backend) throw std::invalid_argument("A render backend is required");
+    start(std::move(backend));
+}
+
+void Workbench::start(std::unique_ptr<RenderBackend> backend) {
+    auto& p = *impl_;
     if (runtime_in_use.exchange(true)) throw std::logic_error("A workbench already owns the RmlUi runtime");
     p.claimed = true;
-    if (!RmlGL3::Initialize()) throw std::runtime_error("RmlUi OpenGL initialization failed");
-    p.loader = true;
-    p.renderer = std::make_unique<RenderInterface_GL3>();
-    if (!*p.renderer) throw std::runtime_error("RmlUi renderer initialization failed");
+    p.backend = backend ? std::move(backend) : std::make_unique<OpenGlBackend>();
     Rml::SetSystemInterface(&p.system);
-    Rml::SetRenderInterface(p.renderer.get());
+    Rml::SetRenderInterface(&p.backend->render_interface());
     if (!Rml::Initialise()) throw std::runtime_error("RmlUi initialization failed");
     p.initialized = true;
     if (p.options.build_icon)
@@ -2292,10 +2301,9 @@ std::optional<Rect> Workbench::quick_pick_caret() const {
 void Workbench::render_quick_pick(int width, int height) {
     if (!quick_pick_open()) return;
     auto& p = *impl_;
-    p.renderer->SetViewport(width, height);
-    p.renderer->BeginFrame();
+    p.backend->begin_frame(width, height);
     p.quick_pick->render();
-    p.renderer->EndFrame();
+    p.backend->end_frame();
 }
 
 bool Workbench::keyboard_active() const {
@@ -2670,21 +2678,19 @@ unsigned Workbench::generation() const { return impl_->generation; }
 
 void Workbench::render(int width, int height) {
     auto& p = *impl_;
-    p.renderer->SetViewport(width, height);
-    p.renderer->BeginFrame();
+    p.backend->begin_frame(width, height);
     p.context->Render();
-    p.renderer->EndFrame();
+    p.backend->end_frame();
 }
 
 void Workbench::render(int width, int height, Rml::Context& content) {
     auto& p = *impl_;
-    p.renderer->SetViewport(width, height);
-    p.renderer->BeginFrame();
-    p.renderer->Clear();
+    p.backend->begin_frame(width, height);
+    p.backend->clear();
     if (!p.frame.blocked) content.Render();
     p.context->Render();
     if (p.frame.blocked) content.Render();
-    p.renderer->EndFrame();
+    p.backend->end_frame();
 }
 
 }

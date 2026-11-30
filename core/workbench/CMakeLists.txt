@@ -6,6 +6,7 @@ add_library(rmlui_visual_workbench STATIC
   src/extension_manager.cpp
   src/glfw_input.cpp
   src/media_widgets.cpp
+  src/opengl_backend.cpp
   src/preferences_editor.cpp
   src/property_panel.cpp
   src/quick_pick_view.cpp

@@ -187,6 +187,9 @@ fill on hover. Keep utility actions such as Settings at the bottom.
   supply triangle indices and premultiplied RGBA colors and texture data. Advance
   the frame's icon revision when the provider's underlying assets change.
 
+Pass a `std::unique_ptr<RenderBackend>` as a third argument to draw with
+another renderer. The two-argument constructor uses OpenGL 3.3.
+
 Keep the GLFW OpenGL context current when constructing, rendering and
 destroying the workbench. The framework owns a single active RmlUi runtime.
 For an app with its own RML documents, create a content context after the

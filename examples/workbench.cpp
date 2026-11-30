@@ -4,10 +4,12 @@
 #include <rmlui_visual/editor_groups.hpp>
 #include <rmlui_visual/grid.hpp>
 #include <rmlui_visual/quick_pick.hpp>
+#include <rmlui_visual/render_backend.hpp>
 #include <rmlui_visual/split_view.hpp>
 #include <rmlui_visual/views.hpp>
 #include <rmlui_visual/workbench_layout.hpp>
 #include <rmlui_visual/widget_manager.hpp>
+#include <RmlUi/Core.h>
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
@@ -17,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
 
 namespace {
@@ -362,6 +365,72 @@ void verify_theme_pixels(Workbench& workbench, const std::vector<ControlState>& 
     frame.contrast.reset();
     frame.light = false;
     check(close_to(toolbar_pixel(frame), 0x25, 0x25, 0x26), "Leaving high contrast did not restore the dark toolbar");
+}
+
+struct BackendCounts {
+    int frames = 0, ended = 0, clears = 0, draws = 0, width = 0, height = 0;
+    bool destroyed = false;
+};
+
+class RecordingBackend final : public RenderBackend {
+    struct Interface final : Rml::RenderInterface {
+        BackendCounts& counts;
+        Rml::CompiledGeometryHandle next_geometry = 0;
+        Rml::TextureHandle next_texture = 0;
+
+        explicit Interface(BackendCounts& recorded) : counts(recorded) {}
+        Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex>, Rml::Span<const int>) override {
+            return ++next_geometry;
+        }
+        void RenderGeometry(Rml::CompiledGeometryHandle, Rml::Vector2f, Rml::TextureHandle) override { ++counts.draws; }
+        void ReleaseGeometry(Rml::CompiledGeometryHandle) override {}
+        Rml::TextureHandle LoadTexture(Rml::Vector2i&, const Rml::String&) override { return 0; }
+        Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte>, Rml::Vector2i) override {
+            return ++next_texture;
+        }
+        void ReleaseTexture(Rml::TextureHandle) override {}
+        void EnableScissorRegion(bool) override {}
+        void SetScissorRegion(Rml::Rectanglei) override {}
+    };
+
+    std::shared_ptr<BackendCounts> counts_;
+    Interface interface_;
+
+public:
+    explicit RecordingBackend(std::shared_ptr<BackendCounts> counts) : counts_(std::move(counts)), interface_(*counts_) {}
+    ~RecordingBackend() override { counts_->destroyed = true; }
+    Rml::RenderInterface& render_interface() override { return interface_; }
+    void begin_frame(int width, int height) override {
+        ++counts_->frames;
+        counts_->width = width;
+        counts_->height = height;
+    }
+    void end_frame() override { ++counts_->ended; }
+    void clear() override { ++counts_->clears; }
+};
+
+void verify_custom_backend(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    std::string rejected;
+    try { Workbench(window, sample_options(font), nullptr); }
+    catch (const std::invalid_argument& error) { rejected = error.what(); }
+    check(rejected == "A render backend is required", "A null render backend was accepted");
+    auto counts = std::make_shared<BackendCounts>();
+    {
+        Workbench workbench(window, sample_options(font), std::make_unique<RecordingBackend>(counts));
+        workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
+        workbench.place_rail(0, 0, 600);
+        workbench.place_toolbar(240, 0, 660);
+        workbench.render(900, 600);
+        check(counts->frames == 1 && counts->ended == 1 && counts->width == 900 && counts->height == 600,
+            "The workbench did not frame its render through the backend");
+        check(counts->draws > 0, "The workbench drew nothing through its backend");
+        auto* content = Rml::CreateContext("backend-content", {900, 600});
+        workbench.render(900, 600, *content);
+        Rml::RemoveContext("backend-content");
+        check(counts->clears == 1, "Rendering host content did not clear through the backend");
+    }
+    check(counts->destroyed, "The workbench did not destroy its backend");
+    std::puts("Workbench rendered through a host backend");
 }
 
 // A host stylesheet is appended after the token sheet, so redefining a token there must reach the layout.
@@ -746,6 +815,7 @@ int main(int argc, char** argv) {
         if (verify) {
             verify_editor_context(window.get(), font);
             verify_token_override(window.get(), font);
+            verify_custom_backend(window.get(), font);
         }
     } catch (const std::exception& e) {
         glfwTerminate();

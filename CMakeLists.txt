@@ -156,7 +156,7 @@ endif()
 
 if(RMLUI_VISUAL_BUILD_EXAMPLE)
   add_executable(rmlui_visual_example examples/workbench.cpp)
-  target_link_libraries(rmlui_visual_example PRIVATE rmlui_visual::workbench glfw OpenGL::GL)
+  target_link_libraries(rmlui_visual_example PRIVATE rmlui_visual::workbench RmlUi::Core glfw OpenGL::GL)
   if(PROJECT_IS_TOP_LEVEL)
     install(TARGETS rmlui_visual_example RUNTIME DESTINATION bin)
   endif()
