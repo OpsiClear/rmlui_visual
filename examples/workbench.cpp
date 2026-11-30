@@ -575,6 +575,71 @@ void verify_icons(GLFWwindow* window, const std::vector<unsigned char>& font) {
             "A custom stylesheet lost the 16 px icon rule");
         std::filesystem::remove_all(directory);
     }
+    // A host document leaves its control elements empty, and the workbench renders each Control::glyph into them.
+    {
+        const auto directory = std::filesystem::temp_directory_path() / "rmlui_visual_host_glyphs";
+        std::filesystem::create_directories(directory);
+        const auto markup = directory / "workspace.rml";
+        const auto stylesheet = directory / "workspace.rcss";
+        auto options = sample_options(font);
+        options.controls.clear();
+        options.controls.push_back({"host-empty", Section::Toolbar, 0, "$(search)"});
+        options.controls.push_back({"host-filled", Section::Toolbar, 0, "$(search)"});
+        std::ofstream(markup, std::ios::binary) <<
+            "<rml><head><title>Workbench</title></head><body id=\"workspace\" schema=\"1\" style=\"font-family: " <<
+            options.fonts.front().family << "\"><div id=\"activity\" class=\"activity\"><div id=\"activity-views\" "
+            "class=\"activity-views\" /><div class=\"activity-utilities\" /></div><div id=\"toolbar\" class=\"toolbar\">"
+            "<div class=\"toolbar-group\"><button id=\"host-empty\" /><button id=\"host-filled\"><b>Mine</b></button>"
+            "</div></div><div id=\"tooltip\" /></body></rml>";
+        std::ofstream(stylesheet, std::ios::binary) << "body { position: absolute; width: 100%; height: 100%; margin: 0; }\nbutton { display: block; width: 40dp; height: 40dp; }\n";
+        options.document = DocumentFiles{markup, stylesheet};
+        Workbench workbench(window, std::move(options));
+        workbench.update(Frame{900, 600}, std::vector<ControlState>(2));
+        workbench.place_toolbar(240, 0, 660);
+        auto* empty = document()->GetElementById("host-empty");
+        auto* filled = document()->GetElementById("host-filled");
+        check(empty && icons_in(empty).size() == 1, "An empty control element in a host document did not get its glyph");
+        check(empty && empty->IsClassSet("has-icon"), "A host control with an icon glyph did not get has-icon");
+        centered(empty, "A host control icon is not vertically centered");
+        check(filled && icons_in(filled).empty() && filled->GetInnerRML().find("Mine") != std::string::npos,
+            "A control element with children lost the host's markup");
+        std::filesystem::remove_all(directory);
+    }
+    // A checked menu row shows one check icon, and checked and unchecked labels start at the same x.
+    {
+        auto options = sample_options(font);
+        options.controls.clear();
+        Workbench workbench(window, std::move(options));
+        workbench.update(Frame{900, 600}, {});
+        workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
+        workbench.place_view_menu({{"on", "Shown", "", "", true, "", "", "", 0, true}, {"off", "Hidden", "", ""}},
+            {800, 10, 20, 20}, {0, 0, 900, 600});
+        auto* menu = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0)->GetElementById("quick-pick");
+        check(menu && icons_in(menu).size() == 1, "A checked menu row did not show exactly one check icon");
+        const auto label_left = [&](const char* id) {
+            auto* row = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0)->GetElementById(id);
+            Rml::ElementList labels;
+            if (row) row->GetElementsByClassName(labels, "quick-pick-label");
+            check(labels.size() == 1, "A menu row has no label");
+            return labels.front()->GetAbsoluteLeft();
+        };
+        check(label_left("quick-pick-row-0") == label_left("quick-pick-row-1"),
+            "Checked and unchecked menu labels do not start at the same x");
+        workbench.close_quick_pick();
+        // A menu sized to its longest label spends the check slot too, so that label shows in full.
+        for (const std::size_t length : {24, 28, 32, 36}) {
+            workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
+            const std::string wide(length, 'm');
+            workbench.place_view_menu({{"w", wide, "", "", true, "", "", "", 0, true}, {"n", "Short", "", ""}},
+                {800, 10, 20, 20}, {0, 0, 900, 600});
+            auto* row = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0)->GetElementById("quick-pick-row-0");
+            Rml::ElementList labels;
+            if (row) row->GetElementsByClassName(labels, "quick-pick-label");
+            check(labels.size() == 1 && labels.front()->GetScrollWidth() <= labels.front()->GetClientWidth(),
+                "A menu was too narrow for its longest label next to the check slot");
+            workbench.close_quick_pick();
+        }
+    }
     // An unknown icon in a header or action bar throws before any state changes, so later frames stay consistent.
     {
         auto options = sample_options(font);

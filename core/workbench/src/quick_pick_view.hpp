@@ -12,6 +12,7 @@ class QuickPickView final : private Rml::EventListener {
         std::string id, title, category, shortcut, keywords, reason, detail;
         bool enabled;
         std::size_t priority;
+        bool checked;
 
         explicit Item(const CommandContribution&);
         bool matches(const CommandContribution&) const;

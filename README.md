@@ -240,6 +240,10 @@ tab and `hide_view_header()` releases the header's hit area and focus.
 Use compact placement to keep each declared header row on one line. A
 A glyph or label written as `$(name)` draws that Material Symbols icon: a glyph must be exactly one token, and a label may
 mix tokens with text (unknown names in a label stay literal; an unknown glyph name throws `std::invalid_argument`).
+In a host `DocumentFiles` document, write each control element empty: the workbench renders its `Control::glyph` into
+it when the document loads, so the markup needs `$(name)` and no codepoints. An element that has children keeps the
+host's markup. A view menu draws a 16 dp check in the leading slot of each row whose `CommandContribution::checked` is
+true. Unchecked rows keep the slot empty, so labels align.
 `ViewHeaderItem` can display a short glyph while retaining its full label
 for hover and keyboard focus. A host can use the returned control bounds
 to expose overflowed tabs in its action picker.
