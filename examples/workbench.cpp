@@ -591,13 +591,16 @@ void verify_icons(GLFWwindow* window, const std::vector<unsigned char>& font) {
             "class=\"activity-views\" /><div class=\"activity-utilities\" /></div><div id=\"toolbar\" class=\"toolbar\">"
             "<div class=\"toolbar-group\"><button id=\"host-empty\" /><button id=\"host-filled\"><b>Mine</b></button>"
             "</div></div><div id=\"tooltip\" /></body></rml>";
-        std::ofstream(stylesheet, std::ios::binary) << "body { position: absolute; width: 100%; height: 100%; margin: 0; }\n";
+        std::ofstream(stylesheet, std::ios::binary) << "body { position: absolute; width: 100%; height: 100%; margin: 0; }\nbutton { display: block; width: 40dp; height: 40dp; }\n";
         options.document = DocumentFiles{markup, stylesheet};
         Workbench workbench(window, std::move(options));
         workbench.update(Frame{900, 600}, std::vector<ControlState>(2));
+        workbench.place_toolbar(240, 0, 660);
         auto* empty = document()->GetElementById("host-empty");
         auto* filled = document()->GetElementById("host-filled");
         check(empty && icons_in(empty).size() == 1, "An empty control element in a host document did not get its glyph");
+        check(empty && empty->IsClassSet("has-icon"), "A host control with an icon glyph did not get has-icon");
+        centered(empty, "A host control icon is not vertically centered");
         check(filled && icons_in(filled).empty() && filled->GetInnerRML().find("Mine") != std::string::npos,
             "A control element with children lost the host's markup");
         std::filesystem::remove_all(directory);
