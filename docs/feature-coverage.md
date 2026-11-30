@@ -1,0 +1,208 @@
+# Feature coverage and roadmap
+
+Reviewed on 2026-11-30 against `main`. This page traces every requirement set
+for the project to its current state and orders the remaining work. It
+complements the approved
+[platform architecture design](superpowers/specs/2026-11-29-platform-architecture-design.md),
+the completed [foundation plan](superpowers/plans/2026-11-29-platform-foundation.md)
+and its [deferred follow-ups](superpowers/plans/2026-11-29-platform-foundation-followups.md).
+
+Status values: **Done** (implemented and tested), **Partial** (usable
+foundations, named gaps), **Planned** (designed, not built), **Not started**
+(needs a design first).
+
+## Product requirements
+
+| # | Requirement | Status | Evidence on `main` | What is missing |
+|---|---|---|---|---|
+| R1 | Stay a library that applications build on, not the application itself | Done | Five `core/` targets; installed components `model`, `extensions`, `jobs`, `workbench`; README "Embed in an application" | Install `operators` once its API settles |
+| R2 | A workbench as clean as VS Code | Partial | Activity bar, sidebars, Panel, editor groups, Quick Pick, command center, status bar, settings and keybinding editors (see inventory below) | Built-in icon set; public theming guide; a recorded visual comparison with VS Code |
+| R3 | Principled layout, spacing, sizing and color | Done | Token table in `core/workbench/src/design_tokens.cpp`; 4dp grid, 22/28/48dp sizes, 16/20/24dp icons, color roles with one accent; CTest `design_tokens_literals`; `design_metric()` for C++ geometry | Follow-ups: contrast token block and light/dark recolouring lack behavioural tests |
+| R4 | Project organized and abstracted ahead of time, with enforced boundaries | Partial | `core/{model,operators,jobs,extensions,workbench}` with private `src/`; CTest boundary checks reject undeclared includes and unmapped directories | The `modules/` and `apps/` layers arrive with the GPU slice |
+| R5 | A written code style standard | Done | `CLAUDE.md` "Code style" and "Design tokens" | — |
+| R6 | Blender-level power without Blender's confusion | Partial | `core/operators`: addressable `Document`, undoable operators with grouping and drag merging, operators registered in `ActionRegistry` so palette, menus and shortcuts share them (16 test cases) | No UI uses operators yet; no "adjust last operation" panel; no written UX rules for discoverability and consistency |
+| R7 | Background work that never blocks the UI | Done | `core/jobs`: worker pool, progress, cancellation, completions only in `drain()` (8 test cases); Notes Outline Checks use it | — |
+| R8 | Modular UI components like DaVinci Resolve and ComfyUI | Partial | View containers, drag placement, stacked views, portable layouts, extension packages v1–v6 with native providers | `Module` contract (planned); workspace pages; node graph editor |
+| R9 | Built-in video editing | Not started | Primitives only: `TextureViewport`, `TimelineAxis`, `TimelineScrubber` in `media_widgets.hpp` | Media decoding, playback, timeline model and operators, timeline view, export |
+| R10 | 3D rendering with `vispy_vulkan` (Dawn), used from C++ | Not started | Seam designed in the spec (`ViewportRenderer`) | GPU slice; four changes in `vispy_vulkan` (see roadmap phase 2) |
+| R11 | One application-owned GPU device, with OpenGL kept for existing hosts | Planned | Spec goal 1; the OpenGL coupling is one `RenderInterface_GL3` in the workbench constructor | Everything in roadmap phase 1 |
+| R12 | A chat agent like Copilot in VS Code | Not started | Prerequisites exist: operators (undoable agent actions) and jobs (streaming) | Design, chat panel, provider abstraction, agent tools |
+| R13 | C++ core with optional embedded Python | Partial | The core is C++17 and has no Python dependency | Optional scripting module |
+| R14 | Existing downstream host keeps configuring and building; coordinated changes, no shims | Partial | Library side done: same target names and include paths; README notes the per-target build-tree includes | The host's matching change is on a local branch and still needs a GUI and tests build |
+| R15 | Public, AGPL-3.0-only, under the OpsiClear organisation | Partial | Repository published; history rewritten locally to drop AI co-author trailers and downstream host names | Force-push the rewritten `main`; delete the local backup branches |
+
+## Workbench feature inventory
+
+What a host gets today, compared with VS Code. The README documents each item.
+
+| Area | Available now | Gap |
+|---|---|---|
+| Layout | Activity bar (side, top, hidden), primary and secondary sidebars, Panel with four alignments, editor area, sashes, grid splits, portable layout snapshots | No OS-level floating windows: one GLFW window and one RmlUi runtime (`ViewArea::Floating` exists only in the model) |
+| Views | Containers, tabbed or stacked views, drag and keyboard placement, move targets, compact headers with overflow menus | — |
+| Editors | `EditorGroups<Id>` with N-way splits, pin, reorder, cross-group drag, close and dirty markers | No text or code editor component |
+| Commands | `ActionRegistry` with `when` and `enablement` clauses, context keys, captured action targets, palette and menu placement | — |
+| Quick Pick | Command Palette, Quick Open, menus, multi-select, Unicode case folding, IME caret | — |
+| Command center | Title-bar search and command buttons with compact captions | — |
+| Settings and keys | `PreferencesEditor` for typed settings and layered shortcut profiles, chord recording, conflict handling | — |
+| Status bar | Actions with exact targets, alerts, keyboard focus | — |
+| Lists and trees | Virtualized collections, tree projection, filtering, controlled multi-select, progress rows, empty and error actions | — |
+| Feedback | Overlays (toasts with actions), breadcrumbs, action bars, tooltips | No notification centre or history |
+| Extensions | `.rvis.json` packages v1–v6, live providers, native C provider modules, install, update and rollback, package browser | No marketplace |
+| Theming | Dark, light and Windows high contrast through design tokens; host stylesheet overrides | Token reference is only in `CLAUDE.md`; nothing in the README for hosts |
+| Icons | Optional host icon provider with retained meshes; single-letter glyph fallback | No built-in icon set |
+| Accessibility | Windows UI Automation for buttons, tabs, collections and Quick Pick | No macOS or Linux accessibility |
+| Localization | Host `Translate` callbacks; localized labels throughout | No bundled translations |
+| Platforms | OpenGL 3.3 path documented for Windows, Linux and macOS (4.1 core) | Dawn path will be Windows-first (its SDK export is Windows/MSVC only) |
+| Quality gates | 8 CTest tests (token literals, five boundary checks, operators, jobs) plus example and Notes `--check` and the installed-SDK build | No CI; Windows is the only platform exercised recently |
+
+## Architecture spec coverage
+
+| Spec item | Status | Notes |
+|---|---|---|
+| Goal 1: GPU ownership (`RenderBackend`, `gpu_dawn`, Dawn RmlUi renderer with stencil clip masks) | Planned | Phase 1 |
+| Goal 2: data, operators and undo | Done | `core/operators` |
+| Goal 3: jobs | Done | `core/jobs`; installed component |
+| Goal 4: enforced module boundaries | Done for `core/` | Extends to `modules/` in phase 1 |
+| Goal 5: vertical slice (`viewport`, `inspector`, `studio`) | Planned | Phase 1 |
+| `Module` contract, derived from two real consumers | Planned | Phase 1: viewport and inspector |
+| Headless tests and boundary test | Done | 8 CTest tests |
+| Studio `--check` with pixel readback (skips without Vulkan) | Planned | Phase 1 |
+| `vispy_vulkan` changes (linkable runtime, external device, render to texture, C++ scene layer) | Not started | Phase 2, in that repository |
+
+## Roadmap
+
+Each phase gets its own design or plan, then subagent-driven execution with
+review. Phase 1 unblocks every later phase. After the `Module` contract lands,
+phases 3, 5 and 6 can run alongside phase 2.
+
+```
+P0 housekeeping ─► P1 GPU slice ─┬─► P2 vispy_vulkan in C++ ─► P4 video editing
+                                 ├─► P3 modular composition ─► P4
+                                 ├─► P5 chat agent
+                                 └─► P6 optional Python
+P7 cross-cutting work runs alongside every phase
+```
+
+### P0 — Housekeeping (now)
+
+- Force-push the rewritten `main`, then delete `backup/pre-trailer-rewrite` and
+  `backup/pre-host-scrub`.
+- Build the downstream host's GUI and tests against this checkout. Then
+  publish its coordinated change.
+- Fix the parked README sentence: a model-only install contains `model` and
+  `jobs`, not `operators`.
+- Add CI. Run the headless targets, token and boundary checks on every push,
+  plus the GL examples where a GPU or software renderer is available.
+- Triage the 23 deferred follow-ups.
+
+### P1 — GPU slice (spec goals 1 and 5)
+
+- **Deliverables:**
+  - `RenderBackend` seam with the OpenGL backend unchanged.
+  - `gpu_dawn`: `GpuDevice` and `DawnBackend` with textures, scissor,
+    transforms and stencil clip masks.
+  - The `Module` contract.
+  - `modules/viewport`: `ViewportView`, `ViewportRenderer` and
+    `TestSceneRenderer`.
+  - `modules/inspector`: Outliner over `Document`, Properties through
+    `property_panel`.
+  - `apps/studio`: Dawn workbench with undo/redo wired in.
+- **Done when:**
+  - `rmlui_visual_studio --check` adds, moves, undoes and redoes an object, and
+    pixel readback confirms each step.
+  - Existing OpenGL hosts and both example checks are unchanged.
+  - The boundary check covers `modules/` and `apps/`.
+
+### P2 — `vispy_vulkan` from C++
+
+- **Deliverables, in that repository:**
+  - A linkable runtime library target exported in its native SDK.
+  - Entry points that accept an external Dawn instance and device.
+  - Canvases that render into a caller-provided texture.
+- **Deliverables here:** `modules/viewport_vispy`, implementing
+  `ViewportRenderer` on the shared device.
+- **Later:** a C++ scene layer (meshes, volumes, images, lines and markers,
+  cameras), so callers never issue raw draw commands.
+- **Done when:** the studio shows a VisPy mesh and volume from C++ alone, with
+  no Python and no second device.
+
+### P3 — Modular composition (DaVinci Resolve pages, ComfyUI graphs)
+
+- **Workspace pages:** named sets of modules, layout and keymap, switched from
+  the activity bar or top bar, like Resolve's Media, Edit and Color pages.
+- **Node graph foundation:**
+  - Nodes and links are `Document` objects, so undo and scripting come for
+    free.
+  - A node editor view.
+  - Evaluation runs on `jobs`, with per-node progress and cancellation.
+- **Done when:** a workspace switch restores its own layout and keymap, and a
+  small graph evaluates in the background and is fully undoable.
+
+### P4 — Video editing
+
+- **Deliverables:**
+  - A media decoding abstraction, with an optional decoder dependency to
+    choose (for example an LGPL build of FFmpeg).
+  - A timeline model: tracks and clips as `Document` objects.
+  - Operators for cut, trim, split, ripple and move. Drags merge into one undo
+    step.
+  - A timeline view built on `TimelineAxis` and `TimelineScrubber`, with GPU
+    thumbnails and waveforms.
+  - A viewer that reuses the viewport surface.
+  - A playback engine: decoding on `jobs`, a frame cache, and audio-clock sync.
+  - Export as a cancellable job with progress.
+- **Done when:** a clip can be imported, trimmed, split, played back in sync
+  and exported, and every edit undoes.
+
+### P5 — Chat agent (Copilot-like)
+
+- **First step:** a design pass. Agreed constraints:
+  - The agent acts only through operators, so every change is visible,
+    respects each operator's availability check and undoes.
+  - One agent turn is one undo group.
+  - Destructive operators ask for confirmation.
+- **Deliverables:**
+  - A chat panel: streaming transcript, rendered markdown, action cards.
+  - A model-provider abstraction, with credentials in the OS credential store.
+  - Context providers for the selection, the active document and visible
+    views.
+  - Requests run on `jobs`.
+- **Done when:** the agent completes a multi-step edit in the studio, the edit
+  undoes as one step, and the panel works offline without crashing or
+  blocking.
+
+### P6 — Optional embedded Python
+
+- **Deliverables:**
+  - An opt-in `scripting` module embedding CPython through nanobind, the same
+    binding stack `vispy_vulkan` uses.
+  - Bindings for `Document`, operators, actions and `jobs`.
+  - A console view and an add-on loader. Scripts are trusted code, like native
+    providers.
+- **Done when:** a script adds a panel and runs an undoable operator, and a
+  build without the module has no Python dependency.
+
+### P7 — Cross-cutting (continuous)
+
+- A built-in, license-compatible icon set, plus a README theming guide covering
+  token overrides and `body.light`.
+- Written UX rules for "powerful but not confusing":
+  - every command reachable from the palette;
+  - disabled reasons instead of hidden controls;
+  - consistent operator names;
+  - undo for every document change;
+  - no modal traps.
+- The Dawn path on Linux and macOS; accessibility beyond Windows.
+- Documentation beyond the README; performance budgets for frame time and
+  memory.
+
+## Decisions needed before the later phases
+
+| Phase | Decision |
+|---|---|
+| P2 | Whether Windows-only Dawn is acceptable for the first release |
+| P3 | Node graph scope: a general dataflow engine, or specific pipelines first |
+| P4 | Decoder dependency and codecs; target containers and frame rates |
+| P5 | Model providers (cloud, local or both); which operators the agent may run without confirmation |
+| P6 | Python version, and whether the interpreter is bundled or found on the system |
+| P7 | Which icon set to adopt |
