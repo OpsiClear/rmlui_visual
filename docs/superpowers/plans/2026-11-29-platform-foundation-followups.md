@@ -11,7 +11,6 @@ Minor findings from the per-task and final reviews of the foundation plan, defer
 - Task 1: the design_metric malformed-value throw path is untested
 - Task 2: the include order in quick_pick_view.cpp and settings.cpp puts search_text.hpp out of the CLAUDE.md order
 - Task 2: boundary tests register only in full (workbench ON) builds
-- Task 3: host docs/rmlui.md:78 and docs/ui-feature-coverage.md links point at ../../rmlui_visual/include/rmlui_visual/*.hpp (stale after the move; fix at re-pin)
 - Task 4: a listener that throws after mutation loses the inverse, so UndoStack records no step though the document changed
 - Task 4: listeners are notified for no-op edits (unset of absent, create then remove)
 - Task 4: undo_label/redo_label disagree with can_undo/can_redo while a group is open
