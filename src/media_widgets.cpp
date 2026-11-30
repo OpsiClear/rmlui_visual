@@ -67,7 +67,7 @@ class ScrubberElement final : private Rml::EventListener, public Rml::Element {
 public:
     explicit ScrubberElement(const Rml::String& tag) : Element(tag) {
         SetProperty("display", "block");
-        SetProperty("min-height", "22dp");
+        SetProperty("min-height", "var(--size-row)");
         SetAttribute("role", "slider");
         for (const char* type : {"mousedown", "mouseup", "drag", "dragend", "focus", "blur"})
             AddEventListener(type, this);

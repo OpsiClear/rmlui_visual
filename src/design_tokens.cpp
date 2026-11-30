@@ -3,6 +3,8 @@
 #include <RmlUi/Core/Element.h>
 
 #include <cstddef>
+#include <cstdlib>
+#include <stdexcept>
 
 namespace rmlui_visual {
 namespace {
@@ -45,6 +47,8 @@ constexpr Token metric_tokens[] = {
     {"--size-swatch", "8dp"},
     {"--size-scrollbar", "8dp"},
     {"--size-popup-max", "320dp"},
+    {"--size-tab-min", "36dp"},
+    {"--size-menu-min", "120dp"},
 
     // Type: body is the default UI size. Glyph sizes apply to single-letter
     // fallbacks drawn in place of an icon.
@@ -142,6 +146,19 @@ void refresh_design_metrics(Rml::Element& body) {
         body.SetProperty(token.name, token.value);
         body.RemoveProperty(token.name);
     }
+}
+
+float design_metric(Rml::Element& element, std::string_view name) {
+    const Token* token = nullptr;
+    for (const auto& candidate : metric_tokens)
+        if (name == candidate.name) token = &candidate;
+    if (!token) throw std::invalid_argument("Unknown design token: " + std::string(name));
+    const auto* property = element.GetProperty(std::string(name));
+    const auto text = property ? property->ToString() : std::string();
+    char* end = nullptr;
+    const float value = std::strtof(text.c_str(), &end);
+    if (end != text.c_str() && std::string_view(end) == "dp") return value;
+    return std::strtof(token->value, nullptr);
 }
 
 }

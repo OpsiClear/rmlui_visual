@@ -44,7 +44,7 @@ constexpr auto check_outlines = "notes.check-outlines";
 constexpr auto draft_index_id = "org.rmlui-visual.draft-index";
 constexpr auto draft_source_id = "notes.drafts";
 std::filesystem::path draft_index_binary;
-constexpr float status_height = 25;
+constexpr float status_height = 22;
 constexpr std::array editor_bodies{editor_mount, "notes.editor.right"};
 constexpr std::array editor_headers{"notes.tabs", "notes.tabs.right"};
 

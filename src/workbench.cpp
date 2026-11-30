@@ -348,6 +348,7 @@ struct HeaderMount {
 
     bool fit_labels(float scale) {
         if (!visible) return false;
+        const float tab_min = design_metric(*root, "--size-tab-min") * scale;
         const float available = root->GetBox().GetSize(Rml::BoxArea::Content).x;
         const auto width = [&](std::size_t i) {
             auto* button = buttons[i];
@@ -410,7 +411,7 @@ struct HeaderMount {
                         std::min(item.width, 42 * scale);
                     const auto close_space = room_for_close ? close_width + close_margin : 0.f;
                     const float fitted = std::min(item.width, remaining - item.margin - close_space);
-                    const bool fits = fitted >= std::min(item.width, 36 * scale) || first_visible;
+                    const bool fits = fitted >= std::min(item.width, tab_min) || first_visible;
                     button->SetClass("overflowed", !fits);
                     if (pair) buttons[next]->SetClass("overflowed", !(fits && room_for_close));
                     if (fits) {
@@ -838,7 +839,7 @@ struct Workbench::Impl final : Rml::EventListener {
         const float title_room = std::min(available * .32f, 180 * frame.scale * frame.framebuffer_scale);
         const float title_width = toolbar_caption.empty() ? 0.f : std::min(title_room,
             static_cast<float>(Rml::ElementUtilities::GetStringWidth(toolbar_title, toolbar_caption)) +
-                8 * frame.scale * frame.framebuffer_scale);
+                design_metric(*toolbar_title, "--space-3") * frame.scale * frame.framebuffer_scale);
         set_px(toolbar_title, "width", std::max(1.f, title_width));
         const float more_width = toolbar_more->GetBox().GetSize(Rml::BoxArea::Margin).x;
 

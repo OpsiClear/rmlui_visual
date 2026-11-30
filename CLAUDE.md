@@ -90,8 +90,17 @@ There is no `.clang-format`. Match the existing code, which follows these rules 
 - Every exported name has a `rvis_provider_` prefix and a `_v1` suffix. Strings are passed as `{data, size}` structs.
 - Additions must be new versioned symbols. Don't change existing structs.
 
+**Design tokens**
+- Tokens are RCSS custom properties defined in `src/design_tokens.cpp`: metric and dark-theme color tokens on `body`, light-theme colors on `body.light`. The workbench prepends that sheet to every document.
+- Embedded RCSS holds no literal colors and no `dp` lengths outside that table. Add a token instead of a literal.
+- Colors switch per theme only through `body.light` token values, never through `.light ...` override rules. One accent color, `--color-accent`, marks selection, focus and progress. New colors are role tokens named `--color-*`.
+- The `design_tokens_literals` CTest (`cmake/CheckDesignTokens.cmake`) fails on any hex color, `rgb(`, `rgba(`, number followed by `dp`, or `.light` selector in the embedded sheets.
+- C++ geometry that mirrors a stylesheet size reads it with `design_metric(element, "--name")`, which resolves host overrides. Constants that exist only as C++ policy stay named `constexpr` values with a `// dp` comment.
+- RmlUi does not recompute a `var()`-substituted dp length after a density change. Call `refresh_design_metrics()` on the document body after changing the dp ratio.
+- A host stylesheet restyles the workbench by redefining tokens in `body { ... }` and `body.light { ... }`.
+
 **RCSS, CMake and docs**
-- Embedded RCSS uses `dp` units and hex colors, with selectors scoped under workbench classes.
+- Embedded RCSS reads design tokens with `var(--name)` (see Design tokens) and scopes selectors under workbench classes.
 - CMake files indent with 2 spaces and use lowercase commands. Options are named `RMLUI_VISUAL_*` and targets `rmlui_visual_*`, each with an `rmlui_visual::` alias.
 - The README uses short declarative sentences in the present tense, addressed to the host developer ("Pass…", "Use…"). It avoids marketing language and filler. Keep new sections in that voice.
 

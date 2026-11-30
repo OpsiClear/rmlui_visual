@@ -18,47 +18,49 @@ namespace {
 constexpr auto context_name = "rmlui-visual-quick-pick";
 constexpr char styles[] = R"rcss(
 #quick-pick { position: absolute; box-sizing: border-box; overflow: hidden;
-    padding: 6dp; border: 1dp #3c3f44; border-radius: 6dp;
-    background-color: #252526; color: #e6e7e9; font-size: 14dp; pointer-events: auto; }
-#quick-pick-search { display: block; width: 100%; height: 32dp; box-sizing: border-box;
-    margin-bottom: 5dp; padding: 4dp 8dp; border: 1dp #2b2d30; border-radius: 4dp;
-    background-color: #1f1f1f; color: #e6e7e9; cursor: text; tab-index: auto; }
-#quick-pick-search:focus { border-color: #72a4dc; }
-#quick-pick-search:placeholder-shown { color: #9da3ab; }
+    padding: var(--space-3); border: var(--border-width) var(--color-border-strong); border-radius: var(--radius-l);
+    background-color: var(--color-surface); color: var(--color-fg); font-size: var(--font-body); pointer-events: auto; }
+#quick-pick-search { display: block; width: 100%; height: var(--size-control); box-sizing: border-box;
+    margin-bottom: var(--space-2); padding: var(--space-2) var(--space-3); border: var(--border-width) var(--color-border);
+    border-radius: var(--radius); background-color: var(--color-bg); color: var(--color-fg); cursor: text; tab-index: auto; }
+#quick-pick-search:focus { border-color: var(--color-accent); }
+#quick-pick-search:placeholder-shown { color: var(--color-fg-muted); }
 #quick-pick.view-menu #quick-pick-search { display: none; }
-#quick-pick-controls .picker-controls-row { display: flex; margin-bottom: 4dp; }
-#quick-pick-controls button, #quick-pick-submit { flex: 1; min-width: 0; box-sizing: border-box; padding: 4dp 7dp;
-    margin-right: 3dp; border: 1dp #2b2d30; border-radius: 3dp; color: #e6e7e9;
-    background-color: #1f1f1f; word-break: break-word; cursor: pointer; }
-#quick-pick-controls button:hover, #quick-pick-submit:hover { background-color: #2a2d2e; }
-#quick-pick-controls button.current { border-color: #58a6ff; background-color: #2a2d2e; }
-#quick-pick-controls button:focus, #quick-pick-submit:focus { border-color: #58a6ff; }
-#quick-pick-submit { display: block; margin-top: 4dp; word-break: break-word; }
-#quick-pick-submit:disabled { color: #9da3ab; cursor: default; }
-#quick-pick-message { padding: 4dp 8dp; word-break: break-word; }
+#quick-pick-controls .picker-controls-row { display: flex; margin-bottom: var(--space-2); }
+#quick-pick-controls button, #quick-pick-submit { flex: 1; min-width: 0; box-sizing: border-box;
+    padding: var(--space-2) var(--space-3); margin-right: var(--space-2); border: var(--border-width) var(--color-border);
+    border-radius: var(--radius); color: var(--color-fg); background-color: var(--color-bg); word-break: break-word;
+    cursor: pointer; }
+#quick-pick-controls button:hover, #quick-pick-submit:hover { background-color: var(--color-hover); }
+#quick-pick-controls button.current { border-color: var(--color-accent); background-color: var(--color-hover); }
+#quick-pick-controls button:focus, #quick-pick-submit:focus { border-color: var(--color-accent); }
+#quick-pick-submit { display: block; margin-top: var(--space-2); word-break: break-word; }
+#quick-pick-submit:disabled { color: var(--color-fg-muted); cursor: default; }
+#quick-pick-message { padding: var(--space-2) var(--space-3); word-break: break-word; }
 #quick-pick-results { overflow-y: auto; }
-#quick-pick-results scrollbarvertical { width: 7dp; pointer-events: auto; }
-#quick-pick-results scrollbarvertical sliderbar { width: 7dp; min-height: 16dp;
-    border-radius: 3dp; background-color: rgba(157,163,171,0.22); pointer-events: auto; }
+#quick-pick-results scrollbarvertical { width: var(--size-scrollbar); pointer-events: auto; }
+#quick-pick-results scrollbarvertical sliderbar { width: var(--size-scrollbar); min-height: var(--space-5);
+    border-radius: var(--radius); background-color: var(--color-scrollbar); pointer-events: auto; }
 #quick-pick-results scrollbarvertical sliderbar:hover,
-#quick-pick-results scrollbarvertical sliderbar:active { background-color: rgba(157,163,171,0.55); }
+#quick-pick-results scrollbarvertical sliderbar:active { background-color: var(--color-scrollbar-active); }
+/* A one-line row is exactly --size-row: one row line plus its top and bottom borders. */
 #quick-pick .quick-pick-row { position: relative; display: block; box-sizing: border-box; width: 100%;
-    padding: 4dp 8dp; border-left: 2dp transparent; border-top: 1dp transparent; border-radius: 3dp; tab-index: none; word-break: break-word;
+    padding: 0 var(--space-3); line-height: var(--line-row); border: var(--border-width) transparent;
+    border-left-width: var(--border-indicator); border-radius: var(--radius-s); tab-index: none; word-break: break-word;
     pointer-events: auto; }
-#quick-pick .quick-pick-row.category-start { border-top-color: #2b2d30; }
+/* The separator is a top border, which a rounded corner would draw as arcs at the right edge. */
+#quick-pick .quick-pick-row.category-start { border-top-color: var(--color-border); border-radius: 0; }
 #quick-pick .quick-pick-row.available { cursor: pointer; }
-#quick-pick .quick-pick-row.available:hover { background-color: #2a2d2e; }
-#quick-pick .quick-pick-row.selected { background-color: #2a2d2e; border-left-color: #58a6ff; }
-#quick-pick .quick-pick-row.unavailable { color: #9da3ab; focus: none; }
+#quick-pick .quick-pick-row.available:hover { background-color: var(--color-hover); }
+#quick-pick .quick-pick-row.selected { background-color: var(--color-hover); border-left-color: var(--color-accent); }
+#quick-pick .quick-pick-row.unavailable { color: var(--color-fg-muted); focus: none; }
 #quick-pick .quick-pick-caption { display: flex; align-items: center; }
-#quick-pick .quick-pick-label { flex: 1; min-width: 0; padding-right: 6dp; }
-#quick-pick .quick-pick-category { color: #9da3ab; }
-#quick-pick .available .quick-pick-match { color: #58a6ff; }
-#quick-pick .quick-pick-check { display: block; flex-shrink: 0; width: 13dp; height: 13dp;
-    margin-right: 7dp; border: 1dp #9da3ab; border-radius: 2dp; }
-#quick-pick .quick-pick-check.checked { background-color: #58a6ff; border-color: #58a6ff; }
-.light #quick-pick .quick-pick-check { border-color: #596069; }
-.light #quick-pick .quick-pick-check.checked { background-color: #005a9e; border-color: #005a9e; }
+#quick-pick .quick-pick-label { flex: 1; min-width: 0; padding-right: var(--space-3); }
+#quick-pick .quick-pick-category { color: var(--color-fg-muted); }
+#quick-pick .available .quick-pick-match { color: var(--color-accent); }
+#quick-pick .quick-pick-check { display: block; flex-shrink: 0; width: var(--size-check); height: var(--size-check);
+    margin-right: var(--space-3); border: var(--border-width) var(--color-fg-muted); border-radius: var(--radius-s); }
+#quick-pick .quick-pick-check.checked { background-color: var(--color-accent); border-color: var(--color-accent); }
 body.contrast #quick-pick .quick-pick-check { border-color: var(--workbench-contrast-text); }
 body.contrast #quick-pick .quick-pick-check.checked { background-color: var(--workbench-contrast-text); }
 body.contrast #quick-pick .quick-pick-row.selected .quick-pick-check,
@@ -67,38 +69,20 @@ body.contrast #quick-pick .quick-pick-row.selected .quick-pick-check.checked,
 body.contrast #quick-pick .quick-pick-row.available:hover .quick-pick-check.checked {
     background-color: var(--workbench-contrast-highlight-text); }
 #quick-pick .quick-pick-shortcut { display: block; flex-shrink: 0; margin-left: auto;
-    padding: 1dp 5dp; border: 1dp #3c3f44; border-radius: 3dp; background-color: #1f1f1f;
-    color: #9da3ab; font-size: 11dp; white-space: nowrap; }
-#quick-pick .quick-pick-reason, #quick-pick .quick-pick-empty { display: block; color: #9da3ab; font-size: 13dp; }
-.light #quick-pick .quick-pick-shortcut { color: #596069; background-color: #ffffff; border-color: #e2e5e9; }
-#quick-pick .quick-pick-empty { padding: 5dp 8dp; word-break: break-word; }
-.light #quick-pick { background-color: #f3f3f3; border-color: #e2e5e9; color: #1f2328; }
-.light #quick-pick-search { background-color: #ffffff; border-color: #e2e5e9; color: #1f2328; }
-.light #quick-pick-search:focus { border-color: #005a9e; }
-.light #quick-pick-search:placeholder-shown { color: #596069; }
-.light #quick-pick-controls button, .light #quick-pick-submit {
-    color: #1f2328; background-color: #ffffff; border-color: #e2e5e9; }
-.light #quick-pick-controls button:hover, .light #quick-pick-submit:hover { background-color: #e8eaed; }
-.light #quick-pick-submit:disabled { color: #596069; }
-.light #quick-pick-controls button.current { border-color: #005a9e; background-color: #e8eaed; }
-.light #quick-pick-controls button:focus, .light #quick-pick-submit:focus { border-color: #005a9e; }
+    padding: 0 var(--space-2); border: var(--border-width) var(--color-border-strong); border-radius: var(--radius-s);
+    background-color: var(--color-bg); color: var(--color-fg-muted); font-size: var(--font-caption);
+    line-height: var(--line-tight); white-space: nowrap; }
+#quick-pick .quick-pick-reason, #quick-pick .quick-pick-empty { display: block; color: var(--color-fg-muted);
+    font-size: var(--font-body); }
+#quick-pick .quick-pick-empty { padding: var(--space-2) var(--space-3); word-break: break-word; }
 body.contrast #quick-pick-controls button, body.contrast #quick-pick-submit { color: var(--workbench-contrast-text);
     background-color: var(--workbench-contrast-window); border-color: var(--workbench-contrast-text); }
 body.contrast #quick-pick-controls button.current, body.contrast #quick-pick-controls button:hover,
 body.contrast #quick-pick-submit:hover { color: var(--workbench-contrast-highlight-text);
     background-color: var(--workbench-contrast-highlight); }
-body.contrast #quick-pick-controls button:focus, body.contrast #quick-pick-submit:focus { border-width: 2dp; }
+body.contrast #quick-pick-controls button:focus, body.contrast #quick-pick-submit:focus { border-width: var(--border-indicator); }
 body.contrast #quick-pick-submit:disabled { color: var(--workbench-contrast-disabled);
     background-color: var(--workbench-contrast-window); }
-.light #quick-pick .quick-pick-row.available:hover { background-color: #e8eaed; }
-.light #quick-pick .quick-pick-row.selected { background-color: #e8eaed; border-left-color: #005a9e; }
-.light #quick-pick .available .quick-pick-match { color: #005a9e; }
-.light #quick-pick .quick-pick-row.unavailable, .light #quick-pick .quick-pick-reason,
-.light #quick-pick .quick-pick-empty, .light #quick-pick .quick-pick-category { color: #596069; }
-.light #quick-pick-results scrollbarvertical sliderbar { background-color: rgba(89,96,105,0.22); }
-.light #quick-pick-results scrollbarvertical sliderbar:hover,
-.light #quick-pick-results scrollbarvertical sliderbar:active { background-color: rgba(89,96,105,0.55); }
-.light #quick-pick .quick-pick-row.category-start { border-top-color: #e2e5e9; }
 )rcss";
 
 std::string markup(std::string_view family, std::string_view stylesheet) {
@@ -429,17 +413,24 @@ Rect QuickPickView::present(const Frame& frame, const std::vector<CommandContrib
     float below = 0, above = 0, bottom_start = 0, top_end = 0;
     if (anchor) {
         context_->Update();
-        float width = 120.f * frame.scale;
+        const auto metric = [&](const char* name) { return design_metric(*document_, name) * frame.scale; };
+        // A row's text sits inside the popup padding, its own padding and the borders around both.
+        const auto chrome = [](Rml::Element* element) {
+            const auto& box = element->GetBox();
+            return box.GetSize(Rml::BoxArea::Border).x - box.GetSize(Rml::BoxArea::Content).x;
+        };
+        const float row_chrome = rows_.empty() ? 0.f : chrome(rows_.front());
+        float width = metric("--size-menu-min");
         for (const auto& item : items_) {
             const auto label = item.category.empty() ? item.title : item.category + " · " + item.title;
             float ink = Rml::ElementUtilities::GetStringWidth(surface_, label) / ratio_;
             if (!item.shortcut.empty())
-                ink += Rml::ElementUtilities::GetStringWidth(surface_, item.shortcut) / ratio_ + 12.f * frame.scale;
-            width = std::max(width, ink + 36.f * frame.scale);
+                ink += Rml::ElementUtilities::GetStringWidth(surface_, item.shortcut) / ratio_ + metric("--space-4");
+            width = std::max(width, ink + (chrome(surface_) + row_chrome) / ratio_);
         }
-        area.width = std::min({width, limits.width, 320.f * frame.scale});
+        area.width = std::min({width, limits.width, metric("--size-popup-max")});
         area.x = std::clamp(anchor->x + anchor->width - area.width, limits.x, limits.x + limits.width - area.width);
-        const auto gap = 3.f * frame.scale;
+        const auto gap = metric("--space-2");
         bottom_start = std::clamp(anchor->y + anchor->height + gap, limits.y, limits.y + limits.height);
         top_end = std::clamp(anchor->y - gap, limits.y, limits.y + limits.height);
         below = limits.y + limits.height - bottom_start;

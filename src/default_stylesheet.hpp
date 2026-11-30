@@ -21,7 +21,7 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
 .workbench-view-header.compact .view-menu { text-align: center; }
 .workbench-view-header .view-header-spacer { display: none; }
 .workbench-view-header.compact .view-header-spacer { display: block; flex: 1; min-width: 0; pointer-events: none; }
-/* A tab is a control-height button whose 2dp top border carries the selection. */
+/* A tab is a control-height button whose indicator-width top border carries the selection. */
 .workbench-view-header button { display: block; width: auto; height: var(--size-control); max-width: 100%;
     box-sizing: border-box; flex-shrink: 0; line-height: var(--line-tab); padding: 0 var(--space-3);
     font-size: var(--font-body); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -118,7 +118,7 @@ inline constexpr char collection_stylesheet[] = R"rcss(
     border: var(--border-width) var(--color-border); border-radius: var(--radius-s); color: var(--color-fg);
     background-color: var(--color-bg); pointer-events: auto; }
 .workbench-collection .collection-content { display: block; position: relative; pointer-events: none; }
-/* A one-line row is exactly --size-row: one row line plus its 1dp borders. */
+/* A one-line row is exactly --size-row: one row line plus its borders. */
 .workbench-collection .collection-row { position: absolute; left: 0; width: 100%; box-sizing: border-box; pointer-events: auto;
     margin: 0; padding: 0 var(--space-3); line-height: var(--line-row); font-size: var(--font-body); text-align: left;
     white-space: nowrap; overflow: hidden; border: var(--border-width) transparent; color: var(--color-fg); }

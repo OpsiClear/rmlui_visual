@@ -11,7 +11,10 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
@@ -330,12 +333,81 @@ void verify_models() {
     }
 }
 
+// Retained elements must take the new theme without a reload, so each frame
+// switches the theme on the same workbench and reads a toolbar background pixel.
+void verify_theme_pixels(Workbench& workbench, const std::vector<ControlState>& states) {
+    const auto toolbar_pixel = [&](const Frame& frame) {
+        workbench.update(frame, states);
+        workbench.place_rail(0, 0, static_cast<float>(frame.height));
+        workbench.place_toolbar(240, 0, 660);
+        const auto reset = workbench.bounds("reset");
+        glViewport(0, 0, frame.width, frame.height);
+        glClearColor(1, 0, 1, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        workbench.render(frame.width, frame.height);
+        std::array<unsigned char, 4> pixel{};
+        glReadPixels(880, frame.height - 1 - static_cast<int>(reset.y + reset.height * .5f), 1, 1, GL_RGBA,
+            GL_UNSIGNED_BYTE, pixel.data());
+        return pixel;
+    };
+    const auto close_to = [](const std::array<unsigned char, 4>& pixel, int red, int green, int blue) {
+        return std::abs(pixel[0] - red) <= 2 && std::abs(pixel[1] - green) <= 2 && std::abs(pixel[2] - blue) <= 2;
+    };
+    Frame frame{900, 600};
+    check(close_to(toolbar_pixel(frame), 0x25, 0x25, 0x26), "The dark toolbar is not --color-surface");
+    frame.light = true;
+    check(close_to(toolbar_pixel(frame), 0xf3, 0xf3, 0xf3), "Switching to light did not recolor the toolbar");
+    frame.contrast = ContrastColors{0x101010, 0xffff00, 0x00ffff, 0x000000, 0x808080};
+    check(close_to(toolbar_pixel(frame), 0x10, 0x10, 0x10), "Switching to high contrast did not recolor the toolbar");
+    frame.contrast.reset();
+    frame.light = false;
+    check(close_to(toolbar_pixel(frame), 0x25, 0x25, 0x26), "Leaving high contrast did not restore the dark toolbar");
+}
+
+// A host stylesheet is appended after the token sheet, so redefining a token there must reach the layout.
+void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    const auto directory = std::filesystem::temp_directory_path() / "rmlui_visual_token_override";
+    std::filesystem::create_directories(directory);
+    const auto markup = directory / "workspace.rml";
+    const auto stylesheet = directory / "workspace.rcss";
+    auto options = sample_options(font);
+    std::string body = "<rml><head><title>Workbench</title></head><body id=\"workspace\" schema=\"1\" "
+        "style=\"font-family: " + options.fonts.front().family + "\">"
+        "<div id=\"activity\" class=\"activity\"><div id=\"activity-views\" class=\"activity-views\">";
+    for (const auto& control : options.controls)
+        if (control.section == Section::Activity) body += "<button id=\"" + control.id + "\">" + control.glyph + "</button>";
+    body += "</div><div class=\"activity-utilities\">";
+    for (const auto& control : options.controls)
+        if (control.section == Section::Utility) body += "<button id=\"" + control.id + "\">" + control.glyph + "</button>";
+    body += "</div></div><div id=\"toolbar\" class=\"toolbar\"><div class=\"toolbar-group\">";
+    for (const auto& control : options.controls)
+        if (control.section == Section::Toolbar) body += "<button id=\"" + control.id + "\">" + control.glyph + "</button>";
+    body += "</div></div><div id=\"tooltip\" /></body></rml>";
+    std::ofstream(markup, std::ios::binary) << body;
+    // The host sheet lays out only what this check measures: toolbar buttons sized by the token.
+    std::ofstream(stylesheet, std::ios::binary) <<
+        "body { --size-control: 40dp; position: absolute; width: 100%; height: 100%; margin: 0; }\n"
+        ".activity { position: absolute; width: 48dp; }\n"
+        ".toolbar { position: absolute; display: flex; }\n"
+        ".toolbar-group { display: flex; }\n"
+        "button { display: block; box-sizing: border-box; width: var(--size-control); height: var(--size-control); }\n";
+    options.document = DocumentFiles{markup, stylesheet};
+    const std::vector<ControlState> states(options.controls.size());
+    Workbench workbench(window, std::move(options));
+    workbench.update(Frame{900, 600}, states);
+    workbench.place_toolbar(240, 0, 660);
+    check(workbench.bounds("reset").height == 40, "A host stylesheet could not redefine a design token");
+    std::filesystem::remove_all(directory);
+    std::puts("Host stylesheet redefined a design token");
+}
+
 void verify(Workbench& workbench, std::vector<ControlState> states) {
     verify_models();
     Frame frame{900,600};
     workbench.update(frame, states);
     workbench.place_rail(0, 0, 600);
     workbench.place_toolbar(240, 0, 660);
+    verify_theme_pixels(workbench, states);
     check(workbench.focus_section(Section::Activity) && workbench.focused_control() == "explore",
         "Keyboard can enter an activity without a pointer click");
     Input next;
@@ -665,7 +737,10 @@ int main(int argc, char** argv) {
         glfwMakeContextCurrent(window.get());
         glfwSwapInterval(1);
         run(window.get(), font, verify);
-        if (verify) verify_editor_context(window.get(), font);
+        if (verify) {
+            verify_editor_context(window.get(), font);
+            verify_token_override(window.get(), font);
+        }
     } catch (const std::exception& e) {
         glfwTerminate();
         std::fprintf(stderr, "%s\n", e.what());

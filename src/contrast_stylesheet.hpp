@@ -7,6 +7,11 @@ namespace Rml { class ElementDocument; }
 namespace rmlui_visual {
 
 inline constexpr char contrast_stylesheet[] = R"rcss(
+body.contrast { --color-bg: var(--workbench-contrast-window); --color-surface: var(--workbench-contrast-window);
+    --color-surface-rail: var(--workbench-contrast-window); --color-hover: var(--workbench-contrast-highlight);
+    --color-border: var(--workbench-contrast-text); --color-border-strong: var(--workbench-contrast-text);
+    --color-fg: var(--workbench-contrast-text); --color-fg-muted: var(--workbench-contrast-text);
+    --color-accent: var(--workbench-contrast-highlight); }
 body.contrast { color: var(--workbench-contrast-text); }
 body.contrast .activity, body.contrast .toolbar,
 body.contrast .workbench-view-header, body.contrast .workbench-collection,
@@ -115,7 +120,7 @@ body.contrast .workbench-action-bar button.selected {
     border-color: var(--workbench-contrast-highlight-text);
 }
 body.contrast .activity .activity-badge {
-    border: 1dp var(--workbench-contrast-text);
+    border: var(--border-width) var(--workbench-contrast-text);
     background-color: var(--workbench-contrast-highlight);
     color: var(--workbench-contrast-highlight-text);
 }
@@ -136,7 +141,7 @@ body.contrast .workbench-view-header button.view-close:hover {
     color: var(--workbench-contrast-highlight-text);
     background-color: var(--workbench-contrast-highlight);
 }
-body.contrast #quick-pick .quick-pick-row.category-start { border-top: 1dp var(--workbench-contrast-text); }
+body.contrast #quick-pick .quick-pick-row.category-start { border-top: var(--border-width) var(--workbench-contrast-text); }
 )rcss";
 
 void apply_contrast(Rml::ElementDocument& document, const std::optional<ContrastColors>& colors);

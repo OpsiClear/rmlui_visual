@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 namespace Rml { class Element; }
 
@@ -19,5 +20,9 @@ const std::string& design_tokens_stylesheet();
 // metric token so every dependant resolves again. The inline value is removed
 // at once, so stylesheet definitions keep priority.
 void refresh_design_metrics(Rml::Element& body);
+
+// The dp number of a metric token as it resolves on the element, so a host override applies. It falls back to the
+// table default. An unknown name throws std::invalid_argument. Use it where C++ geometry mirrors a stylesheet size.
+float design_metric(Rml::Element& element, std::string_view name);
 
 }

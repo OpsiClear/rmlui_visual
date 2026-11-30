@@ -38,23 +38,17 @@ public:
 
 inline constexpr char status_bar_stylesheet[] = R"rcss(
 .workbench-status { position: absolute; box-sizing: border-box; display: flex; align-items: stretch;
-    overflow: hidden; color: #e6e7e9; background-color: #181818; border-top: 1dp #2b2d30;
-    pointer-events: auto; font-size: 12dp; }
+    overflow: hidden; color: var(--color-fg); background-color: var(--color-surface-rail);
+    border-top: var(--border-width) var(--color-border); pointer-events: auto; font-size: var(--font-small); }
 .workbench-status .status-spacer { flex: 1; min-width: 0; pointer-events: none; }
-.workbench-status .status-item { box-sizing: border-box; flex-shrink: 0; padding: 2dp 7dp;
-    border: 1dp transparent; border-radius: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    color: #e6e7e9; display: block; height: 100%; font-size: 12dp; line-height: 15dp; }
+.workbench-status .status-item { box-sizing: border-box; flex-shrink: 0; padding: var(--space-1) var(--space-3);
+    border: var(--border-width) transparent; border-radius: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    color: var(--color-fg); display: block; height: 100%; font-size: var(--font-small); line-height: var(--line-tight); }
 .workbench-status button { cursor: pointer; background-color: transparent; }
-.workbench-status button:hover { background-color: #2a2d2e; }
-.workbench-status .status-alert { color: #ffcd86; }
-.workbench-status button:disabled { cursor: default; opacity: .65; background-color: transparent; }
-.keyboard-navigation .workbench-status button:focus { border-color: #58a6ff; }
-.light .workbench-status { color: #1f2328; background-color: #f8f8f8; border-top-color: #e2e5e9; }
-.light .workbench-status .status-item { color: #1f2328; }
-.light .workbench-status button:hover { background-color: #e8eaed; }
-.light .workbench-status button:disabled:hover { background-color: transparent; }
-.light .workbench-status .status-alert { color: #873c16; }
-.light.keyboard-navigation .workbench-status button:focus { border-color: #005a9e; }
+.workbench-status button:hover { background-color: var(--color-hover); }
+.workbench-status .status-alert { color: var(--color-warning); }
+.workbench-status button:disabled { cursor: default; opacity: var(--opacity-disabled); background-color: transparent; }
+.keyboard-navigation .workbench-status button:focus { border-color: var(--color-accent); }
 body.contrast .workbench-status { color: var(--workbench-contrast-text);
     background-color: var(--workbench-contrast-window); border-top-color: var(--workbench-contrast-text); }
 body.contrast .workbench-status .status-item { color: var(--workbench-contrast-text); }
