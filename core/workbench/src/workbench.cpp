@@ -1,10 +1,10 @@
 #include <rmlui_visual/workbench.hpp>
+#include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/workbench_layout.hpp>
 
 #include "collection_view.hpp"
 #include "contrast_stylesheet.hpp"
 #include "default_stylesheet.hpp"
-#include "design_tokens.hpp"
 #include "opengl_backend.hpp"
 #include "quick_pick_view.hpp"
 #include "rml_document.hpp"

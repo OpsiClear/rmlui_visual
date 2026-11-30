@@ -56,8 +56,9 @@ the model and manifest loader, or `jobs` for the background job system
 (`find_package(rmlui_visual 0.1 CONFIG REQUIRED COMPONENTS model jobs)`).
 These components load without finding OpenGL. The `operators` target
 (document, undoable operators and undo stack) is built in tree and is not
-part of the installed package yet. Use `RMLUI_VISUAL_BUILD_WORKBENCH=OFF` to build an installation
-containing only the headless model, operators and jobs targets.
+part of the installed package yet. Use `RMLUI_VISUAL_BUILD_WORKBENCH=OFF` to
+build an installation containing only the headless `model` and `jobs`
+components.
 
 Build the installed Notes example as a separate project and run its
 desktop check. The check uses the installed font and manifests, including
@@ -188,7 +189,9 @@ fill on hover. Keep utility actions such as Settings at the bottom.
   the frame's icon revision when the provider's underlying assets change.
 
 Pass a `std::unique_ptr<RenderBackend>` as a third argument to draw with
-another renderer. The two-argument constructor uses OpenGL 3.3.
+another renderer, such as the `DawnBackend` described in
+[Dawn renderer and modules](#dawn-renderer-and-modules). The two-argument
+constructor uses OpenGL 3.3.
 
 Keep the GLFW OpenGL context current when constructing, rendering and
 destroying the workbench. The framework owns a single active RmlUi runtime.
@@ -200,11 +203,11 @@ and call `render(width, height, content)` to draw both contexts. Set
 workbench. Route input to the context that owns the pointer press or keyboard
 focus. The GLFW backend supports the `ew-resize` cursor for host controls.
 Pass `Options::log` to receive the errors and warnings that RmlUi logs outside
-document loading, such as features the render backend does not support.
-Without it they go to RmlUi's default log, which is the debugger output on
-Windows. On `DawnBackend`, elements with `filter` or `mask-image` and gradient
-decorators draw nothing, `backdrop-filter` has no effect, and a `box-shadow`
-element draws neither its shadow nor its own background and border.
+the workbench's own document loading, such as features the render backend
+does not support. They include the load diagnostics of the host's content
+documents. Without it they go to RmlUi's default log, which is the debugger
+output on Windows. The callback can run inside `~Workbench`, so keep everything
+it captures alive until the workbench is destroyed.
 
 For a custom theme and layout, pass an RML and RCSS file in `DocumentFiles`.
 To follow Windows contrast themes, sample `system_contrast_colors()` on the
@@ -217,6 +220,155 @@ the IDs `activity`, `toolbar` and `tooltip`. Put each registered button under
 its corresponding region. Set a control's `required_since` to admit older
 layouts that omitted it. Reload swaps in a validated document and keeps the
 prior live one if validation fails.
+
+## Dawn renderer and modules
+
+The workbench can also draw with Dawn, the WebGPU implementation in the
+VispyNativeSDK that a `vispy_vulkan` checkout stages. One application-owned
+GPU device then draws the workbench and the application's 3D content, and the
+content reaches the screen without a copy. OpenGL hosts are unaffected.
+
+### Build
+
+Three options enable this path. Each defaults to off, and nothing detects the
+SDK, so a subdirectory build stays on OpenGL.
+
+- `RMLUI_VISUAL_BUILD_DAWN` builds `rmlui_visual::gpu_dawn`. Pass
+  `VispyNativeSDK_DIR` with the absolute path of the SDK's
+  `lib/cmake/VispyNativeSDK` directory.
+- `RMLUI_VISUAL_BUILD_MODULES` builds the `module` contract and the `scene`
+  and `inspector` modules, and the `viewport` module when Dawn is on.
+- `RMLUI_VISUAL_BUILD_STUDIO` builds the `rmlui_visual_studio` reference app.
+  It needs both other options.
+
+The SDK holds one Release build for MSVC x64 with the `/MD` runtime, so
+configure fails unless the build matches it. Use MSVC for x64 and make Release
+the only configuration: `CMAKE_CONFIGURATION_TYPES` for multi-config
+generators, `CMAKE_BUILD_TYPE` otherwise. Leave `CMAKE_MSVC_RUNTIME_LIBRARY`
+unset or set it to `MultiThreadedDLL`. Every target in that build gets the
+SDK's `_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR` definition, and
+`rmlui_visual::gpu_dawn` passes it on to the targets that link it.
+
+```sh
+cmake -S . -B build-dawn -G "Visual Studio 17 2022" -A x64 -DCMAKE_CONFIGURATION_TYPES=Release \
+  -DRMLUI_VISUAL_BUILD_DAWN=ON -DRMLUI_VISUAL_BUILD_MODULES=ON -DRMLUI_VISUAL_BUILD_STUDIO=ON \
+  -DVispyNativeSDK_DIR=/path/to/native-sdk/lib/cmake/VispyNativeSDK
+cmake --build build-dawn --config Release
+ctest --test-dir build-dawn -C Release
+```
+
+These targets build in the source tree only. The installed package does not
+include them yet.
+
+### Device and renderer
+
+Create one `GpuDevice` per process on the UI thread, before every backend and
+module that uses it, and destroy it after them. It owns the Dawn instance,
+adapter, device and queue, and it uses a Vulkan adapter. Without one it throws
+`GpuUnavailable`. Pass `GpuDeviceOptions::window` to draw into that window's
+surface. Create the window with `GLFW_CLIENT_API` set to `GLFW_NO_API`,
+because Dawn owns its surface.
+
+Pass a `DawnBackend` on that device to the three-argument workbench
+constructor. The workbench owns the backend, so keep a raw pointer to it for
+registering textures.
+
+```cpp
+GpuDevice gpu({window});
+auto owned = std::make_unique<DawnBackend>(gpu);
+DawnBackend* backend = owned.get();
+Workbench workbench(window, std::move(options), std::move(owned));
+```
+
+Each frame, call `gpu.begin_frame()` with the framebuffer size, then draw the
+workbench and the content context, then call `gpu.end_frame()` to present.
+`begin_frame()` returns false for an empty size or a surface with nothing to
+draw. Skip the frame then. The workbench's render calls need that active
+frame, at the same size.
+
+For a check, create the device without a window. Frames then go to an
+offscreen texture that stays in `frame()` after `end_frame()`. `read_pixels()`
+returns RGBA8 rows from it, top row first, and `take_errors()` returns the
+validation errors and device loss reported since the last call. Exit with 77
+on `GpuUnavailable` and register the test with `SKIP_RETURN_CODE 77`, so CTest
+reports a skip on a machine without Vulkan.
+
+`register_texture()` turns a texture from the same device into an RmlUi
+texture handle without copying it. Draw the handle with `TextureViewport`.
+The texture needs an `RGBA8Unorm` or `BGRA8Unorm` format and `TextureBinding`
+usage, or the call throws `std::invalid_argument`. Register plain 2D,
+single-sample textures only. The backend samples the texture with linear
+filtering and clamp-to-edge addressing and composites it as premultiplied
+alpha. Call `release_texture()` before destroying the texture.
+
+`DawnBackend` draws compiled geometry, generated, TGA file and registered
+textures, scissor regions, transforms and clip masks. RmlUi's layers, filters
+and shaders are unsupported, and each kind logs one RmlUi warning per
+backend, which `Options::log` receives. Geometry drawn while a layer is
+pushed reaches nothing. An element with `filter` draws nothing. An element
+with `mask-image` draws nothing. Gradient decorators draw nothing. An element
+with `backdrop-filter` draws without the effect. An element with `box-shadow`
+loses its shadow, and it also loses its own background and border, which
+RmlUi draws into the shadow's layer. The workbench's own stylesheets use none
+of these.
+
+### Modules
+
+A `Module` from `rmlui_visual/module.hpp` is a feature that the application
+links, constructs and attaches. `attach()` registers its contributions and
+`detach()` removes every one of them, so a module can attach again. Attach
+modules after creating the workbench and detach them in reverse order before
+destroying it.
+
+`ModuleContext` lends a module what the host owns, and everything it refers to
+outlives every attached module:
+- the `OperatorRegistry`, through which every document edit runs;
+- the `Document`, which modules read but change only through operators;
+- the shared `Selection`, which is view state and never enters the document;
+- the `WorkbenchController` and `ViewLayout` for registering views;
+- the positioned element of the host's content document that module panes
+  mount under, and the `Frame` being presented, which the host updates before
+  `WorkbenchController::present()`;
+- the `GpuDevice` and `DawnBackend`, which are null without Dawn.
+
+A module contributes nothing that needs a missing field. These modules use
+the contract:
+- `SceneModule` registers the undoable object operators `object.add`,
+  `object.delete`, `object.set_transform` and `object.rename`. Transform
+  commits from one drag merge into one undo step.
+- `InspectorModule` adds the Outliner to the primary side bar and Properties
+  to the secondary side bar. Properties needs the content element.
+- `ViewportModule` shows the document's cubes in a `ViewportView`, drawn on
+  the shared device by a `TestSceneRenderer`. It needs the device, the backend
+  and the content element. Place its `view()` in the editor area every frame.
+  Dragging orbits the camera, Shift+drag pans and the wheel zooms. Once a
+  click has given the view keyboard focus, the arrow keys orbit and the keys
+  `+` and `-` zoom. Ctrl+drag moves the selected object as one undo step.
+  Camera input is view state and is never undoable.
+
+Module panes live in the host's content document. Put
+`design_tokens_stylesheet()` from `rmlui_visual/design_tokens.hpp` first in
+that document, so the panes use the workbench's tokens. Keep the content
+context at the framebuffer size with a dp ratio of the frame's scale times its
+framebuffer scale, and call `refresh_design_metrics()` on the document body
+when that ratio changes.
+
+### Studio
+
+`apps/studio` assembles all of this into one window: the viewport in the
+editor area, the Outliner and Properties in the side bars, Add Cube, Undo and
+Redo in the toolbar, and the last operator in the status bar. Selecting that
+status item undoes it. The command center and Ctrl+Shift+P open the Command
+Palette. Ctrl+Z undoes and Ctrl+Shift+Z redoes.
+
+```sh
+build-dawn/Release/rmlui_visual_studio examples/notes/resources/IBMPlexSans-Regular.ttf
+```
+
+Add `--check` after the font to run its scenario in a hidden window with
+offscreen frames. CTest runs it as `studio`. It adds, selects, drags, renames
+and deletes a cube through the studio's controls, reads back viewport and
+frame pixels, and checks each undo step.
 
 ## View and command contributions
 

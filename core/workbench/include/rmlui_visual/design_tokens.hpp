@@ -12,6 +12,8 @@ namespace rmlui_visual {
 // body.light switching the color roles. Every embedded stylesheet reads these
 // instead of writing literals, and the workbench prepends this sheet to every
 // document, so a host stylesheet can restyle the workbench by redefining them.
+// Put it first in a host content document too, so that module panes there use
+// the same tokens.
 const std::string& design_tokens_stylesheet();
 
 // RmlUi recomputes dp lengths after a density change only for properties

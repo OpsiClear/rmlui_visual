@@ -1,0 +1,83 @@
+#pragma once
+
+#include <rmlui_visual/actions.hpp>
+#include <rmlui_visual/context_keys.hpp>
+#include <rmlui_visual/dawn_backend.hpp>
+#include <rmlui_visual/document.hpp>
+#include <rmlui_visual/glfw_input.hpp>
+#include <rmlui_visual/gpu_device.hpp>
+#include <rmlui_visual/inspector.hpp>
+#include <rmlui_visual/module.hpp>
+#include <rmlui_visual/operators.hpp>
+#include <rmlui_visual/scene.hpp>
+#include <rmlui_visual/viewport.hpp>
+#include <rmlui_visual/views.hpp>
+#include <rmlui_visual/widget_manager.hpp>
+#include <rmlui_visual/workbench.hpp>
+
+#include <functional>
+#include <memory>
+#include <string_view>
+#include <vector>
+
+struct GLFWwindow;
+namespace Rml { class Context; }
+
+namespace rmlui_visual {
+
+struct StudioOptions {
+    // Frames go to an offscreen texture instead of the window, as in the check.
+    bool offscreen = false;
+    // Receives RmlUi errors and warnings as Options::log does. It can run until the workbench is gone, so its captures
+    // outlive the studio.
+    std::function<void(std::string_view message)> log;
+};
+
+// The studio's host state. ~Studio() releases the input router, detaches the modules in reverse order and removes the
+// content context. The members then go in reverse order, so the workbench and its backend go before the device.
+struct Studio {
+    GpuDevice gpu;
+    // Owned by the workbench.
+    DawnBackend* backend = nullptr;
+    Workbench workbench;
+    Rml::Context* content = nullptr;
+    Document document;
+    UndoStack undo{document};
+    ActionRegistry actions;
+    ContextKeyService keys;
+    OperatorRegistry operators{document, undo, actions};
+    ViewLayout layout{{}};
+    WorkbenchController controller{layout, actions, keys};
+    Selection selection;
+    Frame frame;
+    // Where the last frame placed the viewport, in logical coordinates.
+    Rect view_bounds;
+    // The actions that the open Command Palette offers, captured when it opened.
+    std::vector<ActionTarget> palette;
+    ModuleContext context{operators, document, selection, controller, layout, nullptr, &frame, &gpu, backend};
+    SceneModule scene;
+    InspectorModule inspector;
+    ViewportModule viewport;
+    std::unique_ptr<GlfwInput> input;
+
+    // Throws GpuUnavailable without a Vulkan adapter. The font's bytes outlive the studio.
+    Studio(GLFWwindow* window, const std::vector<unsigned char>& font, StudioOptions options = {});
+    ~Studio();
+    Studio(const Studio&) = delete;
+    Studio& operator=(const Studio&) = delete;
+
+    // Draws one frame at a logical size and its framebuffer size. Returns false, drawing nothing, for an empty size or
+    // when the device has no frame to draw into.
+    bool draw_frame(int width, int height, int framebuffer_width, int framebuffer_height);
+    // The GlfwInputOptions::key handler. Ctrl+Z runs edit.undo, Ctrl+Shift+Z runs edit.redo and Ctrl+Shift+P opens the
+    // Command Palette. Returns true for those keys.
+    bool shortcut(int key, int action, int mods);
+    // Captures the palette actions with the selected object as their item and opens them in Quick Pick.
+    void open_palette();
+};
+
+// Runs the studio's --check scenario in the window, drawing offscreen. Returns 0 when it passes, 1 when it fails and
+// 77 without a Vulkan adapter.
+int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font);
+
+}
