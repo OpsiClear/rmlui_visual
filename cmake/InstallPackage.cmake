@@ -12,6 +12,8 @@ endfunction()
 
 rmlui_visual_install_target(model)
 install(DIRECTORY core/model/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+rmlui_visual_install_target(jobs)
+install(DIRECTORY core/jobs/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(FILES README.md DESTINATION "${rmlui_visual_resource_dir}")
 
 if(RMLUI_VISUAL_BUILD_WORKBENCH)

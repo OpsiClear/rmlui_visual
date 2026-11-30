@@ -18,6 +18,7 @@ endif()
 
 add_subdirectory(core/model)
 add_subdirectory(core/operators)
+add_subdirectory(core/jobs)
 
 if(RMLUI_VISUAL_NOTICE_DIRECTORY)
   install(FILES third_party/utf8proc/LICENSE.md DESTINATION "${RMLUI_VISUAL_NOTICE_DIRECTORY}/utf8proc")

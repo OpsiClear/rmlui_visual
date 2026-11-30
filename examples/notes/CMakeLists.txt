@@ -13,7 +13,7 @@ if(WORKBENCH_SOURCE)
   add_subdirectory("${WORKBENCH_SOURCE}" workbench)
   find_package(OpenGL REQUIRED)
 else()
-  find_package(rmlui_visual 0.1 CONFIG REQUIRED COMPONENTS workbench)
+  find_package(rmlui_visual 0.1 CONFIG REQUIRED COMPONENTS workbench jobs)
 endif()
 
 add_library(workbench_notes_draft_index MODULE draft_index.c)
@@ -27,7 +27,7 @@ add_executable(workbench_notes notes.cpp)
 add_dependencies(workbench_notes workbench_notes_draft_index)
 target_compile_definitions(workbench_notes PRIVATE
   WORKBENCH_NOTES_DRAFT_INDEX="$<TARGET_FILE_NAME:workbench_notes_draft_index>")
-target_link_libraries(workbench_notes PRIVATE rmlui_visual::workbench glfw OpenGL::GL)
+target_link_libraries(workbench_notes PRIVATE rmlui_visual::workbench rmlui_visual::jobs glfw OpenGL::GL)
 
 if(NOT WORKBENCH_SOURCE)
   enable_testing()

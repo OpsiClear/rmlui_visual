@@ -6,15 +6,14 @@
 #include <rmlui_visual/preferences_editor.hpp>
 #include <rmlui_visual/extensions.hpp>
 #include <rmlui_visual/extension_manager.hpp>
+#include <rmlui_visual/jobs.hpp>
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <exception>
 #include <fstream>
-#include <future>
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
@@ -128,20 +127,23 @@ struct Notes {
         std::vector<CollectionRow> outline;
     };
 
+    JobSystem jobs{1};
+
     struct OutlineCheck {
         struct Result { std::string draft, error; };
         std::uint64_t generation = 0, total = 0;
-        std::shared_ptr<std::atomic<std::uint64_t>> completed;
-        std::future<Result> worker;
+        std::optional<JobHandle> handle;
+        bool delivered = false;
         Result result;
 
         std::string key() const { return generation ? "outline/" + std::to_string(generation) : std::string{}; }
-        bool active() const { return worker.valid(); }
+        bool active() const { return handle && !delivered; }
 
-        void start(const std::vector<Note>& notes) {
+        void start(JobSystem& jobs, const std::vector<Note>& notes) {
             if (active() || notes.empty()) return;
-            auto progress = std::make_shared<std::atomic<std::uint64_t>>(0);
-            worker = std::async(std::launch::async, [drafts = notes, progress]() mutable -> Result {
+            const std::uint64_t count = notes.size();
+            handle = jobs.submit<Result>([drafts = notes, count](JobProgress& progress) mutable -> Result {
+                std::uint64_t done = 0;
                 for (auto& note : drafts) {
                     try {
                         CollectionTree tree("outline-check");
@@ -149,18 +151,19 @@ struct Notes {
                     } catch (const std::invalid_argument& error) {
                         return {note.id, error.what()};
                     }
-                    ++*progress;
+                    ++done;
+                    progress.report(double(done) / double(count),
+                        std::to_string(done) + " / " + std::to_string(count) + " drafts");
                 }
                 return {};
+            }, [this](JobResult<Result> outcome) {
+                if (outcome.value) result = std::move(*outcome.value);
+                delivered = true;
             });
-            completed = std::move(progress);
-            total = notes.size();
+            delivered = false;
+            total = count;
             ++generation;
             result = {};
-        }
-
-        void poll() {
-            if (active() && worker.wait_for(std::chrono::seconds(0)) == std::future_status::ready) result = worker.get();
         }
 
         std::string status() const {
@@ -177,9 +180,10 @@ struct Notes {
                 view.message = "Draft " + result.draft + " · " + result.error;
             } else if (generation) {
                 view.state = CollectionState::Ready;
-                const auto done = completed->load();
+                const auto progress = handle->status();
+                const auto done = std::uint64_t(std::llround(progress.fraction * double(total)));
                 auto& row = view.rows.emplace_back(CollectionRow{key(), status(),
-                    std::to_string(done) + " / " + std::to_string(total) + " drafts"});
+                    progress.phase.empty() ? "0 / " + std::to_string(total) + " drafts" : progress.phase});
                 if (active()) row.progress = CollectionProgress{done, total};
             } else view.message = "No outline checks yet.";
             if (view.state != CollectionState::Ready)
@@ -285,7 +289,7 @@ struct Notes {
             next_picker = Picker::Commands;
         });
         actions.add({check_outlines, "Check Outlines", "Notes", "", "", {{"palette", 0, 3}}}, [&] {
-            outline_check.start(notes);
+            outline_check.start(jobs, notes);
         }, [&] { return ActionStatus{true, !outline_check.active() && !notes.empty()}; });
         actions.add({"notes.extensions", "Manage UI Extensions", "Notes", "", "", {{"palette", 1, 0}}}, [&] {
             manage_extensions_requested = true;
@@ -434,7 +438,7 @@ struct Notes {
     void present(Workbench& workbench, Frame frame) {
         frame = appearance(frame);
         last_scale = frame.scale;
-        outline_check.poll();
+        jobs.drain();
         extensions.set_editor_target("drafts", active_draft());
         controller.sync_context_keys(&workbench, focused_view(workbench),
             editors.active_groups().size(), !active_draft().empty(), frame.blocked);
@@ -1667,7 +1671,8 @@ void verify_status_progress(Workbench& workbench) {
     notes.layout.set_collapsed(panel, true);
     check(workbench.focus_collection(editor_mount), "Could not focus the editor while an outline check runs");
     const std::string editor_focus(workbench.focused_control());
-    if (notes.outline_check.active()) notes.outline_check.worker.wait();
+    notes.outline_check.handle->wait();
+    notes.jobs.drain();
     present();
     check(notes.outline_check.result.draft == "check-target" && !notes.outline_check.result.error.empty() &&
         workbench.focused_control() == editor_focus && notes.active_draft() == "draft-1",
@@ -1688,7 +1693,8 @@ void verify_status_progress(Workbench& workbench) {
     workbench.input({x, y, 0, false, true});
     notes.dispatch(workbench);
     check(notes.header.content_view().empty(), "Releasing a stale status target opened its replacement");
-    if (notes.outline_check.active()) notes.outline_check.worker.wait();
+    notes.outline_check.handle->wait();
+    notes.jobs.drain();
     present();
     click(control);
     present();

@@ -10,9 +10,10 @@ set(allowed
   "model=model"
   "extensions=model+extensions"
   "workbench=model+extensions+workbench"
-  "operators=model+operators")
+  "operators=model+operators"
+  "jobs=jobs")
 # Targets that must stay free of RmlUi, GLFW and Dawn.
-set(headless_targets model extensions operators)
+set(headless_targets model extensions operators jobs)
 
 set(targets "")
 foreach(entry IN LISTS allowed)

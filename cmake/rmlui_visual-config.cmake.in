@@ -3,12 +3,20 @@
 set_and_check(rmlui_visual_RESOURCE_DIR "@PACKAGE_rmlui_visual_resource_dir@")
 include("${CMAKE_CURRENT_LIST_DIR}/rmlui_visual-model-targets.cmake")
 set(rmlui_visual_model_FOUND TRUE)
+set(rmlui_visual_jobs_FOUND FALSE)
 set(rmlui_visual_extensions_FOUND FALSE)
 set(rmlui_visual_workbench_FOUND FALSE)
 
 set(_rmlui_visual_components ${rmlui_visual_FIND_COMPONENTS})
 if(NOT _rmlui_visual_components AND @RMLUI_VISUAL_BUILD_WORKBENCH@)
   list(APPEND _rmlui_visual_components workbench)
+endif()
+
+if("jobs" IN_LIST _rmlui_visual_components)
+  include(CMakeFindDependencyMacro)
+  find_dependency(Threads)
+  include("${CMAKE_CURRENT_LIST_DIR}/rmlui_visual-jobs-targets.cmake")
+  set(rmlui_visual_jobs_FOUND TRUE)
 endif()
 
 if(@RMLUI_VISUAL_BUILD_WORKBENCH@ AND
