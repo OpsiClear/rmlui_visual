@@ -144,7 +144,7 @@ void StatusBarView::fit() {
         if (visible <= decoration(element) || label.empty()) element->SetProperty("display", "none");
         else {
             element->RemoveProperty("display");
-            element->SetInnerRML(label_markup(label));
+            element->SetInnerRML(flex_label_markup(label));
             set_px(element, "width", visible);
             remaining -= visible;
         }

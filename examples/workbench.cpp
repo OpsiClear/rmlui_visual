@@ -481,6 +481,58 @@ void verify_icons(GLFWwindow* window, const std::vector<unsigned char>& font) {
                 "An unknown status icon name did not show literally");
         }
     }
+    // Status text must draw: ink right of the icon, and a long label in a narrow slot stays truncated inside it.
+    {
+        auto options = sample_options(font);
+        options.controls.clear();
+        Workbench workbench(window, std::move(options));
+        const Frame frame{900, 600};
+        workbench.update(frame, {});
+        const auto render_status = [&](const Rect& slot, const StatusBarSnapshot& snapshot) {
+            workbench.place_status_bar(slot, snapshot);
+            glViewport(0, 0, frame.width, frame.height);
+            glClearColor(1, 0, 1, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            workbench.render(frame.width, frame.height);
+        };
+        using Pixel = std::array<unsigned char, 4>;
+        const auto pixel = [&](int x, int y) {
+            Pixel value{};
+            glReadPixels(x, frame.height - 1 - y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, value.data());
+            return value;
+        };
+        const auto ink = [&](float left, float right, const Rect& slot) {
+            const auto background = pixel(static_cast<int>(slot.x) + 1, static_cast<int>(slot.y + slot.height) - 2);
+            int count = 0;
+            for (int y = static_cast<int>(slot.y) + 3; y < static_cast<int>(slot.y + slot.height) - 3; ++y)
+                for (int x = static_cast<int>(left); x < static_cast<int>(right); ++x) count += pixel(x, y) != background;
+            return count;
+        };
+        const Rect slot{0, 576, 900, 24};
+        render_status(slot, {"ink/status", "Status Bar", {{"utf", "UTF-8"}, {"ready", "$(check) Ready"}}});
+        const auto bounds_of = [&](const char* id) {
+            auto* element = document()->GetElementById(status_control_id(id));
+            check(element != nullptr, "A status item is missing");
+            return element;
+        };
+        auto* utf = bounds_of("utf");
+        check(ink(utf->GetAbsoluteLeft() + 2, utf->GetAbsoluteLeft() + utf->GetBox().GetSize(Rml::BoxArea::Border).x - 2, slot) > 20,
+            "A status item UTF-8 drew no text");
+        auto* ready = bounds_of("ready");
+        const auto icons = icons_in(ready);
+        check(icons.size() == 1, "A status item $(check) Ready has no icon");
+        const float after_icon = icons.front()->GetAbsoluteLeft() + icons.front()->GetBox().GetSize(Rml::BoxArea::Border).x;
+        check(ink(after_icon + 1, ready->GetAbsoluteLeft() + ready->GetBox().GetSize(Rml::BoxArea::Border).x - 2, slot) > 20,
+            "A status item $(check) Ready drew no text right of its icon");
+        const Rect narrow{0, 576, 90, 24};
+        render_status(narrow, {"ink/narrow", "Status Bar",
+            {{"long", "$(check) A long status label that cannot fit in this slot"}}});
+        check(ink(2, narrow.width - 2, narrow) > 20, "A long status label drew no text in a narrow slot");
+        int stray = 0;
+        for (int y = 576; y < 600; ++y)
+            for (int x = static_cast<int>(narrow.width) + 1; x < 900; ++x) stray += pixel(x, y) != Pixel{255, 0, 255, 255};
+        check(stray == 0, "A truncated status label spilled outside its slot");
+    }
     // A host stylesheet replaces the default one, but the icon rule still applies.
     {
         const auto directory = std::filesystem::temp_directory_path() / "rmlui_visual_icon_sheet";
@@ -516,16 +568,28 @@ void verify_icons(GLFWwindow* window, const std::vector<unsigned char>& font) {
         bad.emplace_back(ViewHeaderAction::Command, "a", "Alpha", 0).glyph = "$(search)";
         bad.emplace_back(ViewHeaderAction::Command, "b", "Beta", 0).glyph = "$(nope)";
         workbench.place_view_header(good, 0, 0, 300, 40, "hdr", false);
+        const std::vector<ActionBarItem> bar_good{{"x", "X", "$(search)"}};
+        const std::vector<ActionBarItem> bar_bad{{"x", "X", "$(search)"}, {"y", "Y", "$(nope)"}};
+        workbench.place_action_bar("bar", {0, 0, 200, 32}, bar_good);
+        // update() walks every mount's items against its buttons, so a mount left half-rebuilt would read out of bounds.
+        const auto walk_mounts = [&] {
+            Frame blocked{900, 600};
+            blocked.blocked = true;
+            workbench.update(blocked, {});
+            workbench.update(Frame{900, 600}, {});
+        };
         std::string message;
         try { workbench.place_view_header(bad, 0, 0, 300, 40, "hdr", false); }
         catch (const std::invalid_argument& error) { message = error.what(); }
         check(message == "Unknown icon: nope", "An unknown header icon did not throw");
-        workbench.place_view_header(good, 0, 0, 300, 40, "hdr", false);
-        workbench.publish_accessibility();
+        walk_mounts();
         message.clear();
-        try { workbench.place_action_bar("bar", {0, 0, 200, 32}, {{"x", "X", "$(nope)"}}); }
+        try { workbench.place_action_bar("bar", {0, 0, 200, 32}, bar_bad); }
         catch (const std::invalid_argument& error) { message = error.what(); }
         check(message == "Unknown icon: nope", "An unknown action bar icon did not throw");
+        walk_mounts();
+        workbench.place_view_header(good, 0, 0, 300, 40, "hdr", false);
+        workbench.place_action_bar("bar", {0, 0, 200, 32}, bar_good);
     }
     auto options = sample_options(font);
     options.controls.push_back({"bad-icon", Section::Toolbar, 0, "$(nope)"});

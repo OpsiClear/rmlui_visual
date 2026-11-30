@@ -44,6 +44,10 @@ inline constexpr char status_bar_stylesheet[] = R"rcss(
 .workbench-status .status-item { box-sizing: border-box; flex-shrink: 0; padding: var(--space-1) var(--space-3);
     border: var(--border-width) transparent; border-radius: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     color: var(--color-fg); display: flex; align-items: center; height: 100%; font-size: var(--font-small); line-height: var(--line-tight); }
+.workbench-status .status-text { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; }
+.workbench-status .icon { flex-shrink: 0; }
+.workbench-status .icon + .status-text, .workbench-status .status-text + .icon { margin-left: var(--space-1); }
 .workbench-status button { cursor: pointer; background-color: transparent; }
 .workbench-status button:hover { background-color: var(--color-hover); }
 .workbench-status .status-alert { color: var(--color-warning); }

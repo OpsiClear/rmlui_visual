@@ -46,6 +46,14 @@ std::string label_markup(std::string_view label) {
     return markup;
 }
 
+std::string flex_label_markup(std::string_view label) {
+    std::string markup;
+    for (const auto& segment : parse_icon_label(label))
+        markup += segment.icon.empty() ? "<span class=\"status-text\">" + escaped(segment.text) + "</span>"
+                                       : icon_span(segment.icon);
+    return markup;
+}
+
 std::string label_text(std::string_view label, std::size_t* icons) {
     std::string text;
     if (icons) *icons = 0;
