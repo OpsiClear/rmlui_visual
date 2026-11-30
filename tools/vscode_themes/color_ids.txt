@@ -1,0 +1,152 @@
+# VS Code color IDs whose registered defaults generate.py translates, grouped by the workbench part that reads them.
+# The generator also translates every ID these defaults depend on. Blank lines and lines starting with # are ignored.
+
+# Activity bar
+activityBar.background
+activityBar.foreground
+activityBar.inactiveForeground
+activityBar.activeBorder
+activityBar.border
+activityBarBadge.background
+activityBarBadge.foreground
+
+# Title bar and command center
+titleBar.activeBackground
+titleBar.activeForeground
+titleBar.border
+commandCenter.background
+commandCenter.foreground
+commandCenter.border
+commandCenter.activeBackground
+
+# Side bar
+sideBar.background
+sideBar.foreground
+sideBar.border
+sideBarTitle.foreground
+sideBarSectionHeader.background
+sideBarSectionHeader.foreground
+sideBarSectionHeader.border
+
+# Toolbars and action bars
+icon.foreground
+toolbar.hoverBackground
+toolbar.activeBackground
+
+# Panel
+panel.background
+panel.border
+panelTitle.activeForeground
+panelTitle.inactiveForeground
+panelTitle.activeBorder
+
+# Editor tabs
+editorGroupHeader.tabsBackground
+editorGroupHeader.tabsBorder
+tab.activeBackground
+tab.inactiveBackground
+tab.activeForeground
+tab.inactiveForeground
+tab.activeBorderTop
+tab.border
+tab.hoverBackground
+editor.background
+
+# Lists
+list.activeSelectionBackground
+list.activeSelectionForeground
+list.inactiveSelectionBackground
+list.hoverBackground
+list.focusOutline
+list.highlightForeground
+tree.indentGuidesStroke
+descriptionForeground
+
+# Breadcrumbs
+breadcrumb.background
+breadcrumb.foreground
+breadcrumb.focusForeground
+breadcrumb.activeSelectionForeground
+
+# Status bar
+statusBar.background
+statusBar.foreground
+statusBar.border
+statusBarItem.hoverBackground
+statusBarItem.activeBackground
+statusBarItem.errorBackground
+statusBarItem.warningBackground
+
+# Quick Pick
+quickInput.background
+quickInput.foreground
+quickInputList.focusBackground
+quickInputList.focusForeground
+pickerGroup.border
+pickerGroup.foreground
+keybindingLabel.background
+keybindingLabel.foreground
+keybindingLabel.border
+keybindingLabel.bottomBorder
+input.background
+input.foreground
+input.border
+input.placeholderForeground
+widget.border
+
+# Menus
+menu.background
+menu.foreground
+menu.selectionBackground
+menu.selectionForeground
+menu.border
+menu.separatorBackground
+
+# Toasts
+notifications.background
+notifications.foreground
+notifications.border
+notificationToast.border
+notificationsErrorIcon.foreground
+notificationsWarningIcon.foreground
+notificationsInfoIcon.foreground
+
+# Buttons
+button.background
+button.foreground
+button.hoverBackground
+button.secondaryBackground
+button.secondaryForeground
+
+# Progress, badges and miscellaneous
+progressBar.background
+badge.background
+badge.foreground
+focusBorder
+disabledForeground
+errorForeground
+sash.hoverBorder
+scrollbarSlider.background
+scrollbarSlider.hoverBackground
+scrollbarSlider.activeBackground
+
+# Hovers: every editorHoverWidget ID
+editorHoverWidget.background
+editorHoverWidget.border
+editorHoverWidget.foreground
+editorHoverWidget.highlightForeground
+editorHoverWidget.statusBarBackground
+
+# High contrast
+contrastBorder
+contrastActiveBorder
+
+# Charts, which hosts read for status and chart colors
+charts.foreground
+charts.lines
+charts.red
+charts.blue
+charts.yellow
+charts.orange
+charts.green
+charts.purple

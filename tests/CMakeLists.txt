@@ -24,7 +24,7 @@ if(TARGET rmlui_visual::workbench)
 endif()
 add_executable(color_theme_test color_theme_test.cpp)
 target_link_libraries(color_theme_test PRIVATE rmlui_visual::model)
-add_test(NAME color_theme COMMAND color_theme_test)
+add_test(NAME color_theme COMMAND color_theme_test "${PROJECT_SOURCE_DIR}/tools/vscode_themes/color_ids.txt")
 
 if(RMLUI_VISUAL_BUILD_MODULES)
   add_executable(module_test module_test.cpp)

@@ -2,11 +2,15 @@
 
 #include "check.hpp"
 
+#include <fstream>
 #include <stdexcept>
+#include <string>
 
 namespace {
 
 using namespace rmlui_visual;
+
+std::string color_ids_path;
 
 ColorDefaults same(const ColorValue& value) { return {value, value, value, value}; }
 
@@ -19,7 +23,8 @@ std::string resolved(const ResolvedColors& colors, const char* id) {
 
 }
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 1) color_ids_path = argv[1];
     return run_cases("color_theme_test", {
         {"parses_vscode_hex_forms", [] {
             check(parse_theme_color("#abc") == ThemeColor{170, 187, 204, 1}, "#RGB");
@@ -118,6 +123,39 @@ int main() {
                 threw = true;
             }
             check(threw && registry.contains("a") && registry.ids().size() == 1, "duplicate ID");
+        }},
+        {"builtin_themes_match_vscode", [] {
+            const auto dark = resolve_colors(vscode_color_registry(), builtin_color_theme(BuiltinTheme::Dark2026));
+            const auto is = [&](const char* id, const char* hex) { return dark.at(id) == *parse_theme_color(hex); };
+            check(is("editor.background", "#121314") && is("sideBar.background", "#191A1B"), "Dark 2026 surfaces");
+            check(is("titleBar.activeBackground", "#191A1B") && is("statusBar.background", "#191A1B"), "Dark 2026 bars");
+            check(is("list.activeSelectionBackground", "#FFFFFF22") && is("list.hoverBackground", "#FFFFFF14"), "lists");
+            check(is("focusBorder", "#3994BCB3") && is("tab.activeBorderTop", "#3994BC"), "accents");
+            check(is("button.background", "#297AA0") && is("foreground", "#bfbfbf"), "button and text");
+            const auto light = resolve_colors(vscode_color_registry(), builtin_color_theme(BuiltinTheme::Light2026));
+            check(light.at("sideBar.background") == *parse_theme_color("#FAFAFD"), "Light 2026 side bar");
+            check(light.at("button.background") == *parse_theme_color("#0069CC"), "Light 2026 button");
+            check(is("charts.green", "#86CF86"), "Dark 2026 charts.green");
+            check(light.at("charts.green") == *parse_theme_color("#388A34"), "Light 2026 charts.green");
+            // Every ID in color_ids.txt is registered. contrastBorder resolves in both high-contrast themes and is
+            // absent from Dark 2026, as in VS Code.
+            std::ifstream ids(color_ids_path);
+            check(ids.is_open(), "Pass the path of tools/vscode_themes/color_ids.txt");
+            int listed = 0;
+            for (std::string line; std::getline(ids, line);) {
+                line.erase(line.find_last_not_of(" \t\r") + 1);
+                if (line.empty() || line[0] == '#') continue;
+                check(vscode_color_registry().contains(line), ("Unregistered color ID: " + line).c_str());
+                ++listed;
+            }
+            check(listed > 0, "color_ids.txt lists no IDs");
+            check(builtin_color_theme(BuiltinTheme::HighContrastDark).type == ColorThemeType::HighContrastDark &&
+                builtin_color_theme(BuiltinTheme::HighContrastLight).type == ColorThemeType::HighContrastLight,
+                "high-contrast theme types");
+            for (auto theme : {BuiltinTheme::HighContrastDark, BuiltinTheme::HighContrastLight})
+                check(resolve_colors(vscode_color_registry(), builtin_color_theme(theme)).count("contrastBorder") == 1,
+                    "contrastBorder in a high-contrast theme");
+            check(!dark.count("contrastBorder"), "no contrastBorder in Dark 2026");
         }},
     });
 }
