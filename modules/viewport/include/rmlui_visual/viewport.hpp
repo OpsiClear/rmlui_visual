@@ -133,11 +133,18 @@ inline constexpr std::array<double, 4> test_scene_clear_color{31.0 / 255, 31.0 /
 // The editor-area view ID of the module's first view. Its copies are viewport.2, viewport.3 and so on.
 inline constexpr auto viewport_view = "viewport";
 
-// Shows the document in ViewportViews drawn by one shared TestSceneRenderer. Ctrl+drag moves every selected object
-// through object.set_transform, one undo step per drag, so that each follows the pointer in world space on the view
-// plane through the primary: the offset goes into the parent's space first. A selected object whose ancestor is
-// selected moves with that ancestor, and an object whose parent's matrix is singular stays put. A replace of the
-// document ends the drag, so the rest of it edits nothing.
+// Shows the document in ViewportViews drawn by one shared TestSceneRenderer, with the values that
+// ModuleContext::evaluated shows at its time, or that the module's own pass-through view shows without one. Clicks and
+// boxes pick through the same view. A time change redraws the views as a document change does.
+// Ctrl+drag moves every selected object, one undo step per drag, so that each follows the pointer in world space on the
+// view plane through the primary: it starts from the transforms and world matrices that the view shows, and the offset
+// goes into the parent's space first. A stored transform is written through object.set_transform. A driven one goes
+// through its driver's commit operator with "object", "transform" holding the whole new transform, "time" holding the
+// view's time, and "gesture" when the operator declares it; when the driver has none, the drag leaves the object out
+// and reports "The property is animated. Edit its keys instead." once. Each move of the drag polls every commit first
+// and runs none when one is refused. A selected object whose ancestor is selected moves with that ancestor, and an
+// object whose parent's matrix is singular stays put. A replace of the document ends the drag, so the rest of it edits
+// nothing.
 // Clicks and boxes in a view change the selection:
 //   a click on an object selects it, Ctrl+click toggles it and Shift+click adds it;
 //   a click on empty space without a modifier clears the selection;
@@ -152,12 +159,15 @@ inline constexpr auto viewport_view = "viewport";
 // clears the workbench's focus, so the view's keys reach it. The host places the editors after ticking the module in
 // the same frame, so the views render what changed.
 class ViewportModule final : public Module {
-    // An object a drag moves: its transform when the drag began, and the inverse of its parent's world linear part,
-    // row-major, which turns a world offset into one relative to the parent.
+    // An object a drag moves: its transform as the view showed it when the drag began, the inverse of its parent's
+    // world linear part as the view showed it, row-major, which turns a world offset into one relative to the parent,
+    // and the operator that writes it: object.set_transform, or the commit operator of its transform's driver.
     struct DragStart {
         std::string object;
         Transform transform;
         std::array<double, 9> to_parent{};
+        std::string commit;
+        bool driven = false;
     };
     struct View {
         std::string id;
@@ -165,6 +175,11 @@ class ViewportModule final : public Module {
     };
 
     ModuleContext* context_ = nullptr;
+    // The view the module reads while the host lends none, created on first use and dropped on detach. It goes after
+    // the renderer that reads it.
+    std::unique_ptr<EvaluatedView> fallback_view_;
+    // The view the renderer draws through, which follows the context's view.
+    const EvaluatedView* view_ = nullptr;
     std::unique_ptr<TestSceneRenderer> renderer_;
     // The first view, then its copies in creation order.
     std::vector<View> views_;
@@ -179,10 +194,13 @@ class ViewportModule final : public Module {
     std::size_t subscription_ = 0;
     // The refused or failed drag commits and copies, until each is taken.
     RefusalQueue refusals_;
-    // The document and selection revisions the views were last invalidated for.
+    // The revisions of view_ and of the selection that the views were last invalidated for.
     std::uint64_t seen_revision_ = 0;
     std::uint64_t seen_selection_revision_ = 0;
 
+    // The context's view, which the renderer then draws through. A view other than the last one invalidates the views.
+    const EvaluatedView& bound_view();
+    void end_drag();
     ViewportView& add_view(std::string id, const ViewportCamera& camera);
     std::optional<std::string> duplicate(ViewportView& source);
     void close(const ViewportView& view);
@@ -196,7 +214,7 @@ public:
     void attach(ModuleContext& context) override;
     // Unregisters every view, copies first, and destroys them.
     void detach(ModuleContext& context) override;
-    // Invalidates the views when the document revision or the selection changed since their last render. Returns
+    // Invalidates the views when the view, its revision or the selection changed since their last render. Returns
     // whether a view that shows needs a render, which is whether this frame's place will render, for hosts that place
     // the views after ticking. A view that is not shown asks for nothing, and renders what it missed when it is
     // placed again.

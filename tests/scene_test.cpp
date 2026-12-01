@@ -457,9 +457,6 @@ void world_matrices_compose_the_ancestors() {
         "cube-3's parent world matrix is not cube-2's world matrix");
     check(object_world_matrix(view, "cube-9") == identity_matrix &&
         parent_world_matrix(view, "cube-1") == identity_matrix, "an unknown object or a root is not identity");
-    check(object_world_matrix(f.document, "cube-3") == world &&
-        parent_world_matrix(f.document, "cube-3") == parent_world_matrix(view, "cube-3"),
-        "the document's world matrices are not the view's without providers");
     const WorldMatrices worlds(view);
     check(worlds.world("cube-3") == world && worlds.parent_world("cube-3") == parent_world_matrix(view, "cube-3") &&
         worlds.world("cube-9") == identity_matrix && worlds.parent_world("cube-1") == identity_matrix,
@@ -488,7 +485,8 @@ void world_matrices_read_the_view() {
     view.add_provider(std::move(provider));
     check(object_world_matrix(view, "cube-2")[12] == 3 && parent_world_matrix(view, "cube-2")[12] == 3,
         "cube-2's world matrix did not read cube-1's override");
-    check(object_world_matrix(f.document, "cube-2")[12] == 0, "the document's world matrix read an override");
+    check(object_world_matrix(EvaluatedView(f.document), "cube-2")[12] == 0,
+        "a view without the provider read its override");
     WorldMatrices worlds(view);
     auto before = asked;
     const auto first = worlds.world("cube-2");

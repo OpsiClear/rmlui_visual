@@ -44,9 +44,6 @@ Matrix4 matrix_product(const Matrix4& a, const Matrix4& b);
 Matrix4 object_world_matrix(const EvaluatedView& view, std::string_view object);
 // The world matrix of the object's parent: the identity for a root or an unknown ID.
 Matrix4 parent_world_matrix(const EvaluatedView& view, std::string_view object);
-// The same over the stored transforms.
-Matrix4 object_world_matrix(const Document& document, std::string_view object);
-Matrix4 parent_world_matrix(const Document& document, std::string_view object);
 
 // World matrices cached until the view's revision changes, each computed once from its parent's. A time change
 // advances the revision as a document change does, so neither leaves a stale matrix. It is bound to one view for life,

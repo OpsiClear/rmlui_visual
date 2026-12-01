@@ -61,6 +61,9 @@ struct StudioShown {
     std::uint64_t selection_revision = 0;
     // The object-type registry's revision. The registry decides what the Outliner lists.
     std::uint64_t types = 0;
+    // The revision of the view lent to the modules, or 0 without one. Revisions are unique across views, so a time
+    // change and another view lent both change it.
+    std::uint64_t evaluated = 0;
     std::string alert, layout, pending_focus;
     bool light = false;
     float scale = 1;
@@ -89,8 +92,8 @@ struct LoopDecision {
 };
 
 // The studio's host state. ~Studio() releases the input router, restores the window callbacks it replaced, detaches the
-// modules in reverse order and removes the content context. The members then go in reverse order, so the workbench and
-// its backend go before the device, and the job system goes last.
+// modules in reverse order and removes the content context. The members then go in reverse order, so the evaluated view
+// goes before the document it reads, the workbench and its backend go before the device, and the job system goes last.
 struct Studio {
     GLFWwindow* window;
     // Whether something outside the frames asks for one: the job system's wake callback sets it from a worker thread
@@ -108,6 +111,9 @@ struct Studio {
     Rml::Context* content = nullptr;
     Document document;
     UndoStack undo{document};
+    // The document's values at the studio's time, which the modules read through the context. It goes after the modules
+    // detach and before the document.
+    EvaluatedView evaluated{document};
     ActionRegistry actions;
     ContextKeyService keys;
     OperatorRegistry operators{document, undo, actions};
@@ -129,7 +135,7 @@ struct Studio {
     std::string theme_sheet;
     // Built-in labels stay in English.
     ModuleContext context{operators, document, selection, controller, layout, nullptr, &frame, &gpu, backend, &actions,
-        &keys, nullptr, &types};
+        &keys, nullptr, &types, &evaluated};
     // Asks in the Quick Pick for the parameters that an operator run from the palette, a menu or a shortcut lacks. It
     // owns the Quick Pick while prompt_session is the open session, and another picker that opens drops it.
     ParameterPrompt prompt{operators, context.translate};

@@ -369,7 +369,7 @@ void a_parent_and_its_child_each_get_the_local_value() {
     check(bool(commit_property(f.operators, f.view, f.selection, "inspector-location-x", "5")), "commit failed");
     check(f.transform("cube-1").translation.x == 5 && f.transform("cube-2").translation.x == 5 &&
         f.document.parent("cube-2") == "cube-1", "the parent and the child do not both hold the local x = 5");
-    check(object_world_matrix(f.document, "cube-2")[12] == 10, "the child's world x is not its parent's plus its own");
+    check(object_world_matrix(f.view, "cube-2")[12] == 10, "the child's world x is not its parent's plus its own");
 }
 
 void an_unchanged_color_commit_records_no_step() {

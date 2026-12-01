@@ -77,8 +77,8 @@ fn fragment_main(input: Varyings) -> @location(0) vec4f {
 )wgsl";
 
 // The object's own color, each channel clamped to 0 to 1 with NaN as 0, or base_color without one.
-std::array<float, 4> object_color(const Document& document, std::string_view object) {
-    const auto* value = document.get(object, object_color_property);
+std::array<float, 4> object_color(const EvaluatedView& view, std::string_view object) {
+    const auto* value = view.get(object, object_color_property);
     const auto* color = value ? std::get_if<DocumentColor>(value) : nullptr;
     if (!color) return base_color;
     const auto channel = [](double level) { return static_cast<float>(level > 0 ? std::min(level, 1.0) : 0.0); };
@@ -133,10 +133,11 @@ Matrix3 linear_part(const Matrix4& matrix) {
 }
 
 // The world rotation alone: every level's rotation without its scale and translation.
-Matrix3 world_rotation(const Document& document, std::string_view object) {
+Matrix3 world_rotation(const EvaluatedView& view, std::string_view object) {
+    const auto& document = view.document();
     Matrix4 turn = identity_matrix;
-    for (std::string at(object); !at.empty(); at = std::string(document.parent(at))) {
-        const auto* value = document.get(at, object_transform_property);
+    for (auto at = object; !at.empty(); at = document.parent(at)) {
+        const auto* value = view.get(at, object_transform_property);
         Transform rotation;
         if (const auto* transform = value ? std::get_if<Transform>(value) : nullptr)
             rotation.rotation_degrees = transform->rotation_degrees;
@@ -289,10 +290,24 @@ Pipelines create_pipelines(const wgpu::Device& device, const wgpu::BindGroupLayo
 }
 
 struct TestSceneRenderer::Impl {
+    // A cube that the last frame drew, with the world matrix it was drawn with. The ID views the document's pre-order,
+    // which stays as it is while the document's revision does.
+    struct Drawn {
+        std::string_view id;
+        Matrix4 world;
+    };
+
     wgpu::Device device;
     wgpu::Queue queue;
-    const Document& document;
+    const EvaluatedView* view;
+    // Bound to view for life, so use_view() builds new ones.
+    std::unique_ptr<WorldMatrices> worlds;
     const Selection& selection;
+    // The cubes of the last frame in pre-order, and the view and the document revision it was drawn at.
+    std::vector<Drawn> drawn;
+    const EvaluatedView* drawn_view = nullptr;
+    std::uint64_t drawn_document = 0;
+    bool drawn_valid = false;
     std::array<double, 4> clear_color;
     wgpu::BindGroupLayout layout;
     Pipelines pipelines;
@@ -313,8 +328,9 @@ struct TestSceneRenderer::Impl {
     std::vector<DepthBuffer> depths;
     std::uint64_t frames = 0;
 
-    Impl(GpuDevice& gpu, const Document& scene, const Selection& selected, const std::array<double, 4>& clear)
-        : device(gpu.device()), queue(gpu.queue()), document(scene), selection(selected), clear_color(clear) {
+    Impl(GpuDevice& gpu, const EvaluatedView& scene, const Selection& selected, const std::array<double, 4>& clear)
+        : device(gpu.device()), queue(gpu.queue()), view(&scene), worlds(std::make_unique<WorldMatrices>(scene)),
+        selection(selected), clear_color(clear) {
         wgpu::BindGroupLayoutEntry entry;
         entry.binding = 0;
         entry.visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
@@ -380,15 +396,21 @@ struct TestSceneRenderer::Impl {
     void collect(const ViewportCamera& camera, double aspect) {
         uniforms.clear();
         mirrored.clear();
+        drawn.clear();
+        const auto& document = view->document();
         const auto view_projection = camera.view_projection(aspect);
-        for (const auto& id : document.objects()) {
+        for (const auto& id : document.preorder()) {
             if (document.type(id) != cube_object_type) continue;
-            const auto cube = cube_draw(view_projection, object_world_matrix(document, id),
-                [&] { return world_rotation(document, id); },
-                selection.contains(id) ? selected_color : object_color(document, id));
+            const auto& world = worlds->world(id);
+            drawn.push_back({id, world});
+            const auto cube = cube_draw(view_projection, world, [&] { return world_rotation(*view, id); },
+                selection.contains(id) ? selected_color : object_color(*view, id));
             uniforms.push_back(cube.uniforms);
             mirrored.push_back(cube.mirrored);
         }
+        drawn_view = view;
+        drawn_document = document.revision();
+        drawn_valid = true;
         if (uniforms.size() > uniform_slots) {
             auto slots = uniform_slots;
             while (slots < uniforms.size()) slots *= 2;
@@ -397,13 +419,35 @@ struct TestSceneRenderer::Impl {
         if (!uniforms.empty())
             queue.WriteBuffer(uniform_buffer, 0, uniforms.data(), uniforms.size() * sizeof(CubeUniforms));
     }
+
+    // Calls visit with every cube in pre-order and its world matrix: as the last frame drew it while the document is
+    // unchanged since, and otherwise as the view places it now.
+    template<typename Visit>
+    void each_cube(const Visit& visit) const {
+        const auto& document = view->document();
+        if (drawn_valid && drawn_view == view && drawn_document == document.revision()) {
+            for (const auto& cube : drawn) visit(cube.id, cube.world);
+            return;
+        }
+        for (const auto& id : document.preorder())
+            if (document.type(id) == cube_object_type) visit(std::string_view(id), worlds->world(id));
+    }
 };
 
-TestSceneRenderer::TestSceneRenderer(GpuDevice& gpu, const Document& document, const Selection& selection,
+TestSceneRenderer::TestSceneRenderer(GpuDevice& gpu, const EvaluatedView& view, const Selection& selection,
         const std::array<double, 4>& clear_color)
-    : impl_(std::make_unique<Impl>(gpu, document, selection, clear_color)) {}
+    : impl_(std::make_unique<Impl>(gpu, view, selection, clear_color)) {}
 
 TestSceneRenderer::~TestSceneRenderer() = default;
+
+void TestSceneRenderer::use_view(const EvaluatedView& view) {
+    auto& impl = *impl_;
+    if (&view == impl.view) return;
+    impl.view = &view;
+    impl.worlds = std::make_unique<WorldMatrices>(view);
+    impl.drawn.clear();
+    impl.drawn_valid = false;
+}
 
 void TestSceneRenderer::set_clear_color(const std::array<double, 4>& color) { impl_->clear_color = color; }
 
@@ -449,7 +493,6 @@ std::uint64_t TestSceneRenderer::render_count() const { return impl_->frames; }
 std::optional<std::string> TestSceneRenderer::pick(const ViewportCamera& camera, int width, int height, float x,
         float y) const {
     if (width <= 0 || height <= 0) return {};
-    const auto& document = impl_->document;
     // The ray through the pixel's centre. Along this direction the ray's parameter is the depth in front of the eye,
     // which the near and far planes clip as view_projection() does.
     const auto [right, up, back] = camera_axes(camera);
@@ -461,11 +504,9 @@ std::optional<std::string> TestSceneRenderer::pick(const ViewportCamera& camera,
     const auto eye = camera.eye();
     std::optional<std::string> nearest;
     double nearest_depth = viewport_far_plane;
-    for (const auto& id : document.objects()) {
-        if (document.type(id) != cube_object_type) continue;
-        const auto world = object_world_matrix(document, id);
+    impl_->each_cube([&](std::string_view id, const Matrix4& world) {
         const auto inverse = inverse_linear(world);
-        if (!inverse) continue;
+        if (!inverse) return;
         const auto& m = *inverse;
         const auto local = [&m](const Vec3& v) {
             return Vec3{m[0] * v.x + m[1] * v.y + m[2] * v.z, m[3] * v.x + m[4] * v.y + m[5] * v.z,
@@ -475,10 +516,10 @@ std::optional<std::string> TestSceneRenderer::pick(const ViewportCamera& camera,
             local(direction));
         // Back faces are culled, so a cube shows where the ray enters it, and only when that is past the near plane.
         // At equal depth the cube drawn first stays, as the depth test keeps it.
-        if (!span || (*span)[0] < viewport_near_plane || !((*span)[0] < nearest_depth)) continue;
+        if (!span || (*span)[0] < viewport_near_plane || !((*span)[0] < nearest_depth)) return;
         nearest_depth = (*span)[0];
-        nearest = id;
-    }
+        nearest = std::string(id);
+    });
     return nearest;
 }
 
@@ -486,21 +527,19 @@ std::vector<std::string> TestSceneRenderer::pick_rect(const ViewportCamera& came
         const Rect& rect) const {
     std::vector<std::string> picked;
     if (width <= 0 || height <= 0) return picked;
-    const auto& document = impl_->document;
     const auto view_projection = camera.view_projection(static_cast<double>(width) / height);
-    for (const auto& id : document.objects()) {
-        if (document.type(id) != cube_object_type) continue;
-        const auto world = object_world_matrix(document, id);
+    impl_->each_cube([&](std::string_view id, const Matrix4& world) {
         double clip[4];
         for (int row = 0; row < 4; ++row) {
             clip[row] = view_projection[row] * world[12] + view_projection[4 + row] * world[13] +
                 view_projection[8 + row] * world[14] + view_projection[12 + row];
         }
         // w is the depth in front of the eye.
-        if (!(clip[3] >= viewport_near_plane && clip[3] <= viewport_far_plane)) continue;
+        if (!(clip[3] >= viewport_near_plane && clip[3] <= viewport_far_plane)) return;
         const double px = (clip[0] / clip[3] + 1) / 2 * width, py = (1 - clip[1] / clip[3]) / 2 * height;
-        if (px >= rect.x && px < rect.x + rect.width && py >= rect.y && py < rect.y + rect.height) picked.push_back(id);
-    }
+        if (px >= rect.x && px < rect.x + rect.width && py >= rect.y && py < rect.y + rect.height)
+            picked.emplace_back(id);
+    });
     return picked;
 }
 

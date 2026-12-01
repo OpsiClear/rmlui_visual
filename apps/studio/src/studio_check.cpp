@@ -670,11 +670,12 @@ void check_unchanged_selection_keeps_the_draft(Studio& studio) {
 
 bool shows_alert(Studio& studio, std::string_view reason);
 
-// Lends a view to the studio's modules for one step and takes it back, even when the step fails.
+// Lends another view to the studio's modules for one step and lends the studio's own view again, even when the step
+// fails.
 struct LentView {
     Studio& studio;
     LentView(Studio& studio, EvaluatedView& view) : studio(studio) { studio.context.evaluated = &view; }
-    ~LentView() { studio.context.evaluated = nullptr; }
+    ~LentView() { studio.context.evaluated = &studio.evaluated; }
 };
 
 // Evaluated values. With a view lent through the context, Properties shows the view's values at its time. A time
@@ -765,6 +766,98 @@ void check_evaluated_properties(Studio& studio) {
     draw(studio);
     check(showing("0"), "Evaluated: without the view, the same field does not show the stored x");
     expect_idle(studio, "Evaluated: the frame without the view left another frame to draw");
+}
+
+// Time redraws. The studio lends its own view. A time change between frames asks for one frame, after which the studio
+// idles, with no provider and with one that moves cube-1 with the time, which the viewport then shows where the time
+// puts it. An unchanged view renders nothing.
+void check_time_redraws(Studio& studio) {
+    add_four_cubes(studio, "Time redraws: the document did not hold cube-1 to cube-4");
+    studio.selection.clear();
+    draw(studio);
+    expect_idle(studio, "Time redraws: the studio did not idle before the time changed");
+    check(studio.context.evaluated == &studio.evaluated, "Time redraws: the studio does not lend its own view");
+    auto& evaluated = studio.evaluated;
+    const auto time = evaluated.time();
+    evaluated.set_time(Time{time.flicks + 1});
+    check(studio.frame_needed(), "Time redraws: a time change did not ask for a frame");
+    draw(studio);
+    expect_idle(studio, "Time redraws: the frame after a time change left another frame to draw");
+
+    auto* view = studio.viewport.view();
+    check(view && view->texture(), "Time redraws: the viewport has no view");
+    EvaluationProvider provider;
+    provider.id = "check.time";
+    provider.evaluate = [](const Document& document, Time at, OverrideSink& sink) {
+        const auto* stored = document.get("cube-1", object_transform_property);
+        auto transform = stored && std::holds_alternative<Transform>(*stored) ? std::get<Transform>(*stored) :
+            Transform();
+        transform.translation.x = double(at.flicks % 4);
+        sink.set("cube-1", object_transform_property, transform);
+    };
+    evaluated.set_time(Time{0});
+    evaluated.add_provider(provider);
+    check(studio.frame_needed(), "Time redraws: an added provider did not ask for a frame");
+    draw(studio);
+    expect_idle(studio, "Time redraws: the frame after the provider was added left another frame to draw");
+    const auto renders = studio.viewport.renderer()->render_count();
+    draw(studio);
+    check(studio.viewport.renderer()->render_count() == renders && idles(studio),
+        "Time redraws: a frame with an unchanged view rendered the viewport or left another frame to draw");
+    check(background(studio, read(studio, view->texture(), project(*view, {2, 0, 0}))),
+        "Time redraws: the viewport shows an object where the time will put cube-1");
+    evaluated.set_time(Time{2});
+    check(studio.frame_needed(), "Time redraws: a time change with a provider did not ask for a frame");
+    draw(studio);
+    expect_idle(studio, "Time redraws: the frame after the time change left another frame to draw");
+    check(studio.viewport.renderer()->render_count() == renders + 1 &&
+        shows_object(studio, read(studio, view->texture(), project(*view, {2, 0, 0}))),
+        "Time redraws: the viewport did not render cube-1 once where the time puts it");
+    check(evaluated.remove_provider("check.time"), "Time redraws: the provider was not removed");
+    evaluated.set_time(time);
+    draw(studio);
+    expect_idle(studio, "Time redraws: the frame after the provider went left another frame to draw");
+}
+
+// Driven drag. A provider drives cube-1 to its stored transform, which keeps it in place but makes it driven, and it
+// names no commit operator. A Ctrl+drag over cube-1 and cube-2 moves cube-2 alone in one undo step and shows the
+// refusal once.
+void check_driven_drag(Studio& studio) {
+    add_four_cubes(studio, "Driven drag: the document did not hold cube-1 to cube-4");
+    Transform beside;
+    beside.translation = {2, 0, 0};
+    check(bool(studio.operators.run(set_transform_operator,
+        {{"object", std::string("cube-2")}, {"transform", beside}})),
+        "Driven drag: cube-2 was not moved beside cube-1");
+    EvaluationProvider provider;
+    provider.id = "check.drive";
+    provider.evaluate = [](const Document& document, Time, OverrideSink& sink) {
+        if (const auto* stored = document.get("cube-1", object_transform_property))
+            sink.set("cube-1", object_transform_property, *stored);
+    };
+    studio.evaluated.add_provider(provider);
+    studio.selection.select("cube-1");
+    studio.selection.add("cube-2");
+    draw(studio);
+    expect_settles(studio, "Driven drag: the studio did not idle before the drag");
+    auto* view = studio.viewport.view();
+    check(view && view->element(), "Driven drag: the viewport has no view");
+    const auto state = studio.undo.state();
+    const auto reports = studio.reports;
+    ctrl_drag(*view->element(), composited(studio, project(*view, beside.translation)), 120);
+    draw(studio);
+    const auto moved = transform_of(studio, "cube-2");
+    check(transform_of(studio, "cube-1") == Transform{} && moved.translation.x > 2,
+        "Driven drag: the drag moved the driven cube-1 or did not move cube-2");
+    // The status bar shows the alert in the frame after the one whose dispatch took the refusal.
+    expect_settles(studio, "Driven drag: the studio did not idle after the drag");
+    check(shows_alert(studio, "The property is animated. Edit its keys instead.") && studio.reports == reports + 1,
+        "Driven drag: the refusal was not shown once");
+    check(studio.actions.invoke("edit.undo") && studio.undo.state() == state &&
+        transform_of(studio, "cube-2") == beside,
+        "Driven drag: the drag was not one undo step");
+    check(studio.evaluated.remove_provider("check.drive"), "Driven drag: the provider was not removed");
+    expect_settles(studio, "Driven drag: the studio did not idle after the provider went");
 }
 
 // Hierarchy. Set Parent from the palette parents the other selected cube to the primary. The Outliner shows the
@@ -884,7 +977,7 @@ void check_hierarchy(Studio& studio) {
     const auto start = project(*view, {});
     ctrl_drag(*view->element(), composited(studio, start), 120);
     draw(studio);
-    const auto world = object_world_matrix(document, "cube-2");
+    const auto world = object_world_matrix(studio.evaluated, "cube-2");
     const auto landed = project(*view, {world[12], world[13], world[14]});
     check(std::abs(landed[0] - (start[0] + 120)) <= 2 && std::abs(landed[1] - start[1]) <= 2,
         "Hierarchy: Ctrl+drag under a turned parent did not move cube-2 with the pointer");
@@ -3156,6 +3249,9 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     check_anchor_with_a_foreign_id(studio);
     check_unchanged_selection_keeps_the_draft(studio);
     check_evaluated_properties(studio);
+    expect_settles(studio, "Evaluated: lending the studio's own view again left frames to draw");
+    check_time_redraws(studio);
+    check_driven_drag(studio);
     check_hierarchy(studio);
     check_replace(studio);
     check_prompt(studio, logged);

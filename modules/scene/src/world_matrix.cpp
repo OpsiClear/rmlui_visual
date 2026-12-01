@@ -66,16 +66,6 @@ Matrix4 parent_world_matrix(const EvaluatedView& view, std::string_view object) 
     return parent.empty() ? identity_matrix : object_world_matrix(view, parent);
 }
 
-Matrix4 object_world_matrix(const Document& document, std::string_view object) {
-    const EvaluatedView stored(document);
-    return object_world_matrix(stored, object);
-}
-
-Matrix4 parent_world_matrix(const Document& document, std::string_view object) {
-    const EvaluatedView stored(document);
-    return parent_world_matrix(stored, object);
-}
-
 WorldMatrices::WorldMatrices(const EvaluatedView& view) : view_(view) {}
 
 const Matrix4& WorldMatrices::world(std::string_view object) const {
