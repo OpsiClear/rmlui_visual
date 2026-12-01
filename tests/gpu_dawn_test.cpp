@@ -663,5 +663,34 @@ int main(int argc, char** argv) {
                 "The layers warning did not arrive exactly once");
             check_no_device_errors();
         }},
+        {"popups_cast_no_shadow_without_layers", [] {
+            std::vector<std::string> logged;
+            DawnWorkbench dawn([&](std::string_view message) { logged.emplace_back(message); });
+            auto& workbench = *dawn.workbench;
+            check(!dawn.backend->supports_layers(), "DawnBackend reports layer support");
+            const auto& sheet = workbench.theme_stylesheet();
+            check(sheet.find("--vscode-shadow-lg: none;") != std::string::npos &&
+                sheet.find("--vscode-shadow-xl: none;") != std::string::npos,
+                "The theme sheet kept its shadows on a backend without layers");
+            // A shadow filter would draw the popup into a layer, which draws nothing on Dawn.
+            const auto popup_pixel = [&] {
+                check(gpu().begin_frame(900, 600, {1, 0, 1, 1}), "No offscreen frame");
+                workbench.render_quick_pick(900, 600);
+                gpu().end_frame();
+                const auto field = workbench.quick_pick_bounds();
+                return at(static_cast<int>(field.x - 4), static_cast<int>(field.y + field.height * .5f));
+            };
+            workbench.update(Frame{900, 600}, std::vector<ControlState>(1));
+            workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
+            workbench.place_quick_pick({{"alpha", "Alpha", "", ""}}, {0, 0, 900, 600});
+            const auto surface = opaque(active_color(workbench, "quickInput.background"));
+            for (int frame = 0; frame < 2; ++frame)
+                check(near(popup_pixel(), surface, 2), "The open Quick Pick is not quickInput.background on Dawn");
+            workbench.close_quick_pick();
+            check(count_containing(logged, "DawnBackend does not support layers") == 0,
+                "The workbench's popups pushed a layer on Dawn");
+            check(logged.empty(), "The workbench's own sheets logged a message on Dawn");
+            check_no_device_errors();
+        }},
     });
 }

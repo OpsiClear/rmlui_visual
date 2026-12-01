@@ -88,7 +88,7 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
 .workbench-collection scrollbarvertical sliderbar { width: var(--size-scrollbar); min-height: var(--space-5); }
 .activity-views scrollbarhorizontal sliderbar { height: var(--size-scrollbar); min-width: var(--space-5); }
 .workbench-view-header sliderbar, .activity-views sliderbar, .workbench-collection sliderbar {
-    border-radius: var(--radius); background-color: var(--vscode-scrollbarSlider-background); pointer-events: auto; }
+    background-color: var(--vscode-scrollbarSlider-background); pointer-events: auto; }
 .workbench-view-header sliderbar:hover, .activity-views sliderbar:hover, .workbench-collection sliderbar:hover {
     background-color: var(--vscode-scrollbarSlider-hoverBackground); }
 .workbench-view-header sliderbar:active, .activity-views sliderbar:active, .workbench-collection sliderbar:active {
@@ -130,7 +130,7 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
 .workbench-overlay { position: absolute; box-sizing: border-box; z-index: 3; padding: var(--space-3) var(--space-4);
     max-width: var(--size-popup-max); background-color: var(--vscode-notifications-background);
     color: var(--vscode-notifications-foreground); border: var(--border-width) var(--vscode-notificationToast-border);
-    border-radius: var(--radius); pointer-events: auto; }
+    border-radius: var(--radius); pointer-events: auto; filter: var(--vscode-shadow-lg); }
 .workbench-overlay .overlay-head { display: flex; align-items: center; margin-bottom: var(--space-2); }
 /* The severity icon is a larger glyph in an icon-wide slot, as in VS Code's notifications. */
 .workbench-overlay .overlay-head .icon { flex: 0 0 var(--size-icon-s); width: var(--size-icon-s);
@@ -292,7 +292,7 @@ button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; }
     font-size: var(--font-small); background-color: var(--vscode-editorHoverWidget-background);
     color: var(--vscode-editorHoverWidget-foreground);
     border: var(--border-width) var(--vscode-editorHoverWidget-border); border-radius: var(--radius-hover);
-    pointer-events: none; }
+    pointer-events: none; filter: var(--vscode-shadow-lg); }
 )rcss";
 
 }

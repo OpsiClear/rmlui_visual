@@ -53,7 +53,7 @@ body.contrast .focus-ring, body.contrast.keyboard-navigation button:focus .focus
     border-color: var(--vscode-focusBorder);
 }
 body.contrast .workbench-view-drop { background-color: transparent; }
-body.contrast .workbench-overlay, body.contrast #quick-pick { box-shadow: none; }
+body.contrast .workbench-overlay, body.contrast #quick-pick, body.contrast #tooltip { box-shadow: none; filter: none; }
 )rcss";
 
 // The body classes follow the theme type as VS Code's do: vs, vs-dark, hc-black or hc-light. The light type also

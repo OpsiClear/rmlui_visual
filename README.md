@@ -210,6 +210,10 @@ Without it they go to RmlUi's default log, which is the debugger output on
 Windows. On `DawnBackend`, elements with `filter` or `mask-image` and gradient
 decorators draw nothing, `backdrop-filter` has no effect, and a `box-shadow`
 element draws neither its shadow nor its own background and border.
+The Quick Pick, menus, tooltips and notifications cast VS Code's shadows on
+OpenGL. A backend whose `RenderBackend::supports_layers()` returns false, as
+`DawnBackend`'s does, draws them without shadows. Return false from a custom
+backend that does not implement RmlUi layers and filters.
 
 For a custom layout and stylesheet, pass an RML and RCSS file in `DocumentFiles`.
 To follow Windows contrast themes, sample `system_contrast_colors()` on the
@@ -292,7 +296,10 @@ undefined `editorGroupHeader.tabsBorder` takes `tab.border`, or
 `contrastBorder` without it. An undefined `tab.activeBorder` takes
 `editorGroupHeader.tabsBorder` when that has a color, and
 `tab.activeBackground` otherwise. The workbench's own sheets read colors only
-from these variables. The same sheet holds the metric tokens. It comes
+from these variables. The same sheet holds the metric tokens and the popup
+shadows, `--vscode-shadow-lg` and `--vscode-shadow-xl`. The shadows are
+`filter` values, `drop-shadow(…)` or `none` without layers, so a host sheet
+that reuses them must use them in `filter`, not `box-shadow`. The sheet comes
 first in the workbench and Quick Pick documents, so a host stylesheet
 redefines any variable in its own `body { … }` rule. A change of theme,
 customizations, `Frame::light` or `Frame::contrast` replaces the sheet in the

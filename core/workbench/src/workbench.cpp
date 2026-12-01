@@ -861,7 +861,7 @@ struct Workbench::Impl final : Rml::EventListener {
     // style sheets in place, and the Quick Pick takes it when next presented. Returns whether the sheet changed.
     bool use_theme(const Frame& next) {
         auto active = active_theme(color_theme.get(), color_customizations, next);
-        auto sheet = design_tokens_stylesheet(active.colors, active.type);
+        auto sheet = design_tokens_stylesheet(active.colors, active.type, !backend || backend->supports_layers());
         const bool changed = sheet != theme_sheet || active.type != theme_type;
         if (changed && document)
             replace_style_sheets(*document, document_head + workbench_style(sheet, stylesheet) + "</head>");
@@ -1372,6 +1372,8 @@ void Workbench::start(std::unique_ptr<RenderBackend> backend) {
     if (runtime_in_use.exchange(true)) throw std::logic_error("A workbench already owns the RmlUi runtime");
     p.claimed = true;
     p.backend = backend ? std::move(backend) : std::make_unique<OpenGlBackend>();
+    // The constructor resolved the theme before the backend existed, and the backend decides the shadow tokens.
+    p.use_theme(p.frame);
     Rml::SetSystemInterface(&p.system);
     Rml::SetRenderInterface(&p.backend->render_interface());
     if (!Rml::Initialise()) throw std::runtime_error("RmlUi initialization failed");

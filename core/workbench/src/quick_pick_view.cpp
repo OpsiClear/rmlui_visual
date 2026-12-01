@@ -23,10 +23,10 @@ constexpr char styles[] = R"rcss(
 #quick-pick { position: absolute; box-sizing: border-box; overflow: hidden;
     padding: var(--space-3); border: var(--border-width) var(--vscode-widget-border); border-radius: var(--radius-xxl);
     background-color: var(--vscode-quickInput-background); color: var(--vscode-quickInput-foreground);
-    font-size: var(--font-body); pointer-events: auto; }
+    font-size: var(--font-body); pointer-events: auto; filter: var(--vscode-shadow-xl); }
 #quick-pick.view-menu { padding: var(--space-2) 0; border-radius: var(--radius-xl);
     border-color: var(--vscode-menu-border); background-color: var(--vscode-menu-background);
-    color: var(--vscode-menu-foreground); }
+    color: var(--vscode-menu-foreground); filter: var(--vscode-shadow-lg); }
 #quick-pick-search { display: block; width: 100%; height: var(--size-input); box-sizing: border-box;
     margin-bottom: var(--space-2); padding: var(--space-2) var(--space-3);
     border: var(--border-width) var(--vscode-input-border); line-height: var(--line-body);
@@ -52,7 +52,7 @@ constexpr char styles[] = R"rcss(
 #quick-pick-results { overflow-y: auto; }
 #quick-pick-results scrollbarvertical { width: var(--size-scrollbar); pointer-events: auto; }
 #quick-pick-results scrollbarvertical sliderbar { width: var(--size-scrollbar); min-height: var(--space-5);
-    border-radius: var(--radius); background-color: var(--vscode-scrollbarSlider-background); pointer-events: auto; }
+    background-color: var(--vscode-scrollbarSlider-background); pointer-events: auto; }
 #quick-pick-results scrollbarvertical sliderbar:hover {
     background-color: var(--vscode-scrollbarSlider-hoverBackground); }
 #quick-pick-results scrollbarvertical sliderbar:active {
