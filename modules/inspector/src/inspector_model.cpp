@@ -52,6 +52,15 @@ std::vector<std::string> present(const Document& document, const Selection& sele
     return objects;
 }
 
+// The objects that have a transform and a color, in the same order. Without a registry every object has.
+std::vector<std::string> spatial_only(const Document& document, std::vector<std::string> objects,
+        const ObjectTypes* types) {
+    if (!types) return objects;
+    objects.erase(std::remove_if(objects.begin(), objects.end(),
+        [&](const std::string& object) { return !types->spatial(document.type(object)); }), objects.end());
+    return objects;
+}
+
 // A copy, because the view's pointers last only until its next revision, which a commit brings.
 template<typename T>
 T shown_value(const EvaluatedView& view, std::string_view object, std::string_view property, T fallback) {
@@ -177,29 +186,32 @@ CollectionSnapshot outliner_snapshot(const Document& document) {
 }
 
 std::vector<PropertyField> property_fields(const EvaluatedView& view, const Selection& selection,
-        const Translate* translate) {
-    const auto objects = present(view.document(), selection);
-    if (objects.empty()) return {};
+        const Translate* translate, const ObjectTypes* types) {
+    const auto present_objects = present(view.document(), selection);
+    if (present_objects.empty()) return {};
     const auto text = [translate](std::string_view english) {
         return translate && *translate ? (*translate)(english) : std::string(english);
     };
-    const auto mixed = text("Mixed");
-    const auto chosen = std::find(objects.begin(), objects.end(), selection.primary());
-    const auto& primary = chosen != objects.end() ? *chosen : objects.back();
     std::vector<PropertyField> fields;
 
     PropertyField name;
     name.id = name_control;
     name.label = text("Name");
     name.kind = PropertyKind::Text;
-    if (objects.size() == 1) {
-        name.draft = shown_value(view, primary, object_name_property, std::string());
+    if (present_objects.size() == 1) {
+        name.draft = shown_value(view, present_objects.front(), object_name_property, std::string());
     } else {
         name.enabled = false;
         name.placeholder = text("Multiple objects");
     }
     fields.push_back(std::move(name));
 
+    // The transform and color fields cover the spatial objects alone, with the primary's values or else the last one's.
+    const auto objects = spatial_only(view.document(), present_objects, types);
+    if (objects.empty()) return fields;
+    const auto mixed = text("Mixed");
+    const auto chosen = std::find(objects.begin(), objects.end(), selection.primary());
+    const auto& primary = chosen != objects.end() ? *chosen : objects.back();
     std::vector<Transform> transforms;
     for (const auto& object : objects) transforms.push_back(transform_of(view, object));
     const auto shown = transform_of(view, primary);
@@ -238,13 +250,16 @@ std::vector<PropertyField> property_fields(const EvaluatedView& view, const Sele
 }
 
 OperatorResult commit_property(OperatorRegistry& operators, const EvaluatedView& view, const Selection& selection,
-        std::string_view control, std::string_view draft, const Translate* translate) {
+        std::string_view control, std::string_view draft, const Translate* translate, const ObjectTypes* types) {
     const Text text = [translate](std::string_view english) {
         return translate && *translate ? (*translate)(english) : std::string(english);
     };
     const auto objects = present(view.document(), selection);
     if (objects.empty()) return refused(text("Select an object."));
-    const auto fields = property_fields(view, selection);
+    const auto fields = property_fields(view, selection, nullptr, types);
+    // The transform and color fields exist only for spatial objects, and commit to them alone.
+    const auto placed = spatial_only(view.document(), objects, types);
+    const auto missing_field = [&] { return refused(text("The field does not exist.")); };
     if (control == name_control) {
         // Disabled for several objects, so the validation refuses it.
         const auto validation = validate_property(*find_field(fields, name_control), draft);
@@ -258,24 +273,28 @@ OperatorResult commit_property(OperatorRegistry& operators, const EvaluatedView&
         return operators.run(runs.front().id, runs.front().params);
     }
     if (control == color_control) {
-        const auto validation = validate_property(*find_field(fields, color_control), draft);
+        const auto* field = find_field(fields, color_control);
+        if (!field) return missing_field();
+        const auto validation = validate_property(*field, draft);
         if (!validation) return refused(validation_reason(validation.error));
         // The validation's value is the normalized #RRGGBBAA text, which parse_color accepts.
         const auto color = parse_color(std::get<std::string>(*validation.value));
         if (!color) return refused(text("Type a color such as #FF8000."));
-        return edit_each(operators, view, objects, object_color_property, "color", set_color_operator,
+        return edit_each(operators, view, placed, object_color_property, "color", set_color_operator,
             [&](const std::string&) { return *color; }, text);
     }
     for (const auto& group : groups) {
         for (std::size_t axis = 0; axis < 3; ++axis) {
             if (control != control_id(group, axis)) continue;
-            const auto validation = validate_property(*find_field(fields, group.id), draft);
+            const auto* field = find_field(fields, group.id);
+            if (!field) return missing_field();
+            const auto validation = validate_property(*field, draft);
             if (!validation) return refused(validation_reason(validation.error));
             const auto value = std::get<double>(*validation.value);
             // Each object's shown transform with the typed component: the stored one for a stored transform, so its
             // other components stay as stored, and the evaluated one for a driven transform, whose commit operator
             // keys only the components that changed.
-            return edit_each(operators, view, objects, object_transform_property, "transform",
+            return edit_each(operators, view, placed, object_transform_property, "transform",
                 set_transform_operator, [&](const std::string& object) {
                     auto transform = transform_of(view, object);
                     component(transform.*group.member, axis) = value;
@@ -283,7 +302,7 @@ OperatorResult commit_property(OperatorRegistry& operators, const EvaluatedView&
                 }, text);
         }
     }
-    return refused(text("The field does not exist."));
+    return missing_field();
 }
 
 }

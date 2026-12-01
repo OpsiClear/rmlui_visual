@@ -851,6 +851,21 @@ int main() {
         {"invoke_reports_a_throwing_poll", invoke_reports_a_throwing_poll},
         {"object_types_refuse_bad_registrations", object_types_refuse_bad_registrations},
         {"object_types_carry_their_revision", object_types_carry_their_revision},
+        {"unregistered_types_are_spatial", [] {
+            ObjectTypes types;
+            types.add("sequence", {"Sequence", true, false});
+            check(types.spatial("cube") && !types.spatial("sequence"), "spatial");
+            // A registration that changes what spatial() answers advances the revision, as every add and remove does.
+            const auto before = types.revision();
+            types.remove("sequence");
+            const auto removed = types.revision();
+            check(removed > before && types.spatial("sequence"), "removing the non-spatial type kept it non-spatial");
+            types.add("sequence", {"Sequence", true});
+            check(types.revision() > removed && types.spatial("sequence") && types.find("sequence")->spatial,
+                "a registration without the flag is not spatial");
+            ObjectTypeInfo info{"Track", false};
+            check(info.spatial, "an info of a label and a flag is not spatial");
+        }},
         {"shown_objects_cut_hidden_subtrees", shown_objects_cut_hidden_subtrees},
         {"evaluated_view_falls_back_to_the_document", evaluated_view_falls_back_to_the_document},
         {"a_view_of_another_document_is_refused", a_view_of_another_document_is_refused},

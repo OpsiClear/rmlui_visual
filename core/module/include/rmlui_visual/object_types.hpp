@@ -15,12 +15,17 @@ struct ObjectTypeInfo {
     std::string label;
     // Whether the Outliner lists objects of the type. A hidden type hides its objects' descendants too.
     bool outliner = true;
+    // Whether objects of the type have a place in the scene: a transform, a color and a parent that the scene's
+    // operators and Properties act on and that a viewport's Ctrl+drag moves.
+    bool spatial = true;
 };
 
-// The object types that modules declare, which decide what the Outliner lists and Select All selects, and which
-// parents Set Parent refuses: one whose type or an ancestor's type is hidden. Nothing else reads them: the selection
-// takes any ID, the other operators act on any object, Delete removes hidden descendants with their parent, Properties
-// shows any selected object, and a viewport picks what its renderer draws.
+// The object types that modules declare, which decide what the Outliner lists and Select All selects, which parents
+// Set Parent refuses (one whose type or an ancestor's type is hidden), and which objects have a transform, a color and
+// a parent: the scene's Set Transform, Set Color, Set Parent and Clear Parent skip or refuse a non-spatial object,
+// Properties shows only its name, and a viewport's Ctrl+drag leaves it in place. Nothing else reads them: the
+// selection takes any ID, Delete and Rename act on any object, Delete removes hidden descendants with their parent,
+// and a viewport draws and picks what its renderer draws.
 class ObjectTypes {
     std::map<std::string, ObjectTypeInfo, std::less<>> types_;
     std::uint64_t revision_ = 0;
@@ -40,6 +45,8 @@ public:
     const ObjectTypeInfo* find(std::string_view type) const;
     // True for an unregistered type.
     bool shown(std::string_view type) const;
+    // True for an unregistered type.
+    bool spatial(std::string_view type) const;
     // Advances on every add and remove. Revisions come from one process-wide counter and a copy keeps its own, so a
     // consumer that compares the revision with the one it stored sees any change of the registry it reads.
     std::uint64_t revision() const { return revision_; }

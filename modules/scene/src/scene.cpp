@@ -29,6 +29,11 @@ constexpr auto missing_object_reason = "The object does not exist.";
 constexpr auto missing_parent_reason = "The parent does not exist.";
 constexpr auto non_finite_transform_reason = "A transform must hold finite numbers.";
 constexpr auto non_finite_color_reason = "A color must hold finite numbers.";
+constexpr auto select_object_reason = "Select an object.";
+constexpr auto no_transform_reason = "The object has no transform.";
+constexpr auto no_color_reason = "The object has no color.";
+constexpr auto not_parentable_reason = "Only scene objects can be parented.";
+constexpr auto not_a_parent_reason = "Only scene objects can be parents.";
 
 const std::string* string_parameter(const OperatorParams& params, std::string_view name) {
     const auto found = params.find(name);
@@ -45,6 +50,19 @@ bool names_a_missing_object(const Document& document, const OperatorParams& para
     const auto* object = string_parameter(params, "object");
     return object && !document.contains(*object);
 }
+
+// Whether the object has a transform, a color and a parent in the scene. Without a registry every type has.
+bool spatial(const Document& document, const ObjectTypes* types, std::string_view object) {
+    return !types || types->spatial(document.type(object));
+}
+
+// True when the "object" parameter names an object of a non-spatial type.
+bool names_a_non_spatial_object(const Document& document, const OperatorParams& params, const ObjectTypes* types) {
+    const auto* object = string_parameter(params, "object");
+    return object && document.contains(*object) && !spatial(document, types, *object);
+}
+
+std::uint64_t revision_of(const ObjectTypes* types) { return types ? types->revision() : 0; }
 
 std::string trimmed(std::string_view text) {
     constexpr auto space = " \t\r\n";
@@ -110,13 +128,27 @@ std::vector<std::string> targets(const Document& document, const OperatorParams&
     return in_document_order(document, selection.objects());
 }
 
+// Delete acts on every type, so it ignores the registry.
 std::vector<std::string> deletions(const Document& document, const OperatorParams& params,
-        const ActionContext& context, const Selection& selection) {
+        const ActionContext& context, const Selection& selection, const ObjectTypes*) {
     return topmost(document, targets(document, params, context, selection));
 }
 
-// What one operator's poll without parameters found, for the document revision, selection revision and context item
-// it found it at. A palette, menu or toolbar asks every frame, and equal revisions imply equal contents.
+// The targets that have a place in the scene. The others are skipped, so a selection that holds a non-spatial object
+// colors or moves the rest, and the carry rule applied to the result counts spatial members only: a selected
+// non-spatial ancestor carries none of its spatial descendants.
+std::vector<std::string> spatial_targets(const Document& document, const OperatorParams& params,
+        const ActionContext& context, const Selection& selection, const ObjectTypes* types) {
+    auto chosen = targets(document, params, context, selection);
+    if (!types) return chosen;
+    chosen.erase(std::remove_if(chosen.begin(), chosen.end(),
+        [&](const std::string& id) { return !spatial(document, types, id); }), chosen.end());
+    return chosen;
+}
+
+// What one operator's poll without parameters found, for the document revision, selection revision, context item and,
+// when it reads the object-type registry, the registry's revision it found it at. A palette, menu or toolbar asks
+// every frame, and equal revisions imply equal contents.
 struct PollMemo {
     std::uint64_t document = 0, selection = 0, types = 0;
     std::string item;
@@ -146,15 +178,16 @@ const PollMemo& remembered(PollMemo& memo, const Document& document, const Selec
 }
 
 using Find = std::vector<std::string> (*)(const Document&, const OperatorParams&, const ActionContext&,
-    const Selection&);
+    const Selection&, const ObjectTypes*);
 
-// Whether a poll finds nothing to act on. A poll with parameters always computes.
+// Whether a poll finds nothing to act on. A poll with parameters always computes. A find that reads types gets the
+// registry's revision into the memo's key, so a registration that changes what spatial() answers is seen.
 bool finds_none(PollMemo& memo, Find find, const Document& document, const OperatorParams& params,
-        const ActionContext& context, const Selection& selection) {
-    if (!params.empty()) return find(document, params, context, selection).empty();
+        const ActionContext& context, const Selection& selection, const ObjectTypes* types) {
+    if (!params.empty()) return find(document, params, context, selection, types).empty();
     return remembered(memo, document, selection, context, [&](PollMemo& fresh) {
-        fresh.none = find(document, params, context, selection).empty();
-    }).none;
+        fresh.none = find(document, params, context, selection, types).empty();
+    }, revision_of(types)).none;
 }
 
 // The depth an object has, counting a root as depth 1.
@@ -201,7 +234,8 @@ bool hidden(const Document& document, const ObjectTypes* types, std::string_view
 // Without parameters the selected objects other than the primary go under the primary, except those that already
 // are its descendants and those whose ancestor moves too. An "object" parameter moves that object, and a "parent"
 // parameter names the parent. A parent that the Outliner hides is refused, because its new children would leave the
-// Outliner with it.
+// Outliner with it. A non-spatial object is refused as the "object" or the parent, before the parent's hiddenness, and
+// skipped among the selected children, so a selection of non-spatial children alone is refused for them.
 Parenting parenting(const Document& document, const OperatorParams& params, const Selection& selection,
         const ObjectTypes* types) {
     Parenting plan;
@@ -215,20 +249,34 @@ Parenting parenting(const Document& document, const OperatorParams& params, cons
         plan.refusal = missing_parent_reason;
         return plan;
     }
+    if (object && !spatial(document, types, *object)) {
+        plan.refusal = not_parentable_reason;
+        return plan;
+    }
     plan.parent = parent ? *parent : std::string(selection.primary());
     if (object && !parent && (plan.parent.empty() || plan.parent == *object || !document.contains(plan.parent))) {
         plan.refusal = needs_parent_reason;
         return plan;
     }
+    if (document.contains(plan.parent) && !spatial(document, types, plan.parent)) {
+        plan.refusal = not_a_parent_reason;
+        return plan;
+    }
     std::vector<std::string> chosen;
+    // Whether a selected child was left out for being non-spatial.
+    bool skipped = false;
     if (object) chosen.push_back(*object);
     else {
-        for (const auto& id : selection.objects())
-            if (id != plan.parent) chosen.push_back(id);
+        for (const auto& id : selection.objects()) {
+            if (id == plan.parent || !document.contains(id)) continue;
+            if (spatial(document, types, id)) chosen.push_back(id);
+            else skipped = true;
+        }
     }
     const auto children = in_document_order(document, chosen);
     if (!document.contains(plan.parent) || children.empty()) {
-        plan.refusal = set_parent_reason;
+        plan.refusal = skipped && children.empty() && document.contains(plan.parent) ? not_parentable_reason :
+            set_parent_reason;
         return plan;
     }
     if (hidden(document, types, plan.parent)) {
@@ -268,8 +316,8 @@ Parenting parenting(const Document& document, const OperatorParams& params, cons
 }
 
 std::vector<std::string> parented(const Document& document, const OperatorParams& params,
-        const ActionContext& context, const Selection& selection) {
-    auto chosen = targets(document, params, context, selection);
+        const ActionContext& context, const Selection& selection, const ObjectTypes* types) {
+    auto chosen = spatial_targets(document, params, context, selection, types);
     chosen.erase(std::remove_if(chosen.begin(), chosen.end(),
         [&](const std::string& id) { return document.parent(id).empty(); }), chosen.end());
     return topmost(document, chosen);
@@ -306,11 +354,13 @@ bool finite(const DocumentColor& color) {
 }
 
 // An unchanged value gives an empty change, which adds no undo step and keeps the redo steps.
-Change set_transform(const Document& document, const OperatorParams& params, const ActionContext& context) {
+Change set_transform(const Document& document, const OperatorParams& params, const ActionContext& context,
+        const ObjectTypes* types) {
     Change change;
     const auto object = target_of(params, context);
     const auto* transform = transform_of(params);
-    if (!transform || !finite(*transform) || !document.contains(object)) return change;
+    if (!transform || !finite(*transform) || !document.contains(object) || !spatial(document, types, object))
+        return change;
     const auto* stored = document.get(object, object_transform_property);
     const auto* current = stored ? std::get_if<Transform>(stored) : nullptr;
     if (!current || *current != *transform) change.set(object, object_transform_property, *transform);
@@ -346,11 +396,11 @@ const DocumentColor* color_of(const OperatorParams& params) {
 // A child does not inherit its parent's color, so every target is colored, even one whose ancestor is a target too.
 // The targets that already have the color are left out, so an equal color gives an empty change.
 Change set_color(const Document& document, const OperatorParams& params, const ActionContext& context,
-        const Selection& selection) {
+        const Selection& selection, const ObjectTypes* types) {
     Change change;
     const auto* color = color_of(params);
     if (!color || !finite(*color)) return change;
-    for (const auto& object : targets(document, params, context, selection)) {
+    for (const auto& object : spatial_targets(document, params, context, selection, types)) {
         const auto* stored = document.get(object, object_color_property);
         const auto* current = stored ? std::get_if<DocumentColor>(stored) : nullptr;
         if (!current || *current != *color) change.set(object, object_color_property, *color);
@@ -402,13 +452,13 @@ void SceneModule::attach(ModuleContext& context) {
             {parameter("object", "The object to delete; when omitted, the operator deletes the selected objects, or "
                 "the context item alone when that item is not selected.", ParameterType::String)},
             [&selection](const Document& document, const OperatorParams& params, const ActionContext& run) {
-                return remove_with_referrers(document, deletions(document, params, run, selection));
+                return remove_with_referrers(document, deletions(document, params, run, selection, nullptr));
             },
             [&selection, text, memo = std::make_shared<PollMemo>()](const Document& document,
                     const OperatorParams& params, const ActionContext& run) {
                 if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
-                return finds_none(*memo, deletions, document, params, run, selection) ? disabled(text(delete_reason))
-                                                                                      : ActionStatus();
+                return finds_none(*memo, deletions, document, params, run, selection, nullptr) ?
+                    disabled(text(delete_reason)) : ActionStatus();
             });
         add({set_transform_operator, text("Set Transform"), category},
             "Sets an object's transform, which is relative to its parent.",
@@ -417,14 +467,22 @@ void SceneModule::attach(ModuleContext& context) {
                 parameter("transform", "The new transform, relative to the parent.", ParameterType::Transform, true),
                 parameter("gesture", "A drag's number, so the commits that share it merge into one undo step.",
                     ParameterType::Integer)},
-            set_transform,
-            // A palette or menu has no transform to pass, so only a run with one is enabled.
-            [text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+            // The registry is read from the context on every call, as Set Parent reads it.
+            [&context](const Document& document, const OperatorParams& params, const ActionContext& run) {
+                return set_transform(document, params, run, context.types);
+            },
+            // A palette or menu has no transform to pass, so only a run with one is enabled. The poll is never
+            // remembered, so it reads the registry fresh.
+            [&context, text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+                const ObjectTypes* types = context.types;
                 if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
+                if (names_a_non_spatial_object(document, params, types)) return disabled(text(no_transform_reason));
                 const auto* transform = transform_of(params);
                 if (!transform) return disabled(text("Set Transform needs a transform."));
                 if (!finite(*transform)) return disabled(text(non_finite_transform_reason));
-                return document.contains(target_of(params, run)) ? ActionStatus() : disabled(text("Select an object."));
+                const auto object = target_of(params, run);
+                return document.contains(object) && spatial(document, types, object) ? ActionStatus() :
+                    disabled(text(select_object_reason));
             },
             set_transform_merge_key);
         add({rename_object_operator, text("Rename Object"), category, "", "", {{"palette", 1, 4}}},
@@ -435,7 +493,8 @@ void SceneModule::attach(ModuleContext& context) {
             rename_object,
             [text](const Document& document, const OperatorParams& params, const ActionContext& run) {
                 if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
-                return document.contains(target_of(params, run)) ? ActionStatus() : disabled(text("Select an object."));
+                return document.contains(target_of(params, run)) ? ActionStatus() :
+                    disabled(text(select_object_reason));
             });
         add({set_parent_operator, text("Set Parent"), category, "", "", {{"palette", 1, 2}}},
             "Moves objects to the end of a parent's children, keeping their transforms relative to the parent.",
@@ -460,7 +519,7 @@ void SceneModule::attach(ModuleContext& context) {
                 }
                 const auto& refusal = remembered(*memo, document, context.selection, run, [&](PollMemo& fresh) {
                     fresh.refusal = parenting(document, params, context.selection, types).refusal;
-                }, types ? types->revision() : 0).refusal;
+                }, revision_of(types)).refusal;
                 return refusal.empty() ? ActionStatus() : disabled(text(refusal));
             });
         add({clear_parent_operator, text("Clear Parent"), category, "", "", {{"palette", 1, 3}}},
@@ -468,15 +527,18 @@ void SceneModule::attach(ModuleContext& context) {
             {parameter("object", "The object to move; when omitted, the operator moves the selected objects, or the "
                 "context item alone when that item is not selected, except those whose ancestor moves too.",
                 ParameterType::String)},
-            [&selection](const Document& document, const OperatorParams& params, const ActionContext& run) {
+            [&context](const Document& document, const OperatorParams& params, const ActionContext& run) {
                 Change change;
-                for (const auto& object : parented(document, params, run, selection)) change.move(object, {});
+                for (const auto& object : parented(document, params, run, context.selection, context.types))
+                    change.move(object, {});
                 return change;
             },
-            [&selection, text, memo = std::make_shared<PollMemo>()](const Document& document,
+            [&context, text, memo = std::make_shared<PollMemo>()](const Document& document,
                     const OperatorParams& params, const ActionContext& run) {
                 if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
-                return finds_none(*memo, parented, document, params, run, selection) ?
+                if (names_a_non_spatial_object(document, params, context.types))
+                    return disabled(text(not_parentable_reason));
+                return finds_none(*memo, parented, document, params, run, context.selection, context.types) ?
                     disabled(text(clear_parent_reason)) : ActionStatus();
             });
         add({set_color_operator, text("Set Color"), category, "", "", {{"palette", 1, 5}}},
@@ -484,17 +546,19 @@ void SceneModule::attach(ModuleContext& context) {
             {parameter("object", "The object to color; when omitted, the operator colors the selected objects, or the "
                 "context item alone when that item is not selected.", ParameterType::String),
                 parameter("color", "The new color.", ParameterType::Color, true)},
-            [&selection](const Document& document, const OperatorParams& params, const ActionContext& run) {
-                return set_color(document, params, run, selection);
+            [&context](const Document& document, const OperatorParams& params, const ActionContext& run) {
+                return set_color(document, params, run, context.selection, context.types);
             },
             // The registry refuses a run without a color, and the palette polls without one before it asks for it.
-            [&selection, text, memo = std::make_shared<PollMemo>()](const Document& document,
+            [&context, text, memo = std::make_shared<PollMemo>()](const Document& document,
                     const OperatorParams& params, const ActionContext& run) {
+                const ObjectTypes* types = context.types;
                 if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
+                if (names_a_non_spatial_object(document, params, types)) return disabled(text(no_color_reason));
                 const auto* color = color_of(params);
                 if (color && !finite(*color)) return disabled(text(non_finite_color_reason));
-                return finds_none(*memo, targets, document, params, run, selection) ?
-                    disabled(text("Select an object.")) : ActionStatus();
+                return finds_none(*memo, spatial_targets, document, params, run, context.selection, types) ?
+                    disabled(text(select_object_reason)) : ActionStatus();
             });
 
         if (auto* actions = context.actions) {

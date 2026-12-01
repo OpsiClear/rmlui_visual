@@ -54,6 +54,8 @@ std::string swatch_of(const std::vector<PropertyField>& fields) {
     return {};
 }
 
+std::uint64_t types_revision(const ModuleContext& context) { return context.types ? context.types->revision() : 0; }
+
 }
 
 InspectorModule::PropertiesPane::PropertiesPane(ModuleContext& context, std::unique_ptr<EvaluatedView>& fallback)
@@ -84,22 +86,26 @@ const EvaluatedView& InspectorModule::PropertiesPane::view() const { return eval
 
 bool InspectorModule::PropertiesPane::shows_view() const {
     const auto& current = view();
-    return &current == shown_view_ && current.revision() == shown_revision_;
+    return &current == shown_view_ && current.revision() == shown_revision_ &&
+        types_revision(context_) == shown_types_;
 }
 
 void InspectorModule::PropertiesPane::remember_view() {
     const auto& current = view();
     shown_view_ = &current;
     shown_revision_ = current.revision();
+    shown_types_ = types_revision(context_);
 }
 
 bool InspectorModule::PropertiesPane::take_view_moved() {
     if (!placed_ || !built_ || shows_view()) return false;
     const auto& current = view();
     const auto revision = current.revision();
-    if (&current == asked_view_ && revision == asked_revision_) return false;
+    const auto types = types_revision(context_);
+    if (&current == asked_view_ && revision == asked_revision_ && types == asked_types_) return false;
     asked_view_ = &current;
     asked_revision_ = revision;
+    asked_types_ = types;
     return true;
 }
 
@@ -130,7 +136,7 @@ void InspectorModule::PropertiesPane::drop_drafts() {
 }
 
 std::vector<PropertyField> InspectorModule::PropertiesPane::fields(const Selection& selection) const {
-    return property_fields(view(), selection, context_.translate);
+    return property_fields(view(), selection, context_.translate, context_.types);
 }
 
 void InspectorModule::PropertiesPane::rebuild() {
@@ -235,7 +241,8 @@ bool InspectorModule::PropertiesPane::commit(const std::string& id, const std::s
     // The commit runs inside RmlUi's input processing or the host's layout, which an exception must not cross, so a
     // commit that throws anything is reported as a refusal, which says when a listener threw after the change was made.
     auto result = run_guarded(context_.operators, [&] {
-        return commit_property(context_.operators, view(), rendered_, shown->first, draft, context_.translate);
+        return commit_property(context_.operators, view(), rendered_, shown->first, draft, context_.translate,
+            context_.types);
     }, context_.translate);
     if (result) {
         shown->second = draft;

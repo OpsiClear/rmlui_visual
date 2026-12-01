@@ -240,27 +240,42 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
         starts_.clear();
         // A drag keys one time: the pose it sends is the drag-start pose plus the offset, which holds at that time.
         drag_time_ = shown.time();
+        // Only objects of spatial types have a place in the scene, as the scene's operators read the registry; without
+        // one every object has.
+        const ObjectTypes* types = context_->types;
+        const auto spatial = [&](std::string_view object) {
+            return !types || (document.contains(object) && types->spatial(document.type(object)));
+        };
+        // The primary, or else the last spatial member in selection order, as Properties chooses its values.
+        std::string_view reference = selection.primary();
+        if (!spatial(reference)) {
+            reference = {};
+            const auto& objects = selection.objects();
+            for (auto at = objects.rbegin(); at != objects.rend() && reference.empty(); ++at)
+                if (spatial(*at)) reference = *at;
+        }
         // The view measures the offset on the plane through the camera's target. World units per pixel grow with
-        // the depth in front of the eye, so the primary follows the pointer on the plane through it.
+        // the depth in front of the eye, so the reference follows the pointer on the plane through it.
         const auto& camera = view.camera();
         const auto eye = camera.eye();
-        const auto at = object_world_matrix(shown, selection.primary());
+        const auto at = object_world_matrix(shown, reference);
         const auto back = camera_axes(camera).back;
         const double depth = back.x * (eye.x - at[12]) + back.y * (eye.y - at[13]) + back.z * (eye.z - at[14]);
         depth_scale_ = std::max(depth, viewport_near_plane) / camera.distance;
-        // The drag starts from the primary, so it moves nothing without one. Transforms are relative to the parent,
-        // so an object whose ancestor is selected moves with it and is not moved again. A walk up from each object
-        // finds a selected ancestor at a cost of the selection times the depth.
+        // The drag starts from the reference, so it moves nothing without one. Transforms are relative to the parent,
+        // so an object whose spatial ancestor is selected moves with it and is not moved again; a selected
+        // non-spatial ancestor carries nothing. A walk up from each object finds a selected ancestor at a cost of the
+        // selection times the depth.
         const auto carried = [&](const std::string& object) {
             if (!document.contains(object)) return false;
             for (auto at = document.parent(object); !at.empty(); at = document.parent(at))
-                if (selection.contains(at)) return true;
+                if (selection.contains(at) && spatial(at)) return true;
             return false;
         };
         bool left_out = false;
-        if (!selection.primary().empty()) {
+        if (!reference.empty()) {
             for (const auto& object : selection.objects()) {
-                if (carried(object)) continue;
+                if (!spatial(object) || carried(object)) continue;
                 const auto* value = shown.get(object, object_transform_property);
                 const auto* transform = value ? std::get_if<Transform>(value) : nullptr;
                 const auto to_parent = inverse_linear(parent_world_matrix(shown, object));

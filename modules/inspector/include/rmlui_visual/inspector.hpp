@@ -37,8 +37,11 @@ CollectionSnapshot outliner_snapshot(const Document& document);
 // it shows the primary's values (local to its parent), or the last remaining object's when the primary is gone.
 // An object without a transform shows the identity, and one without a color default_object_color. The labels and
 // placeholders go through translate when it is set.
+// The name covers every selected object. The location, rotation, scale and color fields cover the objects whose type
+// types holds spatial, with the primary's values or else the last spatial object's, so a selection without a spatial
+// object shows the name alone. Null types treats every type as spatial.
 std::vector<PropertyField> property_fields(const EvaluatedView& view, const Selection& selection,
-    const Translate* translate = nullptr);
+    const Translate* translate = nullptr, const ObjectTypes* types = nullptr);
 // Applies one committed control ("inspector-name", "inspector-location-x", ..., "inspector-color") to every
 // selected object that still exists, as one undo step. Refuses, changing nothing, an invalid draft, an unknown
 // control, an empty selection or an operator that refuses any of the objects, with the reason as a full sentence:
@@ -55,8 +58,12 @@ std::vector<PropertyField> property_fields(const EvaluatedView& view, const Sele
 // "time" holding view.time(); when the driver has none, nothing changes and the reason is "The property is animated.
 // Edit its keys instead." The step is named after the first object's operator. An exception from an operator or from
 // a driver's commit_operator reaches the caller.
+// A transform or color control commits to the spatial objects of the selection alone, as property_fields() shows
+// them for the same types, and is refused with "The field does not exist." when there is none. Null types treats
+// every type as spatial.
 OperatorResult commit_property(OperatorRegistry& operators, const EvaluatedView& view, const Selection& selection,
-    std::string_view control, std::string_view draft, const Translate* translate = nullptr);
+    std::string_view control, std::string_view draft, const Translate* translate = nullptr,
+    const ObjectTypes* types = nullptr);
 // Applies an Outliner row selection, as VS Code's lists do, to the rows that the outliner snapshot shows. A selection
 // without Shift (a plain click selects the row, Ctrl toggles it) makes the row the anchor. Shift selects the rows
 // from the anchor to the row in display order, with the row as the primary, and keeps the anchor, so rows hidden
@@ -73,7 +80,9 @@ void select_outliner_row(Selection& selection, std::string& anchor, const Collec
 // The Outliner lists the objects of ModuleContext::types' shown types. Its clicks, Shift ranges and anchor act on the
 // rows it shows, so an anchor whose type is hidden acts as no anchor, and a row that a hidden type removes loses its
 // collapse state. Properties shows every selected object, whatever its type, with the values that
-// ModuleContext::evaluated shows at its time, or that the module's own pass-through view shows without one.
+// ModuleContext::evaluated shows at its time, or that the module's own pass-through view shows without one; its
+// transform and color fields cover the objects of the types that ModuleContext::types holds spatial, and follow a
+// change of the registry in the next frame.
 class InspectorModule final : public Module {
     class PropertiesPane;
 
