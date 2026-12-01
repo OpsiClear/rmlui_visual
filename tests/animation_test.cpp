@@ -1,4 +1,5 @@
 #include <rmlui_visual/animation.hpp>
+#include <rmlui_visual/animation_edits.hpp>
 #include <rmlui_visual/document.hpp>
 #include <rmlui_visual/evaluated_view.hpp>
 
@@ -279,6 +280,12 @@ std::vector<std::string> of_type(const Document& document, std::string_view type
     return ids;
 }
 
+template <typename Value>
+Value stored_or(const Document& document, std::string_view id, std::string_view property, Value fallback) {
+    const auto* value = document.get(id, property);
+    return value && std::holds_alternative<Value>(*value) ? std::get<Value>(*value) : fallback;
+}
+
 std::string fresh_id(const Document& document, std::mt19937& random, const char* prefix) {
     for (;;) {
         auto id = std::string(prefix) + std::to_string(random() % 100000);
@@ -312,7 +319,7 @@ Properties random_key(std::mt19937& random) {
 // Random edits of an animated document, and undo and redo stacks of the inverses Document::apply returns, so an
 // undo or a redo applies them in the order an undo stack would.
 struct RandomEdits {
-    static constexpr int kinds = 22;
+    static constexpr int kinds = 30;
     std::mt19937 random{1};
     std::vector<Change> undo, redo;
     // How often each kind applied a non-empty change. A Set to the value already there counts, though it changes
@@ -328,7 +335,9 @@ const char* const random_addresses[] = {"translation.x", "translation.y", "scale
 // 0-3: add, retime or move, revalue and delete a key. 4-5: add and delete a channel. 6-8: add, move or restart and
 // delete a clip. 9: mute or unmute a track. 12-14: change a channel's target, property or component. 15-16: change a
 // clip's duration or offset. 17: several unrelated edits in one change. 18-20: create, remove and change the kind of a
-// track. 21: a child of an unknown type under a channel.
+// track. 21: a child of an unknown type under a channel. 22-29, through the structure builders, which may refuse: add a
+// sequence, add a track, mute tracks, add a clip, set clip ranges, split a clip, delete items, and set a sequence's
+// range or rate.
 Change random_change(const Document& document, std::mt19937& random, int kind) {
     const auto keys = of_type(document, key_type), channels = of_type(document, channel_type),
             clips = of_type(document, clip_type), tracks = of_type(document, track_type),
@@ -473,6 +482,73 @@ Change random_change(const Document& document, std::mt19937& random, int kind) {
             if (!channels.empty()) change.create_child(pick(channels), fresh_id(document, random, "marker-"), "marker",
                     random_key(random), random() % 3);
             break;
+        case 22:
+            change = add_sequence(document, random() % 2 ? "" : " Extra ").change;
+            break;
+        case 23: {
+            const auto sequences = of_type(document, sequence_type);
+            change = add_track(document, random() % 4 ? "sequence-1" : pick(sequences)).change;
+            break;
+        }
+        case 24: {
+            // Usually a toggle of the first listed track, and now and then an empty list.
+            std::vector<std::string> muted;
+            for (auto count = random() % 4; count > 0 && !tracks.empty(); --count) muted.push_back(pick(tracks));
+            const bool mute = muted.empty() || !stored_or(document, muted[0], mute_property, false);
+            change = set_tracks_mute(document, muted, mute).change;
+            break;
+        }
+        case 25: {
+            if (tracks.empty()) break;
+            // Half inside the sampled times, where clips often overlap, and half far after them.
+            const auto start = random() % 2 ? std::int64_t(random() % 1200) - 100 :
+                    2000 + std::int64_t(random() % 100000);
+            change = add_clip(document, pick(tracks), Time{start}, Time{1 + std::int64_t(random() % 300)}).change;
+            break;
+        }
+        case 26: {
+            if (clips.empty()) break;
+            std::vector<ClipRange> ranges;
+            for (auto count = 1 + random() % 2; count > 0; --count) {
+                ClipRange range{pick(clips), Time{std::int64_t(random() % 1200) - 100},
+                        Time{1 + std::int64_t(random() % 400)}, {}};
+                if (random() % 2) range.offset = Time{std::int64_t(random() % 200) - 100};
+                ranges.push_back(range);
+            }
+            change = set_clip_ranges(document, ranges).change;
+            break;
+        }
+        case 27: {
+            if (clips.empty()) break;
+            const auto clip = pick(clips);
+            const auto start = stored_or(document, clip, start_property, Time{});
+            const auto duration = stored_or(document, clip, duration_property, Time{});
+            const auto inside = duration.flicks > 1 && duration.flicks < 100000 ?
+                    start + Time{1 + std::int64_t(random() % std::uint64_t(duration.flicks - 1))} : start;
+            change = split_clip(document, clip, inside).change;
+            break;
+        }
+        case 28: {
+            // Never sequence-1, which the index follows, and never the last track, so the other kinds keep acting.
+            std::vector<std::string> items;
+            for (auto count = 1 + random() % 2; count > 0; --count)
+                switch (random() % 6) {
+                    case 0: if (!channels.empty()) items.push_back(pick(channels)); break;
+                    case 1: if (!clips.empty()) items.push_back(pick(clips)); break;
+                    case 2: if (tracks.size() > 1) items.push_back(pick(tracks)); break;
+                    default: if (!keys.empty()) items.push_back(pick(keys));
+                }
+            change = delete_items(document, items).change;
+            break;
+        }
+        case 29:
+            if (random() % 2)
+                change = set_sequence_range(document, "sequence-1", Time{std::int64_t(random() % 200) - 100},
+                        Time{std::int64_t(random() % 2000) - 10}).change;
+            else
+                change = set_sequence_rate(document, "sequence-1", random() % 3 ? FrameRate{25, 1} :
+                        FrameRate{24000, 1001}).change;
+            break;
     }
     return change;
 }
@@ -590,12 +666,6 @@ Document keyed_cube() {
     key(document, {"cube-1", "transform", {"translation.x"}, Transform{}, frame(0)});
     key(document, {"cube-1", "transform", {"translation.x"}, at_x(4), frame(48)});
     return document;
-}
-
-template <typename Value>
-Value stored_or(const Document& document, std::string_view id, std::string_view property, Value fallback) {
-    const auto* value = document.get(id, property);
-    return value && std::holds_alternative<Value>(*value) ? std::get<Value>(*value) : fallback;
 }
 
 // The reference that animates() is held to: a channel of the component of the stored value, with a key whose time
@@ -722,6 +792,153 @@ bool grows_a_clip(const Document& document, const Change& change) {
         if (edit.kind == Change::Kind::Set && document.contains(edit.id) && document.type(edit.id) == clip_type)
             return true;
     return false;
+}
+
+Time time_of(const Document& document, std::string_view id, std::string_view property) {
+    return stored_or(document, id, property, Time{});
+}
+
+std::string string_of(const Document& document, std::string_view id, std::string_view property) {
+    return stored_or(document, id, property, std::string());
+}
+
+// The same pairs in the same order with values of the same type, each component with the same bits.
+bool same_bits(const std::vector<Recorded>& values, const std::vector<Recorded>& expected) {
+    if (values.size() != expected.size()) return false;
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        const auto &value = values[i].value, &wanted = expected[i].value;
+        if (values[i].object != expected[i].object || values[i].property != expected[i].property ||
+                value.index() != wanted.index())
+            return false;
+        const auto names = components(value);
+        if (names.empty() && value != wanted) return false;
+        for (const auto& component : names)
+            if (!same_bits(*component_value(value, component), *component_value(wanted, component))) return false;
+    }
+    return true;
+}
+
+// What an index of the sequence sets at every frame from first to last at 24 fps, and one flick either side of each.
+std::vector<std::vector<Recorded>> sample(const AnimationIndex& index, std::int64_t first, std::int64_t last) {
+    std::vector<std::vector<Recorded>> values;
+    for (auto number = first; number <= last; ++number)
+        for (const std::int64_t flicks : {-1, 0, 1}) values.push_back(sample(index, frame(number).flicks + flicks));
+    return values;
+}
+
+std::vector<std::vector<Recorded>> sample(const Document& document, const std::string& sequence, std::int64_t first,
+        std::int64_t last) {
+    return sample(AnimationIndex(document, sequence), first, last);
+}
+
+bool same_samples(const std::vector<std::vector<Recorded>>& values,
+        const std::vector<std::vector<Recorded>>& expected) {
+    if (values.size() != expected.size()) return false;
+    for (std::size_t i = 0; i < values.size(); ++i)
+        if (!same_bits(values[i], expected[i])) return false;
+    return true;
+}
+
+// Applies a builder's change, which must not be refused or empty, and checks that its inverse restores an exact copy of
+// the document and that applying it again gives the same document as the first time. Returns the inverse.
+Change round_trip(Document& document, const AnimationEdit& edit) {
+    check(edit.refusal.empty() && !edit.change.empty(), "a builder refused or built nothing");
+    const Document before(document);
+    auto undo = document.apply(edit.change);
+    const Document after(document);
+    const auto redo = document.apply(undo);
+    check(same_document(document, before), "undo did not restore the document");
+    undo = document.apply(redo);
+    check(same_document(document, after), "redo did not give the same document");
+    return undo;
+}
+
+// cube-1, and from add_sequence() a sequence with one track that holds clip-a over frames 0 to 48 and clip-b over 48 to
+// 96 at 24 fps.
+struct TwoClips {
+    Document document;
+    std::string sequence, track;
+    TwoClips() {
+        document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}}));
+        document.apply(add_sequence(document).change);
+        sequence = first_sequence(document);
+        track = document.children(sequence)[0];
+        document.apply(Change().create_child(track, "clip-a", clip_type, clip_at(0, frame(48).flicks))
+                .create_child(track, "clip-b", clip_type, clip_at(frame(48).flicks, frame(48).flicks)));
+    }
+};
+
+Properties key_with(std::int64_t content_frame, double value, const char* interpolation) {
+    return {{time_property, frame(content_frame)}, {value_property, value},
+            {interpolation_property, std::string(interpolation)}};
+}
+
+// sequence-1 with track-1 and track-2. On track-1, clip-s covers frames 0 to 96 with an offset of 12 frames: channel-x
+// keys cube-1's translation.x at content frames 0 (1, linear), 30 (5, bezier with handles) and 60 (-2, constant),
+// channel-y its translation.y at 20 (3) and 50 (7), and channel-c its color's r at 40 (0.5). Two hand-edited clips
+// overlap clip-s and drive translation.x: an earlier sibling over frames 30 to 34 and a later one over 70 to 74. On
+// track-2 a clip over frames 0 to 40 drives translation.z.
+Document split_fixture() {
+    Document document;
+    auto bezier = key_with(30, 5, "bezier");
+    bezier[left_time_property] = Time{-frame(4).flicks};
+    bezier[left_value_property] = 2.0;
+    bezier[right_time_property] = frame(9);
+    bezier[right_value_property] = -3.0;
+    auto after = key_with(60, -2, "constant");
+    after[left_time_property] = Time{-frame(5).flicks};
+    after[left_value_property] = 1.5;
+    document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}, {"color", DocumentColor{}}})
+            .create("sequence-1", sequence_type).create_child("sequence-1", "track-1", track_type)
+            .create_child("track-1", "over-early", clip_type, clip_at(frame(30).flicks, frame(4).flicks))
+            .create_child("over-early", "early-x", channel_type, channel_of("cube-1", "translation.x"))
+            .create_child("early-x", "early-key", key_type, key_at(0, 100))
+            .create_child("track-1", "clip-s", clip_type, clip_at(0, frame(96).flicks, frame(12).flicks))
+            .create_child("clip-s", "channel-x", channel_type, channel_of("cube-1", "translation.x"))
+            .create_child("channel-x", "key-x0", key_type, key_with(0, 1, "linear"))
+            .create_child("channel-x", "key-x30", key_type, bezier)
+            .create_child("channel-x", "key-x60", key_type, after)
+            .create_child("clip-s", "channel-y", channel_type, channel_of("cube-1", "translation.y"))
+            .create_child("channel-y", "key-y20", key_type, key_with(20, 3, "linear"))
+            .create_child("channel-y", "key-y50", key_type, key_with(50, 7, "linear"))
+            .create_child("clip-s", "channel-c", channel_type, channel_of("cube-1", "r", "color"))
+            .create_child("channel-c", "key-c40", key_type, key_with(40, 0.5, "linear"))
+            .create_child("track-1", "over-late", clip_type, clip_at(frame(70).flicks, frame(4).flicks))
+            .create_child("over-late", "late-x", channel_type, channel_of("cube-1", "translation.x"))
+            .create_child("late-x", "late-key", key_type, key_at(0, 200))
+            .create_child("sequence-1", "track-2", track_type)
+            .create_child("track-2", "clip-z", clip_type, clip_at(0, frame(40).flicks))
+            .create_child("clip-z", "channel-z", channel_type, channel_of("cube-1", "translation.z"))
+            .create_child("channel-z", "key-z0", key_type, key_with(0, -4, "linear"))
+            .create_child("channel-z", "key-z40", key_type, key_with(40, 4, "linear")));
+    return document;
+}
+
+// sequence-1 > track-1 with clip-x (channel-x with key-x1 and key-x2) and clip-y (channel-y with key-y, and channel-w
+// with key-w1 and key-w2), all on cube-1's transform.
+Document delete_fixture() {
+    Document document;
+    document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}})
+            .create("sequence-1", sequence_type).create_child("sequence-1", "track-1", track_type)
+            .create_child("track-1", "clip-x", clip_type, clip_at(0, 100))
+            .create_child("clip-x", "channel-x", channel_type, channel_of("cube-1", "translation.x"))
+            .create_child("channel-x", "key-x1", key_type, key_at(0, 1))
+            .create_child("channel-x", "key-x2", key_type, key_at(50, 2))
+            .create_child("track-1", "clip-y", clip_type, clip_at(100, 100))
+            .create_child("clip-y", "channel-y", channel_type, channel_of("cube-1", "translation.y"))
+            .create_child("channel-y", "key-y", key_type, key_at(0, 3))
+            .create_child("clip-y", "channel-w", channel_type, channel_of("cube-1", "translation.z"))
+            .create_child("channel-w", "key-w1", key_type, key_at(0, 4))
+            .create_child("channel-w", "key-w2", key_type, key_at(50, 5)));
+    return document;
+}
+
+// An index that saw every change through its listener against a fresh one, at times around the fixtures' clips.
+void check_index_current(const Document& document, const AnimationIndex& live) {
+    AnimationIndex fresh(document, live.sequence());
+    for (const std::int64_t t : {-30, -1, 0, 1, 99, 100, 101, 150, 199, 200})
+        check(same_bits(sample(live, t), sample(fresh, t)), "the incremental index differs from a rebuild");
+    check(same_samples(sample(live, -20, 120), sample(fresh, -20, 120)), "the incremental index differs at frames");
 }
 
 }
@@ -1372,7 +1589,7 @@ int main() {
                     .create_child("sequence-1", "track-2", track_type, {{mute_property, false}}));
             AnimationIndex live(document, "sequence-1");
             int animated = 0;
-            for (int i = 0; i < 900; ++i) {
+            for (int i = 0; i < 1200; ++i) {
                 apply_random_edit(document, edits);
                 AnimationIndex fresh(document, "sequence-1");
                 for (const std::int64_t t : {-10, 0, 37, 100, 999}) {
@@ -2506,6 +2723,382 @@ int main() {
             }
             check(same_document(document, initial), "undoing every round did not restore the document");
         }},
+        {"add_sequence_holds_one_animation_track", [] {
+            Document document;
+            const auto edit = add_sequence(document);
+            document.apply(edit.change);
+            const auto sequence = document.roots().front();
+            check(name(document, sequence) == "Sequence 1" && document.children(sequence).size() == 1, "shape");
+            check(time_of(document, sequence, duration_property) == *frame_time(240, {24, 1}), "range");
+            check(string_of(document, document.children(sequence)[0], kind_property) == animation_track_kind, "kind");
+            const auto track = document.children(sequence)[0];
+            check(time_of(document, sequence, start_property) == Time{} &&
+                    stored_or(document, sequence, frame_rate_numerator_property, std::int64_t(0)) == 24 &&
+                    stored_or(document, sequence, frame_rate_denominator_property, std::int64_t(0)) == 1,
+                    "the start and the rate");
+            check(document.type(track) == track_type && name(document, track) == "Track 1" &&
+                    !stored_or(document, track, mute_property, true), "the track");
+            // A given name is trimmed, and a blank one counts the root sequences.
+            round_trip(document, add_sequence(document, "  Shots \t"));
+            round_trip(document, add_sequence(document, " "));
+            check(name(document, document.roots()[1]) == "Shots" && name(document, document.roots()[2]) == "Sequence 3",
+                    "the names of later sequences");
+            // A track is appended last, of kind animation, and named after the sequence's tracks.
+            round_trip(document, add_track(document, sequence, " Lights "));
+            round_trip(document, add_track(document, sequence));
+            const auto& tracks = document.children(sequence);
+            check(tracks.size() == 3 && tracks[0] == track && name(document, tracks[1]) == "Lights" &&
+                    name(document, tracks[2]) == "Track 3", "added tracks");
+            check(string_of(document, tracks[2], kind_property) == animation_track_kind &&
+                    !stored_or(document, tracks[2], mute_property, true), "an added track's kind and mute");
+            check(add_track(document, "missing").refusal == "The sequence does not exist." &&
+                    add_track(document, track).refusal == "The sequence does not exist.", "a track without a sequence");
+        }},
+        {"structure_edits_refuse_at_the_time_limit", [] {
+            TwoClips setup;
+            auto& document = setup.document;
+            const auto& sequence = setup.sequence;
+            const auto& track = setup.track;
+            const std::string beyond = "A time must lie within about 74 days of zero.";
+            const std::string positive = "A duration must be longer than zero.";
+            const std::string rate = "A frame rate must give whole flicks per frame.";
+            check(set_sequence_range(document, sequence, Time{-time_limit}, Time{time_limit}).refusal.empty(), "limit");
+            check(set_sequence_range(document, sequence, Time{0}, Time{time_limit + 1}).refusal == beyond, "beyond");
+            check(set_sequence_range(document, sequence, Time{-time_limit - 1}, Time{10}).refusal == beyond,
+                    "a start beyond the limit");
+            check(set_sequence_range(document, sequence, Time{time_limit - 10}, Time{20}).refusal == beyond,
+                    "a sequence end beyond the limit");
+            check(set_sequence_range(document, sequence, Time{time_limit - 10}, Time{10}).refusal.empty(),
+                    "a sequence end at the limit");
+            check(add_clip(document, track, Time{time_limit - 10}, Time{20}).refusal == beyond,
+                    "an end beyond the limit");
+            check(add_clip(document, track, Time{time_limit - 10}, Time{10}).refusal.empty(), "a clip ending at it");
+            check(add_clip(document, track, Time{-time_limit}, Time{time_limit}).refusal.empty(),
+                    "a clip from the negative limit");
+            check(set_sequence_range(document, sequence, Time{0}, Time{0}).refusal == positive, "zero duration");
+            check(set_sequence_range(document, sequence, Time{0}, Time{-5}).refusal == positive, "negative duration");
+            check(add_clip(document, track, frame(200), Time{0}).refusal == positive, "a clip without a duration");
+            check(add_clip(document, track, Time{time_limit + 1}, Time{0}).refusal == beyond,
+                    "a time beyond the limit comes before the duration");
+            // 7 fps is exact (705,600,000 flicks are 7 * 100,800,000), so 11 fps stands for an inexact rate.
+            check(set_sequence_rate(document, sequence, {11, 1}).refusal == rate, "inexact");
+            check(set_sequence_rate(document, sequence, {7, 1}).refusal.empty(), "7 fps is exact");
+            check(set_sequence_rate(document, sequence, {24, 0}).refusal == rate &&
+                    set_sequence_rate(document, sequence, {-24, 1}).refusal == rate, "a rate without positive parts");
+            check(set_sequence_rate(document, sequence, {24000, 1001}).refusal.empty(), "an exact rate");
+            check(set_clip_ranges(document, {{"clip-b", frame(48), frame(48), Time{time_limit}}}).refusal.empty() &&
+                    set_clip_ranges(document, {{"clip-b", frame(48), frame(48), Time{-time_limit}}}).refusal.empty(),
+                    "offsets at the limit");
+            check(set_clip_ranges(document, {{"clip-b", frame(48), frame(48), Time{time_limit + 1}}}).refusal ==
+                    beyond && set_clip_ranges(document, {{"clip-b", frame(48), frame(48), Time{-time_limit - 1}}})
+                    .refusal == beyond, "offsets beyond the limit");
+            check(set_clip_ranges(document, {{"clip-b", Time{time_limit - 5}, Time{10}}}).refusal == beyond,
+                    "a clip end beyond the limit");
+            check(set_clip_ranges(document, {{"clip-b", frame(48), Time{0}}}).refusal == positive,
+                    "a clip range without a duration");
+            check(split_clip(document, "clip-a", Time{time_limit + 1}).refusal == beyond &&
+                    split_clip(document, "clip-a", Time{-time_limit - 1}).refusal == beyond,
+                    "a split beyond the limit");
+            // The right half's offset continues the content time, so it can reach beyond the limit.
+            document.apply(Change().set("clip-b", offset_property, Time{time_limit - 5}));
+            check(split_clip(document, "clip-b", frame(48) + Time{6}).refusal == beyond, "a continued offset beyond");
+            check(split_clip(document, "clip-b", frame(48) + Time{5}).refusal.empty(), "a continued offset at it");
+            // The accepted edits at the limit apply and undo exactly.
+            round_trip(document, split_clip(document, "clip-b", frame(48) + Time{5}));
+            round_trip(document, set_sequence_range(document, sequence, Time{-time_limit}, Time{time_limit}));
+            round_trip(document, add_clip(document, track, Time{time_limit - 10}, Time{10}));
+            round_trip(document, add_clip(document, track, Time{-time_limit}, Time{time_limit}));
+            round_trip(document, set_sequence_rate(document, sequence, {24000, 1001}));
+        }},
+        {"clips_on_one_track_cannot_overlap", [] {
+            TwoClips setup;
+            auto& document = setup.document;
+            const auto& track = setup.track;
+            const std::string overlap = "Clips on one track cannot overlap.";
+            check(add_clip(document, track, frame(40), frame(10)).refusal == overlap, "overlap");
+            // Ranges are half-open, so clips that touch do not overlap; one flick more does.
+            check(add_clip(document, track, frame(96) - Time{1}, frame(10)).refusal == overlap, "one flick over");
+            round_trip(document, add_clip(document, track, frame(96), frame(10)));
+            const auto added = document.children(track).back();
+            check(document.children(track).size() == 3 && name(document, added) == "Clip 3" &&
+                    time_of(document, added, start_property) == frame(96) &&
+                    time_of(document, added, duration_property) == frame(10) &&
+                    stored_or(document, added, offset_property, Time{1}) == Time{}, "the added clip");
+            check(set_clip_ranges(document, {{"clip-a", frame(48), frame(48)}, {"clip-b", frame(0), frame(48)}})
+                    .refusal.empty(), "a swap was refused");
+            round_trip(document, set_clip_ranges(document, {{"clip-a", frame(48), frame(48)},
+                    {"clip-b", frame(0), frame(48)}}));
+            check(time_of(document, "clip-a", start_property) == frame(48) &&
+                    time_of(document, "clip-b", start_property) == frame(0), "the swap");
+            check(set_clip_ranges(document, {{"clip-a", frame(0), frame(48)}}).refusal == overlap, "half a swap");
+            check(add_clip(document, track, frame(-48), frame(48)).refusal.empty(), "a negative start was refused");
+            // A clip listed twice takes its last entry.
+            check(set_clip_ranges(document, {{"clip-b", frame(40), frame(48)}, {"clip-b", frame(0), frame(48)}})
+                    .change.empty(), "an earlier entry counted");
+            check(set_clip_ranges(document, {{"clip-b", frame(0), frame(48)}, {"clip-b", frame(40), frame(48)}})
+                    .refusal == overlap, "the last entry did not count");
+            // Clips that overlap already, which only a hand-edited document holds, block only an edit that lists one.
+            document.apply(Change().create_child(track, "hand-1", clip_type, clip_at(frame(200).flicks,
+                    frame(20).flicks)).create_child(track, "hand-2", clip_type, clip_at(frame(210).flicks,
+                    frame(20).flicks)));
+            round_trip(document, set_clip_ranges(document, {{"clip-a", frame(120), frame(10)}}));
+            check(set_clip_ranges(document, {{"hand-1", frame(205), frame(20)}}).refusal == overlap,
+                    "a listed clip that still overlaps");
+            check(add_clip(document, track, frame(225), frame(10)).refusal == overlap, "a clip over the later one");
+            round_trip(document, set_clip_ranges(document, {{"hand-1", frame(180), frame(20)}}));
+            // A clip the index cannot read, and a clip on another track, take no part.
+            document.apply(Change().create_child(track, "unread", clip_type, clip_at(frame(300).flicks, 0)));
+            round_trip(document, add_clip(document, track, frame(290), frame(20)));
+            round_trip(document, add_track(document, setup.sequence));
+            round_trip(document, add_clip(document, document.children(setup.sequence).back(), frame(0), frame(400)));
+            check(set_clip_ranges(document, {}).refusal == "Select a clip.", "an empty list");
+            check(set_clip_ranges(document, {{"missing", frame(0), frame(1)}}).refusal == "The clip does not exist." &&
+                    set_clip_ranges(document, {{track, frame(0), frame(1)}}).refusal == "The clip does not exist.",
+                    "a missing clip");
+            check(add_clip(document, "clip-a", frame(500), frame(1)).refusal == "The track does not exist." &&
+                    add_clip(document, setup.sequence, frame(500), frame(1)).refusal == "The track does not exist.",
+                    "a missing track");
+        }},
+        {"split_keeps_every_value", [] {
+            auto document = split_fixture();
+            AnimationIndex live(document, "sequence-1");
+            const auto before = sample(document, "sequence-1", -20, 120);
+            check(same_samples(sample(live, -20, 120), before), "the live index");
+            const auto edit = split_clip(document, "clip-s", frame(25));
+            const auto right = "clip-" + std::to_string(document.size() + 1);
+            round_trip(document, edit);
+            check(same_samples(sample(document, "sequence-1", -20, 120), before), "the split changed a value");
+            check(same_samples(sample(live, -20, 120), before), "the split changed a value in the live index");
+            // The new clip lies right after the split one and continues its content time.
+            const auto& clips = document.children("track-1");
+            check(clips.size() == 4 && clips[1] == "clip-s" && clips[2] == right, "the new clip's place");
+            check(time_of(document, "clip-s", start_property) == Time{} &&
+                    time_of(document, "clip-s", duration_property) == frame(25) &&
+                    time_of(document, "clip-s", offset_property) == frame(12), "the left half");
+            check(time_of(document, right, start_property) == frame(25) &&
+                    time_of(document, right, duration_property) == frame(71) &&
+                    time_of(document, right, offset_property) == frame(37) && name(document, right) == "Clip 4",
+                    "the right half");
+            // Every channel and key is copied with its properties, keys outside the right half included.
+            const std::vector<std::string> originals = {"channel-x", "channel-y", "channel-c"};
+            const auto& channels = document.children(right);
+            check(channels.size() == originals.size(), "the copied channels");
+            for (std::size_t i = 0; i < channels.size(); ++i) {
+                check(document.type(channels[i]) == channel_type &&
+                        document.properties(channels[i]) == document.properties(originals[i]), "a channel's copy");
+                const auto &keys = document.children(channels[i]), &source = document.children(originals[i]);
+                check(keys.size() == source.size(), "the copied keys");
+                for (std::size_t k = 0; k < keys.size(); ++k)
+                    check(document.type(keys[k]) == key_type &&
+                            document.properties(keys[k]) == document.properties(source[k]), "a key's copy");
+            }
+            const std::string inside = "The time must lie inside the clip.";
+            check(split_clip(document, "clip-s", time_of(document, "clip-s", start_property)).refusal == inside,
+                    "edge");
+            check(split_clip(document, "clip-s", frame(25)).refusal == inside &&
+                    split_clip(document, right, frame(25)).refusal == inside &&
+                    split_clip(document, right, frame(96)).refusal == inside, "the halves' edges");
+            check(split_clip(document, "clip-s", Time{-1}).refusal == inside &&
+                    split_clip(document, right, frame(96) + Time{1}).refusal == inside, "times outside the clip");
+            check(split_clip(document, "clip-s", Time{1}).refusal.empty() &&
+                    split_clip(document, "clip-s", frame(25) - Time{1}).refusal.empty(), "a flick inside the edges");
+            document.apply(Change().create_child("track-1", "empty-clip", clip_type, clip_at(frame(200).flicks, 0)));
+            check(split_clip(document, "empty-clip", frame(200)).refusal == inside, "a clip the index cannot read");
+            check(split_clip(document, "missing", frame(10)).refusal == "The clip does not exist." &&
+                    split_clip(document, "track-1", frame(10)).refusal == "The clip does not exist.", "a missing clip");
+            // Splits on a key, a flick inside each edge and between keys on both sides keep every value too.
+            round_trip(document, split_clip(document, right, frame(48)));
+            const auto last = document.children("track-1")[3];
+            check(time_of(document, last, start_property) == frame(48), "the split at a key");
+            round_trip(document, split_clip(document, "clip-s", Time{1}));
+            round_trip(document, split_clip(document, last, frame(96) - Time{1}));
+            round_trip(document, split_clip(document, "clip-z", frame(20)));
+            check(same_samples(sample(document, "sequence-1", -20, 120), before) &&
+                    same_samples(sample(live, -20, 120), before), "later splits changed a value");
+        }},
+        {"delete_carries_and_drops_empty_channels", [] {
+            auto document = delete_fixture();
+            AnimationIndex live(document, "sequence-1");
+            check_index_current(document, live);
+            // delete {clip-x, key-x1, key-y}: clip-x goes with its subtree, carrying key-x1, and channel-y with its key
+            const auto edit = delete_items(document, {"clip-x", "key-x1", "key-y"});
+            check(edit.change.edits().size() == 2, "a carried key or an emptied channel's key was removed alone");
+            round_trip(document, edit);
+            check(!document.contains("clip-x") && !document.contains("channel-x") && !document.contains("key-x2"),
+                    "clip-x");
+            const auto channel_y = "channel-y", clip_of_y = "clip-y";
+            check(!document.contains(channel_y) && document.contains(clip_of_y), "channel or clip");
+            check(document.contains("channel-w"), "another channel of the clip");
+            check_index_current(document, live);
+            // A channel with a key left stays; its last key takes it, and the clip stays without channels.
+            round_trip(document, delete_items(document, {"key-w1"}));
+            check(document.contains("channel-w") && document.contains("key-w2"), "a channel with a key left");
+            round_trip(document, delete_items(document, {"key-w2", "key-w2"}));
+            check(!document.contains("channel-w") && document.contains("clip-y") &&
+                    document.children("clip-y").empty(), "the emptied channel");
+            check_index_current(document, live);
+            check(delete_items(document, {"cube-1"}).refusal == "The item does not exist.", "a cube");
+            check(delete_items(document, {"clip-y", "missing"}).refusal == "The item does not exist.",
+                    "a missing item");
+            check(delete_items(document, {}).refusal == "Select a key, clip or track.", "empty");
+            document.apply(Change().create_child("cube-1", "stray-key", key_type, key_at(0, 1)));
+            check(delete_items(document, {"stray-key"}).refusal == "The item does not exist.", "a key off the schema");
+            // A channel listed with one of its keys carries it, and a track carries its clips.
+            auto again = delete_fixture();
+            const auto carried = delete_items(again, {"key-w1", "channel-w", "track-1", "clip-y"});
+            check(carried.change.edits().size() == 1 && carried.change.edits()[0].id == "track-1", "the carry rule");
+            round_trip(again, carried);
+            check(again.children("sequence-1").empty() && again.contains("cube-1"), "the track");
+        }},
+        {"deleting_down_to_the_sequence_leaves_an_index_that_evaluates_nothing", [] {
+            auto document = keyed_cube();
+            const auto sequence = first_sequence(document);
+            auto index = std::make_shared<AnimationIndex>(document, sequence);
+            EvaluatedView view(document);
+            view.add_provider(animation_provider(index));
+            view.set_time(frame(24));
+            check(view_x(view) == 2, "the keyed value");
+            const auto track = document.children(sequence)[0];
+            const auto clip = document.children(track)[0];
+            const auto channel = document.children(clip)[0];
+            std::vector<Change> undo;
+            const auto keys = document.children(channel);
+            undo.push_back(round_trip(document, delete_items(document, keys)));
+            check(!document.contains(channel) && document.contains(clip) && view_x(view) == 0, "the last keys");
+            check_index_current(document, *index);
+            undo.push_back(round_trip(document, delete_items(document, {clip})));
+            check_index_current(document, *index);
+            undo.push_back(round_trip(document, delete_items(document, {track})));
+            check(document.children(sequence).empty(), "the last track");
+            check_index_current(document, *index);
+            undo.push_back(round_trip(document, delete_items(document, {sequence})));
+            Recorder out;
+            index->evaluate(frame(24), out);
+            check(!document.contains(sequence) && index->sequence() == sequence && out.values.empty() &&
+                    view_x(view) == 0, "a deleted sequence drove something");
+            check_index_current(document, *index);
+            while (!undo.empty()) {
+                document.apply(undo.back());
+                undo.pop_back();
+            }
+            check(view_x(view) == 2, "undo did not bring the value back");
+            check_index_current(document, *index);
+            // With a second sequence in the document, the index still follows the deleted one's ID.
+            round_trip(document, add_sequence(document));
+            round_trip(document, delete_items(document, {sequence}));
+            out = Recorder();
+            index->evaluate(frame(24), out);
+            check(out.values.empty() && view_x(view) == 0 && document.size() == 3, "the second sequence");
+        }},
+        {"structure_edits_reach_a_live_index_and_undo_exactly", [] {
+            auto document = split_fixture();
+            AnimationIndex live(document, "sequence-1");
+            check_index_current(document, live);
+            std::vector<Change> undo;
+            const auto step = [&](const AnimationEdit& edit) {
+                undo.push_back(round_trip(document, edit));
+                check_index_current(document, live);
+            };
+            step(add_track(document, "sequence-1"));
+            const auto added_track = document.children("sequence-1").back();
+            step(add_clip(document, added_track, frame(10), frame(30)));
+            const auto added_clip = document.children(added_track).back();
+            Transform scaled;
+            scaled.scale.x = 3;
+            step(key_property(document, {"cube-1", "transform", {"scale.x"}, scaled, frame(20), "sequence-1"}));
+            check(document.children(added_clip).size() == 1, "the key went to the added clip");
+            step(set_tracks_mute(document, {"track-1"}, true));
+            step(set_tracks_mute(document, {"track-1", added_track}, false));
+            step(set_clip_ranges(document, {{added_clip, frame(5), frame(40), frame(3)}}));
+            step(set_clip_ranges(document, {{"clip-z", frame(-10), frame(30)}}));
+            step(split_clip(document, added_clip, frame(20)));
+            step(split_clip(document, "clip-s", frame(50)));
+            step(set_sequence_range(document, "sequence-1", frame(-24), frame(480)));
+            step(set_sequence_rate(document, "sequence-1", {30, 1}));
+            step(add_sequence(document, "Second"));
+            step(delete_items(document, {"key-x30", "channel-y", added_track}));
+            step(delete_items(document, {"track-2"}));
+            while (!undo.empty()) {
+                document.apply(undo.back());
+                undo.pop_back();
+                check_index_current(document, live);
+            }
+            check(same_document(document, split_fixture()), "undoing every edit did not restore the fixture");
+        }},
+        {"structure_edits_name_per_type_and_never_reuse_an_id", [] {
+            Document document;
+            document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}}));
+            // The same document gives the same change.
+            const auto first = add_sequence(document), twin = add_sequence(document);
+            check(first.change.edits().size() == twin.change.edits().size(), "a builder is not deterministic");
+            for (std::size_t i = 0; i < first.change.edits().size(); ++i) {
+                const auto &a = first.change.edits()[i], &b = twin.change.edits()[i];
+                check(a.kind == b.kind && a.id == b.id && a.type == b.type && a.parent == b.parent &&
+                        a.properties == b.properties && a.position == b.position, "a builder is not deterministic");
+            }
+            document.apply(first.change);
+            const auto sequence = first_sequence(document);
+            check(sequence == "sequence-2" && name(document, sequence) == "Sequence 1", "the first sequence");
+            // Undo, redo, then create again: the new sequence takes neither an ID nor a name in use.
+            const auto undo = document.apply(add_sequence(document).change);
+            check(name(document, document.roots().back()) == "Sequence 2", "the second sequence");
+            document.apply(document.apply(undo));
+            round_trip(document, add_sequence(document));
+            check(document.roots().size() == 4 && name(document, document.roots().back()) == "Sequence 3",
+                    "a sequence after undo and redo");
+            round_trip(document, add_track(document, sequence));
+            check(name(document, document.children(sequence).back()) == "Track 2", "the second track");
+            document.apply(Change().set(document.children(sequence)[0], "name", std::string("Track 3")));
+            round_trip(document, add_track(document, sequence));
+            check(name(document, document.children(sequence).back()) == "Track 4", "a name in use was given");
+            const auto track = document.children(sequence)[0];
+            round_trip(document, add_clip(document, track, Time{0}, frame(10)));
+            const auto clip = document.children(track)[0];
+            round_trip(document, split_clip(document, clip, frame(5)));
+            round_trip(document, add_clip(document, track, frame(20), frame(10)));
+            const auto& clips = document.children(track);
+            check(clips.size() == 3 && name(document, clips[0]) == "Clip 1" && name(document, clips[1]) == "Clip 2" &&
+                    name(document, clips[2]) == "Clip 3", "the clips' names");
+            auto ids = document.objects();
+            std::sort(ids.begin(), ids.end());
+            check(std::adjacent_find(ids.begin(), ids.end()) == ids.end(), "two objects share an ID");
+        }},
+        {"structure_edits_refuse_in_order", [] {
+            TwoClips setup;
+            auto& document = setup.document;
+            const Time far{time_limit + 1};
+            const std::string no_sequence = "The sequence does not exist.", no_track = "The track does not exist.",
+                    no_clip = "The clip does not exist.", beyond = "A time must lie within about 74 days of zero.",
+                    positive = "A duration must be longer than zero.";
+            check(set_sequence_range(document, "missing", far, Time{0}).refusal == no_sequence &&
+                    set_sequence_range(document, setup.track, frame(0), frame(1)).refusal == no_sequence &&
+                    set_sequence_rate(document, "clip-a", {11, 1}).refusal == no_sequence, "a sequence first");
+            check(add_clip(document, "missing", far, Time{0}).refusal == no_track, "a track before its times");
+            check(add_clip(document, setup.track, far, Time{0}).refusal == beyond, "a time before a duration");
+            check(add_clip(document, setup.track, frame(40), Time{-1}).refusal == positive,
+                    "a duration before an overlap");
+            check(set_tracks_mute(document, {setup.track, "clip-a"}, true).refusal == no_track, "a clip as a track");
+            check(set_tracks_mute(document, {}, true).refusal == "Select a track.", "no track");
+            check(set_clip_ranges(document, {{"clip-a", far, Time{0}}, {"missing", frame(0), frame(1)}}).refusal ==
+                    no_clip, "a clip before any time");
+            check(set_clip_ranges(document, {{"clip-a", frame(0), Time{0}}, {"clip-b", far, frame(1)}}).refusal ==
+                    beyond, "a time before any duration");
+            check(set_clip_ranges(document, {{"clip-a", frame(48), frame(48)}, {"clip-b", frame(0), Time{0}}})
+                    .refusal == positive, "a duration before an overlap");
+            check(split_clip(document, "missing", far).refusal == no_clip, "a clip before the time");
+            check(split_clip(document, "clip-a", far).refusal == beyond, "a time beyond before one outside");
+            // An edit that changes nothing builds an empty change without a reason.
+            for (const auto& edit : {set_sequence_range(document, setup.sequence, Time{0}, frame(240)),
+                         set_sequence_rate(document, setup.sequence, {24, 1}),
+                         set_tracks_mute(document, {setup.track}, false),
+                         set_clip_ranges(document, {{"clip-a", Time{0}, frame(48)}})})
+                check(edit.change.empty() && edit.refusal.empty(), "an unchanged value was set");
+            // A track or sequence off the schema's places is none.
+            document.apply(Change().create_child("cube-1", "stray-track", track_type)
+                    .create_child("cube-1", "child-sequence", sequence_type));
+            check(add_clip(document, "stray-track", frame(500), frame(1)).refusal == no_track &&
+                    add_track(document, "child-sequence").refusal == no_sequence, "an item off the schema");
+        }},
         {"state_cost_follows_the_pairs_channels", [] {
             // The state of one pair asked in a clip of n and of 8n channels: a bound of 3.
             const auto run = [](ChannelClip& clip) {
@@ -2754,6 +3347,81 @@ int main() {
                 });
             };
             check(linear_cost(trial(small), trial(large)), "indexing grows faster than the component names");
+        }},
+        {"adding_a_clip_ignores_unrelated_objects", [] {
+            // A clip added to a track of 50 clips beside n and 8n unrelated objects: a bound of 3.
+            struct Setup {
+                Document document;
+                explicit Setup(int unrelated) : document(many_clips(50)) { add_unrelated(document, unrelated); }
+                Seconds run() {
+                    std::size_t edits = 0;
+                    const auto start = std::chrono::steady_clock::now();
+                    for (int i = 0; i < 2000; ++i)
+                        edits += add_clip(document, "track-1", Time{5000 + i * 10}, Time{10}).change.edits().size();
+                    const auto elapsed = std::chrono::steady_clock::now() - start;
+                    check(edits == 2000, "a clip was not built");
+                    return elapsed;
+                }
+            };
+            Setup small(10000), large(80000);
+            check(constant_cost([&] { return small.run(); }, [&] { return large.run(); }),
+                    "adding a clip grows with the document");
+        }},
+        {"adding_a_clip_costs_its_tracks_clips", [] {
+            // A clip added to a track of m and of 8m clips, which it walks once for the overlap and once for the name:
+            // a bound of 24.
+            const auto trial = [](int clips) {
+                auto document = std::make_shared<Document>(many_clips(clips));
+                return timed([] {}, [document, clips] {
+                    std::size_t edits = 0;
+                    for (int i = 0; i < 50; ++i)
+                        edits += add_clip(*document, "track-1", Time{clips * 100 + i * 10}, Time{10}).change.edits()
+                                .size();
+                    check(edits == 50, "a clip was not built");
+                });
+            };
+            check(linear_cost(trial(500), trial(4000)), "adding a clip grows faster than its track's clips");
+        }},
+        {"moving_a_tracks_clips_together_is_linear", [] {
+            // Every clip of a track of m and of 8m clips without channels moved by half a clip in one edit, as a drag
+            // does: a bound of 24. A check of each moved clip against every clip of the track measures about 29.
+            const auto trial = [](int clips) {
+                auto document = std::make_shared<Document>();
+                Change change;
+                change.create("sequence-1", sequence_type).create_child("sequence-1", "track-1", track_type);
+                auto ranges = std::make_shared<std::vector<ClipRange>>();
+                for (int i = 0; i < clips; ++i) {
+                    const auto clip = "clip-" + std::to_string(i);
+                    change.create_child("track-1", clip, clip_type, clip_at(i * 100, 100));
+                    ranges->push_back({clip, Time{i * 100 + 50}, Time{100}, {}});
+                }
+                document->apply(change);
+                return timed([] {}, [document, ranges, clips] {
+                    const auto edit = set_clip_ranges(*document, *ranges);
+                    check(edit.refusal.empty() && edit.change.edits().size() == std::size_t(clips),
+                            "the clips were not moved");
+                });
+            };
+            check(linear_cost(trial(4000), trial(32000)), "moving clips together is not linear");
+        }},
+        {"splitting_costs_its_clip_not_the_document", [] {
+            // A clip of three channels split beside n and 8n unrelated objects: a bound of 3.
+            struct Setup {
+                Document document;
+                explicit Setup(int unrelated) : document(split_fixture()) { add_unrelated(document, unrelated); }
+                Seconds run() {
+                    std::size_t edits = 0;
+                    const auto start = std::chrono::steady_clock::now();
+                    for (int i = 0; i < 1000; ++i)
+                        edits += split_clip(document, "clip-s", frame(25)).change.edits().size();
+                    const auto elapsed = std::chrono::steady_clock::now() - start;
+                    check(edits == 1000 * 11, "the split was not built");
+                    return elapsed;
+                }
+            };
+            Setup small(10000), large(80000);
+            check(constant_cost([&] { return small.run(); }, [&] { return large.run(); }),
+                    "a split grows with the document");
         }},
     });
 }
