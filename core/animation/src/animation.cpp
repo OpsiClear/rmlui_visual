@@ -1,6 +1,8 @@
 #include <rmlui_visual/animation.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <type_traits>
 #include <variant>
@@ -117,6 +119,71 @@ Number<Value>* component_field(Value& value, std::string_view component) {
     return nullptr;
 }
 
+// The end of the keys in [low, high) that pass the test, halving as std::partition_point does. It needs no ordering to
+// stay inside the range, so keys out of order still give a defined answer.
+template <typename Test>
+std::size_t passing_end(const std::vector<Key>& keys, std::size_t low, std::size_t high, Test test) {
+    while (low < high) {
+        const auto middle = low + (high - low) / 2;
+        if (test(keys[middle]))
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return low;
+}
+
+// The flicks from one time to a later one, exact in uint64 for any two int64 times.
+double flicks_between(Time from, Time to) {
+    return double(std::uint64_t(to.flicks) - std::uint64_t(from.flicks));
+}
+
+double linear(double from, double to, double fraction) {
+    const auto delta = to - from;
+    if (std::isfinite(delta)) return from + delta * fraction;
+    // Finite values whose difference overflows have opposite signs, so their mix cannot overflow. Like the form above,
+    // it is monotone in the fraction.
+    return from * (1 - fraction) + to * fraction;
+}
+
+// The segment from (t0, v0) to (t1, v1), with t1 > t0, and the handles of key i (right) and key i+1 (left).
+double bezier(double t0, double v0, double right_dt, double right_dv, double t1, double v1, double left_dt,
+        double left_dv, double t) {
+    const double span = t1 - t0;
+    // Handle times clamped into the segment, so time is monotonic in s.
+    const double x1 = std::clamp(right_dt, 0.0, span), x2 = span + std::clamp(left_dt, -span, 0.0);
+    const double y0 = v0, y1 = v0 + right_dv, y2 = v1 + left_dv, y3 = v1;
+    const double target = t - t0;
+    const auto x = [&](double s) {
+        const double r = 1 - s;
+        return 3 * r * r * s * x1 + 3 * r * s * s * x2 + s * s * s * span;
+    };
+    const auto dx = [&](double s) {
+        const double r = 1 - s;
+        return 3 * r * r * x1 + 6 * r * s * (x2 - x1) + 3 * s * s * (span - x2);
+    };
+    double s = target / span, low = 0, high = 1;
+    // Newton's method, kept inside the bracket, then bisection when it did not converge.
+    for (int i = 0; i < 8; ++i) {
+        const double error = x(s) - target;
+        if (std::abs(error) <= span * 1e-12) break;
+        if (error > 0)
+            high = s;
+        else
+            low = s;
+        const double slope = dx(s);
+        s = slope > 0 ? s - error / slope : (low + high) / 2;
+        if (s <= low || s >= high) s = (low + high) / 2;
+    }
+    for (int i = 0; i < 64 && high - low > 1e-12; ++i) {
+        if (std::abs(x(s) - target) <= span * 1e-12) break;
+        (x(s) > target ? high : low) = s;
+        s = (low + high) / 2;
+    }
+    const double r = 1 - s;
+    return r * r * r * y0 + 3 * r * r * s * y1 + 3 * r * s * s * y2 + s * s * s * y3;
+}
+
 }
 
 bool exact(FrameRate rate) {
@@ -169,6 +236,39 @@ std::optional<std::int64_t> frame_floor(Time time, FrameRate rate) {
     if (whole > largest + (between ? 0 : 1)) return {};
     const auto frames = whole + (between ? 1 : 0);
     return frames > largest ? std::numeric_limits<std::int64_t>::min() : -std::int64_t(frames);
+}
+
+std::optional<Interpolation> parse_interpolation(std::string_view name) {
+    if (name == "constant") return Interpolation::Constant;
+    if (name == "linear") return Interpolation::Linear;
+    if (name == "bezier") return Interpolation::Bezier;
+    return {};
+}
+
+std::optional<double> evaluate_keys(const std::vector<Key>& sorted, Time time) {
+    if (!within_time_limit(time)) return {};
+    const auto begin = passing_end(sorted, 0, sorted.size(), [](const Key& key) {
+        return key.time.flicks < -time_limit;
+    });
+    const auto end = passing_end(sorted, begin, sorted.size(), [](const Key& key) {
+        return key.time.flicks <= time_limit;
+    });
+    if (begin == end) return {};
+    if (time < sorted[begin].time) return sorted[begin].value;
+    // One past the last key at or before the time, so equal times step to the last of them. The floor of begin + 1
+    // only matters for keys out of order.
+    const auto after = std::max(passing_end(sorted, begin, end, [time](const Key& key) { return key.time <= time; }),
+            begin + 1);
+    const auto& key = sorted[after - 1];
+    if (after == end) return key.value;
+    const auto& next = sorted[after];
+    // A time on the key gives its value exactly. Out of order, the next key may not lie after the time; the key holds.
+    if (key.interpolation == Interpolation::Constant || !(key.time < time && time < next.time)) return key.value;
+    const auto span = flicks_between(key.time, next.time), elapsed = flicks_between(key.time, time);
+    if (key.interpolation == Interpolation::Bezier)
+        return bezier(0, key.value, double(key.right_time.flicks), key.right_value, span, next.value,
+                double(next.left_time.flicks), next.left_value, elapsed);
+    return linear(key.value, next.value, elapsed / span);
 }
 
 std::vector<std::string> components(const DocumentValue& value) {

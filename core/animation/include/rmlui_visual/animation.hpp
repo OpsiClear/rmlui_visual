@@ -58,6 +58,34 @@ double frame_at(Time time, FrameRate rate);
 // parts are not both positive, or for a frame outside int64.
 std::optional<std::int64_t> frame_floor(Time time, FrameRate rate);
 
+enum class Interpolation { Constant, Linear, Bezier };
+
+// "constant", "linear" or "bezier", exactly; nothing for any other name.
+std::optional<Interpolation> parse_interpolation(std::string_view name);
+
+struct Key {
+    Time time;
+    double value = 0;
+    // How the segment from this key to the next one moves.
+    Interpolation interpolation = Interpolation::Linear;
+    // Bezier handles relative to the key: left <= 0 <= right. A handle time beyond its segment, or on the wrong side
+    // of its key, is clamped into the segment when used, so time stays monotonic along the curve.
+    Time left_time, right_time;
+    double left_value = 0, right_value = 0;
+};
+
+// The value of one channel's keys at a time. The keys are sorted by time, stable for equal times (sibling order).
+// Keys beyond time_limit are left out, and a time beyond it, or a list with no key inside it, gives nothing.
+// - Before the first key the value is the first key's, and from the last key on it is the last key's.
+// - Between two keys the earlier key's interpolation applies. Keys at one time have no segment between them, so the
+//   value steps to the last of them at that time.
+// - A time on a key gives that key's value exactly, and linear values are monotone between two keys.
+// - A non-finite value or handle value makes the segments beside its key non-finite.
+// - Keys out of order still give a defined value: a key's, or one from the segment between two neighbours that hold
+//   the time between them.
+// The lookup is a binary search, so its cost grows with the logarithm of the number of keys.
+std::optional<double> evaluate_keys(const std::vector<Key>& sorted, Time time);
+
 // The components a value can animate: "" for a double; x, y, z for a Vec3; translation.x .. scale.z for a
 // Transform; r, g, b, a for a DocumentColor. Empty for any other type.
 std::vector<std::string> components(const DocumentValue& value);

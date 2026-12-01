@@ -4,12 +4,17 @@
 #include "check.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <random>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace rmlui_visual;
@@ -54,6 +59,56 @@ std::vector<DocumentValue> animatable_samples() {
     transform.scale = {7, 8, 9};
     return {DocumentValue(1.5), DocumentValue(Vec3{1, 2, 3}), DocumentValue(transform),
             DocumentValue(DocumentColor{0.1, 0.2, 0.3, 0.4})};
+}
+
+bool same_bits(double value, double expected) {
+    return std::memcmp(&value, &expected, sizeof(double)) == 0;
+}
+
+// Keys at increasing times with random gaps, values, interpolations and handles, some handles beyond the segment.
+std::vector<Key> random_keys(std::mt19937& random, int count) {
+    std::uniform_int_distribution<std::int64_t> gap(1, 50'000'000);
+    std::uniform_real_distribution<double> number(-1000, 1000);
+    std::uniform_int_distribution<int> kind(0, 2);
+    std::vector<Key> keys;
+    std::int64_t time = -std::int64_t(count) * 25'000'000;
+    for (int i = 0; i < count; ++i) {
+        time += gap(random);
+        Key key{Time{time}, number(random), Interpolation(kind(random))};
+        key.left_time = Time{-gap(random) * 2};
+        key.right_time = Time{gap(random) * 2};
+        key.left_value = number(random);
+        key.right_value = number(random);
+        keys.push_back(key);
+    }
+    return keys;
+}
+
+using Seconds = std::chrono::duration<double>;
+
+// The same queries among n keys, so a lookup that walks the keys shows as a cost that grows with n.
+Seconds lookups(int n, int queries) {
+    std::mt19937 random(1);
+    const auto keys = random_keys(random, n);
+    std::uniform_int_distribution<std::int64_t> any_time(keys.front().time.flicks, keys.back().time.flicks);
+    std::vector<Time> times;
+    for (int i = 0; i < queries; ++i) times.push_back(Time{any_time(random)});
+    double sum = 0;
+    const auto start = std::chrono::steady_clock::now();
+    for (const auto time : times) sum += *evaluate_keys(keys, time);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    check(std::isfinite(sum), "a lookup gave a non-finite value");
+    return elapsed;
+}
+
+// The fastest of three runs at each size, the sizes interleaved so a busy moment slows both alike.
+double cost_ratio(const std::function<Seconds()>& small, const std::function<Seconds()>& large) {
+    auto best_small = small(), best_large = large();
+    for (int i = 0; i < 2; ++i) {
+        best_small = std::min(best_small, small());
+        best_large = std::min(best_large, large());
+    }
+    return best_large / best_small;
 }
 
 }
@@ -300,6 +355,182 @@ int main() {
                     std::string(left_time_property) == "left_time" &&
                     std::string(frame_rate_denominator_property) == "frame_rate_denominator" &&
                     std::string(animation_track_kind) == "animation", "property names");
+        }},
+        {"single_and_duplicate_keys", [] {
+            check(!evaluate_keys({}, Time{0}), "no keys gave a value");
+            const std::vector<Key> one{{Time{100}, 4}};
+            check(*evaluate_keys(one, Time{-5}) == 4 && *evaluate_keys(one, Time{1000}) == 4,
+                    "one key is not constant");
+            const std::vector<Key> twin{{Time{0}, 0}, {Time{10}, 1}, {Time{10}, 5}, {Time{20}, 5}};
+            check(*evaluate_keys(twin, Time{9}) < 1 && *evaluate_keys(twin, Time{10}) == 5, "duplicates do not step");
+            Key a{Time{10}, 0, Interpolation::Bezier}, b{Time{10}, 1};
+            check(*evaluate_keys({a, b}, Time{10}) == 1, "a zero-length bezier segment");
+        }},
+        {"interpolations_at_ends_and_midpoint", [] {
+            Key a{Time{0}, 0}, b{Time{100}, 10};
+            check(*evaluate_keys({a, b}, Time{50}) == 5, "linear midpoint");
+            a.interpolation = Interpolation::Constant;
+            check(*evaluate_keys({a, b}, Time{99}) == 0 && *evaluate_keys({a, b}, Time{100}) == 10, "constant");
+            a.interpolation = Interpolation::Bezier;
+            a.right_time = Time{33};
+            b.left_time = Time{-33};
+            const double mid = *evaluate_keys({a, b}, Time{50});
+            check(std::abs(mid - 5) < 1e-9, "a symmetric ease is not at the midpoint");
+            check(*evaluate_keys({a, b}, Time{10}) < 1, "the ease does not start slowly");
+        }},
+        {"extreme_handles_stay_finite_and_hit_the_keys", [] {
+            // Handles far outside the segment are clamped into it, so the solve stays defined everywhere.
+            Key a{Time{0}, 0, Interpolation::Bezier, Time{0}, Time{1'000'000}, 0, 1e6};
+            Key b{Time{100}, 1, Interpolation::Linear, Time{-1'000'000}, Time{0}, -1e6, 0};
+            for (std::int64_t t = 0; t <= 100; ++t)
+                check(std::isfinite(*evaluate_keys({a, b}, Time{t})), "a non-finite value");
+            check(*evaluate_keys({a, b}, Time{0}) == 0 && *evaluate_keys({a, b}, Time{100}) == 1, "the ends moved");
+        }},
+        {"interpolation_names_parse_exactly", [] {
+            check(parse_interpolation("constant") == Interpolation::Constant &&
+                    parse_interpolation("linear") == Interpolation::Linear &&
+                    parse_interpolation("bezier") == Interpolation::Bezier, "the three names");
+            for (const auto* name : {"", "Linear", "LINEAR", " linear", "linear ", "cubic", "step", "bezier.", "none"})
+                check(!parse_interpolation(name), "an unknown interpolation name");
+            check(!parse_interpolation(std::string_view("linear\0", 7)), "a name with a trailing null");
+        }},
+        {"keys_hold_their_values_exactly", [] {
+            std::mt19937 random(1);
+            for (int round = 0; round < 20; ++round) {
+                auto keys = random_keys(random, 50);
+                keys[3].value = -0.0;
+                keys[10].value = 1e-310;
+                keys[20].value = std::nextafter(1.0, 2.0);
+                for (const auto& key : keys)
+                    check(same_bits(*evaluate_keys(keys, key.time), key.value), "a key's time does not give its value");
+                check(same_bits(*evaluate_keys(keys, keys.front().time - Time{1}), keys.front().value) &&
+                        same_bits(*evaluate_keys(keys, Time{-time_limit}), keys.front().value), "before the first key");
+                check(same_bits(*evaluate_keys(keys, keys.back().time + Time{1}), keys.back().value) &&
+                        same_bits(*evaluate_keys(keys, Time{time_limit}), keys.back().value), "after the last key");
+            }
+            // Three keys at one time step to the last of them from that time on, whatever their interpolations.
+            const std::vector<Key> triple{{Time{0}, 0}, {Time{10}, 1, Interpolation::Bezier},
+                    {Time{10}, 2, Interpolation::Constant}, {Time{10}, 3}, {Time{20}, 4}};
+            check(*evaluate_keys(triple, Time{9}) == 0.9 && *evaluate_keys(triple, Time{10}) == 3 &&
+                    *evaluate_keys(triple, Time{15}) == 3.5, "three keys at one time");
+        }},
+        {"linear_is_monotone_even_far_apart", [] {
+            constexpr auto largest = std::numeric_limits<double>::max();
+            const std::vector<std::pair<double, double>> ends = {{0, 1}, {1, 0}, {0.1, 0.3}, {-1e300, 1e300},
+                    {-largest, largest}, {largest, -largest}, {largest, largest}, {5, 5}, {1e-300, 2e-300}};
+            std::mt19937_64 random(1);
+            std::uniform_int_distribution<std::int64_t> any_time(-time_limit, time_limit);
+            for (const auto& [from, to] : ends) {
+                // Keys at both ends of the evaluated range, 2^53 flicks apart.
+                const std::vector<Key> keys{{Time{-time_limit}, from}, {Time{time_limit}, to}};
+                std::vector<std::int64_t> times = {-time_limit, -time_limit + 1, -1, 0, 1, time_limit - 1, time_limit};
+                for (int i = 0; i < 4000; ++i) times.push_back(any_time(random));
+                std::sort(times.begin(), times.end());
+                double previous = from;
+                for (const auto t : times) {
+                    const auto value = *evaluate_keys(keys, Time{t});
+                    check(std::isfinite(value), "a linear value is not finite");
+                    check(to >= from ? value >= previous : value <= previous, "linear is not monotone");
+                    previous = value;
+                }
+                check(same_bits(previous, to), "the far key moved");
+            }
+            check(*evaluate_keys({{Time{-time_limit}, 0}, {Time{time_limit}, 1}}, Time{0}) == 0.5, "the far midpoint");
+            check(*evaluate_keys({{Time{-time_limit}, 5}, {Time{time_limit}, 5}}, Time{12345}) == 5, "a flat segment");
+        }},
+        {"bezier_follows_its_handles", [] {
+            // Handles a third of the way along a straight line reproduce the line.
+            Key a{Time{0}, 2, Interpolation::Bezier, Time{0}, Time{100}, 0, 1};
+            Key b{Time{300}, 5, Interpolation::Linear, Time{-100}, Time{0}, -1, 0};
+            for (std::int64_t t = 0; t <= 300; ++t)
+                check(std::abs(*evaluate_keys({a, b}, Time{t}) - (2 + 3.0 * double(t) / 300)) < 1e-9,
+                        "line handles do not give the line");
+            // Flat handles of different lengths ease from one value to the next, monotone in time.
+            const std::int64_t span = 3'000'000'000;
+            a = {Time{0}, 0, Interpolation::Bezier, Time{0}, Time{span / 3}, 0, 0};
+            b = {Time{span}, 1, Interpolation::Linear, Time{-span * 2 / 3}, Time{0}, 0, 0};
+            double previous = 0;
+            for (std::int64_t t = 0; t <= span; t += span / 3000) {
+                const auto value = *evaluate_keys({a, b}, Time{t});
+                check(value >= previous - 1e-12 && value <= 1 + 1e-12, "an ease is not monotone");
+                previous = value;
+            }
+            // Crossed handles, each reaching the other key: time stays monotone in the curve, so the solve holds.
+            a.right_time = Time{span};
+            b.left_time = Time{-span};
+            for (std::int64_t t = 0; t <= span; t += span / 3000) {
+                const auto value = *evaluate_keys({a, b}, Time{t});
+                check(std::isfinite(value) && value >= -1e-12 && value <= 1 + 1e-12, "crossed handles");
+            }
+            check(*evaluate_keys({a, b}, Time{0}) == 0 && *evaluate_keys({a, b}, Time{span}) == 1, "crossed ends");
+            // Keys at both ends of the range with handles far beyond it.
+            a = {Time{-time_limit}, -1, Interpolation::Bezier, Time{0}, Time{int64_max}, 0, 1};
+            b = {Time{time_limit}, 1, Interpolation::Linear, Time{int64_min}, Time{0}, -1, 0};
+            check(std::abs(*evaluate_keys({a, b}, Time{0})) < 1e-9, "a far symmetric bezier");
+        }},
+        {"keys_beyond_the_limit_are_ignored", [] {
+            const std::vector<Key> keys{{Time{int64_min}, -100}, {Time{-time_limit - 1}, -50}, {Time{-time_limit}, 0},
+                    {Time{time_limit}, 10}, {Time{time_limit + 1}, 50}, {Time{int64_max}, 100}};
+            check(*evaluate_keys(keys, Time{-time_limit}) == 0 && *evaluate_keys(keys, Time{0}) == 5 &&
+                    *evaluate_keys(keys, Time{time_limit}) == 10, "keys inside the limit");
+            check(!evaluate_keys(keys, Time{time_limit + 1}) && !evaluate_keys(keys, Time{-time_limit - 1}) &&
+                    !evaluate_keys(keys, Time{int64_max}) && !evaluate_keys(keys, Time{int64_min}),
+                    "a time beyond the limit gave a value");
+            const std::vector<Key> one_inside{{Time{int64_min}, -1}, {Time{7}, 3}, {Time{int64_max}, 1}};
+            check(*evaluate_keys(one_inside, Time{-time_limit}) == 3 && *evaluate_keys(one_inside, Time{0}) == 3 &&
+                    *evaluate_keys(one_inside, Time{time_limit}) == 3, "a key beyond the limit was held");
+            const std::vector<Key> outside{{Time{int64_min}, -1}, {Time{-time_limit - 1}, 0, Interpolation::Bezier},
+                    {Time{time_limit + 1}, 1}, {Time{int64_max}, 2}};
+            for (const auto t : {int64_min, -time_limit - 1, -time_limit, std::int64_t(0), time_limit, int64_max})
+                check(!evaluate_keys(outside, Time{t}), "keys beyond the limit gave a value");
+        }},
+        {"malformed_keys_stay_defined", [] {
+            // Keys out of order still give a finite value at every time, and linear keys one within their range.
+            std::mt19937 random(1);
+            auto keys = random_keys(random, 200);
+            std::shuffle(keys.begin(), keys.end(), random);
+            std::uniform_int_distribution<std::int64_t> any_time(-6'000'000'000, 6'000'000'000);
+            std::vector<Time> times = {Time{int64_min}, Time{-time_limit}, Time{0}, Time{time_limit}, Time{int64_max}};
+            for (int i = 0; i < 4000; ++i) times.push_back(Time{any_time(random)});
+            for (const auto& key : keys) times.push_back(key.time);
+            for (const auto time : times) {
+                const auto value = evaluate_keys(keys, time);
+                check(within_time_limit(time) ? value && std::isfinite(*value) : !value, "keys out of order");
+            }
+            for (auto& key : keys) key.interpolation = Interpolation::Linear;
+            for (const auto time : times) {
+                const auto value = evaluate_keys(keys, time);
+                check(!value || (*value >= -1000 && *value <= 1000), "linear keys out of order left their range");
+            }
+            // A non-finite value reaches only the segments beside its key.
+            const auto nan = std::numeric_limits<double>::quiet_NaN();
+            const auto infinity = std::numeric_limits<double>::infinity();
+            const std::vector<Key> holes{{Time{0}, 0}, {Time{10}, nan}, {Time{20}, 2}, {Time{30}, 3},
+                    {Time{40}, infinity}, {Time{50}, 5}};
+            check(*evaluate_keys(holes, Time{0}) == 0 && std::isnan(*evaluate_keys(holes, Time{5})) &&
+                    std::isnan(*evaluate_keys(holes, Time{10})) && std::isnan(*evaluate_keys(holes, Time{15})) &&
+                    *evaluate_keys(holes, Time{20}) == 2 && *evaluate_keys(holes, Time{25}) == 2.5 &&
+                    *evaluate_keys(holes, Time{30}) == 3 && !std::isfinite(*evaluate_keys(holes, Time{35})) &&
+                    *evaluate_keys(holes, Time{40}) == infinity && !std::isfinite(*evaluate_keys(holes, Time{45})) &&
+                    *evaluate_keys(holes, Time{50}) == 5, "a non-finite key value");
+            // A non-finite handle value spoils its segment only, and the keys keep their values.
+            Key a{Time{0}, 0, Interpolation::Bezier, Time{0}, Time{10}, 0, infinity}, b{Time{30}, 1};
+            check(!std::isfinite(*evaluate_keys({a, b}, Time{15})) && *evaluate_keys({a, b}, Time{0}) == 0 &&
+                    *evaluate_keys({a, b}, Time{30}) == 1, "a non-finite handle value");
+            // Handle times on the wrong side of their key are clamped to it, as are handles at int64's ends.
+            const Key c{Time{0}, 0, Interpolation::Bezier, Time{5'000}, Time{-5'000}, 7, -7};
+            const Key d{Time{100}, 1, Interpolation::Linear, Time{900}, Time{-900}, 3, 3};
+            const Key e{Time{0}, 0, Interpolation::Bezier, Time{int64_min}, Time{int64_max}, 0, 1};
+            const Key f{Time{100}, 1, Interpolation::Linear, Time{int64_min}, Time{int64_max}, -1, 0};
+            for (std::int64_t t = 0; t <= 100; ++t)
+                check(std::isfinite(*evaluate_keys({c, d}, Time{t})) && std::isfinite(*evaluate_keys({e, f}, Time{t})),
+                        "a handle beyond its segment");
+            check(*evaluate_keys({c, d}, Time{0}) == 0 && *evaluate_keys({c, d}, Time{100}) == 1, "clamped ends");
+        }},
+        {"lookup_cost_is_logarithmic", [] {
+            // The same 50,000 lookups among 1,024 and 8,192 keys; a walk over the keys would cost eight times more.
+            const auto ratio = cost_ratio([] { return lookups(1024, 50'000); }, [] { return lookups(8192, 50'000); });
+            check(ratio < 3, "a lookup grows with the number of keys");
         }},
     });
 }
