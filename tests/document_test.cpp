@@ -457,5 +457,17 @@ int main() {
             document.apply(Change().set("e", "size", 3.0));
             check(other.contains("x"), "a listener could not edit another document");
         }},
+        {"replace_refuses_a_notifying_source", [] {
+            Document source;
+            source.apply(Change().create("x", "cube"));
+            Document target;
+            bool refused = false;
+            source.subscribe([&](const DocumentChange&) {
+                try { target.replace(std::move(source)); } catch (const std::logic_error&) { refused = true; }
+            });
+            source.apply(Change().set("x", "size", 1.0));
+            check(refused && source.contains("x") && target.size() == 0 && target.revision() == 0,
+                "a document took the content of a document that was notifying");
+        }},
     });
 }

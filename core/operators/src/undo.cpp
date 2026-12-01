@@ -15,6 +15,21 @@ UndoStack::UndoStack(Document& document, std::size_t limit) : document_(document
 
 UndoStack::~UndoStack() { document_.unsubscribe(subscription_); }
 
+Change UndoStack::apply(const Change& change) {
+    const auto revision = document_.revision();
+    try {
+        return document_.apply(change);
+    } catch (...) {
+        // A listener threw after the change was made, so the steps no longer match the document. Serial 0 is
+        // never issued, so the document stays modified until the next save.
+        if (document_.revision() != revision) {
+            clear();
+            saved_ = 0;
+        }
+        throw;
+    }
+}
+
 void UndoStack::trim() {
     if (steps_.size() <= limit_) return;
     const auto dropped = steps_.size() - limit_;
@@ -25,7 +40,7 @@ void UndoStack::trim() {
 void UndoStack::commit(std::string label, const Change& change, std::string_view merge_key) {
     if (change.empty()) return;
     const auto clears = clears_;
-    auto inverse = document_.apply(change);
+    auto inverse = apply(change);
     if (inverse.empty() || clears_ != clears) return;
     if (group_depth_ > 0) {
         // The group undoes in reverse order, so each new inverse goes in front.
@@ -85,7 +100,7 @@ bool UndoStack::undo() {
     if (cursor_ == 0) return false;
     mergeable_ = false;
     const auto clears = clears_;
-    document_.apply(steps_[cursor_ - 1].inverse);
+    apply(steps_[cursor_ - 1].inverse);
     if (clears_ == clears) --cursor_;
     return true;
 }
@@ -95,7 +110,7 @@ bool UndoStack::redo() {
     if (cursor_ == steps_.size()) return false;
     mergeable_ = false;
     const auto clears = clears_;
-    document_.apply(steps_[cursor_].forward);
+    apply(steps_[cursor_].forward);
     if (clears_ == clears) ++cursor_;
     return true;
 }

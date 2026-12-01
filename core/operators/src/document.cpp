@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -386,6 +387,7 @@ Change Document::apply(const Change& change) {
 
 void Document::replace(Document&& other) {
     if (notifying_) throw std::logic_error("replace while the document notifies its listeners");
+    if (other.notifying_) throw std::logic_error("replace from a document that notifies its listeners");
     if (&other != this) {
         objects_ = std::move(other.objects_);
         roots_ = std::move(other.roots_);
@@ -406,12 +408,18 @@ void Document::notify(const DocumentChange& change) {
     notifying_ = true;
     std::vector<std::size_t> tokens;
     for (const auto& entry : listeners_) tokens.push_back(entry.first);
+    std::exception_ptr failure;
     for (const auto token : tokens) {
         const auto found = listeners_.find(token);
         if (found == listeners_.end()) continue;
         const auto listener = found->second;
-        listener(change);
+        try {
+            listener(change);
+        } catch (...) {
+            if (!failure) failure = std::current_exception();
+        }
     }
+    if (failure) std::rethrow_exception(failure);
 }
 
 std::size_t Document::subscribe(std::function<void(const DocumentChange&)> listener) const {

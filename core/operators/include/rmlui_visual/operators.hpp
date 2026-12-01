@@ -38,9 +38,13 @@ class UndoStack {
     std::uint64_t clears_ = 0;
 
     void trim();
+    Change apply(const Change& change);
 
 public:
-    // Subscribes to the document, which must outlive the stack. Document::replace() clears the stack.
+    // Subscribes to the document, which must outlive the stack. Document::replace() clears the stack. Construct
+    // the stack right after its document, so it is notified before other listeners. When a listener throws
+    // during a commit, undo or redo, the change stays in the document, the stack drops every step and any open
+    // group, the document stays modified until the next save, and the exception reaches the caller.
     explicit UndoStack(Document& document, std::size_t limit = 256);
     ~UndoStack();
     UndoStack(const UndoStack&) = delete;

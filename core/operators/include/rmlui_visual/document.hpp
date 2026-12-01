@@ -137,7 +137,7 @@ public:
     // Every ID in pre-order, roots first in their order.
     std::vector<std::string> objects() const;
     // Empty for a root. Throws for an unknown ID. What parent(), children() and roots() return stays valid
-    // until the next apply() that changes the document or a move from it.
+    // until the next apply() that changes the document, a replace() or a move from it.
     std::string_view parent(std::string_view id) const;
     // Throws for an unknown ID.
     const std::vector<std::string>& children(std::string_view id) const;
@@ -149,12 +149,18 @@ public:
     Change apply(const Change& change);
     // The one change that bypasses operators, for New and Open. Takes the other document's objects, keeps this
     // document's listeners, increases the revision past both documents' revisions and notifies with
-    // DocumentChange::replaced set. The other document is left empty.
+    // DocumentChange::replaced set. The other document should have no listeners: it is left empty and is not
+    // notified. Replacing a document with itself keeps the content and still notifies, so an UndoStack clears
+    // and marks it saved. Throws std::logic_error while either document notifies its listeners.
     void replace(Document&& other);
     // Observing is not editing, so a module holding the read-only document can subscribe. A listener must not
-    // call apply() or replace() on the document that notifies it; both throw std::logic_error then.
+    // call apply() or replace() on the document that notifies it; both throw std::logic_error then. Every
+    // listener is called even when one throws, and the first exception then reaches the caller of apply() or
+    // replace(), whose change has already been made.
     std::size_t subscribe(std::function<void(const DocumentChange&)> listener) const;
     void unsubscribe(std::size_t token) const;
+    // Lets a host check that a document has no listeners before moving from it.
+    std::size_t listener_count() const { return listeners_.size(); }
 };
 
 }
