@@ -1,5 +1,7 @@
 #pragma once
 
+#include <rmlui_visual/actions.hpp>
+#include <rmlui_visual/context_keys.hpp>
 #include <rmlui_visual/document.hpp>
 #include <rmlui_visual/operators.hpp>
 #include <rmlui_visual/views.hpp>
@@ -7,6 +9,7 @@
 #include <rmlui_visual/workbench.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -18,6 +21,8 @@ namespace rmlui_visual {
 
 class DawnBackend;
 class GpuDevice;
+
+using Translate = std::function<std::string(std::string_view)>;
 
 // View state that modules share. It is never undoable and never stored in the Document.
 struct Selection {
@@ -84,6 +89,12 @@ struct ModuleContext {
     // Null without a Dawn device. A module contributes nothing GPU-backed unless both are set.
     GpuDevice* gpu = nullptr;
     DawnBackend* renderer = nullptr;
+    // Null when the host lends none. A module registers its non-undoable commands here and removes them on detach.
+    // The host has the registry evaluate `when` and `enablement` against keys (ActionRegistry::use_context_keys).
+    ActionRegistry* actions = nullptr;
+    ContextKeyService* keys = nullptr;
+    // Translates built-in English labels. Null leaves them in English.
+    const Translate* translate = nullptr;
 };
 
 // A linked feature. attach() registers its contributions and detach() removes every one of them, so a module
@@ -95,6 +106,8 @@ public:
     virtual std::string_view id() const = 0;
     virtual void attach(ModuleContext& context) = 0;
     virtual void detach(ModuleContext& context) = 0;
+    // Called once per frame after the host dispatched input. Returns true to ask for another frame.
+    virtual bool tick(ModuleContext& context) { return false; }
 };
 
 }

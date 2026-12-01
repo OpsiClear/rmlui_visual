@@ -129,7 +129,24 @@ void SceneModule::attach(ModuleContext& context) {
     subscription_ = context.document.subscribe([&context](const DocumentChange&) {
         context.selection.prune(context.document);
     });
+    published_count_.reset();
     context_ = &context;
+    if (!context.actions) return;
+
+    const auto text = [&context](std::string_view english) {
+        return context.translate && *context.translate ? (*context.translate)(english) : std::string(english);
+    };
+    const auto selection_category = text("Selection");
+    context.actions->add({select_all_action, text("Select All"), selection_category, "", "", {{"palette", 2, 0}}},
+        [&context] {
+            auto& selection = context.selection;
+            selection.clear();
+            for (const auto& object : context.document.objects()) selection.add(object);
+        });
+    ActionDefinition clear{clear_selection_action, text("Clear Selection"), selection_category, "", "",
+        {{"palette", 2, 1}}};
+    clear.enablement = std::string(selection_count_key) + " > 0";
+    context.actions->add(std::move(clear), [&context] { context.selection.clear(); });
 }
 
 void SceneModule::detach(ModuleContext& context) {
@@ -138,7 +155,22 @@ void SceneModule::detach(ModuleContext& context) {
     for (const auto id : {add_object_operator, delete_object_operator, set_transform_operator,
              rename_object_operator})
         context.operators.remove(id);
+    if (context.actions) {
+        context.actions->remove(select_all_action);
+        context.actions->remove(clear_selection_action);
+    }
+    if (context.keys && published_count_) context.keys->remove(selection_count_key);
+    published_count_.reset();
     context_ = nullptr;
+}
+
+bool SceneModule::tick(ModuleContext& context) {
+    if (!context_ || !context.keys) return false;
+    const auto count = context.selection.objects.size();
+    if (published_count_ == count) return false;
+    context.keys->set(selection_count_key, static_cast<double>(count));
+    published_count_ = count;
+    return false;
 }
 
 }

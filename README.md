@@ -716,14 +716,27 @@ outlives every attached module:
 - the positioned element of the host's content document that module panes
   mount under, and the `Frame` being presented, which the host updates before
   `WorkbenchController::present()`;
-- the `GpuDevice` and `DawnBackend`, which are null without Dawn.
+- the `GpuDevice` and `DawnBackend`, which are null without Dawn;
+- the `ActionRegistry` for commands that are not undoable, and the
+  `ContextKeyService` that modules publish keys to, both null when the host
+  lends none. Call `ActionRegistry::use_context_keys()` with that service, so
+  the modules' `enablement` clauses take effect;
+- a `Translate` callback for built-in English labels, which stay in English
+  when it is null.
+
+Call `Module::tick()` on every attached module once per frame, after
+dispatching that frame's input. A module returns true to ask for another
+frame.
 
 A module contributes nothing that needs a missing field. These modules use
 the contract:
 - `SceneModule` registers the undoable object operators `object.add`,
   `object.delete`, `object.set_transform` and `object.rename`. Transform
   commits from one drag merge into one undo step. A transform or name equal
-  to the stored one adds no undo step.
+  to the stored one adds no undo step. With the action registry it adds
+  Select All (`selection.all`) and Clear Selection (`selection.clear`) to the
+  palette, and with the context keys its tick publishes the selection's size
+  as `scene.selectionCount`, which enables Clear Selection.
 - `InspectorModule` adds the Outliner to the primary side bar and Properties
   to the secondary side bar. Properties needs the content element. A field
   commits on Enter or when it loses focus, and only after the user edits it.

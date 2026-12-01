@@ -63,6 +63,22 @@ int main() {
             static_assert(!std::is_same_v<DocumentValue, PropertyValue>);
         }},
         {"modules_attach_detach_and_attach_again", attach_detach_and_attach_again},
+        {"default_tick_requests_nothing", [] {
+            Document document;
+            UndoStack undo(document);
+            ActionRegistry actions;
+            OperatorRegistry operators(document, undo, actions);
+            ContextKeyService keys;
+            ViewLayout layout({});
+            WorkbenchController views(layout, actions, keys);
+            Selection selection;
+            ModuleContext context{operators, document, selection, views, layout};
+            check(!context.actions && !context.keys && !context.translate, "the new services are not null by default");
+            ProbeModule probe;
+            probe.attach(context);
+            check(!probe.tick(context), "the default tick asked for another frame");
+            probe.detach(context);
+        }},
         {"prune_passes_the_primary_on", [] {
             Document document;
             Change change;

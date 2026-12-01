@@ -18,6 +18,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -234,6 +235,8 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
     : window(window), gpu(GpuDeviceOptions{options.offscreen ? nullptr : window}),
       workbench(window, workbench_options(font, std::move(options.log)), dawn_backend(gpu, backend)) {
     layout.set_activity_bar_position(ActivityBarPosition::Hidden);
+    // Actions' when and enablement clauses, such as Clear Selection's, read the studio's context keys.
+    actions.use_context_keys(&keys);
     add_studio_actions(*this);
     content = Rml::CreateContext(content_name, {1, 1});
     if (!content) throw std::runtime_error("The studio content context was not created");
@@ -304,6 +307,9 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
 
     controller.dispatch(workbench);
     dispatch(*this);
+    frame_requested = false;
+    for (Module* module : std::array<Module*, 3>{&scene, &inspector, &viewport})
+        frame_requested = module->tick(context) || frame_requested;
     place_pick(*this);
 
     content->Update();

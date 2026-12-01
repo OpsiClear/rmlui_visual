@@ -18,7 +18,15 @@ struct Fixture {
     ModuleContext context{operators, document, selection, views, layout};
     SceneModule scene;
 
-    Fixture() { scene.attach(context); }
+    // With services, the module gets the action registry and the context keys, which the registry evaluates.
+    explicit Fixture(bool services = false) {
+        if (services) {
+            context.actions = &actions;
+            context.keys = &keys;
+            actions.use_context_keys(&keys);
+        }
+        scene.attach(context);
+    }
     ~Fixture() { scene.detach(context); }
 
     std::string name(std::string_view object) const {
@@ -184,6 +192,57 @@ void one_drag_moves_every_selected_object_in_one_step() {
     check(!f.undo.can_undo(), "the drag was more than one undo step");
 }
 
+bool has_palette_placement(const ActionPresentation& action) {
+    for (const auto& placement : action.definition.placements)
+        if (placement.surface == "palette") return true;
+    return false;
+}
+
+void select_all_and_clear_are_actions() {
+    Fixture f(true);
+    f.operators.run(add_object_operator);
+    f.operators.run(add_object_operator);
+    for (const auto id : {select_all_action, clear_selection_action}) {
+        const auto action = f.actions.describe(id);
+        check(action && action->definition.category == "Selection" && has_palette_placement(*action),
+            "a selection action is missing, outside the Selection category or off the palette");
+    }
+    check(f.actions.describe(select_all_action)->definition.title == "Select All" &&
+        f.actions.describe(clear_selection_action)->definition.title == "Clear Selection",
+        "the selection actions are misnamed");
+    check(f.actions.invoke(select_all_action) && f.selection.objects == Objects({"cube-1", "cube-2"}) &&
+        f.selection.primary == "cube-2", "Select All did not select cube-1 and cube-2 with cube-2 as the primary");
+    check(!f.scene.tick(f.context), "the scene tick asked for another frame");
+    check(f.keys.get(selection_count_key) == ContextValue{2.0}, "the selection count key is not 2 after a tick");
+    check(f.actions.status(clear_selection_action).enabled && f.actions.invoke(clear_selection_action) &&
+        f.selection.empty(), "Clear Selection did not clear the selection");
+    f.scene.tick(f.context);
+    check(f.keys.get(selection_count_key) == ContextValue{0.0}, "the selection count key is not 0 after a clear");
+    f.scene.detach(f.context);
+    check(!f.actions.describe(select_all_action) && !f.actions.describe(clear_selection_action) &&
+        !f.keys.get(selection_count_key), "detach left the selection actions or the count key");
+}
+
+void clear_selection_is_disabled_when_empty() {
+    Fixture f(true);
+    f.operators.run(add_object_operator);
+    f.selection.select("cube-1");
+    f.scene.tick(f.context);
+    check(f.actions.status(clear_selection_action).enabled, "Clear Selection is disabled with cube-1 selected");
+    f.selection.clear();
+    f.scene.tick(f.context);
+    check(!f.actions.status(clear_selection_action).enabled, "Clear Selection is enabled with an empty selection");
+    check(f.actions.status(select_all_action).enabled, "Select All is disabled");
+}
+
+void no_actions_without_a_registry() {
+    Fixture f;
+    check(!f.actions.describe(select_all_action) && !f.actions.describe(clear_selection_action),
+        "attach registered selection actions without a registry");
+    f.selection.select("cube-1");
+    check(!f.scene.tick(f.context) && !f.keys.get(selection_count_key), "a tick without keys wrote a key");
+}
+
 void detach_removes_the_operators() {
     Fixture f;
     f.scene.detach(f.context);
@@ -210,5 +269,8 @@ int main() {
         {"deleting_a_selected_object_prunes_it", deleting_a_selected_object_prunes_it},
         {"one_drag_moves_every_selected_object_in_one_step", one_drag_moves_every_selected_object_in_one_step},
         {"detach_removes_the_operators", detach_removes_the_operators},
+        {"select_all_and_clear_are_actions", select_all_and_clear_are_actions},
+        {"clear_selection_is_disabled_when_empty", clear_selection_is_disabled_when_empty},
+        {"no_actions_without_a_registry", no_actions_without_a_registry},
     });
 }

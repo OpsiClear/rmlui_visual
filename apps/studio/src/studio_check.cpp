@@ -216,8 +216,8 @@ bool palette_lists(const std::vector<ActionPresentation>& actions, std::string_v
         [&](const ActionPresentation& action) { return action.definition.id == id; });
 }
 
-constexpr std::array<const char*, 4> palette_actions{"edit.undo", "edit.redo", add_object_operator,
-    delete_object_operator};
+constexpr std::array<const char*, 6> palette_actions{"edit.undo", "edit.redo", add_object_operator,
+    delete_object_operator, select_all_action, clear_selection_action};
 
 // The active theme's color for a registered ID.
 ThemeColor theme_color(const Studio& studio, const char* id) {
@@ -577,14 +577,14 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     const auto listed = actions.actions_at("palette");
     check(std::all_of(palette_actions.begin(), palette_actions.end(),
         [&](const char* id) { return palette_lists(listed, id); }),
-        "Palette: the palette surface lacks edit.undo, edit.redo, object.add or object.delete");
+        "Palette: the palette surface lacks an edit, object or selection action");
     const auto palette_button = workbench.bounds(command_center_control(CommandCenterAction::CommandPalette));
     check(palette_button.width > 0 && palette_button.height > 0, "Palette: the command center has no palette button");
     click(studio, palette_button);
     check(workbench.quick_pick_open(), "Palette: the command center did not open the Command Palette");
     check(std::all_of(palette_actions.begin(), palette_actions.end(),
         [&](const char* id) { return workbench.quick_pick_bounds(id).height > 0; }),
-        "Palette: the Command Palette does not show Undo, Redo, Add Cube and Delete Object");
+        "Palette: the Command Palette does not show every edit, object and selection action");
     workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
     draw(studio);
     check(!workbench.quick_pick_open(), "Palette: Escape did not close the Command Palette");
@@ -675,6 +675,20 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     click(studio, first_row);
     check(studio.selection.objects == std::vector<std::string>{"cube-1"},
         "Multi-select: a plain click after a Shift+click did not select cube-1 alone");
+    // Select All and Clear Selection come from the scene module. Clear Selection follows scene.selectionCount, which
+    // the scene's tick publishes, and no module asks for another frame.
+    check(actions.invoke(select_all_action) &&
+        studio.selection.objects == std::vector<std::string>{"cube-1", "cube-2"} && studio.selection.primary == "cube-2",
+        "Multi-select: Select All did not select both cubes with cube-2 as the primary");
+    draw(studio);
+    check(!studio.frame_requested && studio.keys.get(selection_count_key) == ContextValue{2.0} &&
+        actions.status(clear_selection_action).enabled,
+        "Multi-select: the scene's tick did not publish a count of 2 or asked for another frame");
+    check(actions.invoke(clear_selection_action) && studio.selection.empty(),
+        "Multi-select: Clear Selection did not clear the selection");
+    draw(studio);
+    check(selected_rows().empty() && !actions.status(clear_selection_action).enabled,
+        "Multi-select: an empty selection left a highlighted row or Clear Selection enabled");
 
     check_title_bar(studio);
     check_menus(studio, window);

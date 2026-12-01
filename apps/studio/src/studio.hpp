@@ -63,11 +63,15 @@ struct Studio {
     std::optional<MenuBarRequest> menu;
     // The theme sheet at the head of the content document, which follows the workbench's theme.
     std::string theme_sheet;
-    ModuleContext context{operators, document, selection, controller, layout, nullptr, &frame, &gpu, backend};
+    // Built-in labels stay in English.
+    ModuleContext context{operators, document, selection, controller, layout, nullptr, &frame, &gpu, backend, &actions,
+        &keys, nullptr};
     SceneModule scene;
     InspectorModule inspector;
     ViewportModule viewport;
     std::unique_ptr<GlfwInput> input;
+    // Whether a module's tick in the last frame asked for another frame.
+    bool frame_requested = false;
 
     // Throws GpuUnavailable without a Vulkan adapter. The font's bytes outlive the studio.
     Studio(GLFWwindow* window, const std::vector<unsigned char>& font, StudioOptions options = {});
