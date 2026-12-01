@@ -707,11 +707,14 @@ void remembered_polls_follow_the_selection_document_and_item() {
     const auto enabled = [&](std::string_view id, const ActionContext& context = {}) {
         return f.actions.status(id, context).enabled;
     };
-    check(!enabled(delete_object_operator) && !enabled(set_parent_operator) && !enabled(clear_parent_operator),
-        "the polls were enabled without a selection");
+    // Set Color's action needs a prompt for its color to be enabled, and a palette polls it without one.
+    f.operators.set_prompt([](std::string_view, const ActionContext&) {});
+    const auto colorable = [&](const ActionContext& context = {}) { return enabled(set_color_operator, context); };
+    check(!enabled(delete_object_operator) && !enabled(set_parent_operator) && !enabled(clear_parent_operator) &&
+        !colorable(), "the polls were enabled without a selection");
     f.selection.replace({"cube-1", "cube-2"});
-    check(enabled(delete_object_operator) && enabled(set_parent_operator) && !enabled(clear_parent_operator),
-        "the polls missed the selection");
+    check(enabled(delete_object_operator) && enabled(set_parent_operator) && !enabled(clear_parent_operator) &&
+        colorable(), "the polls missed the selection");
     check(bool(f.operators.run(set_parent_operator)), "Set Parent did not run");
     check(!enabled(set_parent_operator) && enabled(clear_parent_operator), "the polls missed the parenting");
     check(f.undo.undo() && enabled(set_parent_operator) && !enabled(clear_parent_operator),
@@ -721,13 +724,18 @@ void remembered_polls_follow_the_selection_document_and_item() {
     f.selection.clear();
     check(enabled(delete_object_operator, third) && !enabled(delete_object_operator),
         "Delete's poll missed the context item");
+    check(colorable(third) && !colorable(),
+        "Set Color's poll missed the context item");
     check(bool(f.operators.run(delete_object_operator, {{"object", std::string("cube-3")}})) &&
         !enabled(delete_object_operator, third), "Delete's poll missed the removal of its item");
+    check(!colorable(third), "Set Color's poll missed the removal of its item");
     ActionContext first;
     first.item = "cube-1";
-    check(enabled(delete_object_operator, first), "Delete was disabled for cube-1");
+    check(enabled(delete_object_operator, first) && colorable(first),
+        "Delete or Set Color was disabled for cube-1");
     f.document.replace(Document());
     check(!enabled(delete_object_operator, first), "Delete's poll missed the replace");
+    check(!colorable(first), "Set Color's poll missed the replace");
 }
 
 }

@@ -119,7 +119,8 @@ std::vector<std::string> deletions(const Document& document, const OperatorParam
 struct PollMemo {
     std::uint64_t document = 0, selection = 0;
     std::string item;
-    std::vector<std::string> targets;
+    // Whether the operator found nothing to act on.
+    bool none = false;
     // Set Parent's refusal, which depends on more than its targets.
     std::string refusal;
     bool valid = false;
@@ -149,8 +150,8 @@ bool finds_none(PollMemo& memo, Find find, const Document& document, const Opera
         const ActionContext& context, const Selection& selection) {
     if (!params.empty()) return find(document, params, context, selection).empty();
     return remembered(memo, document, selection, context, [&](PollMemo& fresh) {
-        fresh.targets = find(document, params, context, selection);
-    }).targets.empty();
+        fresh.none = find(document, params, context, selection).empty();
+    }).none;
 }
 
 // The depth an object has, counting a root as depth 1.

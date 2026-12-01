@@ -50,6 +50,7 @@ public:
     virtual std::optional<std::string> pick(const ViewportCamera& camera, int width, int height, float x, float y)
         const { return {}; }
     // The objects whose world-space origin projects inside rect, in framebuffer pixels of a width x height target.
+    // Each ID appears once, and the IDs are in the document's pre-order.
     virtual std::vector<std::string> pick_rect(const ViewportCamera& camera, int width, int height, const Rect& rect)
         const { return {}; }
 };

@@ -101,7 +101,9 @@ int main() {
             const double many = fastest(renew, [&] {
                 for (int i = 0; i < 1000; ++i) f.actions.status(delete_object_operator);
             });
-            check(many / one < 50, "a thousand polls cost as much as a thousand computations");
+            // A memo keyed on revisions costs about one computation, and one that compared the selection's members
+            // would cost several.
+            check(many / one < 4, "a thousand polls cost more than a few computations");
         }},
         {"a_transform_change_does_not_walk_the_selection", [] {
             // Neither the scene's selection nor the inspector's copy of it is pruned by a change that removes nothing.
