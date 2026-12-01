@@ -20,7 +20,7 @@ constexpr Icon icons[] = {
 
 bool name_char(char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; }
 
-bool space(char c) { return c == ' ' || c == '	'; }
+bool space(char c) { return c == ' ' || c == '\t'; }
 
 // The length of a "$(name)" token at the start of the text and its name, or 0.
 std::size_t token_length(std::string_view text, std::string_view& name) {
