@@ -2633,7 +2633,8 @@ void visible_named_items_are_published() {
     check(frame.controls.size() == 17, "the frame did not gain the list and the 15 visible named items");
     const auto& list = frame.controls[1];
     check(list.id == "host/canvas/c" && list.parent == "host/pane" && list.role == AccessibleRole::List &&
-        list.multiple && !list.focusable, "the list is not a multiple-selection List under the parent");
+        list.multiple && list.focusable && !list.invokable,
+        "the list is not a focusable multiple-selection List under the parent");
     check(same_rect(list.bounds, {20 / scale, 10 / scale, 296 / scale, 200 / scale}),
         "the list's bounds are not the canvas's content box in logical pixels");
     const std::string prefix = "host/canvas/c/item/";
@@ -2764,7 +2765,11 @@ void requests_map_to_events() {
         return !canvas.handle_accessibility(r) && canvas.focused_item() == "c" && canvas.take_events().empty();
     };
     check(unchanged(request(Action::Focus, "host/other/x")), "a request for another control was handled");
-    check(unchanged(request(Action::Focus, "host/canvas/c")), "a request for the list was handled");
+    check(h.context().GetFocusElement() == canvas.element() && canvas.handle_accessibility(
+        request(Action::Focus, "host/canvas/c")) && canvas.focused_item() == "c" && canvas.take_events().empty(),
+        "Focus on the list of a focused canvas changed item focus or queued an event");
+    for (const auto action : {Action::Invoke, Action::Select, Action::AddSelection, Action::Expand})
+        check(unchanged(request(action, "host/canvas/c")), "a request other than Focus for the list was handled");
     check(unchanged(request(Action::Focus, "host/canvas/c/item/x")), "an item without a name took focus");
     check(unchanged(request(Action::Focus, "host/canvas/c/item/missing")), "an unknown item took focus");
     check(unchanged(request(Action::Expand, "host/canvas/c/item/a")), "Expand was handled");
@@ -2842,6 +2847,117 @@ void focus_events_follow_the_element() {
     }), events.end());
     check((types(events) == std::vector<Type>{Type::Focus, Type::Down, Type::Up, Type::Click}) && !events[0].left,
         "a press on the canvas did not give Focus before Down");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// The list is focusable: Focus on it gives the canvas element keyboard focus and keeps the focused item.
+void list_focus_request_focuses_the_canvas() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto a = marker("a", 100, 100, 10), b = marker("b", 200, 100, 10);
+    a.accessible_name = "Key a";
+    b.accessible_name = "Key b";
+    canvas.set_layer("a", 0, layer_of({a, b}));
+    h.frame();
+    h.frame();
+    canvas.focus_item("b");
+    canvas.take_events();
+    const auto list = request(AccessibleAction::Focus, "host/canvas/c");
+    check(canvas.handle_accessibility(list) && h.context().GetFocusElement() == canvas.element() &&
+        canvas.focused_item() == "b", "Focus on the list did not focus the canvas or changed the focused item");
+    auto events = canvas.take_events();
+    check(events.size() == 1 && events[0].type == Type::Focus && !events[0].left && events[0].item == "b",
+        "Focus on the list did not give one Focus on the focused item");
+    check(canvas.handle_accessibility(list) && canvas.take_events().empty(),
+        "Focus on the list of a focused canvas queued an event");
+    AccessibilityFrame frame;
+    canvas.describe_accessibility(frame, "", 1);
+    check(frame.focused == "host/canvas/c/item/b", "the focused item was not published after Focus on the list");
+    canvas.element()->Blur();
+    canvas.take_events();
+    canvas.element()->SetProperty("visibility", "hidden");
+    h.frame();
+    check(!canvas.handle_accessibility(list) && h.context().GetFocusElement() != canvas.element() &&
+        canvas.take_events().empty(), "a hidden canvas took Focus on its list");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+std::string construction_refusal(Rml::Element& parent, std::string id) {
+    try {
+        Canvas canvas(parent, std::move(id));
+    } catch (const std::invalid_argument& error) {
+        return error.what();
+    }
+    return {};
+}
+
+// A canvas ID never contains "/", so "host/canvas/<id>/item/<item id>" names one canvas's item whatever the item ID.
+void canvas_ids_cannot_collide() {
+    CanvasHarness h(1, 640, 400);
+    fill_body(h);
+    check(construction_refusal(h.body(), "") == "Empty canvas ID", "an empty canvas ID was not refused");
+    check(construction_refusal(h.body(), "a/item/x") == "Invalid canvas ID: a/item/x",
+        "a canvas ID with '/' was not refused by ID");
+    check(construction_refusal(h.body(), "a/") == "Invalid canvas ID: a/", "a trailing '/' was not refused");
+    check(h.body().GetNumChildren() == 0, "a refused canvas left an element");
+    Canvas canvas(h.body(), "a"), other(h.body(), "b");
+    for (auto* each : {&canvas, &other}) {
+        each->element()->SetProperty("width", "400px");
+        each->element()->SetProperty("height", "150px");
+    }
+    auto item = marker("x/item/y", 100, 100, 10);
+    item.accessible_name = "Slashed";
+    canvas.set_layer("a", 0, layer_of({item}));
+    other.set_layer("a", 0, layer_of({marker("z", 100, 100, 10)}));
+    h.frame();
+    h.frame();
+    AccessibilityFrame frame;
+    canvas.describe_accessibility(frame, "", 1);
+    check(find_control(frame, "host/canvas/a/item/x/item/y"), "an item ID with '/' was not published verbatim");
+    const auto invoke = [](std::string id) { return request(AccessibleAction::Invoke, std::move(id)); };
+    check(canvas.handle_accessibility(invoke("host/canvas/a/item/x/item/y")),
+        "a request for an item ID with '/' was refused");
+    auto events = canvas.take_events();
+    check(events.size() == 1 && events[0].type == Type::Activate && events[0].item == "x/item/y",
+        "the request did not activate the item it names");
+    check(!canvas.handle_accessibility(invoke("host/canvas/b/item/z")) &&
+        !canvas.handle_accessibility(invoke("host/canvas/a/item/z")) && canvas.take_events().empty(),
+        "a request for another canvas's item was handled");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// RmlUi keeps one focus element per context, so focus moving to the workbench's context leaves the canvas focused in
+// the content context until the host blurs it there.
+void blurring_the_content_context_ends_the_focus_claim() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto a = marker("a", 100, 100, 10);
+    a.accessible_name = "Key a";
+    canvas.set_layer("a", 0, layer_of({a}));
+    h.frame();
+    h.frame();
+    canvas.focus_item("a");
+    canvas.element()->Focus();
+    canvas.take_events();
+    const auto focused = [&] {
+        AccessibilityFrame frame;
+        canvas.describe_accessibility(frame, "", 1);
+        return frame.focused;
+    };
+    auto* workbench = Rml::GetContext("rmlui-visual-workbench");
+    check(workbench && workbench != &h.context(), "the workbench context was not found");
+    auto* document = workbench->GetDocument(0);
+    check(document && document->Focus(), "focus did not move to the workbench's document");
+    h.frame();
+    check(focused() == "host/canvas/c/item/a" && canvas.take_events().empty(),
+        "focus in another context ended the canvas's focus claim");
+    h.context().GetFocusElement()->Blur();
+    auto events = canvas.take_events();
+    check(events.size() == 1 && events[0].type == Type::Focus && events[0].left && events[0].item == "a",
+        "blurring the content context did not queue one Focus loss");
+    check(focused().empty(), "the canvas kept its focus claim after the content context was blurred");
     check(h.log.empty(), "RmlUi logged a message");
 }
 }
@@ -2927,5 +3043,8 @@ int main() {
         {"focus_is_published_while_the_canvas_has_it", focus_is_published_while_the_canvas_has_it},
         {"requests_map_to_events", requests_map_to_events},
         {"focus_events_follow_the_element", focus_events_follow_the_element},
+        {"list_focus_request_focuses_the_canvas", list_focus_request_focuses_the_canvas},
+        {"canvas_ids_cannot_collide", canvas_ids_cannot_collide},
+        {"blurring_the_content_context_ends_the_focus_claim", blurring_the_content_context_ends_the_focus_claim},
     });
 }

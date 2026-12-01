@@ -68,6 +68,7 @@ void Canvas::Impl::detach() {
 
 Canvas::Canvas(Rml::Element& parent, std::string id) : impl_(std::make_unique<Impl>()) {
     if (id.empty()) throw std::invalid_argument("Empty canvas ID");
+    if (id.find('/') != std::string::npos) throw std::invalid_argument("Invalid canvas ID: " + id);
     if (!parent.GetOwnerDocument()) throw std::invalid_argument("Canvas parent outside a document: " + id);
     impl_->id = std::move(id);
     auto* element = static_cast<CanvasElement*>(parent.AppendChild(create_canvas_element(parent)));
@@ -133,9 +134,10 @@ void Canvas::describe_accessibility(AccessibilityFrame& frame, std::string_view 
             static_cast<float>((box.right - box.left) / scale), static_cast<float>((box.bottom - box.top) / scale)};
     };
     const auto list = "host/canvas/" + p.id;
-    frame.controls.emplace_back(list, std::string(parent), std::string(), AccessibleRole::List,
+    auto& list_control = frame.controls.emplace_back(list, std::string(parent), std::string(), AccessibleRole::List,
         logical({static_cast<double>(clip.Left()), static_cast<double>(clip.Top()), static_cast<double>(clip.Right()),
-            static_cast<double>(clip.Bottom())})).multiple = true;
+            static_cast<double>(clip.Bottom())}));
+    list_control.multiple = list_control.focusable = true;
     auto* context = p.element->GetContext();
     const bool focus = context && context->GetFocusElement() == p.element;
     if (focus) frame.focused = list;
@@ -151,8 +153,19 @@ void Canvas::describe_accessibility(AccessibilityFrame& frame, std::string_view 
 
 bool Canvas::handle_accessibility(const AccessibilityRequest& request) {
     auto& p = *impl_;
-    const auto prefix = "host/canvas/" + p.id + "/item/";
+    const auto list = "host/canvas/" + p.id;
+    const auto prefix = list + "/item/";
     const std::string_view id = request.id;
+    // Focus on the list gives the element keyboard focus and keeps the focused item; gaining focus reports Focus.
+    if (id == list) {
+        if (request.action != AccessibleAction::Focus || !p.placement()) return false;
+        p.sync_focus();
+        if (!p.element_focused) {
+            p.element->Focus(true);
+            p.sync_focus();
+        }
+        return p.element_focused;
+    }
     if (id.substr(0, prefix.size()) != prefix || !p.placement()) return false;
     const auto* item = p.scene.find(id.substr(prefix.size()));
     if (!item || item->accessible_name.empty()) return false;

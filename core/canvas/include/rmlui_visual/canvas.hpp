@@ -147,7 +147,8 @@ class Canvas {
 
 public:
     // Appends the canvas element to parent; the destructor removes it. The ID names the accessibility controls.
-    // Throws std::invalid_argument for an empty ID or a parent outside a document.
+    // Throws std::invalid_argument for an empty ID ("Empty canvas ID"), an ID containing '/' ("Invalid canvas ID: " +
+    // id), or a parent outside a document.
     Canvas(Rml::Element& parent, std::string id);
     ~Canvas();
     Canvas(const Canvas&) = delete;
@@ -246,23 +247,28 @@ public:
     void set_widget_builder(std::function<void(const CanvasItem& item, Rml::Element& container)> builder);
 
     // Publishes the canvas in the host's AccessibilityFrame, which the host passes to
-    // Workbench::publish_accessibility(): the list "host/canvas/<id>" (AccessibleRole::List, multiple) under parent,
-    // with the visible content box as bounds, then one ListItem per item with an accessible name whose drawn pixels
-    // meet the visible content box, in drawing order: "host/canvas/<id>/item/<item id>", named with accessible_name as
-    // given, selected as set_selection() says, focusable and invokable, with the drawn pixels clipped to the visible
+    // Workbench::publish_accessibility(): the list "host/canvas/<id>" (AccessibleRole::List, multiple, focusable)
+    // under parent, with the visible content box as bounds, then one ListItem per item with an accessible name whose
+    // drawn pixels meet the visible content box, in drawing order: "host/canvas/<id>/item/<item id>", named with
+    // accessible_name passed through verbatim (the canvas renders no $(icon) tokens), selected as set_selection()
+    // says, focusable and invokable, with the drawn pixels clipped to the visible
     // content box as bounds. Bounds are in the frame's logical pixels: framebuffer pixels divided by
     // framebuffer_scale, the Frame's. An item out of view is not published, the focused one included; the cost follows
     // the items near the visible content box, not the layers. While the canvas element has keyboard focus,
     // frame.focused names the focused item, or the list when the focused item is not published or there is none.
+    // RmlUi keeps one focus element per context, so a host with a content context beside the workbench's blurs the
+    // content context's focus when keyboard input moves to the workbench; otherwise the canvas keeps reporting focus.
     // A detached or hidden canvas, one without layout, and a framebuffer_scale that is not positive and finite
-    // describe nothing. Item IDs are unique within a canvas (set_layer() refuses a duplicate across layers), so a
-    // canvas never publishes an ID twice; canvases published in one frame need distinct IDs without "/item/" in them.
+    // describe nothing. Item IDs are unique within a canvas (set_layer() refuses a duplicate across layers) and canvas
+    // IDs contain no '/', so a canvas never publishes an ID twice and canvases with distinct IDs never collide.
     void describe_accessibility(AccessibilityFrame& frame, std::string_view parent, float framebuffer_scale) const;
     // Handles a request from Workbench::take_accessibility_requests() for one of this canvas's item controls, against
     // the current items. Focus, Select, AddSelection and RemoveSelection move item focus to the item and keyboard focus
     // to the canvas element, and queue one Focus event; the host owns selection and reads the Focus event. Invoke
-    // queues Activate for the item and moves no focus. False, with nothing changed, for another action, the list, any
-    // other control, an item that is gone or has no accessible name, and a detached or hidden canvas.
+    // queues Activate for the item and moves no focus. Focus on the list moves keyboard focus to the canvas element and
+    // keeps the focused item; it queues one Focus event when the element gains focus and none when it had it. False,
+    // with nothing changed, for another action on the list or an item, any other control, an item that is gone or has
+    // no accessible name, and a detached or hidden canvas.
     bool handle_accessibility(const AccessibilityRequest& request);
 };
 
