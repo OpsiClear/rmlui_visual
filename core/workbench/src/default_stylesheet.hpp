@@ -78,23 +78,24 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
     overflow: hidden; text-overflow: ellipsis; color: var(--vscode-sideBarTitle-foreground); focus: none;
     pointer-events: none; }
 /* Panel-style tabs: 11 px uppercase text whose active tab carries a 1 px underline, inset like VS Code's. Neither panel
-   nor side bar tabs draw a fill. */
+   nor side bar tabs draw a fill. Each tab reserves a transparent 1 px border, which high contrast colors on hover and
+   selection without changing the tab's size; the insets below sit inside it. */
 .workbench-view-header button.panel-tab, .workbench-view-header button.icon-tab { position: relative;
-    height: var(--size-header); line-height: var(--size-header); border-width: 0; border-radius: 0;
-    background-color: transparent; }
-.workbench-view-header button.panel-tab { padding: 0 var(--space-tab); font-size: var(--font-caption);
+    height: var(--size-header); line-height: var(--line-header); border: var(--border-width) transparent;
+    border-radius: 0; background-color: transparent; }
+.workbench-view-header button.panel-tab { padding: 0 var(--space-tab-inset); font-size: var(--font-caption);
     text-transform: uppercase; color: var(--vscode-panelTitle-inactiveForeground); }
 .workbench-view-header button.panel-tab:hover, .workbench-view-header button.panel-tab.selected {
     color: var(--vscode-panelTitle-activeForeground); background-color: transparent; }
-.workbench-view-header button.icon-tab { padding: 0 var(--space-icon-tab);
+.workbench-view-header button.icon-tab { padding: 0 var(--space-2);
     color: var(--vscode-activityBarTop-inactiveForeground); }
 .workbench-view-header button.icon-tab:hover, .workbench-view-header button.icon-tab.selected {
     color: var(--vscode-activityBarTop-foreground); background-color: transparent; }
-.workbench-view-header .tab-indicator { display: none; position: absolute; bottom: var(--space-1);
+.workbench-view-header .tab-indicator { display: none; position: absolute; bottom: var(--border-width);
     height: var(--border-width); pointer-events: none; }
-.workbench-view-header button.panel-tab .tab-indicator { left: var(--space-tab); right: var(--space-tab);
+.workbench-view-header button.panel-tab .tab-indicator { left: var(--space-tab-inset); right: var(--space-tab-inset);
     background-color: var(--vscode-panelTitle-activeBorder); }
-.workbench-view-header button.icon-tab .tab-indicator { left: var(--space-1); right: var(--space-1);
+.workbench-view-header button.icon-tab .tab-indicator { left: var(--border-width); right: var(--border-width);
     background-color: var(--vscode-activityBarTop-activeBorder); }
 .workbench-view-header button.selected .tab-indicator { display: block; }
 )rcss" R"rcss(

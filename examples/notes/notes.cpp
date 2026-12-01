@@ -2411,9 +2411,14 @@ void verify_live_index(Workbench& workbench, const std::filesystem::path& direct
     notes.show_sidebars();
     check(notes.actions.invoke(open_index), "Reveal the live view for placement");
     refresh();
-    const auto tab_id = view_header_id(Action::View, view);
-    const auto source = workbench.bounds(tab_id);
-    const auto target = workbench.bounds(view_mount_control_id("secondary", view_header_id(Action::View, "notes.archive")));
+    // A view's tab, or the tab of its single-view container, which stands for it.
+    const auto view_tab = [&](std::string_view mount, std::string_view id) {
+        const auto tab = view_mount_control_id(mount, view_header_id(Action::View, id));
+        if (workbench.bounds(tab).width > 0) return tab;
+        return view_mount_control_id(mount, view_header_id(Action::Container, notes.layout.container(id)));
+    };
+    const auto source = workbench.bounds(view_tab({}, view));
+    const auto target = workbench.bounds(view_tab("secondary", "notes.archive"));
     check(source.width > 0 && target.width > 0 && workbench.select_collection_row("draft-3", view),
         "The extension placement fixture needs a Panel tab, sidebar and exact selected row");
     const auto drag = [&](Rect from, float x, float y) {
@@ -2424,7 +2429,7 @@ void verify_live_index(Workbench& workbench, const std::filesystem::path& direct
         refresh();
     };
     drag(source, target.x + target.width / 2, target.y + target.height / 2);
-    const auto side_tab = view_mount_control_id("secondary", tab_id);
+    const auto side_tab = view_tab("secondary", view);
     check(notes.layout.container(view) == extension_secondary && notes.library.content_view() == view &&
         workbench.focused_control() == side_tab && workbench.collection_selection(view) == "draft-3",
         "Moving the index lost its exact sidebar, focus or row selection");

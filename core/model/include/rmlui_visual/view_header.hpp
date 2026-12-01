@@ -28,7 +28,7 @@ struct ViewHeaderItem {
     bool first_section = false;
 private:
     ViewHeaderAction action;
-    std::string target;
+    std::string target, single_view_;
     friend class ViewHeader;
     friend std::string_view view_tab_target(const std::vector<ViewHeaderItem>&, std::string_view);
 public:
@@ -39,6 +39,8 @@ public:
     std::string_view editor_tab() const { return editor && action == ViewHeaderAction::View ? target : std::string_view{}; }
     std::string_view editor_close() const { return action == ViewHeaderAction::EditorClose ? target : std::string_view{}; }
     std::string_view container_tab() const { return action == ViewHeaderAction::Container ? target : std::string_view{}; }
+    // The only visible view of a container tab's container. The tab stands for that view, which has no tab of its own.
+    std::string_view single_view() const { return action == ViewHeaderAction::Container ? single_view_ : std::string_view{}; }
     bool is_menu() const { return action == ViewHeaderAction::Menu || is_overflow(); }
     bool is_overflow() const { return action == ViewHeaderAction::Overflow; }
     bool is_command() const { return action == ViewHeaderAction::Command; }

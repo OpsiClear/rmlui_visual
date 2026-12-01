@@ -2333,6 +2333,11 @@ bool Workbench::focus_view_tab(std::string_view view) {
                     p.focus_button(header.buttons[i])) return true;
         }
     }
+    // A view without a tab of its own focuses the selected container tab that stands for it.
+    for (const auto& [mount, header] : p.headers) if (header.visible)
+        for (std::size_t i = 0; i < header.items.size(); ++i)
+            if (header.items[i].selected && header.items[i].single_view() == view && p.focus_button(header.buttons[i]))
+                return true;
     return false;
 }
 
@@ -2814,6 +2819,11 @@ void Workbench::input(const Input& input, const ViewLayout* views) {
             if (header.item && !header.item->editor_tab().empty()) {
                 p.view_drag = Impl::ViewDrag{std::string(header.item->editor_tab()), std::string(header.mount),
                     input.x, input.y, false, false, true, header.item->pinned};
+            } else if (const auto single = header.item ? header.item->single_view() : std::string_view{};
+                    views && !single.empty() && header.item->draggable && views->visible(single) &&
+                    views->container(single) == header.item->container_tab()) {
+                // A single-view container's tab stands for its view, so dragging it moves the view.
+                p.view_drag = Impl::ViewDrag{std::string(single), std::string(views->container(single)), input.x, input.y};
             } else if (views && header.item && !header.item->container_tab().empty()) {
                 p.container_drag = Impl::ContainerDrag{std::string(header.item->container_tab()), input.x, input.y};
             } else if (views && header.item && header.item->draggable && views->visible(header.item->view_tab())) {

@@ -327,9 +327,11 @@ text, never a control. With `ActivityBarPosition::Top` or `Hidden`, the row show
 tab instead. Supply the icons with `ViewHeader::use_container_glyphs()`; `WorkbenchController` supplies its activity
 glyphs. `ActivityBarPosition::Top` reserves no strip: `WorkbenchLayout::activity_bar` is empty, as for `Hidden`, and
 the host places no rail. A panel or secondary side bar shows its containers as uppercase text tabs, with a
-`panelTitle.activeBorder` underline under the selected one. A tabbed container's view tabs follow in the same row. A
-title already names a lone view, so that view gets no tab beside it. Region actions and the view menu sit at the right
-of the row.
+`panelTitle.activeBorder` underline under the selected one. Under high contrast a hovered or selected tab draws a
+`contrastActiveBorder` border. A tabbed container's view tabs follow in the same row. A container's only view gets no
+tab of its own: the title or the container's tab stands for it, and `ViewHeaderItem::single_view()` names it.
+Dragging that container tab moves its view, and `focus_view_tab()` focuses it. Region actions and the view menu sit at
+the right of the row.
 
 The view menu's entries carry `ViewHeaderItem::menu_entry`. `place_view_header()` shows them in the Quick Pick's menu
 presentation under the selected Menu item, so route Quick Pick input and rendering while `quick_pick_open()`, as for

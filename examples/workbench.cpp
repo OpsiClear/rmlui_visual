@@ -861,6 +861,18 @@ void verify_title_row_model() {
             return item.row == 0 && (item.container_tab().empty() || item.glyph.empty());
         }), "A panel's container and view tabs are not text tabs in one title row");
 
+    ViewLayout lone(std::vector<ViewContribution>{});
+    lone.add_container("problems", ViewArea::Panel, "Problems");
+    lone.add_view({"problem-list", ViewArea::Panel, true, "Problems"}, "problems");
+    lone.add_container("console", ViewArea::Panel, "Console");
+    lone.add_view({"console-log", ViewArea::Panel, true, "Console"}, "console");
+    lone.reveal("console-log");
+    ViewHeader lone_panel(lone, ViewArea::Panel);
+    const auto& lone_items = lone_panel.present();
+    check(std::count_if(lone_items.begin(), lone_items.end(), [](const auto& item) {
+        return !item.view_tab().empty() || !item.container_tab().empty();
+    }) == 2, "A panel with two single-view containers does not show exactly two tabs");
+
     const auto menu = view_header_id(ViewHeaderAction::Menu, "log");
     const auto collapse = view_header_id(ViewHeaderAction::Collapse, "log");
     check(panel.invoke(menu), "The panel's view menu did not open");
@@ -1022,6 +1034,55 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
     check(overflow.width > 0, "The narrow editor strip shows no More button");
     expect(frame, overflow.x + overflow.width * .5f, overflow.y + overflow.height - .5f, "editorGroupHeader.tabsBorder",
         "The editor strip's line stops before its More button");
+    workbench.hide_view_header("strip");
+
+    // A single-view container's tab stands for its view: dragging it onto another container moves the view.
+    ViewLayout lone(std::vector<ViewContribution>{});
+    lone.add_container("problems", ViewArea::Panel, "Problems");
+    lone.add_view({"problem-list", ViewArea::Panel, true, "Problems"}, "problems");
+    lone.add_container("console", ViewArea::Panel, "Console");
+    lone.add_view({"console-log", ViewArea::Panel, true, "Console"}, "console");
+    lone.reveal("console-log");
+    ViewHeader lone_panel(lone, ViewArea::Panel);
+    const auto place_lone = [&] {
+        workbench.place_view_header(lone_panel.present(), 400, 300, 480, 200, "panel", true, ViewArea::Panel);
+    };
+    place_lone();
+    const auto from = workbench.bounds(control("panel", ViewHeaderAction::Container, "console"));
+    const auto onto = workbench.bounds(control("panel", ViewHeaderAction::Container, "problems"));
+    check(from.width > 0 && onto.width > 0 && workbench.bounds(control("panel", ViewHeaderAction::View,
+        "console-log")).width == 0, "The single-view containers' tabs are missing or doubled");
+    workbench.input({from.x + from.width * .5f, from.y + from.height * .5f, 0, true}, &lone);
+    workbench.input({onto.x + onto.width * .5f, onto.y + onto.height * .5f}, &lone);
+    check(workbench.view_drag_active(), "Dragging a single-view container's tab did not drag its view");
+    workbench.input({onto.x + onto.width * .5f, onto.y + onto.height * .5f, 0, false, true}, &lone);
+    const auto placement = workbench.take_view_placement();
+    check(placement && placement->view == "console-log" && lone.place_view(*placement) &&
+        lone.container("console-log") == "problems", "Dragging a single-view container's tab did not move its view");
+    workbench.take_view_commands("panel");
+    workbench.input({10, 590});
+
+    // Under high contrast a selected text tab draws a contrastActiveBorder border, which is transparent otherwise.
+    const auto tab_edge = [&] {
+        place_lone();
+        render_frame(workbench, frame);
+        const auto tab = workbench.bounds(control("panel", ViewHeaderAction::Container, "problems"));
+        check(tab.width > 0, "The selected panel tab is missing");
+        return std::pair{tab, read_pixel(frame, tab.x + .5f, tab.y + tab.height * .5f)};
+    };
+    lone.add_container("terminal", ViewArea::Panel, "Terminal");
+    lone.add_view({"terminal-only", ViewArea::Panel, true, "Terminal"}, "terminal");
+    lone.reveal("problem-list");
+    const auto [plain, plain_edge] = tab_edge();
+    check(close_to(plain_edge, rgb(color("panel.background"))), "A selected panel tab draws a visible border");
+    workbench.set_color_customizations({});
+    workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(BuiltinTheme::HighContrastDark)));
+    const auto [outlined, outlined_edge] = tab_edge();
+    check(outlined.width == plain.width && outlined.height == plain.height &&
+        close_to(outlined_edge, rgb(color("contrastActiveBorder"))),
+        "A selected panel tab under High Contrast Dark has no contrastActiveBorder border, or its size changed");
+    workbench.set_color_theme(nullptr);
+    workbench.hide_view_header("panel");
     check_no_messages();
     std::puts("Title rows, icon and panel tabs, section headers, the view menu popup and strip lines drew as VS Code's");
 }

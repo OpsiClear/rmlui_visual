@@ -84,6 +84,7 @@ const std::vector<ViewHeaderItem>& ViewHeader::present(const Translate& translat
     const bool primary = area_ == ViewArea::PrimarySideBar;
     const bool icons = primary && layout_.activity_bar_position() != ActivityBarPosition::Side;
     const bool named = primary && !icons;
+    bool tabbed = false;
     if (named) {
         items_.emplace_back(ViewHeaderAction::Title, container, title(layout_.container_title(container)), 0);
     } else if (icons || containers.size() > 1) {
@@ -93,13 +94,16 @@ const std::vector<ViewHeaderItem>& ViewHeader::present(const Translate& translat
             auto& tab = add(ViewHeaderAction::Container, group, title(layout_.container_title(group)), 0,
                 group == container, available);
             if (icons && container_glyph_) tab.glyph = container_glyph_(group);
+            const auto shown = [&](auto id) { return layout_.visible(id); };
+            if (std::count_if(children.begin(), children.end(), shown) == 1 && !layout_.stacked(group))
+                tab.single_view_ = *std::find_if(children.begin(), children.end(), shown);
         }
+        tabbed = true;
     }
-    // A title names the container's only view, so that view gets no tab. A lone view keeps its tab beside container
-    // tabs, since dragging it moves the view rather than its container.
+    // A container's title or tab stands for its only view, so that view gets no tab of its own, as in VS Code.
     if (!layout_.stacked(container)) {
         auto tabs = mounted_view_tabs(layout_, layout_.views(container), selected, translate, blocked);
-        if (tabs.size() > 1 || !named)
+        if (tabs.size() > 1 || (!tabbed && !named))
             for (auto& tab : tabs) {
                 tab.row = 0;
                 items_.push_back(std::move(tab));
