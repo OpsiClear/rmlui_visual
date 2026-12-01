@@ -37,6 +37,9 @@ namespace {
 
 static_assert(std::is_constructible_v<EvaluatedView, const Document&>);
 static_assert(!std::is_constructible_v<EvaluatedView, Document&&>, "a view bound to a temporary document");
+static_assert(!std::is_copy_constructible_v<EvaluatedView> && !std::is_copy_assignable_v<EvaluatedView>,
+    "a copy would report its source's revision");
+static_assert(std::is_move_constructible_v<EvaluatedView>, "a view no longer moves");
 
 EvaluationProvider constant(std::string id, int order, double value, int* calls = nullptr) {
     EvaluationProvider provider;

@@ -55,7 +55,8 @@ public:
     bool prune(const Document& document);
     // The same prune from the change the document reported, for a listener: a replace prunes in full, and otherwise
     // only the IDs that the change removed and that the document no longer holds go, at a cost in proportion to the
-    // change and the part of the order after the first ID that goes. An ID the document never held stays.
+    // change and the part of the order after the first ID that goes. An ID the document never held stays selected until
+    // the host removes it or the document is replaced, and an object later created with that ID is then selected.
     bool prune(const Document& document, const DocumentChange& change);
     bool operator==(const Selection& other) const;
     bool operator!=(const Selection& other) const;

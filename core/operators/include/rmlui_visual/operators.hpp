@@ -82,6 +82,8 @@ public:
     void end_group();
     bool can_undo() const;
     bool can_redo() const;
+    // Both labels are unspecified while a group is open, when can_undo() and can_redo() are false: a group with a merge
+    // key holds the step it continues until it ends.
     std::string_view undo_label() const;
     std::string_view redo_label() const;
     bool undo();

@@ -242,6 +242,39 @@ void groups_with_one_merge_key_are_one_step() {
     check(undo.undo() && *transform_of(document) == moved(5), "the plain commit");
 }
 
+// A keyed group that continues the saved step changes the saved state only when it commits.
+void a_keyed_group_continuing_a_saved_step_keeps_the_saved_marker() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    undo.begin_group("Drag", "drag:1");
+    undo.commit("Move", move_to(2));
+    undo.end_group();
+    undo.mark_saved(undo.state());
+    undo.begin_group("Drag", "drag:1");
+    undo.end_group();
+    check(!undo.modified(), "an empty keyed group continuing the saved step left the document modified");
+    undo.begin_group("Drag", "drag:1");
+    undo.commit("Move", move_to(3));
+    check(undo.modified(), "a commit in a keyed group continuing the saved step left the document saved");
+    undo.end_group();
+    check(undo.modified(), "the keyed group's end marked the document saved");
+    check(undo.undo() && *transform_of(document) == moved(1) && !undo.can_undo(), "the moves were not one step");
+}
+
+// A plain commit with a keyed group's key merges into the group's step, as consecutive commits with one key do.
+void a_commit_with_a_keyed_group_s_key_merges_into_it() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    undo.begin_group("Drag", "drag:1");
+    undo.commit("Move", move_to(2));
+    undo.end_group();
+    undo.commit("Move", move_to(3), "drag:1");
+    check(undo.undo_label() == "Drag" && undo.undo() && *transform_of(document) == moved(1) && !undo.can_undo(),
+        "the commit with the group's key did not merge into the group's step");
+}
+
 void undo_inside_open_group_throws() {
     Document document;
     add_cube(document);
@@ -1295,6 +1328,9 @@ int main() {
         {"group_is_one_step", group_is_one_step},
         {"empty_group_adds_nothing", empty_group_adds_nothing},
         {"groups_with_one_merge_key_are_one_step", groups_with_one_merge_key_are_one_step},
+        {"a_keyed_group_continuing_a_saved_step_keeps_the_saved_marker",
+            a_keyed_group_continuing_a_saved_step_keeps_the_saved_marker},
+        {"a_commit_with_a_keyed_group_s_key_merges_into_it", a_commit_with_a_keyed_group_s_key_merges_into_it},
         {"undo_inside_open_group_throws", undo_inside_open_group_throws},
         {"limit_drops_oldest", limit_drops_oldest},
         {"operator_registers_action", operator_registers_action},
