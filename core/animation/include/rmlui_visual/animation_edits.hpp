@@ -27,7 +27,7 @@ namespace rmlui_visual {
 // track's clips, stepped past a name one of them has.
 
 // A root sequence of 24 fps and 240 frames from 0 with one animation track. The name is trimmed of spaces, and an
-// empty or blank one gives "Sequence N".
+// empty or blank one gives "Sequence N", which costs a scan of the document's roots.
 AnimationEdit add_sequence(const Document& document, std::string_view name = {});
 // Sets the sequence's range. Clips and keys keep their times.
 AnimationEdit set_sequence_range(const Document& document, std::string_view sequence, Time start, Time duration);
@@ -68,5 +68,56 @@ AnimationEdit split_clip(const Document& document, std::string_view clip, Time t
 // remove_with_referrers() builds it. An empty list is refused with "Select a key, clip or track.", and an ID that is
 // not one of those items with "The item does not exist." Costs the items, their channels' keys and what goes.
 AnimationEdit delete_items(const Document& document, const std::vector<std::string>& items);
+
+// Builders of the changes that edit keys, with the conventions above. A key's time is a content time of its clip: the
+// clip shows it at sequence time start - offset + time. A key may lie outside its clip's window, where it still shapes
+// the curve but is not shown and adjacent_key_time() passes over it. A key the index reads has a time within
+// time_limit and a finite value and finite handle values. They refuse with the first of these reasons that applies:
+// 1. "The key does not exist." (an ID that is not a key under the schema's places) or "The channel does not exist."
+// 2. "Select a key." 3. "A time must lie within about 74 days of zero." 4. "A value must be a finite number."
+// 5. "The left handle must lie before its key and the right handle after it."
+// A key listed twice counts once.
+
+// A key at the channel's content time; an existing key at that exact time gets the value and keeps its
+// interpolation and handles. Every key there that the index would read once its value is set gets the value, as
+// key_property() does. A new key is appended with the interpolation and no handles, so a Bezier key evaluates as linear
+// in time until its handles are set. Costs the channel's keys.
+AnimationEdit insert_key(const Document& document, std::string_view channel, Time time, double value,
+        Interpolation interpolation = Interpolation::Linear);
+
+struct KeyTime {
+    std::string key;
+    Time time;   // clip-content time
+};
+// Each key gets its time; a key listed twice takes its last entry. The result is judged as a whole, so keys that trade
+// times, or a block of keys moved by one delta, never collide with themselves. Where a listed key that the index reads
+// lands at the time of other keys of its channel that it reads, the listed one that comes last among its siblings
+// stays and the change removes the others, so a channel never holds two keys it reads at one time where a key was
+// placed. A listed key the index cannot read moves and removes nothing. Costs the keys of the listed keys' channels.
+AnimationEdit set_key_times(const Document& document, const std::vector<KeyTime>& times);
+// Every listed key gets the value. Costs the listed keys.
+AnimationEdit set_key_values(const Document& document, const std::vector<std::string>& keys, double value);
+// Sets how the segment from each key to the next one moves; a time on a key keeps its value exactly. Constant and
+// linear keep the handles. Bezier gives each listed key whose four handle numbers are all zero flat handles a third of
+// each neighbouring segment long, right_time = (next - time) / 3 and left_time = -((time - previous) / 3) in whole
+// flicks toward zero, where the neighbours are the nearest keys of the channel that the index reads strictly before
+// and after it in time. A missing neighbour mirrors the other side, and a key without either keeps zeros. The first of
+// the keys at the next key's time, as the evaluator takes it, gets the left handle -((next - time) / 3) when its left
+// time and value are both zero. Handles set earlier are kept. Only the segment after the key changes shape, and the
+// one before it when the previous key is a Bezier whose segment reads the new left handle. Costs the listed keys'
+// channels' keys, sorted once each.
+AnimationEdit set_key_interpolation(const Document& document, const std::vector<std::string>& keys,
+        Interpolation interpolation);
+// Sets the four handle numbers of every listed key; the times are relative to the key, left_time <= 0 <= right_time,
+// and a handle beyond its segment is clamped when evaluated. The interpolation stays. Costs the listed keys.
+AnimationEdit set_key_handles(const Document& document, const std::vector<std::string>& keys, Time left_time,
+        Time right_time, double left_value, double right_value);
+
+// The nearest key time of the sequence strictly after (forward) or before the time, in sequence time: each clip's
+// keys mapped through its start and offset, every unmuted animation track included. Only keys the index reads count,
+// on channels it reads, in clips it reads, and only inside their clip's window, so a key is never at or beyond the
+// clip's end and never at time_limit. Nothing when there is none, or when the ID names no root sequence. Costs the
+// sequence's tracks and clips, sorted once, and the keys of the clips that can hold a nearer key than one found.
+std::optional<Time> adjacent_key_time(const Document& document, std::string_view sequence, Time time, bool forward);
 
 }

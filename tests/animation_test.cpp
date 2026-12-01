@@ -319,7 +319,7 @@ Properties random_key(std::mt19937& random) {
 // Random edits of an animated document, and undo and redo stacks of the inverses Document::apply returns, so an
 // undo or a redo applies them in the order an undo stack would.
 struct RandomEdits {
-    static constexpr int kinds = 30;
+    static constexpr int kinds = 35;
     std::mt19937 random{1};
     std::vector<Change> undo, redo;
     // How often each kind applied a non-empty change. A Set to the value already there counts, though it changes
@@ -337,7 +337,8 @@ const char* const random_addresses[] = {"translation.x", "translation.y", "scale
 // clip's duration or offset. 17: several unrelated edits in one change. 18-20: create, remove and change the kind of a
 // track. 21: a child of an unknown type under a channel. 22-29, through the structure builders, which may refuse: add a
 // sequence, add a track, mute tracks, add a clip, set clip ranges, split a clip, delete items, and set a sequence's
-// range or rate.
+// range or rate. 30-34, through the key builders, which may refuse: insert a key, set key times (now and then a whole
+// channel moved by one delta), values, interpolations and handles.
 Change random_change(const Document& document, std::mt19937& random, int kind) {
     const auto keys = of_type(document, key_type), channels = of_type(document, channel_type),
             clips = of_type(document, clip_type), tracks = of_type(document, track_type),
@@ -549,6 +550,57 @@ Change random_change(const Document& document, std::mt19937& random, int kind) {
                 change = set_sequence_rate(document, "sequence-1", random() % 3 ? FrameRate{25, 1} :
                         FrameRate{24000, 1001}).change;
             break;
+        case 30:
+            if (!channels.empty())
+                change = insert_key(document, pick(channels), random_time(random), random_value(random),
+                        Interpolation(random() % 3)).change;
+            break;
+        case 31: {
+            if (keys.empty()) break;
+            std::vector<KeyTime> times;
+            if (random() % 3 == 0) {
+                // Every key of one channel moved by one delta, as a drag does.
+                const auto delta = Time{std::int64_t(random() % 200) - 100};
+                for (const auto& key : document.children(document.parent(pick(keys)))) {
+                    const auto time = stored_or(document, key, time_property, Time{});
+                    if (document.type(key) == key_type && within_time_limit(time + delta))
+                        times.push_back({key, time + delta});
+                }
+            } else {
+                // Often onto the time of another key, so moved keys collide with others and with each other.
+                for (auto count = 1 + random() % 3; count > 0; --count) {
+                    const auto key = pick(keys);
+                    const auto onto = random() % 2 != 0;
+                    times.push_back({key, onto ? stored_or(document, pick(keys), time_property, Time{}) :
+                            random_time(random)});
+                }
+            }
+            change = set_key_times(document, times).change;
+            break;
+        }
+        case 32: {
+            if (keys.empty()) break;
+            std::vector<std::string> listed;
+            for (auto count = 1 + random() % 2; count > 0; --count) listed.push_back(pick(keys));
+            change = set_key_values(document, listed, random_value(random)).change;
+            break;
+        }
+        case 33: {
+            if (keys.empty()) break;
+            std::vector<std::string> listed;
+            for (auto count = 1 + random() % 3; count > 0; --count) listed.push_back(pick(keys));
+            change = set_key_interpolation(document, listed, Interpolation(random() % 3)).change;
+            break;
+        }
+        case 34: {
+            if (keys.empty()) break;
+            std::vector<std::string> listed;
+            for (auto count = 1 + random() % 2; count > 0; --count) listed.push_back(pick(keys));
+            const auto left = Time{std::int64_t(random() % 60) - (random() % 10 == 0 ? 0 : 55)};
+            change = set_key_handles(document, listed, left, Time{std::int64_t(random() % 60)}, random_value(random),
+                    random_value(random)).change;
+            break;
+        }
     }
     return change;
 }
@@ -597,11 +649,26 @@ double view_x(const EvaluatedView& view, std::string_view id = "cube-1") {
 }
 
 // The same objects, types, parents, children order and properties.
+// The same objects, types, parents, children order and properties, where a NaN equals a NaN in the same place, so a
+// key with a value the index cannot read compares too.
 bool same_document(const Document& a, const Document& b) {
     if (a.preorder() != b.preorder()) return false;
-    for (const auto& id : a.preorder())
-        if (a.type(id) != b.type(id) || a.parent(id) != b.parent(id) || a.properties(id) != b.properties(id))
-            return false;
+    const auto same = [](const DocumentValue& x, const DocumentValue& y) {
+        if (x == y) return true;
+        if (x.index() != y.index() || components(x).empty()) return false;
+        for (const auto& component : components(x)) {
+            const auto p = *component_value(x, component), q = *component_value(y, component);
+            if (p != q && !(std::isnan(p) && std::isnan(q))) return false;
+        }
+        return true;
+    };
+    for (const auto& id : a.preorder()) {
+        if (a.type(id) != b.type(id) || a.parent(id) != b.parent(id)) return false;
+        const auto &x = a.properties(id), &y = b.properties(id);
+        if (x.size() != y.size()) return false;
+        for (auto i = x.begin(), j = y.begin(); i != x.end(); ++i, ++j)
+            if (i->first != j->first || !same(i->second, j->second)) return false;
+    }
     return true;
 }
 
@@ -939,6 +1006,102 @@ void check_index_current(const Document& document, const AnimationIndex& live) {
     for (const std::int64_t t : {-30, -1, 0, 1, 99, 100, 101, 150, 199, 200})
         check(same_bits(sample(live, t), sample(fresh, t)), "the incremental index differs from a rebuild");
     check(same_samples(sample(live, -20, 120), sample(fresh, -20, 120)), "the incremental index differs at frames");
+}
+
+// The time of a frame at 24 fps.
+Time f(std::int64_t number) {
+    return frame(number);
+}
+
+std::vector<std::string> keys_of(const Document& document, std::string_view channel) {
+    return children_of_type(document, channel, key_type);
+}
+
+double double_of(const Document& document, std::string_view id, std::string_view property) {
+    return stored_or(document, id, property, 0.0);
+}
+
+double value_of(const Document& document, std::string_view key) {
+    return stored_or(document, key, value_property, std::numeric_limits<double>::quiet_NaN());
+}
+
+std::string interpolation_of(const Document& document, std::string_view key) {
+    return string_of(document, key, interpolation_property);
+}
+
+// cube-1, and from add_sequence() a sequence at 24 fps whose track holds clip-k over frames 0 to 96 with channel-k on
+// cube-1's translation.x: k0, k1 and k2 at content frames 0, 24 and 72, valued 0, 1 and 3, all linear with zero
+// handles.
+struct KeyedChannel {
+    Document document;
+    std::string sequence, track, channel = "channel-k", k0 = "k0", k1 = "k1", k2 = "k2";
+    KeyedChannel() {
+        document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}}));
+        document.apply(add_sequence(document).change);
+        sequence = first_sequence(document);
+        track = document.children(sequence)[0];
+        document.apply(Change().create_child(track, "clip-k", clip_type, clip_at(0, frame(96).flicks))
+                .create_child("clip-k", channel, channel_type, channel_of("cube-1", "translation.x"))
+                .create_child(channel, k0, key_type, key_with(0, 0, "linear"))
+                .create_child(channel, k1, key_type, key_with(24, 1, "linear"))
+                .create_child(channel, k2, key_type, key_with(72, 3, "linear")));
+    }
+};
+
+// Whether the channel holds at most one key the index reads at each time.
+bool one_readable_key_per_time(const Document& document, std::string_view channel) {
+    std::vector<std::int64_t> times;
+    for (const auto& key : keys_of(document, channel)) {
+        const auto* time = document.get(key, time_property);
+        const auto* value = document.get(key, value_property);
+        if (!time || !value || !std::holds_alternative<Time>(*time) || !std::holds_alternative<double>(*value) ||
+                !within_time_limit(std::get<Time>(*time)) || !std::isfinite(std::get<double>(*value)) ||
+                !std::isfinite(double_of(document, key, left_value_property)) ||
+                !std::isfinite(double_of(document, key, right_value_property)))
+            continue;
+        times.push_back(std::get<Time>(*time).flicks);
+    }
+    std::sort(times.begin(), times.end());
+    return std::adjacent_find(times.begin(), times.end()) == times.end();
+}
+
+// The translation.x the index shows for cube-1 at each frame from first to last at 24 fps.
+std::vector<double> shown_x(const AnimationIndex& index, std::int64_t first, std::int64_t last) {
+    std::vector<double> values;
+    for (auto number = first; number <= last; ++number) values.push_back(shown(index, frame(number)).translation.x);
+    return values;
+}
+
+// A sequence whose track holds clips one after another, each 100 flicks per key long with one channel of keys at
+// content times 50, 150, 250 and on, so a nearest key lies in the clip that holds a time or in its neighbour.
+Document keyed_clips(int clips, int keys) {
+    Document document;
+    Change change;
+    change.create("cube-1", "cube", {{"transform", Transform{}}}).create("sequence-1", sequence_type)
+            .create_child("sequence-1", "track-1", track_type);
+    for (int i = 0; i < clips; ++i) {
+        const auto clip = "clip-" + std::to_string(i), channel = "channel-" + std::to_string(i);
+        change.create_child("track-1", clip, clip_type, clip_at(std::int64_t(i) * 100 * keys, 100 * keys))
+                .create_child(clip, channel, channel_type, channel_of("cube-1", "translation.x"));
+        for (int k = 0; k < keys; ++k)
+            change.create_child(channel, channel + "-key-" + std::to_string(k), key_type, key_at(k * 100 + 50, k));
+    }
+    document.apply(change);
+    return document;
+}
+
+// One channel of n keys at 0, 10, 20 and on, in a clip that covers them.
+Document long_channel(int n) {
+    Document document;
+    Change change;
+    change.create("cube-1", "cube", {{"transform", Transform{}}}).create("sequence-1", sequence_type)
+            .create_child("sequence-1", "track-1", track_type)
+            .create_child("track-1", "clip-1", clip_type, clip_at(0, std::int64_t(n) * 10))
+            .create_child("clip-1", "channel-1", channel_type, channel_of("cube-1", "translation.x"));
+    for (int k = 0; k < n; ++k)
+        change.create_child("channel-1", "key-" + std::to_string(k), key_type, key_at(k * 10, k));
+    document.apply(change);
+    return document;
 }
 
 }
@@ -3115,6 +3278,408 @@ int main() {
             check(add_clip(document, "stray-track", frame(500), frame(1)).refusal == no_track &&
                     add_track(document, "child-sequence").refusal == no_sequence, "an item off the schema");
         }},
+        {"insert_replaces_at_an_equal_time", [] {
+            KeyedChannel setup;
+            auto& document = setup.document;
+            const std::string channel = "channel-e";
+            document.apply(Change().create_child("clip-k", channel, channel_type,
+                    channel_of("cube-1", "translation.y")));
+            document.apply(insert_key(document, channel, f(24), 1).change);
+            document.apply(insert_key(document, channel, f(24), 3, Interpolation::Constant).change);
+            check(keys_of(document, channel).size() == 1 && value_of(document, keys_of(document, channel)[0]) == 3 &&
+                    interpolation_of(document, keys_of(document, channel)[0]) == "linear",
+                    "a second key, or it lost linear");
+            // A new key is appended with its interpolation and no handles, and the change round-trips.
+            AnimationIndex live(document, setup.sequence);
+            round_trip(document, insert_key(document, channel, f(-6), -2, Interpolation::Bezier));
+            const auto added = keys_of(document, channel).back();
+            check(keys_of(document, channel).size() == 2 && time_of(document, added, time_property) == f(-6) &&
+                    value_of(document, added) == -2 && interpolation_of(document, added) == "bezier" &&
+                    !document.get(added, left_time_property) && !document.get(added, right_time_property),
+                    "the new key");
+            check_index_current(document, live);
+            // The same value at the same time changes nothing, and a key at the time keeps its handles.
+            const auto same = insert_key(document, channel, f(-6), -2);
+            check(same.change.empty() && same.refusal.empty(), "an unchanged key was set");
+            document.apply(set_key_handles(document, {added}, Time{-4}, Time{4}, 1, 1).change);
+            round_trip(document, insert_key(document, channel, f(-6), 5));
+            check(value_of(document, added) == 5 && time_of(document, added, right_time_property) == Time{4} &&
+                    interpolation_of(document, added) == "bezier", "the replaced key's other properties");
+            check_index_current(document, live);
+            // Every key at the time that the index would read gets the value, a key with an unreadable value too, so
+            // the inserted value is the one the index shows.
+            document.apply(Change().create_child(channel, "nan-key", key_type,
+                    {{time_property, f(-6)}, {value_property, std::numeric_limits<double>::quiet_NaN()}}));
+            round_trip(document, insert_key(document, channel, f(-6), 7));
+            check(value_of(document, added) == 7 && value_of(document, "nan-key") == 7 &&
+                    keys_of(document, channel).size() == 3, "the keys at the time");
+            check_index_current(document, live);
+            check(insert_key(document, "clip-k", f(0), 1).refusal == "The channel does not exist." &&
+                    insert_key(document, "missing", f(0), 1).refusal == "The channel does not exist." &&
+                    insert_key(document, setup.k0, f(0), 1).refusal == "The channel does not exist.", "no channel");
+        }},
+        {"bezier_gets_flat_third_handles", [] {
+            KeyedChannel setup;
+            auto& document = setup.document;
+            const auto &k0 = setup.k0, &k1 = setup.k1, &k2 = setup.k2;
+            // keys k0, k1, k2 at content frames 0, 24 and 72, all linear with zero handles
+            document.apply(set_key_interpolation(document, {k1}, Interpolation::Bezier).change);
+            check(time_of(document, k1, left_time_property) == Time{-f(24).flicks / 3} &&
+                    time_of(document, k1, right_time_property) == Time{f(48).flicks / 3}, "k1's handles");
+            check(time_of(document, k2, left_time_property) == Time{-f(48).flicks / 3}, "the next key's left handle");
+            check(double_of(document, k1, left_value_property) == 0 &&
+                    double_of(document, k1, right_value_property) == 0, "not flat");
+            document.apply(set_key_handles(document, {k1}, Time{-5}, Time{7}, 1, -1).change);
+            document.apply(set_key_interpolation(document, {k1}, Interpolation::Linear).change);
+            document.apply(set_key_interpolation(document, {k1}, Interpolation::Bezier).change);
+            check(time_of(document, k1, right_time_property) == Time{7}, "handles set earlier were replaced");
+            check(time_of(document, k1, left_time_property) == Time{-5} &&
+                    double_of(document, k1, left_value_property) == 1 &&
+                    double_of(document, k1, right_value_property) == -1, "linear cleared the handles");
+        }},
+        {"bezier_handles_at_the_ends_and_beside_equal_times", [] {
+            // A first key mirrors its right segment and a last key its left one.
+            KeyedChannel setup;
+            auto& document = setup.document;
+            round_trip(document, set_key_interpolation(document, {setup.k0, setup.k2}, Interpolation::Bezier));
+            check(time_of(document, setup.k0, left_time_property) == Time{-f(24).flicks / 3} &&
+                    time_of(document, setup.k0, right_time_property) == Time{f(24).flicks / 3}, "the first key");
+            check(time_of(document, setup.k2, left_time_property) == Time{-f(48).flicks / 3} &&
+                    time_of(document, setup.k2, right_time_property) == Time{f(48).flicks / 3}, "the last key");
+            check(time_of(document, setup.k1, left_time_property) == Time{-f(24).flicks / 3} &&
+                    !document.get(setup.k1, right_time_property), "the first key's next key");
+            // Whole flicks toward zero: segments of 10 and 110 flicks give handles of -3 and 36.
+            Document odd = long_channel(3);
+            round_trip(odd, set_key_interpolation(odd, {"key-1"}, Interpolation::Bezier));
+            round_trip(odd, set_key_times(odd, {{"key-2", Time{20 + 100}}}));
+            round_trip(odd, set_key_handles(odd, {"key-1"}, Time{0}, Time{0}, 0, 0));
+            round_trip(odd, set_key_interpolation(odd, {"key-1"}, Interpolation::Linear));
+            round_trip(odd, set_key_interpolation(odd, {"key-1"}, Interpolation::Bezier));
+            check(time_of(odd, "key-1", left_time_property) == Time{-3} &&
+                    time_of(odd, "key-1", right_time_property) == Time{36}, "whole flicks toward zero");
+            // A lone key keeps zeros, and the change only names the interpolation.
+            Document lone = long_channel(1);
+            const auto alone = set_key_interpolation(lone, {"key-0"}, Interpolation::Bezier);
+            check(alone.change.edits().size() == 1 && alone.change.edits()[0].property == interpolation_property,
+                    "a lone key got handles");
+            // Keys at the key's own time are no neighbours, and the first key at the next time, as the evaluator
+            // takes it, gets the left handle.
+            KeyedChannel twins;
+            auto& doc = twins.document;
+            doc.apply(Change().create_child(twins.channel, "k1-twin", key_type, key_with(24, 9, "linear"))
+                    .create_child(twins.channel, "k2-twin", key_type, key_with(72, 8, "linear")));
+            round_trip(doc, set_key_interpolation(doc, {"k1-twin"}, Interpolation::Bezier));
+            check(time_of(doc, "k1-twin", left_time_property) == Time{-f(24).flicks / 3} &&
+                    time_of(doc, "k1-twin", right_time_property) == Time{f(48).flicks / 3}, "the twin's handles");
+            check(time_of(doc, twins.k2, left_time_property) == Time{-f(48).flicks / 3} &&
+                    !doc.get("k2-twin", left_time_property), "the next key as the evaluator takes it");
+            // A next key whose left handle was set keeps it.
+            KeyedChannel kept;
+            kept.document.apply(set_key_handles(kept.document, {kept.k2}, Time{-11}, Time{0}, 0, 0).change);
+            round_trip(kept.document, set_key_interpolation(kept.document, {kept.k1}, Interpolation::Bezier));
+            check(time_of(kept.document, kept.k2, left_time_property) == Time{-11}, "a set left handle was replaced");
+            // Keys the index cannot read are no neighbours.
+            KeyedChannel unread;
+            unread.document.apply(Change().create_child(unread.channel, "nan-key", key_type,
+                    {{time_property, f(48)}, {value_property, std::numeric_limits<double>::quiet_NaN()}}));
+            round_trip(unread.document, set_key_interpolation(unread.document, {unread.k1}, Interpolation::Bezier));
+            check(time_of(unread.document, unread.k1, right_time_property) == Time{f(48).flicks / 3},
+                    "an unreadable key was a neighbour");
+        }},
+        {"bezier_changes_only_the_segments_beside_the_key", [] {
+            KeyedChannel setup;
+            auto& document = setup.document;
+            AnimationIndex index(document, setup.sequence);
+            const auto before = shown_x(index, -10, 100);
+            round_trip(document, set_key_interpolation(document, {setup.k1}, Interpolation::Bezier));
+            const auto after = shown_x(index, -10, 100);
+            bool changed = false;
+            for (std::int64_t n = -10; n <= 100; ++n) {
+                const auto i = std::size_t(n + 10);
+                // Up to and on k1, and from k2 on, nothing moves; at each key the value keeps its bits.
+                if (n <= 24 || n >= 72) check(same_bits(after[i], before[i]), "a value outside k1's segment changed");
+                changed = changed || !same_bits(after[i], before[i]);
+            }
+            check(changed, "the segment after k1 did not change");
+            for (const auto* key : {"k0", "k1", "k2"})
+                check(same_bits(shown(index, time_of(document, key, time_property)).translation.x,
+                        value_of(document, key)), "a key's own value changed");
+            // With k0 a Bezier, a key inserted after it reads as k0's segment end: its new left handle shapes it.
+            round_trip(document, set_key_interpolation(document, {setup.k0}, Interpolation::Bezier));
+            round_trip(document, insert_key(document, setup.channel, f(12), 0.25));
+            const auto inserted = keys_of(document, setup.channel).back();
+            const auto bent = shown_x(index, -10, 100);
+            round_trip(document, set_key_interpolation(document, {inserted}, Interpolation::Bezier));
+            const auto curved = shown_x(index, -10, 100);
+            bool before_changed = false;
+            for (std::int64_t n = -10; n <= 100; ++n) {
+                const auto i = std::size_t(n + 10);
+                if (n <= 0 || n >= 24) check(same_bits(curved[i], bent[i]), "a value beyond the key's segments moved");
+                if (n > 0 && n < 12) before_changed = before_changed || !same_bits(curved[i], bent[i]);
+            }
+            check(before_changed, "the previous Bezier segment did not read the new left handle");
+            check(same_bits(shown(index, f(12)).translation.x, 0.25), "the inserted key's value");
+            // Linear and constant keep the handles and change only the segment after the key.
+            const auto bezier = shown_x(index, -10, 100);
+            round_trip(document, set_key_interpolation(document, {setup.k1}, Interpolation::Constant));
+            const auto held = shown_x(index, -10, 100);
+            for (std::int64_t n = -10; n <= 100; ++n) {
+                const auto i = std::size_t(n + 10);
+                if (n <= 24 || n >= 72) check(same_bits(held[i], bezier[i]), "constant moved another segment");
+                else check(held[i] == 1, "constant does not hold k1's value");
+            }
+            check(time_of(document, setup.k1, right_time_property) == Time{f(48).flicks / 3}, "constant cleared");
+            check(set_key_interpolation(document, {setup.k1}, Interpolation::Constant).change.empty(), "unchanged");
+        }},
+        {"key_edits_refuse_at_the_time_limit", [] {
+            KeyedChannel setup;
+            auto& document = setup.document;
+            const auto& k0 = setup.k0;
+            check(set_key_times(document, {{k0, Time{time_limit + 1}}}).refusal ==
+                    "A time must lie within about 74 days of zero.", "time");
+            check(set_key_times(document, {{k0, Time{-time_limit}}}).refusal.empty(), "the negative limit");
+            check(set_key_values(document, {k0}, INFINITY).refusal == "A value must be a finite number.", "value");
+            check(set_key_handles(document, {k0}, Time{1}, Time{0}, 0, 0).refusal ==
+                    "The left handle must lie before its key and the right handle after it.", "handles");
+            check(set_key_values(document, {}, 1).refusal == "Select a key." &&
+                    set_key_values(document, {"clip-1"}, 1).refusal == "The key does not exist.", "targets");
+            const std::string beyond = "A time must lie within about 74 days of zero.";
+            const std::string finite = "A value must be a finite number.";
+            const auto nan = std::numeric_limits<double>::quiet_NaN();
+            check(set_key_times(document, {{k0, Time{-time_limit - 1}}}).refusal == beyond &&
+                    set_key_times(document, {{k0, Time{int64_min}}}).refusal == beyond &&
+                    set_key_times(document, {{k0, Time{int64_max}}}).refusal == beyond, "times beyond the limit");
+            check(insert_key(document, setup.channel, Time{time_limit + 1}, 1).refusal == beyond &&
+                    insert_key(document, setup.channel, f(1), nan).refusal == finite &&
+                    insert_key(document, setup.channel, f(1), -INFINITY).refusal == finite, "insert");
+            check(set_key_values(document, {k0}, nan).refusal == finite, "a NaN value");
+            check(set_key_handles(document, {k0}, Time{-time_limit - 1}, Time{0}, 0, 0).refusal == beyond &&
+                    set_key_handles(document, {k0}, Time{0}, Time{time_limit + 1}, 0, 0).refusal == beyond &&
+                    set_key_handles(document, {k0}, Time{0}, Time{0}, nan, 0).refusal == finite &&
+                    set_key_handles(document, {k0}, Time{0}, Time{0}, 0, INFINITY).refusal == finite, "handles");
+            check(set_key_handles(document, {k0}, Time{0}, Time{-1}, 0, 0).refusal ==
+                    "The left handle must lie before its key and the right handle after it.", "a right handle before");
+            // The limits are accepted, and the accepted edits apply and undo exactly.
+            AnimationIndex live(document, setup.sequence);
+            round_trip(document, set_key_times(document, {{k0, Time{-time_limit}}}));
+            round_trip(document, set_key_times(document, {{setup.k1, Time{time_limit}}}));
+            round_trip(document, insert_key(document, setup.channel, Time{time_limit}, 4));
+            round_trip(document, insert_key(document, setup.channel, Time{-time_limit + 1}, 4));
+            round_trip(document, set_key_handles(document, {setup.k2}, Time{-time_limit}, Time{time_limit}, -1e300,
+                    1e300));
+            round_trip(document, set_key_values(document, {setup.k2}, -std::numeric_limits<double>::max()));
+            check(time_of(document, k0, time_property) == Time{-time_limit} &&
+                    value_of(document, keys_of(document, setup.channel)[3]) == 4, "the edits at the limit");
+            check_index_current(document, live);
+        }},
+        {"key_edits_refuse_in_order", [] {
+            KeyedChannel setup;
+            auto& document = setup.document;
+            const Time far{time_limit + 1};
+            const auto nan = std::numeric_limits<double>::quiet_NaN();
+            const std::string no_key = "The key does not exist.",
+                    beyond = "A time must lie within about 74 days of zero.",
+                    finite = "A value must be a finite number.",
+                    sides = "The left handle must lie before its key and the right handle after it.";
+            check(set_key_times(document, {{setup.k0, far}, {"missing", Time{0}}}).refusal == no_key &&
+                    set_key_times(document, {{setup.channel, Time{0}}}).refusal == no_key, "a key before a time");
+            check(set_key_times(document, {}).refusal == "Select a key." &&
+                    set_key_interpolation(document, {}, Interpolation::Linear).refusal == "Select a key." &&
+                    set_key_handles(document, {}, Time{0}, Time{0}, 0, 0).refusal == "Select a key.", "no key");
+            check(set_key_values(document, {setup.k0, "cube-1"}, nan).refusal == no_key &&
+                    set_key_interpolation(document, {"clip-k"}, Interpolation::Linear).refusal == no_key &&
+                    set_key_handles(document, {"missing"}, far, Time{0}, nan, 0).refusal == no_key, "a key first");
+            check(insert_key(document, "missing", far, nan).refusal == "The channel does not exist." &&
+                    insert_key(document, setup.channel, far, nan).refusal == beyond, "a channel, then a time");
+            check(set_key_handles(document, {setup.k0}, far, Time{-1}, nan, 0).refusal == beyond &&
+                    set_key_handles(document, {setup.k0}, Time{1}, Time{-1}, nan, 0).refusal == finite &&
+                    set_key_handles(document, {setup.k0}, Time{1}, Time{-1}, 0, 0).refusal == sides,
+                    "a time, then a value, then the sides");
+            // A key off the schema's places is none.
+            document.apply(Change().create_child("cube-1", "stray-key", key_type, key_at(0, 1))
+                    .create_child("cube-1", "stray-channel", channel_type, channel_of("cube-1", "translation.y")));
+            check(set_key_values(document, {"stray-key"}, 1).refusal == no_key &&
+                    insert_key(document, "stray-channel", Time{0}, 1).refusal == "The channel does not exist.",
+                    "an item off the schema");
+            // An edit that changes nothing builds an empty change without a reason.
+            for (const auto& edit : {set_key_times(document, {{setup.k1, f(24)}}),
+                         set_key_values(document, {setup.k1, setup.k1}, 1),
+                         set_key_interpolation(document, {setup.k0}, Interpolation::Linear),
+                         set_key_handles(document, {setup.k0}, Time{0}, Time{0}, 0, 0),
+                         insert_key(document, setup.channel, f(72), 3)})
+                check(edit.change.empty() && edit.refusal.empty(), "an unchanged value was set");
+        }},
+        {"key_times_judge_the_end_state", [] {
+            KeyedChannel setup;
+            auto& document = setup.document;
+            const auto &k0 = setup.k0, &k1 = setup.k1, &k2 = setup.k2, &channel = setup.channel;
+            AnimationIndex live(document, setup.sequence);
+            // Two keys trade times: nothing collides and nothing goes.
+            auto edit = set_key_times(document, {{k0, f(24)}, {k1, f(0)}});
+            check(edit.change.edits().size() == 2, "a swap removed a key");
+            round_trip(document, edit);
+            check(time_of(document, k0, time_property) == f(24) && time_of(document, k1, time_property) == f(0),
+                    "the swap");
+            check_index_current(document, live);
+            // Every key of the channel moved by one delta keeps its order and never collides with itself.
+            round_trip(document, set_key_times(document, {{k0, f(48)}, {k1, f(24)}, {k2, f(96)}}));
+            check(keys_of(document, channel).size() == 3 && one_readable_key_per_time(document, channel), "a block");
+            check_index_current(document, live);
+            // A key moved onto another one replaces it in the same change, and undo brings it back.
+            const Document whole(document);
+            edit = set_key_times(document, {{k2, f(48)}});
+            check(edit.change.edits().size() == 2, "a set and a removal");
+            const auto undo = round_trip(document, edit);
+            check(!document.contains(k0) && value_of(document, k2) == 3 && one_readable_key_per_time(document, channel),
+                    "the key landed on was kept");
+            check_index_current(document, live);
+            document.apply(undo);
+            check(same_document(document, whole), "undo did not bring the replaced key back");
+            check_index_current(document, live);
+            // Two listed keys that land on one time leave the later sibling; a key listed twice takes its last entry.
+            round_trip(document, set_key_times(document, {{k2, f(5)}, {k1, f(5)}, {k1, f(7)}, {k0, f(7)}}));
+            check(document.contains(k2) && !document.contains(k0) && document.contains(k1) &&
+                    time_of(document, k1, time_property) == f(7) && time_of(document, k2, time_property) == f(5),
+                    "listed keys at one time");
+            check(one_readable_key_per_time(document, channel), "two readable keys at one time");
+            check_index_current(document, live);
+            // A key the index cannot read moves without removing one, and is not removed by one.
+            document.apply(Change().create_child(channel, "nan-key", key_type,
+                    {{time_property, f(30)}, {value_property, std::numeric_limits<double>::quiet_NaN()}}));
+            edit = set_key_times(document, {{"nan-key", f(5)}});
+            check(edit.change.edits().size() == 1, "an unreadable key removed one");
+            round_trip(document, edit);
+            round_trip(document, set_key_times(document, {{k1, f(5)}}));
+            check(document.contains("nan-key") && !document.contains(k2), "an unreadable key was removed");
+            check_index_current(document, live);
+            // A key may leave its clip's window, and a channel of other keys is untouched.
+            round_trip(document, set_key_times(document, {{k1, f(-300)}}));
+            check(time_of(document, k1, time_property) == f(-300), "a key outside its clip");
+            check_index_current(document, live);
+        }},
+        {"moved_keys_never_share_a_time_at_random", [] {
+            std::mt19937 random(1);
+            KeyedChannel setup;
+            auto& document = setup.document;
+            const auto& channel = setup.channel;
+            AnimationIndex live(document, setup.sequence);
+            int removed = 0, moved = 0;
+            for (int round = 0; round < 300; ++round) {
+                // New keys take free times, so only a builder could make two keys share one.
+                while (keys_of(document, channel).size() < 8) {
+                    const auto value = random() % 10 == 0 ? std::numeric_limits<double>::quiet_NaN() :
+                            double(random() % 100);
+                    const auto time = f(std::int64_t(random() % 12));
+                    const auto taken = keys_of(document, channel);
+                    if (std::any_of(taken.begin(), taken.end(),
+                            [&](const std::string& key) { return time_of(document, key, time_property) == time; }))
+                        continue;
+                    document.apply(Change().create_child(channel, "key-" + std::to_string(round) + "-" +
+                            std::to_string(taken.size()), key_type, {{time_property, time}, {value_property, value}}));
+                }
+                const auto keys = keys_of(document, channel);
+                std::vector<KeyTime> times;
+                if (random() % 3 == 0) {
+                    const auto delta = f(std::int64_t(random() % 7) - 3);
+                    for (const auto& key : keys) times.push_back({key, time_of(document, key, time_property) + delta});
+                } else {
+                    for (auto count = 1 + random() % 4; count > 0; --count)
+                        times.push_back({keys[random() % keys.size()], f(std::int64_t(random() % 12))});
+                }
+                const auto edit = set_key_times(document, times);
+                if (edit.change.empty()) continue;
+                const auto size = document.size();
+                round_trip(document, edit);
+                removed += int(size - document.size());
+                ++moved;
+                check(one_readable_key_per_time(document, channel), "two readable keys share a time");
+                for (const auto& entry : times) {
+                    if (!document.contains(entry.key)) continue;
+                    // A listed key that stays is at its last listed time.
+                    Time last;
+                    for (const auto& other : times)
+                        if (other.key == entry.key) last = other.time;
+                    check(time_of(document, entry.key, time_property) == last, "a listed key is not at its time");
+                }
+                check_index_current(document, live);
+            }
+            check(moved > 200 && removed > 25, "the rounds did too little");
+        }},
+        {"key_builders_reach_a_live_index_and_undo_exactly", [] {
+            auto document = split_fixture();
+            AnimationIndex live(document, "sequence-1");
+            std::vector<Change> undo;
+            const auto step = [&](const AnimationEdit& edit) {
+                undo.push_back(round_trip(document, edit));
+                check_index_current(document, live);
+            };
+            step(insert_key(document, "channel-y", frame(35), 4, Interpolation::Constant));
+            step(insert_key(document, "channel-y", frame(20), -3));
+            step(set_key_values(document, {"key-x0", "key-y50"}, 2.5));
+            step(set_key_interpolation(document, {"key-x0", "key-y20", "key-z0"}, Interpolation::Bezier));
+            step(set_key_handles(document, {"key-x30"}, Time{-frame(2).flicks}, frame(3), 1, -1));
+            step(set_key_times(document, {{"key-x0", frame(10)}, {"key-x60", frame(30)}, {"key-c40", frame(-5)}}));
+            step(set_key_interpolation(document, {"key-y50"}, Interpolation::Constant));
+            step(set_key_times(document, {{"key-z0", frame(40)}}));
+            while (!undo.empty()) {
+                document.apply(undo.back());
+                undo.pop_back();
+                check_index_current(document, live);
+            }
+            check(same_document(document, split_fixture()), "undoing every edit did not restore the fixture");
+        }},
+        {"adjacent_key_times_map_through_clips", [] {
+            Document document;
+            document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}}));
+            document.apply(add_sequence(document).change);
+            const auto sequence = first_sequence(document);
+            const auto track = document.children(sequence)[0];
+            // a clip starting at frame 10 with offset 4 holds a key at content frame 6: sequence frame 12
+            document.apply(Change().create_child(track, "clip-o", clip_type,
+                    clip_at(f(10).flicks, f(30).flicks, f(4).flicks))
+                    .create_child("clip-o", "channel-o", channel_type, channel_of("cube-1", "translation.x"))
+                    .create_child("channel-o", "inside", key_type, key_with(6, 1, "linear"))
+                    .create_child("channel-o", "before-start", key_type, key_with(2, 2, "linear"))
+                    .create_child("channel-o", "at-end", key_type, key_with(34, 3, "linear")));
+            check(adjacent_key_time(document, sequence, f(0), true) == f(12) &&
+                !adjacent_key_time(document, sequence, f(12), true) &&
+                adjacent_key_time(document, sequence, f(20), false) == f(12), "neighbors");
+            check(!adjacent_key_time(document, sequence, f(12), false) &&
+                    adjacent_key_time(document, sequence, f(12) - Time{1}, true) == f(12) &&
+                    adjacent_key_time(document, sequence, f(12) + Time{1}, false) == f(12), "strictly");
+            check(adjacent_key_time(document, sequence, Time{int64_min}, true) == f(12) &&
+                    adjacent_key_time(document, sequence, Time{int64_max}, false) == f(12) &&
+                    !adjacent_key_time(document, sequence, Time{int64_max}, true) &&
+                    !adjacent_key_time(document, sequence, Time{int64_min}, false), "the int64 extremes");
+            // A split leaves every key in both halves; the copies outside their half's window are not stepped to.
+            document.apply(split_clip(document, "clip-o", f(20)).change);
+            check(adjacent_key_time(document, sequence, f(0), true) == f(12) &&
+                    !adjacent_key_time(document, sequence, f(12), true) &&
+                    adjacent_key_time(document, sequence, f(40), false) == f(12), "the split's copies");
+            // Every unmuted animation track counts; a muted one, another kind and unreadable keys do not.
+            document.apply(add_track(document, sequence).change);
+            const auto second = document.children(sequence).back();
+            document.apply(add_clip(document, second, f(-20), f(200)).change);
+            const auto clip = document.children(second).back();
+            document.apply(Change().create_child(clip, "channel-2", channel_type, channel_of("cube-1", "translation.y"))
+                    .create_child("channel-2", "k-30", key_type, key_with(10, 1, "linear"))
+                    .create_child("channel-2", "k-60", key_type, key_with(80, 1, "linear"))
+                    .create_child("channel-2", "k-nan", key_type, {{time_property, f(30)},
+                            {value_property, std::numeric_limits<double>::quiet_NaN()}}));
+            check(adjacent_key_time(document, sequence, f(12), true) == f(60) &&
+                    adjacent_key_time(document, sequence, f(12), false) == f(-10) &&
+                    adjacent_key_time(document, sequence, f(60), false) == f(12), "a second track");
+            document.apply(set_tracks_mute(document, {second}, true).change);
+            check(!adjacent_key_time(document, sequence, f(12), true), "a muted track counted");
+            document.apply(set_tracks_mute(document, {second}, false).change);
+            document.apply(Change().set(second, kind_property, std::string("video")));
+            check(!adjacent_key_time(document, sequence, f(12), true), "a video track counted");
+            document.apply(Change().set(second, kind_property, std::string(animation_track_kind))
+                    .unset("channel-2", channel_property_property));
+            check(!adjacent_key_time(document, sequence, f(12), true), "a channel the index skips counted");
+            check(!adjacent_key_time(document, "missing", f(0), true) &&
+                    !adjacent_key_time(document, track, f(0), true), "no sequence");
+        }},
         {"state_cost_follows_the_pairs_channels", [] {
             // The state of one pair asked in a clip of n and of 8n channels: a bound of 3.
             const auto run = [](ChannelClip& clip) {
@@ -3438,6 +4003,77 @@ int main() {
             Setup small(10000), large(80000);
             check(constant_cost([&] { return small.run(); }, [&] { return large.run(); }),
                     "a split grows with the document");
+        }},
+        {"a_nearest_key_reads_only_the_clips_that_can_hold_it", [] {
+            // The same steps forward and back among 500 clips of n and of 8n keys each: a bound of 3. A walk of every
+            // key of the sequence measures about 8.
+            struct Setup {
+                Document document;
+                std::int64_t end;
+                explicit Setup(int keys) : document(keyed_clips(500, keys)), end(std::int64_t(500) * 100 * keys) {}
+                Seconds run() {
+                    std::mt19937 random(1);
+                    std::size_t found = 0;
+                    const auto start = std::chrono::steady_clock::now();
+                    for (int i = 0; i < 100; ++i) {
+                        const Time time{std::int64_t(random() % std::uint64_t(end))};
+                        found += bool(adjacent_key_time(document, "sequence-1", time, i % 2 == 0));
+                    }
+                    const auto elapsed = std::chrono::steady_clock::now() - start;
+                    check(found >= 95, "a nearest key was missed");
+                    return elapsed;
+                }
+            };
+            Setup small(16), large(128);
+            check(constant_cost([&] { return small.run(); }, [&] { return large.run(); }),
+                    "a nearest key reads the keys of every clip");
+        }},
+        {"moving_a_channels_keys_together_is_linear", [] {
+            // Every key of a channel of n and of 8n keys moved by one delta in one edit, as a drag does: a bound of 24.
+            const auto trial = [](int keys) {
+                auto document = std::make_shared<Document>(long_channel(keys));
+                auto times = std::make_shared<std::vector<KeyTime>>();
+                for (int k = 0; k < keys; ++k) times->push_back({"key-" + std::to_string(k), Time{k * 10 + 15}});
+                return timed([] {}, [document, times, keys] {
+                    const auto edit = set_key_times(*document, *times);
+                    check(edit.refusal.empty() && edit.change.edits().size() == std::size_t(keys),
+                            "the keys were not moved");
+                });
+            };
+            check(linear_cost(trial(4000), trial(32000)), "moving keys together is not linear");
+        }},
+        {"bezier_on_a_channels_keys_is_linear", [] {
+            // Every key of a channel of n and of 8n keys set to Bezier in one edit: a bound of 24.
+            const auto trial = [](int keys) {
+                auto document = std::make_shared<Document>(long_channel(keys));
+                auto listed = std::make_shared<std::vector<std::string>>();
+                for (int k = 0; k < keys; ++k) listed->push_back("key-" + std::to_string(k));
+                return timed([] {}, [document, listed, keys] {
+                    const auto edit = set_key_interpolation(*document, *listed, Interpolation::Bezier);
+                    check(edit.refusal.empty() && edit.change.edits().size() == std::size_t(keys) * 3,
+                            "the keys did not get handles");
+                });
+            };
+            check(linear_cost(trial(4000), trial(32000)), "setting Bezier on many keys is not linear");
+        }},
+        {"inserting_a_key_costs_its_channel_not_the_document", [] {
+            // Keys inserted into a channel of eight keys beside n and 8n unrelated objects: a bound of 3.
+            struct Setup {
+                Document document;
+                explicit Setup(int unrelated) : document(many_clips(50)) { add_unrelated(document, unrelated); }
+                Seconds run() {
+                    std::size_t edits = 0;
+                    const auto start = std::chrono::steady_clock::now();
+                    for (int i = 0; i < 2000; ++i)
+                        edits += insert_key(document, "channel-0", Time{1000 + i}, i).change.edits().size();
+                    const auto elapsed = std::chrono::steady_clock::now() - start;
+                    check(edits == 2000, "a key was not built");
+                    return elapsed;
+                }
+            };
+            Setup small(10000), large(80000);
+            check(constant_cost([&] { return small.run(); }, [&] { return large.run(); }),
+                    "inserting a key grows with the document");
         }},
     });
 }

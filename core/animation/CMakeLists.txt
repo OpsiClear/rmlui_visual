@@ -1,4 +1,5 @@
-add_library(rmlui_visual_animation STATIC src/animation.cpp src/animation_index.cpp src/structure_edits.cpp)
+add_library(rmlui_visual_animation STATIC src/animation.cpp src/animation_index.cpp src/key_edits.cpp
+  src/structure_edits.cpp)
 add_library(rmlui_visual::animation ALIAS rmlui_visual_animation)
 set_target_properties(rmlui_visual_animation PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME animation)
 target_compile_features(rmlui_visual_animation PUBLIC cxx_std_17)

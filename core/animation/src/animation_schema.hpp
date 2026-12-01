@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -107,6 +108,23 @@ inline std::optional<Key> read_key(const Document& document, std::string_view id
 
 inline bool readable_key(const Document& document, std::string_view id) {
     return bool(read_key(document, id));
+}
+
+// Whether the index reads the key's numbers, as read_key() judges them, so that it reads the key at any time within
+// time_limit.
+inline bool readable_values(const Document& document, std::string_view id) {
+    const auto* value = typed<double>(document, id, value_property);
+    return value && std::isfinite(*value) && std::isfinite(typed_or(document, id, left_value_property, 0.0)) &&
+            std::isfinite(typed_or(document, id, right_value_property, 0.0));
+}
+
+// Sets the property unless it already holds the value, so an edit that changes nothing adds nothing. With a fallback,
+// an absent property counts as holding the fallback, which the index reads in its place.
+inline void set_changed(Change& change, const Document& document, std::string_view id, const char* property,
+        DocumentValue value, const DocumentValue* fallback = nullptr) {
+    const auto* stored = document.get(id, property);
+    if (stored ? *stored == value : fallback && *fallback == value) return;
+    change.set(std::string(id), property, std::move(value));
 }
 
 // The channel's keys at the time that the index reads, whatever their values: a key with a non-finite handle value is

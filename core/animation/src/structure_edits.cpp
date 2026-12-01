@@ -44,13 +44,6 @@ std::string trimmed(std::string_view text) {
     return std::string(text.substr(first, text.find_last_not_of(space) - first + 1));
 }
 
-// Sets the property unless it already holds the value, so an edit that changes nothing adds nothing.
-void set_changed(Change& change, const Document& document, const std::string& id, const char* property,
-        DocumentValue value) {
-    const auto* stored = document.get(id, property);
-    if (!stored || *stored != value) change.set(id, property, std::move(value));
-}
-
 void create_track(Change& change, IdMaker& ids, const Document& document, const std::string& sequence,
         std::string_view name) {
     auto given = trimmed(name);
