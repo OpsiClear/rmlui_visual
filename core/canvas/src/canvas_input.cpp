@@ -65,6 +65,12 @@ const CanvasItem* CanvasScene::find(std::string_view id) const {
     return nullptr;
 }
 
+CanvasLayer CanvasScene::layer_items(std::string_view id) const {
+    for (const auto& [name, layer] : layers_)
+        if (layer.positions.count(id)) return layer.items;
+    return nullptr;
+}
+
 const ContentRect* CanvasScene::content_bounds(std::string_view id) const {
     for (const auto& [name, layer] : layers_) {
         const auto found = layer.positions.find(id);
@@ -267,7 +273,7 @@ void Canvas::Impl::begin_press(Rml::Event& event) {
     press.active = true;
     press.button = button;
     press.item = item ? item->id : std::string();
-    press.start = press.last = at->view(framebuffer);
+    press.start = press.last = last_pointer = at->view(framebuffer);
     press.start_px = framebuffer;
     auto down = pointer_event(CanvasEventType::Down, press.start, event);
     down.item = press.item;
@@ -279,7 +285,7 @@ void Canvas::Impl::begin_press(Rml::Event& event) {
 void Canvas::Impl::move(Rml::Event& event) {
     if (!element->IsVisible(true)) return cancel_press();
     const auto framebuffer = pointer(event);
-    press.last = view_point(framebuffer);
+    press.last = last_pointer = view_point(framebuffer);
     if (!press.dragging) {
         if (!(std::hypot(framebuffer.x - press.start_px.x, framebuffer.y - press.start_px.y) > slop_px())) return;
         press.dragging = true;
@@ -335,9 +341,10 @@ void Canvas::Impl::double_click(Rml::Event&) {
 }
 
 void Canvas::Impl::queue_move(CanvasEvent move) {
-    if (queued_move) events.erase(events.begin() + static_cast<std::ptrdiff_t>(*queued_move));
-    queued_move = events.size();
-    events.push_back(std::move(move));
+    if (!events.empty() && events.back().type == CanvasEventType::Move && !events.back().left)
+        events.back() = std::move(move);
+    else
+        events.push_back(std::move(move));
 }
 
 // A move over the canvas with no press in progress; Drag reports the moves of a press.
@@ -349,6 +356,7 @@ void Canvas::Impl::hover(Rml::Event& event) {
     auto move = pointer_event(CanvasEventType::Move, view_point(framebuffer), event);
     if (item) move.item = item->id;
     hovering = true;
+    last_pointer = move.view;
     queue_move(std::move(move));
 }
 
@@ -359,6 +367,16 @@ void Canvas::Impl::leave(Rml::Event& event) {
         pending_leave = true;
         leave_after_press();
     }
+}
+
+// RmlUi sends mouseout only at the next pointer move, so a hide reports the leave itself, where the pointer was last.
+void Canvas::Impl::check_visibility() {
+    if (!element || element->IsVisible(true)) return;
+    cancel_press();
+    if (!hovering) return;
+    leave_point = last_pointer;
+    pending_leave = true;
+    leave_after_press();
 }
 
 void Canvas::Impl::leave_after_press() {
@@ -481,10 +499,7 @@ std::optional<Rect> Canvas::item_bounds(std::string_view id) const {
         static_cast<float>(b.y - a.y)};
 }
 
-std::vector<CanvasEvent> Canvas::take_events() {
-    impl_->queued_move.reset();
-    return std::exchange(impl_->events, {});
-}
+std::vector<CanvasEvent> Canvas::take_events() { return std::exchange(impl_->events, {}); }
 
 std::string_view Canvas::focused_item() const {
     const auto* item = impl_->focused_target();

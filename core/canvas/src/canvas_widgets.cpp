@@ -6,10 +6,13 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Log.h>
 #include <RmlUi/Core/Property.h>
 
 #include <cmath>
+#include <exception>
 #include <stdexcept>
+#include <string>
 #include <unordered_set>
 #include <utility>
 
@@ -63,7 +66,11 @@ std::vector<const CanvasItem*> CanvasScene::widget_items(const ContentRect& rect
 // frame draws. The visible area is the one tiles use: the clip grown by canvas_cull_margin.
 void Canvas::Impl::update_widgets() {
     if (!element) return;
-    if (press.active && !element->IsVisible(true)) cancel_press();
+    check_visibility();
+    for (auto failed = failed_widgets.begin(); failed != failed_widgets.end();) {
+        if (scene.layer_items(failed->first) == failed->second) ++failed;
+        else failed = failed_widgets.erase(failed);
+    }
     if (!widget_builder && widgets.empty()) return;
     const auto at = canvas_placement(*element, view);
     std::vector<const CanvasItem*> shown;
@@ -89,31 +96,41 @@ void Canvas::Impl::update_widgets() {
         if (owned) element->RemoveChild(container);
         entry = widgets.erase(entry);
     }
-    for (const auto* item : shown) {
-        if (widgets.find(item->id) != widgets.end()) continue;
-        auto* container = element->AppendChild(element->GetOwnerDocument()->CreateElement("div"));
-        container->SetProperty("position", "absolute");
-        // A press on a widget starts no drag of the canvas.
-        container->SetProperty("drag", "block");
-        place(*container, *element, scene.item_box(*at, *item));
-        widgets.emplace(item->id, container->GetObserverPtr());
-        // A builder that throws leaves no container; the exception leaves the context's update.
-        building = true;
-        try {
-            widget_builder(*item, *container);
-        } catch (...) {
-            building = false;
-            widgets.erase(item->id);
-            element->RemoveChild(container);
-            throw;
-        }
-        building = false;
-    }
+    for (const auto* item : shown)
+        if (widgets.find(item->id) == widgets.end() && failed_widgets.find(item->id) == failed_widgets.end())
+            build_widget(*item, *at);
     if (!at) return;
     for (const auto& [id, container] : widgets) {
         const auto* item = scene.find(id);
         if (auto* placed = container.get(); placed && item) place(*placed, *element, scene.item_box(*at, *item));
     }
+}
+
+// A builder's exception stays in the canvas, so the context's update goes on and places the other widgets. The item
+// waits for its layer or the builder to change, so a builder that keeps failing logs once.
+bool Canvas::Impl::build_widget(const CanvasItem& item, const CanvasPlacement& at) {
+    auto* container = element->AppendChild(element->GetOwnerDocument()->CreateElement("div"));
+    container->SetProperty("position", "absolute");
+    // A press on a widget starts no drag of the canvas.
+    container->SetProperty("drag", "block");
+    place(*container, *element, scene.item_box(at, item));
+    widgets.emplace(item.id, container->GetObserverPtr());
+    std::string failure;
+    building = true;
+    try {
+        widget_builder(item, *container);
+    } catch (const std::exception& error) {
+        failure = error.what();
+    } catch (...) {
+        failure = "unknown exception";
+    }
+    building = false;
+    if (failure.empty()) return true;
+    widgets.erase(item.id);
+    if (container->GetParentNode() == element) element->RemoveChild(container);
+    failed_widgets[item.id] = scene.layer_items(item.id);
+    Rml::Log::Message(Rml::Log::LT_ERROR, "Canvas widget builder failed: %s: %s", item.id.c_str(), failure.c_str());
+    return false;
 }
 
 void Canvas::Impl::check_not_building() const {
@@ -123,6 +140,7 @@ void Canvas::Impl::check_not_building() const {
 void Canvas::set_widget_builder(std::function<void(const CanvasItem& item, Rml::Element& container)> builder) {
     impl_->check_not_building();
     impl_->widget_builder = std::move(builder);
+    impl_->failed_widgets.clear();
 }
 
 }

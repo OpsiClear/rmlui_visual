@@ -62,6 +62,7 @@ void Canvas::Impl::detach() {
     element = nullptr;
     press = {};
     widgets.clear();
+    failed_widgets.clear();
     hovering = pending_leave = false;
 }
 

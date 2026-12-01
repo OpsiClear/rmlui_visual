@@ -203,9 +203,12 @@ public:
     // A Click counts 2 when RmlUi reports the press as a double click (dblclick: the primary button pressed within
     // 0.5 s and 3 dp of the previous primary press on the canvas) and the previous press was a single Click on the same
     // item; a third press counts 1 again. Other buttons always count 1.
-    // With no press in progress, pointer moves over the canvas give Move with the item under the pointer, at most one
-    // queued between drains (a newer one replaces it), and leaving the canvas gives one Move with left set, after the
-    // Up when a press ends outside. Moves over a widget are the widget's.
+    // With no press in progress, pointer moves over the canvas give Move with the item under the pointer. A Move
+    // replaces the last queued event when that is a Move without left set, so the queue keeps the order of what
+    // happened. Leaving the canvas gives one Move with left set, after the Up when a press ends outside; hiding the
+    // canvas, or an ancestor, under the pointer gives it in the frame of the hide, at the last pointer position the
+    // canvas saw, and RmlUi's own leave then gives no second one. Moves over a widget are the widget's. A change of
+    // the view under a still pointer gives no Move: the host calls hit() after changing the view.
     // A wheel over the canvas gives Wheel and does not scroll anything; the canvas never changes its view. Keys reach
     // the canvas while its element has keyboard focus: Enter on a focused item gives Activate, and every other key
     // gives Key.
@@ -230,10 +233,12 @@ public:
     // block, whose border box the canvas puts on the item's pixels rounded to whole device pixels during the
     // context's update, before its layout, so the host calls nothing per frame. A replaced item keeps its container and
     // is not built again. The builder may not call set_layer(), remove_layer() or set_widget_builder(), which then
-    // throw std::logic_error ("Canvas changed from its widget builder"). An exception from the builder, that one
-    // included, leaves Context::Update() and the host's frame, and the canvas removes the container it was building, so
-    // the next update builds it again. Containers follow the content box as of the last layout, so a frame that resizes
-    // or moves the canvas places them where it was, and the next frame corrects them.
+    // throw std::logic_error ("Canvas changed from its widget builder"), and may not destroy the canvas. An exception
+    // that leaves the builder, that one included, stays in the canvas: it removes the container it was building, logs
+    // one RmlUi error "Canvas widget builder failed: <item id>: <what>" ("unknown exception" for one that is not a
+    // std::exception), places the other widgets, and builds that item again only after the layer holding it is
+    // replaced or the builder changes. Containers follow the content box as of the last layout, so a frame that
+    // resizes or moves the canvas places them where it was, and the next frame corrects them.
     void set_widget_builder(std::function<void(const CanvasItem& item, Rml::Element& container)> builder);
 };
 

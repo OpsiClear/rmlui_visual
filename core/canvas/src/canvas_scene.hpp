@@ -224,6 +224,8 @@ public:
     // The layers in drawing order: ascending order, then name.
     std::vector<const SceneLayer*> drawing_order() const;
     const CanvasItem* find(std::string_view id) const;
+    // The items of the layer that holds the item; null for an unknown ID.
+    CanvasLayer layer_items(std::string_view id) const;
     // The item's points' bounds in content coordinates.
     const ContentRect* content_bounds(std::string_view id) const;
     // The topmost hit-testable item at a framebuffer point inside the placement's clip, or null.

@@ -2091,7 +2091,14 @@ void item_boxes_match_drawn_half_pixels() {
     check(h.log.empty(), "RmlUi logged a message");
 }
 
-// The widget builder may not change the canvas; a builder that throws leaves no container and no guard behind.
+std::size_t builder_failures(const CanvasHarness& h, std::string_view message) {
+    return static_cast<std::size_t>(std::count_if(h.log.begin(), h.log.end(), [&](const std::string& entry) {
+        return entry.find(message) != std::string::npos;
+    }));
+}
+
+// The widget builder may not change the canvas: the guard's exception, escaping the builder, is logged like any other
+// builder failure, leaves no container and no guard behind, and does not leave the frame.
 void widget_builder_cannot_change_the_canvas() {
     CanvasHarness h(1, 640, 400);
     Canvas canvas(h.body(), "c");
@@ -2104,30 +2111,76 @@ void widget_builder_cannot_change_the_canvas() {
             else if (change == 1) canvas.remove_layer("a");
             else canvas.set_widget_builder({});
         });
-        std::string message;
+        bool thrown = false;
         try {
             h.frame();
-        } catch (const std::logic_error& error) {
-            message = error.what();
+        } catch (...) {
+            thrown = true;
         }
-        check(message == "Canvas changed from its widget builder", "the builder changed the canvas");
+        check(!thrown, "the guard's exception left the frame");
+        check(h.log.size() == static_cast<std::size_t>(change) + 1 &&
+            builder_failures(h, "Canvas widget builder failed: w: Canvas changed from its widget builder") ==
+                static_cast<std::size_t>(change) + 1, "the builder's change was not logged once");
         check(canvas.element()->GetNumChildren() == 0, "a failed build left its container");
-    }
-    canvas.set_widget_builder([](const CanvasItem&, Rml::Element&) { throw std::runtime_error("builder failed"); });
-    bool thrown = false;
-    try {
         h.frame();
-    } catch (const std::runtime_error&) {
-        thrown = true;
+        check(h.log.size() == static_cast<std::size_t>(change) + 1, "the failure was logged again");
     }
-    check(thrown && canvas.element()->GetNumChildren() == 0, "a throwing builder left its container");
     std::size_t runs = 0;
     canvas.set_widget_builder([&runs](const CanvasItem&, Rml::Element&) { ++runs; });
     canvas.set_layer("b", 1, layer_of({}));
     h.frame();
     check(runs == 1 && canvas.element()->GetNumChildren() == 1 && canvas.stats().widgets == 1,
         "the canvas did not recover after a builder threw");
-    check(h.log.empty(), "RmlUi logged a message");
+    check(h.log.size() == 3, "RmlUi logged another message");
+}
+
+// A builder that throws for one item is logged once for that item, the other widgets are placed, and the item is
+// built again only when its layer or the builder changes.
+void throwing_widget_builder_is_logged_once() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    const auto items = [] {
+        return layer_of({widget_item("w1", 10, 10, 50, 30), widget_item("w2", 100, 10, 150, 30),
+            widget_item("w3", 200, 10, 250, 30)});
+    };
+    canvas.set_layer("a", 0, items());
+    std::vector<std::string> built;
+    canvas.set_widget_builder([&built](const CanvasItem& item, Rml::Element&) {
+        built.push_back(item.id);
+        if (item.id == "w2") throw std::runtime_error("builder failed");
+    });
+    bool thrown = false;
+    try {
+        h.frame();
+        h.frame();
+    } catch (...) {
+        thrown = true;
+    }
+    check(!thrown, "the builder's exception left the frame");
+    check(h.log.size() == 1 && builder_failures(h, "Canvas widget builder failed: w2: builder failed") == 1,
+        "the failure was not logged once with the item and the message");
+    check(canvas.element()->GetNumChildren() == 2 && canvas.stats().widgets == 2,
+        "the other widgets were not placed");
+    for (int k = 0; k < 3; ++k) h.frame();
+    check(h.log.size() == 1 && (built == std::vector<std::string>{"w1", "w2", "w3"}),
+        "the failing item was built or logged again without a change");
+    canvas.set_layer("a", 0, items());
+    h.frame();
+    check(h.log.size() == 2 && built.size() == 4 && built.back() == "w2",
+        "a new layer did not build the failed item again");
+    canvas.set_widget_builder([&built](const CanvasItem& item, Rml::Element&) { built.push_back(item.id); });
+    h.frame();
+    check(h.log.size() == 2 && built.back() == "w2" && canvas.element()->GetNumChildren() == 3,
+        "a new builder did not build the failed item");
+    canvas.set_widget_builder([](const CanvasItem&, Rml::Element&) { throw 7; });
+    canvas.set_layer("a", 0, items());
+    h.frame();
+    check(h.log.size() == 2, "a replaced layer built its kept containers again");
+    canvas.set_layer("a", 0, layer_of({widget_item("w4", 300, 10, 350, 30)}));
+    h.frame();
+    check(h.log.size() == 3 && builder_failures(h, "Canvas widget builder failed: w4: unknown exception") == 1,
+        "an exception of another type was not logged");
 }
 
 // Finding the widgets costs the widget items, not the visible items.
@@ -2264,14 +2317,14 @@ void moves_report_hover_and_leave() {
     events = canvas.take_events();
     check(events.size() == 1 && events[0].type == Type::Move && events[0].left && events[0].item.empty(),
         "leaving the canvas did not report one leave");
-    // A press released outside reports its Up and then the leave, which replaces the Move queued before the press.
+    // A press released outside reports its Up and then the leave, after the Move queued before the press.
     move_to(h, 80, 20);
     h.context().ProcessMouseButtonDown(0, 0);
     move_to(h, 400, 300);
     h.context().ProcessMouseButtonUp(0, 0);
     events = canvas.take_events();
-    check((types(events) == std::vector<Type>{Type::Down, Type::Drag, Type::Up, Type::Move}) && events[3].left,
-        "a press released outside did not end with a leave");
+    check((types(events) == std::vector<Type>{Type::Move, Type::Down, Type::Drag, Type::Up, Type::Move}) &&
+        !events[0].left && events[4].left, "a press released outside did not end with a leave");
     // A Move costs the items near the pointer.
     canvas.set_layer("a", 0, grid_layer("g", 200, 100));
     h.frame();
@@ -2280,6 +2333,76 @@ void moves_report_hover_and_leave() {
     events = canvas.take_events();
     check(events.size() == 1 && events[0].item == "g2.3" && canvas_index_visits <= 64,
         "a Move visited more than the items near the pointer");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// A Move replaces only a Move that is the last queued event and not a leave, so the queue keeps the order of what
+// happened.
+void moves_keep_their_order() {
+    CanvasHarness h(1, 640, 400);
+    fill_body(h);
+    Canvas canvas(h.body(), "c");
+    canvas.element()->SetProperty("width", "300px");
+    canvas.element()->SetProperty("height", "200px");
+    canvas.set_layer("a", 0, layer_of({rect("a", 10, 10, 50, 40, "charts.blue"), rect("b", 60, 10, 100, 40,
+        "charts.red")}));
+    h.frame();
+    canvas.element()->Focus();
+    move_to(h, 20, 20);
+    canvas.take_events();
+    move_to(h, 25, 20);
+    click(h);
+    move_to(h, 70, 20);
+    auto events = canvas.take_events();
+    check((types(events) == std::vector<Type>{Type::Move, Type::Down, Type::Up, Type::Click, Type::Move}) &&
+        events[0].item == "a" && events[4].item == "b", "a Move after a click replaced the Move before it");
+    move_to(h, 400, 300);
+    move_to(h, 70, 25);
+    move_to(h, 75, 25);
+    events = canvas.take_events();
+    check((types(events) == std::vector<Type>{Type::Move, Type::Move}) && events[0].left && !events[1].left &&
+        events[1].item == "b" && same_point(events[1].view, {75, 25}),
+        "a re-entry replaced the leave before it");
+    move_to(h, 20, 20);
+    move_to(h, 400, 300);
+    events = canvas.take_events();
+    check(events.size() == 1 && events[0].left, "a leave did not replace the Move before it");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// Hiding the canvas under the pointer queues its leave in the frame of the hide, once.
+void hiding_queues_one_leave() {
+    CanvasHarness h(1, 640, 400);
+    fill_body(h);
+    auto* pane = h.body().AppendChild(h.body().GetOwnerDocument()->CreateElement("div"));
+    pane->SetProperty("display", "block");
+    Canvas canvas(*pane, "c");
+    canvas.element()->SetProperty("width", "300px");
+    canvas.element()->SetProperty("height", "200px");
+    canvas.set_layer("a", 0, layer_of({rect("a", 10, 10, 50, 40, "charts.blue")}));
+    h.frame();
+    move_to(h, 20, 20);
+    canvas.take_events();
+    canvas.element()->SetProperty("visibility", "hidden");
+    h.frame();
+    auto events = canvas.take_events();
+    check(events.size() == 1 && events[0].type == Type::Move && events[0].left && events[0].item.empty() &&
+        same_point(events[0].view, {20, 20}), "hiding the canvas did not queue the leave in its frame");
+    move_to(h, 30, 30);
+    move_to(h, 400, 300);
+    h.frame();
+    check(canvas.take_events().empty(), "the pointer leaving a hidden canvas queued a second leave");
+    canvas.element()->RemoveProperty("visibility");
+    h.frame();
+    move_to(h, 20, 20);
+    canvas.take_events();
+    pane->SetProperty("display", "none");
+    h.frame();
+    events = canvas.take_events();
+    check(events.size() == 1 && events[0].left, "hiding an ancestor did not queue one leave");
+    move_to(h, 30, 30);
+    h.frame();
+    check(canvas.take_events().empty(), "a move over the hidden canvas queued an event");
     check(h.log.empty(), "RmlUi logged a message");
 }
 
@@ -2522,8 +2645,11 @@ int main() {
         {"neighbours_step_by_position_within_a_row", neighbours_step_by_position_within_a_row},
         {"double_clicks_count_on_one_item", double_clicks_count_on_one_item},
         {"moves_report_hover_and_leave", moves_report_hover_and_leave},
+        {"moves_keep_their_order", moves_keep_their_order},
+        {"hiding_queues_one_leave", hiding_queues_one_leave},
         {"item_boxes_match_drawn_half_pixels", item_boxes_match_drawn_half_pixels},
         {"widget_builder_cannot_change_the_canvas", widget_builder_cannot_change_the_canvas},
+        {"throwing_widget_builder_is_logged_once", throwing_widget_builder_is_logged_once},
         {"widget_scan_follows_the_widgets", widget_scan_follows_the_widgets},
         {"neighbour_steps_cost_the_row", neighbour_steps_cost_the_row},
         {"widgets_exist_only_for_visible_items", widgets_exist_only_for_visible_items},

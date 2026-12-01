@@ -74,15 +74,16 @@ struct Canvas::Impl {
     std::function<void(const CanvasItem&, Rml::Element&)> widget_builder;
     // The widget containers by item ID.
     std::map<std::string, Rml::ObserverPtr<Rml::Element>, std::less<>> widgets;
+    // The items whose build threw, with the layer that held them, built again once their layer or the builder changes.
+    std::map<std::string, CanvasLayer, std::less<>> failed_widgets;
     // Set while the widget builder runs, which may not change the canvas.
     bool building = false;
     // The item of the last single Click, which a double click must repeat.
     std::optional<std::string> last_click;
-    // Where the queued Move is, so a newer one replaces it.
-    std::optional<std::size_t> queued_move;
     // Whether a Move over the canvas was reported since the last leave, and whether the pointer left during a press.
     bool hovering = false, pending_leave = false;
-    CanvasPoint leave_point;
+    // Where the pointer left, and the last view point the canvas saw it at, where a hide leaves.
+    CanvasPoint leave_point, last_pointer;
 
     void render();
     // The element was destroyed: drop what belongs to it.
@@ -94,6 +95,8 @@ struct Canvas::Impl {
     void process(Rml::Event& event);
     // Ends the press in progress with Up and no Click.
     void cancel_press();
+    // While the canvas or an ancestor is hidden: ends the press and reports the leave.
+    void check_visibility();
     const CanvasItem* focused_target() const;
 
     // canvas_widgets.cpp
@@ -114,8 +117,10 @@ struct Canvas::Impl {
     void leave_after_press();
     // Throws std::logic_error while the widget builder runs.
     void check_not_building() const;
-    // Queues a Move in place of a queued one.
+    // Queues a Move, in place of the last queued event when that is a Move other than a leave.
     void queue_move(CanvasEvent move);
+    // Builds one widget container; false when the builder threw, which is logged and leaves no container.
+    bool build_widget(const CanvasItem& item, const CanvasPlacement& at);
 };
 
 }

@@ -47,6 +47,10 @@ void CanvasElement::OnPropertyChange(const Rml::PropertyIdSet& changed) {
     if (owner_ && (changed.Contains(PropertyId::FontFamily) || changed.Contains(PropertyId::FontSize) ||
             changed.Contains(PropertyId::FontStyle) || changed.Contains(PropertyId::FontWeight)))
         owner_->scene.fonts_changed();
+    // An inherited visibility change reaches the canvas in the frame it is made; an ancestor's display waits for the
+    // canvas's OnUpdate, which runs after its ancestors' properties in the same frame.
+    if (owner_ && (changed.Contains(PropertyId::Visibility) || changed.Contains(PropertyId::Display)))
+        owner_->check_visibility();
 }
 
 // RmlUi calls this when a document's compiled style sheet changes, which SetStyleSheetContainer() and a media query
