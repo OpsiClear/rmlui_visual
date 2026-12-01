@@ -136,6 +136,9 @@ private:
 
     void add_entry(ActionDefinition definition, OperatorDescription description, Execute execute, Poll poll,
         MergeKey merge_key);
+    // Fills initial values into filled, then refuses parameters that break the declaration or a disabled poll.
+    OperatorResult admit(const Entry& entry, const OperatorParams& params, const ActionContext& context,
+        OperatorParams& filled) const;
 
 public:
     OperatorRegistry(Document& document, UndoStack& undo, ActionRegistry& actions);
@@ -157,6 +160,10 @@ public:
     // without an undo step. Exceptions from execute reach the caller and leave the document and undo stack
     // unchanged.
     OperatorResult run(std::string_view id, const OperatorParams& params = {}, const ActionContext& context = {});
+    // Answers as run() would without executing: the same refusal and reason, or done with nothing created. It
+    // checks the current document, so it cannot foresee a refusal that an earlier run of a batch would cause.
+    OperatorResult poll(std::string_view id, const OperatorParams& params = {},
+        const ActionContext& context = {}) const;
     // Forward to the UndoStack, so a module holding only the registry can make several runs one undo step.
     // Prefer OperatorGroup, which also ends the group when a run throws. end_group() throws std::logic_error
     // when no group is open.

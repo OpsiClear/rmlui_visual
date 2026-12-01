@@ -755,6 +755,38 @@ void validation_refusals_call_nothing() {
         "a valid run calls each once");
 }
 
+// poll() answers as run() would, with initial values filled, and never executes or records a step.
+void poll_answers_without_running() {
+    Fixture f;
+    int executions = 0;
+    std::string seen_shape;
+    f.operators.add(OperatorDefinition{{"test.make", "Make", "Test"}, "Makes an object.",
+        {{"shape", "The shape.", ParameterType::String, false, DocumentValue(std::string("cube"))},
+            {"name", "The object name.", ParameterType::String, true}}},
+        [&](const Document&, const OperatorParams& params, const ActionContext&) {
+            ++executions;
+            return create_named(params);
+        },
+        [&](const Document&, const OperatorParams& params, const ActionContext&) {
+            seen_shape = std::get<std::string>(params.at("shape"));
+            ActionStatus status;
+            status.enabled = std::get<std::string>(params.at("name")) != "locked";
+            status.disabled_reason = "The name is locked.";
+            return status;
+        });
+    const auto state = f.undo.state();
+    const auto revision = f.document.revision();
+    const auto allowed = f.operators.poll("test.make", {{"name", std::string("n")}});
+    check(allowed && allowed.reason.empty() && allowed.created.empty() && seen_shape == "cube",
+        "an allowed poll is not done, or the initial value was not filled");
+    check(f.operators.poll("test.make", {{"name", std::string("locked")}}).reason == "The name is locked.",
+        "the poll's reason");
+    check(f.operators.poll("test.make").reason == "The parameter name is required.", "a declaration fault");
+    check(f.operators.poll("test.nothing").reason == "There is no operator test.nothing.", "an unknown operator");
+    check(executions == 0 && f.undo.state() == state && f.document.revision() == revision && !f.document.contains("n"),
+        "poll executed the operator or recorded a step");
+}
+
 void created_lists_children_and_recreated_ids() {
     Fixture f;
     f.document.apply(Change().create("old", "cube"));
@@ -896,6 +928,7 @@ int main() {
         {"group_makes_one_undo_step", group_makes_one_undo_step},
         {"bad_definitions_throw", bad_definitions_throw},
         {"validation_refusals_call_nothing", validation_refusals_call_nothing},
+        {"poll_answers_without_running", poll_answers_without_running},
         {"created_lists_children_and_recreated_ids", created_lists_children_and_recreated_ids},
         {"nested_and_empty_groups", nested_and_empty_groups},
         {"group_guard_ends_the_group_on_a_throw", group_guard_ends_the_group_on_a_throw},

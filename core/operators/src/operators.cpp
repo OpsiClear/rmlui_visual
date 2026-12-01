@@ -155,26 +155,42 @@ std::vector<OperatorDescription> OperatorRegistry::list() const {
     return described;
 }
 
+OperatorResult OperatorRegistry::admit(const Entry& entry, const OperatorParams& params, const ActionContext& context,
+        OperatorParams& filled) const {
+    filled = params;
+    if (entry.description.declared) {
+        auto fault = parameter_fault(entry.description, params);
+        if (!fault.empty()) return refused(std::move(fault));
+        for (const auto& parameter : entry.description.parameters)
+            if (parameter.initial && !filled.count(parameter.name)) filled.emplace(parameter.name, *parameter.initial);
+    }
+    if (entry.poll) {
+        const auto status = entry.poll(document_, filled, context);
+        if (!status.enabled)
+            return refused(status.disabled_reason.empty() ? "The operator is not available." : status.disabled_reason);
+    }
+    OperatorResult result;
+    result.done = true;
+    return result;
+}
+
+OperatorResult OperatorRegistry::poll(std::string_view id, const OperatorParams& params,
+        const ActionContext& context) const {
+    const auto found = entries_.find(id);
+    if (found == entries_.end()) return refused("There is no operator " + std::string(id) + ".");
+    OperatorParams filled;
+    return admit(*found->second, params, context, filled);
+}
+
 OperatorResult OperatorRegistry::run(std::string_view id, const OperatorParams& params,
         const ActionContext& context) {
     const auto found = entries_.find(id);
     if (found == entries_.end()) return refused("There is no operator " + std::string(id) + ".");
     const auto entry = found->second;
-    auto filled = params;
-    if (entry->description.declared) {
-        auto fault = parameter_fault(entry->description, params);
-        if (!fault.empty()) return refused(std::move(fault));
-        for (const auto& parameter : entry->description.parameters)
-            if (parameter.initial && !filled.count(parameter.name)) filled.emplace(parameter.name, *parameter.initial);
-    }
-    if (entry->poll) {
-        const auto status = entry->poll(document_, filled, context);
-        if (!status.enabled)
-            return refused(status.disabled_reason.empty() ? "The operator is not available." : status.disabled_reason);
-    }
+    OperatorParams filled;
+    auto result = admit(*entry, params, context, filled);
+    if (!result) return result;
     const auto change = entry->execute(document_, filled, context);
-    OperatorResult result;
-    result.done = true;
     if (change.empty()) return result;
     undo_.commit(entry->title, change, entry->merge_key ? entry->merge_key(filled, context) : std::string());
     // A change can create an ID and remove it again, so only the IDs that remain count as created.
