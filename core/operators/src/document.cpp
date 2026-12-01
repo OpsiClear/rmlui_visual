@@ -232,6 +232,36 @@ void Document::validate(const Change& change) const {
         auto& siblings = children(parent);
         siblings.erase(std::find(siblings.begin(), siblings.end(), id));
     };
+    // The depth a child of the parent would have. Every object already obeys the cap, so the walk is bounded by
+    // it. A moved object must not be among the ancestors.
+    const auto child_depth = [&](const std::string& parent, const std::string* moved) {
+        std::size_t depth = 1;
+        for (auto ancestor = parent; !ancestor.empty(); ancestor = state(ancestor).parent) {
+            if (moved && ancestor == *moved)
+                throw std::invalid_argument("Cannot move an object under itself: " + *moved);
+            ++depth;
+        }
+        return depth;
+    };
+    // How many levels lie below the object, counted only up to one past the limit.
+    const auto height_below = [&](const std::string& id, std::size_t limit) {
+        const auto listed = [&](const std::string& member) -> const std::vector<std::string>& {
+            const auto found = overlay.find(member);
+            if (found != overlay.end() && found->second.children_loaded) return found->second.children;
+            return objects_.find(member)->second.children;
+        };
+        std::size_t height = 0;
+        std::vector<const std::string*> level{&id};
+        while (height <= limit) {
+            std::vector<const std::string*> next;
+            for (const auto* member : level)
+                for (const auto& child : listed(*member)) next.push_back(&child);
+            if (next.empty()) break;
+            ++height;
+            level = std::move(next);
+        }
+        return height;
+    };
 
     for (const auto& edit : change.edits()) {
         switch (edit.kind) {
@@ -239,6 +269,8 @@ void Document::validate(const Change& change) const {
             if (edit.id.empty()) throw std::invalid_argument("Object ID cannot be empty");
             if (state(edit.id).exists) throw std::invalid_argument("Duplicate object ID: " + edit.id);
             require_parent(edit.parent);
+            if (child_depth(edit.parent, nullptr) > document_max_depth)
+                throw std::invalid_argument("Hierarchy too deep: " + edit.id);
             state(edit.id).exists = true;
             attach(edit.id, edit.parent);
             break;
@@ -262,8 +294,10 @@ void Document::validate(const Change& change) const {
         case Change::Kind::Move: {
             existing(edit.id);
             require_parent(edit.parent);
-            for (auto ancestor = edit.parent; !ancestor.empty(); ancestor = state(ancestor).parent)
-                if (ancestor == edit.id) throw std::invalid_argument("Cannot move an object under itself: " + edit.id);
+            const auto depth = child_depth(edit.parent, &edit.id);
+            const auto room = depth > document_max_depth ? 0 : document_max_depth - depth;
+            if (depth > document_max_depth || height_below(edit.id, room) > room)
+                throw std::invalid_argument("Hierarchy too deep: " + edit.id);
             detach(edit.id);
             attach(edit.id, edit.parent);
             break;

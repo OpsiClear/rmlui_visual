@@ -12,6 +12,10 @@
 
 namespace rmlui_visual {
 
+// The deepest hierarchy a document holds, counting a root as depth 1. Document::apply refuses an edit that would
+// place an object deeper, so every document can be saved.
+inline constexpr std::size_t document_max_depth = 256;
+
 struct Vec3 {
     double x = 0, y = 0, z = 0;
     bool operator==(const Vec3& other) const { return x == other.x && y == other.y && z == other.z; }

@@ -337,12 +337,9 @@ int main(int argc, char** argv) {
             const auto loaded = read_project(text);
             check(loaded.size() == project_max_depth && write_project(loaded) == text, "the deepest hierarchy");
             check(read_project(chain_text(project_max_depth)).size() == project_max_depth, "deepest text");
+            // Document::apply refuses a deeper document, so only a file can claim more depth.
+            static_assert(project_max_depth == document_max_depth);
             const auto too_deep = "Project hierarchy too deep: n" + std::to_string(project_max_depth + 1);
-            const auto deeper = chain(project_max_depth + 1);
-            check(runtime_message([&] { write_project(deeper); }) == too_deep, "a deeper hierarchy saved");
-            TempDirectory temp;
-            check(runtime_message([&] { save_project(deeper, temp.path() / "deep.rvis-project"); }) == too_deep &&
-                fs::is_empty(temp.path()), "a deeper hierarchy wrote a file");
             check(read_message(chain_text(project_max_depth + 1)) == too_deep, "a deeper hierarchy loaded");
             check(read_message(chain_text(100000)) == too_deep, "a hostile nesting depth");
         }},

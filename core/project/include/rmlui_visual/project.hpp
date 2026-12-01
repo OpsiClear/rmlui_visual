@@ -11,9 +11,9 @@ namespace rmlui_visual {
 
 inline constexpr int project_version = 1;
 inline constexpr auto project_extension = ".rvis-project";
-// The deepest hierarchy a project holds, counting a root as depth 1. Reading and writing both refuse a deeper
-// one, so every file that loads can be saved again.
-inline constexpr std::size_t project_max_depth = 256;
+// The deepest hierarchy a project holds: the document's cap. Reading refuses a deeper file, and writing checks
+// it again as a guard.
+inline constexpr std::size_t project_max_depth = document_max_depth;
 
 // The document as project JSON: the same document always gives the same bytes. Throws std::runtime_error, and
 // returns nothing, for a non-finite number in any value, color channels included ("Cannot save a non-finite

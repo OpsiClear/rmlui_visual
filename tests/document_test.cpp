@@ -469,6 +469,57 @@ int main() {
             check(refused && source.contains("x") && target.size() == 0 && target.revision() == 0,
                 "a document took the content of a document that was notifying");
         }},
+        {"depth_cap_refuses_a_deeper_create", [] {
+            Document document;
+            Change change;
+            change.create("n1", "group");
+            for (std::size_t i = 2; i <= document_max_depth; ++i)
+                change.create_child("n" + std::to_string(i - 1), "n" + std::to_string(i), "group");
+            document.apply(change);
+            check(document.size() == document_max_depth, "a chain of exactly the cap was refused");
+            const auto deepest = "n" + std::to_string(document_max_depth);
+            const auto revision = document.revision();
+            check(message_of(document, Change().create("x", "cube").create_child(deepest, "y", "cube")) ==
+                "Hierarchy too deep: y", "a create past the cap was accepted");
+            check(document.revision() == revision && !document.contains("x") && !document.contains("y"),
+                "a refused create changed the document");
+            // An earlier edit in the same change counts: lifting n2 to the roots makes room for one more level.
+            document.apply(Change().move("n2", "").create_child(deepest, "y", "cube"));
+            check(document.parent("y") == deepest && document.parent("n2").empty(), "the lifted chain");
+        }},
+        {"depth_cap_counts_a_moved_subtree", [] {
+            Document document;
+            Change change;
+            change.create("n1", "group");
+            for (std::size_t i = 2; i <= document_max_depth; ++i)
+                change.create_child("n" + std::to_string(i - 1), "n" + std::to_string(i), "group");
+            change.create("s", "group").create_child("s", "s2", "group");
+            document.apply(change);
+            const auto revision = document.revision();
+            const auto at = [](std::size_t depth) { return "n" + std::to_string(depth); };
+            check(message_of(document, Change().move("s", at(document_max_depth - 1))) == "Hierarchy too deep: s",
+                "a subtree moved past the cap");
+            check(message_of(document, Change().move("s", at(document_max_depth))) == "Hierarchy too deep: s",
+                "an object moved past the cap");
+            check(document.revision() == revision && document.parent("s").empty(), "a refused move changed it");
+            document.apply(Change().move("s", at(document_max_depth - 2)));
+            check(document.parent("s") == at(document_max_depth - 2), "a subtree that fits was refused");
+        }},
+        {"depth_cap_chain_undoes_and_redoes", [] {
+            Document document;
+            Change change;
+            change.create("n1", "group", {{"size", 1.0}});
+            for (std::size_t i = 2; i <= document_max_depth; ++i)
+                change.create_child("n" + std::to_string(i - 1), "n" + std::to_string(i), "group");
+            document.apply(change);
+            const auto before = snapshot(document);
+            const auto undo = document.apply(Change().remove("n1"));
+            check(document.size() == 0, "the chain was not removed");
+            const auto redo = document.apply(undo);
+            check(snapshot(document) == before, "undo did not rebuild the chain at the cap");
+            document.apply(redo);
+            check(document.size() == 0, "redo did not remove the chain again");
+        }},
         {"properties_lists_every_property_by_name", [] {
             Document document;
             document.apply(Change().create("a", "cube", {{"size", 2.0}, {"name", std::string("A")}}));
