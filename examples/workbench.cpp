@@ -1,14 +1,18 @@
 #include <rmlui_visual/workbench.hpp>
 #include <rmlui_visual/actions.hpp>
+#include <rmlui_visual/canvas.hpp>
+#include <rmlui_visual/canvas_diagnostics.hpp>
 #include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/color_theme_loader.hpp>
 #include <rmlui_visual/context_keys.hpp>
+#include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/editor_groups.hpp>
 #include <rmlui_visual/glfw_input.hpp>
 #include <rmlui_visual/grid.hpp>
 #include <rmlui_visual/icon_names.hpp>
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/render_backend.hpp>
+#include <rmlui_visual/rml_panes.hpp>
 #include <rmlui_visual/split_view.hpp>
 #include <rmlui_visual/title_bar.hpp>
 #include <rmlui_visual/view_stack.hpp>
@@ -3677,6 +3681,225 @@ void verify_editor_views(GLFWwindow* window, const std::vector<unsigned char>& f
     std::puts("Editor views passed the tab menu's Quick Pick session, host pickers and split focus");
 }
 
+// The Canvas Diagnostics view's host side: Ctrl+wheel zooms x at the pointer, a drag from empty space pans, a click
+// selects its item, the arrows move item focus and Enter selects the focused item.
+struct CanvasDiagnosticsHost {
+    Canvas& canvas;
+    std::vector<std::string> selection;
+    std::optional<CanvasPoint> panning;
+
+    void tick() {
+        auto view = canvas.view();
+        for (const auto& event : canvas.take_events()) {
+            switch (event.type) {
+            case CanvasEventType::Wheel:
+                if (event.ctrl) view.zoom_x_at(event.view.x, std::pow(1.25, -event.wheel_y));
+                break;
+            case CanvasEventType::Down:
+                if (event.button == 0 && event.item.empty()) panning = event.view;
+                break;
+            case CanvasEventType::Drag:
+                if (!panning) break;
+                view.pan(event.view.x - panning->x, event.view.y - panning->y);
+                panning = event.view;
+                break;
+            case CanvasEventType::Up: panning.reset(); break;
+            case CanvasEventType::Click:
+                selection.clear();
+                if (!event.item.empty()) selection.push_back(event.item);
+                break;
+            case CanvasEventType::Key:
+                if (canvas.focused_item().empty()) canvas.focus_item("clip.0");
+                else if (const auto next = canvas.neighbour(canvas.focused_item(), event.key))
+                    canvas.focus_item(*next);
+                break;
+            case CanvasEventType::Activate: selection = {event.item}; break;
+            default: break;
+            }
+        }
+        canvas.set_view(view);
+        canvas.set_selection(selection);
+    }
+};
+
+// The Canvas Diagnostics editor view with 1,000 clips, in a content context on OpenGL, driven through the workbench's
+// editor groups and the content context's input: hits, culling, label pixels, a click, a drag, Ctrl+wheel, the arrows
+// and Enter, both built-in themes and a dp ratio change.
+void verify_canvas(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto options = check_options(font);
+    options.controls.clear();
+    Workbench workbench(window, std::move(options));
+    workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(BuiltinTheme::Dark2026)));
+    Frame frame{900, 600};
+    auto layout = sample_views();
+    ActionRegistry actions;
+    ContextKeyService context;
+    WorkbenchController controller(layout, actions, context);
+
+    auto* content = Rml::CreateContext("canvas-diagnostics-content", {frame.width, frame.height});
+    check(content, "Canvas: the content context was not created");
+    struct RemoveContent {
+        ~RemoveContent() { Rml::RemoveContext("canvas-diagnostics-content"); }
+    } remove_content;
+    std::string theme_sheet = workbench.theme_stylesheet();
+    auto* document = content->LoadDocumentFromMemory("<rml><head><style>" + theme_sheet +
+        "</style></head><body style=\"font-family: Workbench Sans; margin: 0;\"></body></rml>");
+    check(document, "Canvas: the content document did not load");
+    document->Show();
+    RmlPanes panes;
+    auto* pane = panes.create("canvas_diagnostics", *document);
+    check(pane, "Canvas: the pane was not created");
+    pane->SetProperty("background-color", "var(--vscode-editor-background)");
+    panes.set_visible("canvas_diagnostics", false);
+    auto canvas = std::make_unique<Canvas>(*pane, "diagnostics");
+    canvas->element()->SetProperty("width", "100%");
+    canvas->element()->SetProperty("height", "100%");
+    show_canvas_diagnostics(*canvas);
+    canvas->set_view({{0, 0}, 4, 1});
+    CanvasDiagnosticsHost host{*canvas};
+
+    Rect placed;
+    ViewPaneDescriptor view;
+    view.id = "canvas_diagnostics";
+    view.title = "Canvas Diagnostics";
+    view.default_area = ViewArea::Editor;
+    view.on_layout = [&](const Rect& bounds) {
+        placed = bounds;
+        panes.place("canvas_diagnostics", bounds);
+        panes.set_visible("canvas_diagnostics", true);
+    };
+    view.on_visibility_changed = [&](bool visible) {
+        if (!visible) panes.set_visible("canvas_diagnostics", false);
+    };
+    controller.register_view(std::move(view));
+
+    const auto draw = [&] {
+        host.tick();
+        workbench.update(frame, {});
+        if (workbench.theme_stylesheet() != theme_sheet) {
+            theme_sheet = workbench.theme_stylesheet();
+            document->SetStyleSheetContainer(Rml::Factory::InstanceStyleSheetString(theme_sheet));
+        }
+        const auto geometry = controller.present(workbench, frame, {0, 0, 0});
+        controller.place_editors(workbench, geometry.editor);
+        controller.dispatch(workbench);
+        content->Update();
+        glViewport(0, 0, frame.width, frame.height);
+        workbench.render(frame.width, frame.height, *content);
+    };
+    draw();
+    std::size_t built = canvas->stats().items_built;
+    draw();
+    built += canvas->stats().items_built;
+    check(placed.width > 400 && placed.height > 300 && canvas->view_size().x == placed.width,
+        "Canvas: the editor view did not place the canvas over its pane");
+
+    // The pixel whose left top edge is nearest a view point, as the canvas snaps edges: the editor pane may sit at a
+    // fractional pixel.
+    const auto pixel = [&](double x, double y) {
+        return read_pixel(frame, static_cast<float>(std::round(placed.x + x * frame.scale)),
+            static_cast<float>(std::round(placed.y + y * frame.scale)));
+    };
+    const auto centre = [&](std::string_view id) {
+        const auto box = canvas->item_bounds(id);
+        check(bool(box), "Canvas: an item of the scene has no bounds");
+        return CanvasPoint{box->x + box->width / 2, box->y + box->height / 2};
+    };
+    const auto color = [&](const char* id) { return *workbench.theme_color(id); };
+    const auto is = [&](double x, double y, const char* id) { return close_to(pixel(x, y), rgb(color(id))); };
+
+    // Hits, culling and colors in Dark 2026. Clip 41 is row 1, slot 1: from x 100 to 188 dp and y 66 to 94 dp.
+    check(canvas->hit({180, 70}) == std::optional<std::string>("clip.41") &&
+        canvas->hit({144, 85}) == std::optional<std::string>("clip.41"), "Canvas: a clip's centre missed it");
+    check(canvas->hit({120, 72}) == std::optional<std::string>("key.41.0"), "Canvas: a key diamond missed");
+    check(!canvas->hit({20, 28}) && !canvas->hit({192, 80}), "Canvas: empty space hit an item");
+    const auto row = canvas->hit_rect({0, 64, 480, 32});
+    check(row.size() == 15 && row.front() == "clip.40" && std::count(row.begin(), row.end(), "key.44.1") == 1 &&
+        std::none_of(row.begin(), row.end(), [](const std::string& id) { return id.rfind("label.", 0) == 0; }),
+        "Canvas: hit_rect over a row did not return its five clips and ten keys");
+    check(built > 0 && built < 4000,
+        "Canvas: culling built every item of the layers");
+    for (const auto theme : {BuiltinTheme::Dark2026, BuiltinTheme::Light2026}) {
+        workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(theme)));
+        draw();
+        check(is(180, 70, "charts.blue") && is(120, 72, "charts.green") && is(96, 20, "editorRuler.foreground") &&
+            close_to(pixel(240, 10), over(color("focusBorder"), color("editor.background"))),
+            "Canvas: a clip, key, tick or the playhead does not draw its theme color");
+    }
+
+    // A label draws ink inside its clip, elided to it, and nothing in the pixel column after the clip, the gap's
+    // middle at 1.5 dp per frame.
+    canvas->set_view({{0, 0}, 1.5, 1});
+    draw();
+    const auto label = *canvas->item_bounds("label.41");
+    const auto clip = *canvas->item_bounds("clip.41");
+    int ink = 0, leaked = 0;
+    for (double y = label.y; y < label.y + label.height; y += 1) {
+        for (double x = label.x; x < clip.x + clip.width - 1; x += 1) ink += is(x, y, "charts.blue") ? 0 : 1;
+        leaked += is(clip.x + clip.width + 1, y, "editor.background") ? 0 : 1;
+    }
+    check(ink > 10 && leaked == 0, "Canvas: a label drew no ink inside its clip or drew past its right edge");
+
+    // A click selects, a drag from empty space pans and Ctrl+wheel zooms x at the pointer.
+    canvas->set_view({{0, 0}, 4, 1});
+    draw();
+    const auto move = [&](double x, double y) {
+        content->ProcessMouseMove(int(std::lround(placed.x + x * frame.scale)),
+            int(std::lround(placed.y + y * frame.scale)), 0);
+    };
+    move(180, 70);
+    content->ProcessMouseButtonDown(0, 0);
+    content->ProcessMouseButtonUp(0, 0);
+    draw();
+    check(host.selection == std::vector<std::string>{"clip.41"} &&
+        close_to(pixel(180, 70), over(color("list.activeSelectionBackground"), color("editor.background"))),
+        "Canvas: a click did not select the clip under it");
+    const auto before = *canvas->item_bounds("clip.41");
+    move(300, 28);
+    content->ProcessMouseButtonDown(0, 0);
+    for (int step = 1; step <= 4; ++step) move(300 - 25.0 * step, 28);
+    content->ProcessMouseButtonUp(0, 0);
+    draw();
+    check(std::abs(canvas->view().origin.x - 25) < 1e-9 && canvas->view().origin.y == 0 &&
+        std::abs(canvas->item_bounds("clip.41")->x - (before.x - 100)) < 1e-3 && is(150, 70, "charts.blue"),
+        "Canvas: a drag from empty space did not pan by its distance");
+    const CanvasPoint anchor{300, 80};
+    const auto under = canvas->view().to_content(anchor);
+    move(anchor.x, anchor.y);
+    content->ProcessMouseWheel(Rml::Vector2f(0, -2), Rml::Input::KM_CTRL);
+    draw();
+    const auto still = canvas->view().to_view(under);
+    check(canvas->view().scale_x > 4 && std::abs(still.x - anchor.x) < 1 && canvas->view().scale_y == 1,
+        "Canvas: Ctrl+wheel did not zoom x at the pointer");
+
+    // The arrows move item focus and Enter selects the focused item; the host moves focus as it takes each key.
+    canvas->set_view({{0, 0}, 4, 1});
+    for (const auto key : {Rml::Input::KI_RIGHT, Rml::Input::KI_RIGHT, Rml::Input::KI_RETURN}) {
+        content->ProcessKeyDown(key, 0);
+        draw();
+    }
+    check(canvas->focused_item() == "clip.1" && host.selection == std::vector<std::string>{"clip.1"},
+        "Canvas: the arrows did not move item focus or Enter did not select");
+    AccessibilityFrame published;
+    canvas->describe_accessibility(published, "", frame.framebuffer_scale);
+    check(published.focused == "host/canvas/diagnostics/item/clip.1" && published.controls.size() > 10 &&
+        published.controls.front().id == "host/canvas/diagnostics", "Canvas: the list and its clips were not published");
+    workbench.publish_accessibility(published);
+
+    // A dp ratio change keeps the view in dp and draws at the new pixel size.
+    canvas->set_view({{0, 0}, 4, 1});
+    frame.scale = 2;
+    content->SetDensityIndependentPixelRatio(2);
+    refresh_design_metrics(*document);
+    draw();
+    draw();
+    check(canvas->stats().text_sizes == 1 && is(180, 70, "charts.blue") && is(120, 72, "charts.green") &&
+        canvas->hit({180, 70}) == std::optional<std::string>("clip.41"),
+        "Canvas: a dp ratio change did not redraw the scene at the new ratio");
+    check_no_messages();
+    std::puts("Canvas Diagnostics passed hits, culling, labels, input, both themes and a dp ratio change");
+}
+
 struct Events {
     Input input;
     std::vector<QuickPickKey> keys;
@@ -3905,6 +4128,7 @@ int main(int argc, char** argv) {
         if (verify) {
             verify_editor_context(window.get(), font);
             verify_editor_views(window.get(), font);
+            verify_canvas(window.get(), font);
             verify_token_override(window.get(), font);
             verify_color_themes(window.get(), font);
             check(!theme_folder.empty(), "The check needs a theme extension folder: pass --theme");

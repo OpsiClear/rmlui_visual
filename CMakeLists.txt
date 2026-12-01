@@ -209,7 +209,8 @@ endif()
 
 if(RMLUI_VISUAL_BUILD_EXAMPLE)
   add_executable(rmlui_visual_example examples/workbench.cpp)
-  target_link_libraries(rmlui_visual_example PRIVATE rmlui_visual::workbench RmlUi::Core glfw OpenGL::GL)
+  target_link_libraries(rmlui_visual_example PRIVATE rmlui_visual::workbench rmlui_visual::canvas RmlUi::Core glfw
+    OpenGL::GL)
   # The --check mode loads the test fixture theme extension unless --theme names another folder.
   target_compile_definitions(rmlui_visual_example PRIVATE
     "RMLUI_VISUAL_THEME_FIXTURE=\"${PROJECT_SOURCE_DIR}/tests/theme_fixtures/ext\"")
