@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -16,7 +17,12 @@
 namespace rmlui_visual {
 namespace {
 
-constexpr auto view_id = "viewport";
+// The serial of a new drag's commits. The merge key of object.set_transform holds no object ID, so the serials are
+// unique across every view and every module in the process.
+std::int64_t next_gesture() {
+    static std::atomic<std::int64_t> next{1};
+    return next++;
+}
 
 }
 
@@ -27,56 +33,127 @@ std::string_view ViewportModule::id() const { return "viewport"; }
 
 void ViewportModule::attach(ModuleContext& context) {
     if (context_) throw std::logic_error("Module is already attached: viewport");
-    if (context.gpu && context.renderer && context.content) {
-        auto renderer = std::make_unique<TestSceneRenderer>(*context.gpu, context.document, context.selection,
-            clear_color_);
-        auto view = std::make_unique<ViewportView>(*context.gpu, *context.renderer, *renderer);
-        view->mount(*context.content, view_id);
-        view->on_object_drag([this](const Vec3& offset, std::int64_t gesture, bool finished) {
-            drag_object(offset, gesture, finished);
-        });
-        view->on_pointer([this](const ViewportPointer& pointer) { point(pointer); });
-        // A replaced document ends the drag in progress, and one still inside the click slop, so no later event
-        // moves an object of the new document that reuses an ID.
-        subscription_ = context.document.subscribe([this](const DocumentChange& change) {
-            if (!view_) return;
-            view_->invalidate();
-            if (!change.replaced) return;
-            starts_.clear();
-            view_->end_object_drag();
-        });
-        renderer_ = std::move(renderer);
-        view_ = std::move(view);
-    }
+    // Attached from here on, so a detach after a failure below removes what was registered.
+    context_ = &context;
+    drag_view_ = nullptr;
     view_gesture_ = 0;
     starts_.clear();
     seen_revision_ = context.document.revision();
     seen_selection_ = context.selection;
-    context_ = &context;
+    if (!context.gpu || !context.renderer || !context.content) return;
+    renderer_ = std::make_unique<TestSceneRenderer>(*context.gpu, context.document, context.selection, clear_color_);
+    // A replaced document ends the drag in progress in every view, and one still inside the click slop, so no later
+    // event moves an object of the new document that reuses an ID.
+    subscription_ = context.document.subscribe([this](const DocumentChange& change) {
+        for (const auto& entry : views_) entry.view->invalidate();
+        if (!change.replaced) return;
+        starts_.clear();
+        drag_view_ = nullptr;
+        view_gesture_ = 0;
+        for (const auto& entry : views_) entry.view->end_object_drag();
+    });
+    add_view(viewport_view, ViewportCamera{});
 }
 
 void ViewportModule::detach(ModuleContext&) {
     if (!context_) return;
-    if (view_) context_->document.unsubscribe(subscription_);
-    // The view releases its texture registration and draws with the renderer, so it goes first.
-    view_.reset();
+    for (auto entry = views_.rbegin(); entry != views_.rend(); ++entry) context_->views.unregister_view(entry->id);
+    if (renderer_) context_->document.unsubscribe(subscription_);
+    // A view releases its texture registration and draws with the renderer, so the views go first, copies first.
+    while (!views_.empty()) views_.pop_back();
     renderer_.reset();
     starts_.clear();
+    drag_view_ = nullptr;
+    view_gesture_ = 0;
     context_ = nullptr;
 }
 
+ViewportView& ViewportModule::add_view(std::string id, const ViewportCamera& camera) {
+    auto& context = *context_;
+    auto view = std::make_unique<ViewportView>(*context.gpu, *context.renderer, *renderer_);
+    view->mount(*context.content, id);
+    view->camera() = camera;
+    auto* raw = view.get();
+    view->on_object_drag([this, raw](const Vec3& offset, std::int64_t gesture, bool finished) {
+        drag_object(*raw, offset, gesture, finished);
+    });
+    view->on_pointer([this, raw](const ViewportPointer& pointer) { point(*raw, pointer); });
+    const bool copy = !views_.empty();
+    views_.push_back({id, std::move(view)});
+    const auto text = [&](std::string_view english) {
+        return context.translate && *context.translate ? (*context.translate)(english) : std::string(english);
+    };
+    ViewPaneDescriptor descriptor;
+    descriptor.id = std::move(id);
+    descriptor.title = text("Viewport");
+    descriptor.default_area = ViewArea::Editor;
+    descriptor.on_layout = [this, raw](const Rect& bounds) {
+        raw->place(bounds, context_ && context_->frame ? context_->frame->framebuffer_scale : 1.f);
+    };
+    descriptor.on_visibility_changed = [raw](bool visible) {
+        if (!visible) raw->hide();
+    };
+    descriptor.duplicate = [this, raw] { return duplicate(*raw); };
+    if (copy) descriptor.on_close = [this, raw] { close(*raw); };
+    context.views.register_view(std::move(descriptor));
+    return *raw;
+}
+
+std::optional<std::string> ViewportModule::duplicate(ViewportView& source) {
+    if (!context_ || !renderer_) return {};
+    std::string id;
+    for (int n = 2; id.empty(); ++n) {
+        auto candidate = std::string(viewport_view) + "." + std::to_string(n);
+        if (std::none_of(views_.begin(), views_.end(), [&](const View& entry) { return entry.id == candidate; }))
+            id = std::move(candidate);
+    }
+    // The controller asks from its dispatch, which an exception must not cross, so a copy that fails is no copy.
+    try {
+        add_view(id, source.camera());
+    } catch (...) {
+        if (!views_.empty() && views_.back().id == id) {
+            context_->views.unregister_view(id);
+            views_.pop_back();
+        }
+        return {};
+    }
+    return id;
+}
+
+void ViewportModule::close(const ViewportView& view) {
+    const auto found = std::find_if(views_.begin(), views_.end(),
+        [&](const View& entry) { return entry.view.get() == &view; });
+    if (found == views_.end()) return;
+    if (drag_view_ == &view) {
+        drag_view_ = nullptr;
+        view_gesture_ = 0;
+        starts_.clear();
+    }
+    // The view goes after its registration, and its destructor releases its texture registration and its pane.
+    const auto closing = std::move(*found);
+    views_.erase(found);
+    if (context_) context_->views.unregister_view(closing.id);
+}
+
 bool ViewportModule::tick(ModuleContext& context) {
-    if (!context_ || !view_) return false;
+    if (!context_ || views_.empty()) return false;
     const auto revision = context.document.revision();
     if (revision != seen_revision_ || context.selection != seen_selection_) {
         seen_revision_ = revision;
         seen_selection_ = context.selection;
-        view_->invalidate();
+        for (const auto& entry : views_) entry.view->invalidate();
     }
-    return view_->needs_render();
+    return std::any_of(views_.begin(), views_.end(),
+        [](const View& entry) { return entry.view->shown() && entry.view->needs_render(); });
 }
 
-ViewportView* ViewportModule::view() { return view_.get(); }
+ViewportView* ViewportModule::view() { return views_.empty() ? nullptr : views_.front().view.get(); }
+
+std::vector<ViewportView*> ViewportModule::views() {
+    std::vector<ViewportView*> out;
+    for (const auto& entry : views_) out.push_back(entry.view.get());
+    return out;
+}
 
 const TestSceneRenderer* ViewportModule::renderer() const { return renderer_.get(); }
 
@@ -84,13 +161,13 @@ void ViewportModule::set_clear_color(const std::array<double, 4>& color) {
     if (color == clear_color_) return;
     clear_color_ = color;
     if (renderer_) renderer_->set_clear_color(color);
-    if (view_) view_->invalidate();
+    for (const auto& entry : views_) entry.view->invalidate();
 }
 
-void ViewportModule::point(const ViewportPointer& pointer) {
+void ViewportModule::point(ViewportView& view, const ViewportPointer& pointer) {
     auto& selection = context_->selection;
-    const auto& camera = view_->camera();
-    const int width = view_->texture_width(), height = view_->texture_height();
+    const auto& camera = view.camera();
+    const int width = view.texture_width(), height = view.texture_height();
     if (pointer.kind == ViewportPointer::Kind::Box) {
         const auto boxed = renderer_->pick_rect(camera, width, height, pointer.box);
         if (!pointer.shift) selection.clear();
@@ -102,19 +179,20 @@ void ViewportModule::point(const ViewportPointer& pointer) {
     } else if (!pointer.ctrl && !pointer.shift) {
         selection.clear();
     }
-    view_->invalidate();
+    for (const auto& entry : views_) entry.view->invalidate();
 }
 
-void ViewportModule::drag_object(const Vec3& offset, std::int64_t gesture, bool finished) {
+void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::int64_t gesture, bool finished) {
     const auto& document = context_->document;
     const auto& selection = context_->selection;
-    if (gesture != view_gesture_) {
+    if (&view != drag_view_ || gesture != view_gesture_) {
+        drag_view_ = &view;
         view_gesture_ = gesture;
-        gesture_ = next_gesture_++;
+        gesture_ = next_gesture();
         starts_.clear();
         // The view measures the offset on the plane through the camera's target. World units per pixel grow with
         // the depth in front of the eye, so the primary follows the pointer on the plane through it.
-        const auto& camera = view_->camera();
+        const auto& camera = view.camera();
         const auto eye = camera.eye();
         const auto at = object_world_matrix(document, selection.primary);
         const auto back = camera_axes(camera).back;
@@ -154,6 +232,7 @@ void ViewportModule::drag_object(const Vec3& offset, std::int64_t gesture, bool 
                 {{"object", start.object}, {"transform", moved}, {"gesture", gesture_}});
     }
     if (finished) {
+        drag_view_ = nullptr;
         view_gesture_ = 0;
         starts_.clear();
     }

@@ -143,7 +143,13 @@ StatusBarSnapshot status_bar(const UndoStack& undo, const std::string& alert) {
     if (alert.empty()) return snapshot;
     StatusItem warning;
     warning.id = alert_item;
-    warning.label = "$(warning) " + alert;
+    // A reason's own $( is text, so it is escaped before the warning icon goes in front.
+    std::string escaped;
+    for (std::size_t at = 0; at < alert.size(); ++at) {
+        if (alert.compare(at, 2, "$(") == 0) escaped += '\\';
+        escaped += alert[at];
+    }
+    warning.label = "$(warning) " + escaped;
     warning.description = "Dismiss";
     warning.alert = true;
     snapshot.items.push_back(std::move(warning));
@@ -159,6 +165,28 @@ void report(Studio& studio, const OperatorResult& result) {
     }
     studio.alert = result.reason;
     studio.alert_state = studio.undo.state();
+}
+
+// Runs an action from a shortcut, the toolbar or the status bar through the prompt's guard, so an exception from it or
+// from a document listener becomes the alert instead of reaching the frame loop. An action that is not available, as
+// Undo is with nothing to undo, does nothing, as its key does in VS Code.
+void run_action(Studio& studio, std::string_view id) {
+    if (!studio.actions.status(id).enabled) return;
+    if (const auto target = studio.actions.capture_action(id))
+        report(studio, studio.prompt.invoke(studio.actions, *target));
+}
+
+// Runs the toolbar's and the title bar's commands before the controller's dispatch would run them unguarded. A command
+// that is no action activates its activity destination, as the controller does.
+void run_commands(Studio& studio) {
+    for (const auto& command : studio.workbench.take_commands()) {
+        if (studio.actions.describe(command)) {
+            run_action(studio, command);
+            continue;
+        }
+        const auto view = studio.controller.activity_bar().activate(command, {});
+        if (!view.empty()) studio.controller.request_focus(view);
+    }
 }
 
 // Whether the open Quick Pick shows the prompt's question.
@@ -268,7 +296,7 @@ void open_menu(Studio& studio, const MenuBarRequest& request) {
 void dispatch(Studio& studio) {
     auto& workbench = studio.workbench;
     for (const auto& event : workbench.take_status_actions()) {
-        if (event.id == last_operator_item && event.target == undo_action) studio.actions.invoke(undo_action);
+        if (event.id == last_operator_item && event.target == undo_action) run_action(studio, undo_action);
         else if (event.id == alert_item) studio.alert.clear();
     }
     if (auto refusal = studio.inspector.take_refusal()) {
@@ -384,6 +412,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     if (!alert.empty() && undo.state() != alert_state) alert.clear();
     workbench.place_status_bar(geometry.status_bar, status_bar(undo, alert));
 
+    run_commands(*this);
     controller.dispatch(workbench);
     dispatch(*this);
     frame_requested = false;
@@ -395,12 +424,17 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         if (module == &viewport) render_requested = requested;
         else frame_requested = requested || frame_requested;
     }
-    // The viewport renders after the input and the ticks, so the frame shows what they changed. That render is
-    // what the viewport's tick asked for, so it needs no further frame.
-    if (auto* view = viewport.view()) {
-        view->place(view_bounds, frame.framebuffer_scale);
-        render_requested = render_requested && view->needs_render();
+    // The editor groups go after the input and the ticks, so the viewports render what they changed in this frame,
+    // which is what the viewport's tick asked for. The controller handles the tab gestures and the tab menu of the
+    // groups that the last frame placed. Without the editors no view shows.
+    if (present_editors) {
+        controller.place_editors(workbench, view_bounds);
+    } else {
+        for (auto* view : viewport.views()) view->hide();
     }
+    const auto views = viewport.views();
+    render_requested = render_requested && std::any_of(views.begin(), views.end(),
+        [](const ViewportView* view) { return view->shown() && view->needs_render(); });
     frame_requested = frame_requested || render_requested;
     // The Outliner highlights the selection that this frame's input and ticks left, in the frame that changed it.
     workbench.select_collection_rows(selection.primary,
@@ -420,11 +454,11 @@ bool Studio::shortcut(int key, int action, int mods) {
     const int held = mods & modifiers;
     const bool pressed = action == GLFW_PRESS || action == GLFW_REPEAT;
     if (key == GLFW_KEY_Z && held == GLFW_MOD_CONTROL) {
-        if (pressed) actions.invoke(undo_action);
+        if (pressed) run_action(*this, undo_action);
         return true;
     }
     if (key == GLFW_KEY_Z && held == (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT)) {
-        if (pressed) actions.invoke(redo_action);
+        if (pressed) run_action(*this, redo_action);
         return true;
     }
     if (key == GLFW_KEY_P && held == (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT)) {

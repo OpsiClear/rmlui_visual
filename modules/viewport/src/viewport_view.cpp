@@ -102,6 +102,10 @@ struct ViewportView::Impl {
     // The press of the primary button in progress, which becomes a click unless a drag engages before the release.
     bool pressed = false, press_engaged = false, press_ctrl = false, press_shift = false;
     Rml::Vector2f press_at;
+    // end_object_drag() ended a press before it moved, so the drag that the press may still start does nothing.
+    bool ignore_drag = false;
+    // Whether the view is placed and not hidden since.
+    bool shown = false;
     // B arms a box for the next drag.
     bool box_armed = false;
     // What the last render drew: whether there was one, and its camera and size. An invalidation forces the next.
@@ -132,7 +136,7 @@ struct ViewportView::Impl {
         panes.clear();
         id.clear();
         mode = DragMode::None;
-        pressed = box_armed = false;
+        pressed = box_armed = ignore_drag = shown = false;
     }
 
     // The surface shows box selection while it is armed or dragged.
@@ -252,15 +256,18 @@ struct ViewportView::Impl {
     void press(const Rml::Event& event) {
         if (!primary_button(event)) return;
         pressed = true;
-        press_engaged = false;
+        press_engaged = ignore_drag = false;
         press_at = pointer(event, {});
         press_ctrl = held(event, "ctrl_key");
         press_shift = held(event, "shift_key");
     }
 
-    // A release before a drag engages is a click, and it ends the pending drag.
+    // A release on the surface before a drag engages is a click, and it ends the pending drag. A press that began on
+    // another element never set pressed, and one released off the surface was ended by its drag's end.
     void release(const Rml::Event& event) {
-        if (!primary_button(event) || !std::exchange(pressed, false) || press_engaged) return;
+        if (!primary_button(event)) return;
+        ignore_drag = false;
+        if (!std::exchange(pressed, false) || press_engaged) return;
         if (mode == DragMode::Pending) mode = DragMode::None;
         const auto origin = texture_origin();
         ViewportPointer click;
@@ -273,6 +280,10 @@ struct ViewportView::Impl {
 
     // RmlUi starts a drag on any move, from the press. It stays pending until the pointer leaves the click slop.
     void begin_drag(const Rml::Event& event) {
+        if (std::exchange(ignore_drag, false)) {
+            mode = DragMode::None;
+            return;
+        }
         start = last = pointer(event, {});
         drag_ctrl = held(event, "ctrl_key");
         drag_shift = held(event, "shift_key");
@@ -374,7 +385,12 @@ struct ViewportView::Impl {
         case Rml::EventId::Mouseup: release(event); break;
         case Rml::EventId::Dragstart: begin_drag(event); break;
         case Rml::EventId::Drag: drag(event, false); break;
-        case Rml::EventId::Dragend: drag(event, true); break;
+        case Rml::EventId::Dragend:
+            // RmlUi sends the mouseup before the drag's end, and to the element under the pointer, so a press whose
+            // release missed the surface ends here.
+            drag(event, true);
+            pressed = false;
+            break;
         case Rml::EventId::Mousescroll: {
             // RmlUi reports scrolling up as a negative delta, which zooms in.
             const float wheel = event.GetParameter<float>("wheel_delta_y", 0.f);
@@ -422,6 +438,7 @@ void ViewportView::place(Rect bounds, float framebuffer_scale) {
     auto& impl = *impl_;
     if (!impl.id.empty() && impl.panes.place(impl.id, bounds, framebuffer_scale))
         impl.panes.set_visible(impl.id, true);
+    impl.shown = !impl.id.empty();
     impl.resize(impl.pixels(bounds.width, framebuffer_scale), impl.pixels(bounds.height, framebuffer_scale));
     if (impl.needs_render()) impl.render();
 }
@@ -429,6 +446,7 @@ void ViewportView::place(Rect bounds, float framebuffer_scale) {
 void ViewportView::hide() {
     auto& impl = *impl_;
     if (!impl.id.empty()) impl.panes.set_visible(impl.id, false);
+    impl.shown = false;
 }
 
 void ViewportView::on_object_drag(ObjectDrag drag) { impl_->object_drag = std::move(drag); }
@@ -440,10 +458,15 @@ void ViewportView::on_pointer(std::function<void(const ViewportPointer&)> pointe
 void ViewportView::end_object_drag() {
     auto& impl = *impl_;
     const bool pending = impl.mode == DragMode::Pending && impl.drag_ctrl && !impl.box_armed;
-    if (impl.mode != DragMode::Object && !pending) return;
+    // A Ctrl+press that has not moved yet, whose drag may still begin.
+    const bool unmoved = impl.mode == DragMode::None && impl.pressed && impl.press_ctrl && !impl.box_armed;
+    if (impl.mode != DragMode::Object && !pending && !unmoved) return;
+    impl.ignore_drag = unmoved;
     impl.mode = DragMode::None;
     impl.pressed = false;
 }
+
+bool ViewportView::shown() const { return impl_->shown; }
 
 void ViewportView::invalidate() { impl_->invalid = true; }
 

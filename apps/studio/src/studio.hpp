@@ -55,7 +55,7 @@ struct Studio {
     WorkbenchController controller{layout, actions, keys};
     Selection selection;
     Frame frame;
-    // Where the last frame placed the viewport, in logical coordinates.
+    // The editor area below the toolbar, where the last frame placed the editor groups, in logical coordinates.
     Rect view_bounds;
     // The title bar's height in the last frame, in logical coordinates.
     float title_height = 0;
@@ -83,8 +83,11 @@ struct Studio {
     std::vector<Module*> attached;
     std::unique_ptr<GlfwInput> input;
     // Whether a module's tick in the last frame asked for another frame that the frame did not provide. The viewport's
-    // request to render is provided by the frame, which places the view after the ticks.
+    // request to render is provided by the frame, which places the editor groups after the ticks.
     bool frame_requested = false;
+    // Whether draw_frame() presents the editor groups through WorkbenchController::place_editors(). The check turns it
+    // off to draw the frames of a host that does not: the controller closes the tab menu it holds, and the views hide.
+    bool present_editors = true;
 
     // Throws GpuUnavailable without a Vulkan adapter. The font's bytes outlive the studio.
     Studio(GLFWwindow* window, const std::vector<unsigned char>& font, StudioOptions options = {});
@@ -96,7 +99,8 @@ struct Studio {
     // when the device has no frame to draw into.
     bool draw_frame(int width, int height, int framebuffer_width, int framebuffer_height);
     // The GlfwInputOptions::key handler. Ctrl+Z runs edit.undo, Ctrl+Shift+Z runs edit.redo and Ctrl+Shift+P opens the
-    // Command Palette. Returns true for those keys.
+    // Command Palette. Undo and redo run through the prompt's guard, so an exception shows as the alert. Returns true
+    // for those keys.
     bool shortcut(int key, int action, int mods);
     // Captures the palette actions with the selected object as their item and opens them in Quick Pick.
     void open_palette();

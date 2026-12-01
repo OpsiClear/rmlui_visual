@@ -117,12 +117,15 @@ bool inside(const ViewportView& view, const Position& texel) {
     return texel[0] >= 0 && texel[1] >= 0 && texel[0] < view.texture_width() && texel[1] < view.texture_height();
 }
 
-// The frame pixel that shows a texel: the view bounds' origin in framebuffer pixels, plus the texel.
-Position composited(const Studio& studio, const Position& texel) {
-    const auto scale = studio.frame.framebuffer_scale;
-    return {static_cast<int>(std::lround(studio.view_bounds.x * scale)) + texel[0],
-        static_cast<int>(std::lround(studio.view_bounds.y * scale)) + texel[1]};
+// The frame pixel that shows a texel of a view: its surface's content origin, rounded to whole framebuffer pixels as
+// the view draws its texture, plus the texel.
+Position composited(const ViewportView& view, const Position& texel) {
+    const auto offset = view.element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+    return {static_cast<int>(std::lround(offset.x)) + texel[0], static_cast<int>(std::lround(offset.y)) + texel[1]};
 }
+
+// The same for the first view.
+Position composited(Studio& studio, const Position& texel) { return composited(*studio.viewport.view(), texel); }
 
 Pixel frame_pixel(Studio& studio, const Position& at) { return read(studio, studio.gpu.frame().texture, at); }
 
@@ -141,7 +144,7 @@ bool composited_line(Studio& studio, ViewportView& view, int at, bool row) {
     const Position start{row ? edge : at, row ? at : edge};
     const int width = row ? length : 1, height = row ? 1 : length;
     const auto texels = studio.gpu.read_pixels(view.texture(), start[0], start[1], width, height);
-    const auto origin = composited(studio, start);
+    const auto origin = composited(view, start);
     const auto shown = studio.gpu.read_pixels(studio.gpu.frame().texture, origin[0], origin[1], width, height);
     bool crosses_object = false;
     for (std::size_t i = 0; i < texels.size(); i += 4) {
@@ -894,6 +897,237 @@ void check_prompt(Studio& studio) {
         "Prompt: an applied commit did not dismiss the alert");
 }
 
+// The ID of an editor view's tab in the group that holds it, or empty.
+std::string editor_tab(const Studio& studio, std::string_view view) {
+    const auto group = studio.controller.editors().location(std::string(view));
+    return group ? view_mount_control_id("workbench.editors." + std::to_string(*group),
+        view_header_id(ViewHeaderAction::View, view)) : std::string();
+}
+
+// A secondary-button click through the workbench, which asks a tab for its context menu.
+void context_click(Studio& studio, const Rect& bounds) {
+    Input pointer{bounds.x + bounds.width / 2, bounds.y + bounds.height / 2};
+    pointer.context_click = true;
+    studio.workbench.input(pointer, &studio.layout);
+    draw(studio);
+}
+
+// Chooses a row of the open Quick Pick with the pointer.
+void choose(Studio& studio, const char* id) {
+    const auto row = studio.workbench.quick_pick_bounds(id);
+    check(row.height > 0, "The open Quick Pick does not show a row it should");
+    const auto at = centre_of(row);
+    const float x = static_cast<float>(at[0]), y = static_cast<float>(at[1]);
+    studio.workbench.input_quick_pick({{x, y, 0, true}});
+    studio.workbench.input_quick_pick({{x, y, 0, false, true}});
+    draw(studio);
+}
+
+// The frame's pixels where a view shows its whole texture.
+std::vector<std::uint8_t> shown_pixels(Studio& studio, const ViewportView& view) {
+    const auto origin = composited(view, {0, 0});
+    return studio.gpu.read_pixels(studio.gpu.frame().texture, origin[0], origin[1], view.texture_width(),
+        view.texture_height());
+}
+
+// Whether a view's texture shows an object where a world point projects, and the frame shows that texel.
+bool shows_object_at(Studio& studio, ViewportView& view, const Vec3& point) {
+    const auto texel = project(view, point);
+    if (!inside(view, texel)) return false;
+    const auto pixel = read(studio, view.texture(), texel);
+    return shows_object(studio, pixel) && near(frame_pixel(studio, composited(view, texel)), pixel, 2);
+}
+
+// 13. Editor tab. The viewport is the editor area's Viewport tab. Its tab menu stays over the frame, and Split Right
+// copies the view into a group of its own, with its own camera over the same document. Keys act on the focused view,
+// and closing the copy gives the first view the whole editor area again.
+void check_editor_tab(Studio& studio, GLFWwindow* window) {
+    auto& workbench = studio.workbench;
+    const auto& controller = studio.controller;
+    draw(studio);
+    auto* first = studio.viewport.view();
+    const auto cube = transform_of(studio, "cube-1").translation;
+    const auto tab = workbench.bounds(editor_tab(studio, viewport_view));
+    auto* tab_element = workbench_document().GetElementById(editor_tab(studio, viewport_view));
+    check(tab.width > 0 && tab.height > 0 && tab_element &&
+        tab_element->GetInnerRML().find("Viewport") != std::string::npos,
+        "Editor tab: the editor area shows no Viewport tab");
+    check(first->element()->GetAbsoluteTop() >= tab.y + tab.height - .5f &&
+        first->texture_width() == std::lround(studio.view_bounds.width),
+        "Editor tab: the view is not the whole editor area below its tab");
+
+    // The tab menu survives a frame without the palette over it, and its Split Right copies the view.
+    context_click(studio, tab);
+    check(controller.editor_menu_open() && workbench.quick_pick_bounds("split-right").height > 0,
+        "Editor tab: the tab's context menu did not open with Split Right");
+    draw(studio);
+    check(controller.editor_menu_open() && workbench.quick_pick_bounds("split-right").height > 0 &&
+        workbench.quick_pick_bounds(add_object_operator).height == 0,
+        "Editor tab: the tab menu did not survive a frame, or the palette was placed over it");
+    choose(studio, "split-right");
+    draw(studio);
+    const auto views = studio.viewport.views();
+    check(!controller.editor_menu_open() && !workbench.quick_pick_open() && views.size() == 2 &&
+        views.front() == first && controller.editors().active_groups().size() == 2,
+        "Editor tab: Split Right did not copy the viewport into a second group");
+    auto& copy = *views.back();
+    const auto left = workbench.bounds(editor_tab(studio, viewport_view));
+    const auto right = workbench.bounds(editor_tab(studio, "viewport.2"));
+    check(left.width > 0 && right.width > 0 && right.x >= left.x + left.width && std::abs(right.y - left.y) < 1 &&
+        composited(copy, {0, 0})[0] >= composited(*first, {0, 0})[0] + first->texture_width(),
+        "Editor tab: the two tabs and their views are not side by side");
+    check(shows_object_at(studio, *first, cube) && shows_object_at(studio, copy, cube),
+        "Editor tab: the two views do not both show the cube");
+
+    // A drag in the right view orbits its camera alone and leaves the left view's pixels unchanged.
+    const auto camera = first->camera();
+    const auto left_pixels = shown_pixels(studio, *first), right_pixels = shown_pixels(studio, copy);
+    const auto from = composited(copy, {copy.texture_width() / 2, copy.texture_height() / 2});
+    Rml::Dictionary parameters;
+    parameters["mouse_x"] = from[0];
+    parameters["mouse_y"] = from[1];
+    copy.element()->DispatchEvent("dragstart", parameters);
+    parameters["mouse_x"] = from[0] + 60;
+    copy.element()->DispatchEvent("drag", parameters);
+    copy.element()->DispatchEvent("dragend", parameters);
+    draw(studio);
+    check(first->camera() == camera && copy.camera() != camera && shown_pixels(studio, *first) == left_pixels &&
+        shown_pixels(studio, copy) != right_pixels,
+        "Editor tab: a drag in the right view changed the left view, or did not orbit the right one");
+
+    // Keys reach the focused view alone, through the window's key callback.
+    const auto key = glfwSetKeyCallback(window, nullptr);
+    glfwSetKeyCallback(window, key);
+    check(key && copy.element()->Focus(), "Editor tab: the copy did not take focus");
+    workbench.clear_focus();
+    const auto turned = copy.camera();
+    key(window, GLFW_KEY_LEFT, 0, GLFW_PRESS, 0);
+    key(window, GLFW_KEY_LEFT, 0, GLFW_RELEASE, 0);
+    key(window, GLFW_KEY_B, 0, GLFW_PRESS, 0);
+    key(window, GLFW_KEY_B, 0, GLFW_RELEASE, 0);
+    check(first->camera() == camera && copy.camera() != turned && copy.element()->IsClassSet("box-select") &&
+        !first->element()->IsClassSet("box-select"), "Editor tab: a key acted on the view without focus");
+    key(window, GLFW_KEY_ESCAPE, 0, GLFW_PRESS, 0);
+    key(window, GLFW_KEY_ESCAPE, 0, GLFW_RELEASE, 0);
+    check(!copy.element()->IsClassSet("box-select"), "Editor tab: Escape did not disarm the focused view");
+    draw(studio);
+
+    // A click on the left tab selects and focuses it.
+    click(studio, workbench.bounds(editor_tab(studio, viewport_view)));
+    draw(studio);
+    check(controller.editors().active() == viewport_view &&
+        workbench.focused_control() == editor_tab(studio, viewport_view),
+        "Editor tab: a click on the Viewport tab did not select and focus it");
+
+    // A frame that does not present the editors closes the tab menu that the controller holds.
+    context_click(studio, workbench.bounds(editor_tab(studio, viewport_view)));
+    check(controller.editor_menu_open(), "Editor tab: the tab menu did not open again");
+    studio.present_editors = false;
+    draw(studio);
+    draw(studio);
+    studio.present_editors = true;
+    check(!controller.editor_menu_open() && !workbench.quick_pick_open() && !first->shown() && !copy.shown(),
+        "Editor tab: frames without the editors kept the tab menu or showed a view");
+    draw(studio);
+    check(first->shown() && copy.shown(), "Editor tab: the views did not show again with the editors");
+
+    // Closing the copy from its tab menu destroys it, and the first view fills the editor area again.
+    context_click(studio, workbench.bounds(editor_tab(studio, "viewport.2")));
+    choose(studio, "close");
+    draw(studio);
+    check(studio.viewport.views() == std::vector<ViewportView*>{first} &&
+        controller.editors().active_groups().size() == 1 && editor_tab(studio, "viewport.2").empty() &&
+        first->texture_width() == std::lround(studio.view_bounds.width) && shows_object_at(studio, *first, cube),
+        "Editor tab: closing the copy did not restore one view at full width");
+}
+
+// Whether the status bar's alert shows one icon, the warning, before its text.
+bool alert_shows_one_icon(std::string_view text) {
+    auto* item = workbench_document().GetElementById(status_control_id("studio.alert"));
+    if (!item) return false;
+    Rml::ElementList icons;
+    item->GetElementsByClassName(icons, "icon");
+    return icons.size() == 1 && item->GetInnerRML().find(std::string(text)) != std::string::npos;
+}
+
+// 14. Failures. An exception from an operator or a document listener never reaches the frame loop: the toolbar, the
+// shortcuts, the status bar's last-operator item and the Properties pane show it as the alert, which says when the
+// change was made and the undo history cleared. The alert shows a reason's $( literally.
+void check_failures(Studio& studio) {
+    auto& workbench = studio.workbench;
+    const auto& document = studio.document;
+    const auto& undo = studio.undo;
+    constexpr auto made = " The change was made, and the undo history was cleared.";
+    const auto rejecting = [&] {
+        return document.subscribe([](const DocumentChange&) { throw std::runtime_error("The check listener failed"); });
+    };
+    studio.alert.clear();
+    draw(studio);
+
+    // The toolbar's Add Cube.
+    const auto before = document.objects().size();
+    auto token = rejecting();
+    click(studio, workbench.bounds(add_object_operator));
+    document.unsubscribe(token);
+    draw(studio);
+    check(document.objects().size() == before + 1 && !undo.can_undo() &&
+        shows_alert(studio, std::string("The check listener failed.") + made),
+        "Failures: a listener that threw after the toolbar's Add Cube did not show as the alert");
+
+    // Ctrl+Z.
+    check(studio.actions.invoke(add_object_operator) && undo.can_undo(), "Failures: Add Cube did not run");
+    token = rejecting();
+    const bool handled = studio.shortcut(GLFW_KEY_Z, GLFW_PRESS, GLFW_MOD_CONTROL);
+    document.unsubscribe(token);
+    draw(studio);
+    check(handled && !undo.can_undo() && shows_alert(studio, std::string("The check listener failed.") + made),
+        "Failures: a listener that threw during Ctrl+Z did not show as the alert");
+
+    // The status bar's last-operator item.
+    check(studio.actions.invoke(add_object_operator) && undo.can_undo(), "Failures: Add Cube did not run again");
+    draw(studio);
+    token = rejecting();
+    click(studio, workbench.bounds(status_control_id("studio.last-operator")));
+    document.unsubscribe(token);
+    draw(studio);
+    check(!undo.can_undo() && shows_alert(studio, std::string("The check listener failed.") + made),
+        "Failures: a listener that threw during the status bar's undo did not show as the alert");
+
+    // The Properties pane catches what is not a std::exception too.
+    const auto object = document.objects().front();
+    studio.selection.select(object);
+    draw(studio);
+    auto* location = field(studio, "inspector-location-z");
+    check(location != nullptr, "Failures: the Properties pane has no Location Z field");
+    token = document.subscribe([](const DocumentChange&) { throw 7; });
+    press_enter(*location, "0.25");
+    document.unsubscribe(token);
+    draw(studio);
+    draw(studio);
+    check(transform_of(studio, object).translation.z == .25 &&
+        shows_alert(studio, std::string("The command failed.") + made),
+        "Failures: a listener that threw during a Properties commit did not show as the alert");
+
+    // A reason's $( shows as text, after the one warning icon.
+    studio.operators.add({"check.refuse", "Refuse in the Check", "Check", "", "", {{"palette", 9, 0}}},
+        [](const Document&, const OperatorParams&, const ActionContext&) -> Change {
+            throw std::runtime_error("The name $(add) is taken");
+        });
+    check(studio.shortcut(GLFW_KEY_P, GLFW_PRESS, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT) && workbench.quick_pick_open(),
+        "Failures: Ctrl+Shift+P did not open the Command Palette");
+    draw(studio);
+    workbench.input_quick_pick({{}, U"Refuse in the Check"});
+    draw(studio);
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+    draw(studio);
+    studio.operators.remove("check.refuse");
+    draw(studio);
+    check(shows_alert(studio, "The name $(add) is taken.") && alert_shows_one_icon("$(add)"),
+        "Failures: the alert did not show the reason's $( as text");
+    studio.alert.clear();
+    draw(studio);
+}
+
 void run_steps(Studio& studio, GLFWwindow* window) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
@@ -1046,12 +1280,12 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     draw(studio);
     check(!workbench.quick_pick_open(), "Palette: Escape did not close the Command Palette");
 
-    // 7. High-DPI pass. The view texture has one texel per framebuffer pixel of its bounds, and the frame shows it
-    // texel for texel across the whole view.
+    // 7. High-DPI pass. The view texture has one texel per framebuffer pixel of its body, which is sized in framebuffer
+    // pixels, and the frame shows it texel for texel across the whole view.
     draw(studio, 800, 600, 2);
-    const auto bounds = studio.view_bounds;
-    check(view->texture_width() == std::lround(bounds.width * 2) &&
-        view->texture_height() == std::lround(bounds.height * 2),
+    const auto body = view->element()->GetBox().GetSize(Rml::BoxArea::Content);
+    check(view->texture_width() == std::lround(body.x) && view->texture_height() == std::lround(body.y) &&
+        std::abs(body.x - studio.view_bounds.width * 2) <= 2,
         "High-DPI: the view texture is not round(bounds x 2)");
     check(studio.content->GetDensityIndependentPixelRatio() == 2,
         "High-DPI: the content document does not measure dp at the framebuffer scale");
@@ -1256,11 +1490,13 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     check(studio.selection.objects == std::vector<std::string>{"cube-2"},
         "Anchor: a Shift+click ranged from the anchor of a deleted object whose ID came back");
 
+    check_editor_tab(studio, window);
     check_hierarchy(studio);
     check_replace(studio);
     check_prompt(studio);
+    check_failures(studio);
 
-    // 13. Errors.
+    // 15. Errors.
     const auto errors = studio.gpu.take_errors();
     if (!errors.empty()) throw std::runtime_error("Errors: the device reported " + errors.front());
 }

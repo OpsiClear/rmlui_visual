@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <string>
@@ -34,6 +35,8 @@ struct alignas(256) CubeUniforms {
 constexpr std::uint64_t uniform_binding_size = 128;
 // Cubes per frame that the first uniform buffer holds. The buffer doubles whenever a frame needs more.
 constexpr std::size_t initial_uniform_slots = 64;
+// How many depth buffers of different sizes the renderer keeps, for views of different sizes.
+constexpr std::size_t kept_depth_buffers = 4;
 // An object without a color property is drawn in the color that object.add gives a new cube.
 constexpr std::array<float, 4> base_color{static_cast<float>(default_object_color.r),
     static_cast<float>(default_object_color.g), static_cast<float>(default_object_color.b),
@@ -301,9 +304,13 @@ struct TestSceneRenderer::Impl {
     // The current frame's cubes, in document order.
     std::vector<CubeUniforms> uniforms;
     std::vector<bool> mirrored;
-    // Recreated whenever the target's size changes.
-    wgpu::Texture depth;
-    wgpu::TextureView depth_view;
+    // Depth buffers for the latest target sizes, the latest first. Views of different sizes share the renderer, so
+    // several are kept instead of one recreated at every change of size.
+    struct DepthBuffer {
+        wgpu::Texture texture;
+        wgpu::TextureView view;
+    };
+    std::vector<DepthBuffer> depths;
     std::uint64_t frames = 0;
 
     Impl(GpuDevice& gpu, const Document& scene, const Selection& selected, const std::array<double, 4>& clear)
@@ -345,16 +352,28 @@ struct TestSceneRenderer::Impl {
         uniform_group = device.CreateBindGroup(&group);
     }
 
-    void prepare_depth(int width, int height) {
+    // The depth buffer for a target size, which becomes the latest.
+    const wgpu::TextureView& depth_for(int width, int height) {
         const auto w = static_cast<std::uint32_t>(width), h = static_cast<std::uint32_t>(height);
-        if (depth && depth.GetWidth() == w && depth.GetHeight() == h) return;
-        wgpu::TextureDescriptor descriptor;
-        descriptor.usage = wgpu::TextureUsage::RenderAttachment;
-        descriptor.size = {w, h, 1};
-        descriptor.format = wgpu::TextureFormat::Depth24Plus;
-        if (depth) depth.Destroy();
-        depth = device.CreateTexture(&descriptor);
-        depth_view = depth.CreateView();
+        auto found = std::find_if(depths.begin(), depths.end(),
+            [&](const DepthBuffer& depth) { return depth.texture.GetWidth() == w && depth.texture.GetHeight() == h; });
+        if (found == depths.end()) {
+            if (depths.size() == kept_depth_buffers) {
+                depths.back().texture.Destroy();
+                depths.pop_back();
+            }
+            wgpu::TextureDescriptor descriptor;
+            descriptor.usage = wgpu::TextureUsage::RenderAttachment;
+            descriptor.size = {w, h, 1};
+            descriptor.format = wgpu::TextureFormat::Depth24Plus;
+            DepthBuffer depth;
+            depth.texture = device.CreateTexture(&descriptor);
+            depth.view = depth.texture.CreateView();
+            depths.insert(depths.begin(), std::move(depth));
+        } else {
+            std::rotate(depths.begin(), found, std::next(found));
+        }
+        return depths.front().view;
     }
 
     // Collects every cube in document order, each with its world matrix, which composes its ancestors' transforms.
@@ -391,7 +410,6 @@ void TestSceneRenderer::set_clear_color(const std::array<double, 4>& color) { im
 void TestSceneRenderer::render(WGPUTexture target, const ViewportCamera& camera, int width, int height) {
     auto& impl = *impl_;
     if (!target || width <= 0 || height <= 0) return;
-    impl.prepare_depth(width, height);
     impl.collect(camera, static_cast<double>(width) / height);
 
     wgpu::RenderPassColorAttachment color;
@@ -401,7 +419,7 @@ void TestSceneRenderer::render(WGPUTexture target, const ViewportCamera& camera,
     const auto& clear = impl.clear_color;
     color.clearValue = {clear[0], clear[1], clear[2], clear[3]};
     wgpu::RenderPassDepthStencilAttachment depth;
-    depth.view = impl.depth_view;
+    depth.view = impl.depth_for(width, height);
     depth.depthLoadOp = wgpu::LoadOp::Clear;
     depth.depthStoreOp = wgpu::StoreOp::Discard;
     depth.depthClearValue = 1;

@@ -71,8 +71,9 @@ struct ViewportPointer {
 // place() sizes the texture in framebuffer pixels and renders the scene when the view needs it. The view tracks its
 // size and camera; the host invalidates it when anything else the renderer draws changes.
 // Input:
-//   a click (a press and release of the primary button whose pointer stays within 3 dp of the press) reports a
-//   Click pointer. A drag engages once the pointer leaves that slop, and then starts from the press;
+//   a click (a press and release of the primary button on the surface whose pointer stays within 3 dp of the press)
+//   reports a Click pointer. A press released off the surface, or one that began on another element, reports
+//   nothing. A drag engages once the pointer leaves that slop, and then starts from the press;
 //   B arms box selection: the next drag shows a div.viewport-marquee child over the pixels it covers and reports a
 //   Box pointer when it ends, instead of orbiting. Escape disarms it, or cancels the box being dragged. While a box
 //   is armed or dragged, the surface has the class box-select and the cursor "cross";
@@ -105,13 +106,15 @@ public:
     void hide();
     void on_object_drag(ObjectDrag drag);
     void on_pointer(std::function<void(const ViewportPointer&)> pointer);
-    // Ends the object drag in progress, or a Ctrl+press that has not left the click slop yet, so the rest of that
-    // gesture reports nothing, not even a click.
+    // Ends the object drag in progress, or a Ctrl+press that has not left the click slop yet, moved or not, so the
+    // rest of that gesture reports nothing, not even a click.
     void end_object_drag();
     // The next place() renders even when the size and camera are unchanged.
     void invalidate();
     // Whether place() would render: never rendered, resized, camera changed, or invalidated.
     bool needs_render() const;
+    // Whether the view shows: placed since it was mounted, and not hidden since.
+    bool shown() const;
     ViewportCamera& camera();
     Rml::Element* element() const;
     // The texture the last place() rendered, or null before the first one.
@@ -123,18 +126,26 @@ public:
 // The TestSceneRenderer's default clear color, (31, 31, 31), as opaque straight-alpha RGBA with channels from 0 to 1.
 inline constexpr std::array<double, 4> test_scene_clear_color{31.0 / 255, 31.0 / 255, 31.0 / 255, 1};
 
-// Shows the document in a ViewportView drawn by a TestSceneRenderer. Ctrl+drag moves every selected object
+// The editor-area view ID of the module's first view. Its copies are viewport.2, viewport.3 and so on.
+inline constexpr auto viewport_view = "viewport";
+
+// Shows the document in ViewportViews drawn by one shared TestSceneRenderer. Ctrl+drag moves every selected object
 // through object.set_transform, one undo step per drag, so that each follows the pointer in world space on the view
 // plane through the primary: the offset goes into the parent's space first. A selected object whose ancestor is
 // selected moves with that ancestor, and an object whose parent's matrix is singular stays put. A replace of the
 // document ends the drag, so the rest of it edits nothing.
-// Clicks and boxes in the view change the selection:
+// Clicks and boxes in a view change the selection:
 //   a click on an object selects it, Ctrl+click toggles it and Shift+click adds it;
 //   a click on empty space without a modifier clears the selection;
 //   a box replaces the selection with the objects whose origins it covers, and Shift+box adds them. Ctrl+box is
 //   recorded in the pointer and currently replaces the selection like a plain box.
-// It needs ModuleContext::gpu, ::renderer and ::content; without them it contributes nothing. The host places view()
-// in its editor area, after ticking the module in the same frame, so the view renders what changed.
+// It needs ModuleContext::gpu, ::renderer and ::content; without them it contributes nothing. attach() registers
+// viewport_view, titled "Viewport", as an editor-area view of ModuleContext::views, which places it in an editor group
+// through WorkbenchController::place_editors() at ModuleContext::frame's framebuffer scale and hides it when its tab
+// stops showing. Split Right and Split Down on its lone tab copy it: the copy is viewport.N with the smallest free
+// N >= 2, has its own camera, which starts as the source's, and shares the document, the selection and the renderer.
+// Closing a copy's tab destroys it. The host places the editors after ticking the module in the same frame, so the
+// views render what changed.
 class ViewportModule final : public Module {
     // An object a drag moves: its transform when the drag began, and the inverse of its parent's world linear part,
     // row-major, which turns a world offset into one relative to the parent.
@@ -143,38 +154,53 @@ class ViewportModule final : public Module {
         Transform transform;
         std::array<double, 9> to_parent{};
     };
+    struct View {
+        std::string id;
+        std::unique_ptr<ViewportView> view;
+    };
 
     ModuleContext* context_ = nullptr;
     std::unique_ptr<TestSceneRenderer> renderer_;
-    std::unique_ptr<ViewportView> view_;
-    // The view's gesture in progress, and the objects it moves. Each gesture gets a serial that stays unique while
-    // the module lives, so a drag never merges with an older one.
-    std::int64_t view_gesture_ = 0, gesture_ = 0, next_gesture_ = 1;
+    // The first view, then its copies in creation order.
+    std::vector<View> views_;
+    // The view whose drag is in progress, the drag's gesture serial in that view, and the serial its commits share,
+    // which is unique in the process, so a drag never merges with an older one from any view.
+    const ViewportView* drag_view_ = nullptr;
+    std::int64_t view_gesture_ = 0, gesture_ = 0;
     std::vector<DragStart> starts_;
     // The drag's scale from the view plane through the camera's target to the one through the primary.
     double depth_scale_ = 1;
     std::array<double, 4> clear_color_ = test_scene_clear_color;
     std::size_t subscription_ = 0;
-    // The document revision and the selection the view was last invalidated for.
+    // The document revision and the selection the views were last invalidated for.
     std::uint64_t seen_revision_ = 0;
     Selection seen_selection_;
 
-    void drag_object(const Vec3& offset, std::int64_t gesture, bool finished);
-    void point(const ViewportPointer& pointer);
+    ViewportView& add_view(std::string id, const ViewportCamera& camera);
+    std::optional<std::string> duplicate(ViewportView& source);
+    void close(const ViewportView& view);
+    void drag_object(ViewportView& view, const Vec3& offset, std::int64_t gesture, bool finished);
+    void point(ViewportView& view, const ViewportPointer& pointer);
 
 public:
     ViewportModule();
     ~ViewportModule() override;
     std::string_view id() const override;
     void attach(ModuleContext& context) override;
+    // Unregisters every view, copies first, and destroys them.
     void detach(ModuleContext& context) override;
-    // Invalidates the view when the document revision or the selection changed since its last render, and
-    // returns whether the view needs another frame.
+    // Invalidates the views when the document revision or the selection changed since their last render. Returns
+    // whether a view that shows needs a render, which is whether this frame's place will render, for hosts that place
+    // the views after ticking. A view that is not shown asks for nothing, and renders what it missed when it is
+    // placed again.
     bool tick(ModuleContext& context) override;
+    // The first view, or null.
     ViewportView* view();
+    // The first view, then its copies in creation order.
+    std::vector<ViewportView*> views();
     const TestSceneRenderer* renderer() const;
-    // The renderer's clear color, kept across detach and attach. A host passes its editor.background so the view
-    // matches the editor area.
+    // The renderer's clear color, kept across detach and attach. A host passes its editor.background so the views
+    // match the editor area.
     void set_clear_color(const std::array<double, 4>& color);
 };
 

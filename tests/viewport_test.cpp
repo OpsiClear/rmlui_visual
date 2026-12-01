@@ -1207,5 +1207,239 @@ int main() {
             check_no_device_errors();
             check(content.messages.empty(), "RmlUi logged a message");
         }},
+        {"a_hidden_view_requests_no_frame", [] {
+            // A view that is not shown never asks for a frame, so a hidden tab does not keep the host awake. It
+            // renders what it missed when it shows again.
+            Fixture f;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            check(!viewport.tick(f.context), "A view that was never placed asked for a frame");
+            auto& view = placed_view(viewport, content);
+            check(!viewport.tick(f.context), "A rendered view asked for a frame");
+            view.hide();
+            check(bool(f.operators.run(set_color_operator,
+                {{"object", std::string("cube-1")}, {"color", DocumentColor{1, 0, 0, 1}}})), "Set Color did not run");
+            check(!viewport.tick(f.context) && view.needs_render(),
+                "A hidden view asked for a frame after an edit, or was not invalidated");
+            view.place({0, 0, target_width, target_height}, 1);
+            const auto centre = project(view.camera(), {0, 0, 0});
+            const auto shown = read(view.texture(), centre);
+            check(!view.needs_render() && shown[0] > shown[1] + 30 && shown[0] > shown[2] + 30,
+                "The view that showed again did not render the edit it missed");
+            check(!viewport.tick(f.context), "A view that caught up asked for a frame");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"a_release_off_the_surface_reports_no_click", [] {
+            // RmlUi sends a mouseup to the element under the pointer, so a press released just off the surface,
+            // inside the click slop, never reaches the view. Its drag's end does, and it ends the press.
+            HostContent content;
+            CountingRenderer renderer;
+            ViewportView view(gpu(), content.backend, renderer);
+            view.mount(*content.host, "edge");
+            view.place({0, 0, target_width, target_height}, 1);
+            content.render();
+            std::vector<ViewportPointer> reported;
+            view.on_pointer([&](const ViewportPointer& pointer) { reported.push_back(pointer); });
+            auto& context = *content.context;
+            context.ProcessMouseMove(target_width - 1, 60, 0);
+            context.ProcessMouseButtonDown(0, 0);
+            context.ProcessMouseMove(target_width + 1, 60, 0);
+            context.ProcessMouseButtonUp(0, 0);
+            check(reported.empty(), "A press released off the surface reported a click");
+            // A press that began on another element and is released on the surface is no click either.
+            context.ProcessMouseMove(target_width + 40, 60, 0);
+            context.ProcessMouseButtonDown(0, 0);
+            context.ProcessMouseMove(80, 60, 0);
+            context.ProcessMouseButtonUp(0, 0);
+            check(reported.empty(), "A release on the surface of a press that began elsewhere reported a click");
+            context.ProcessMouseButtonDown(0, 0);
+            context.ProcessMouseButtonUp(0, 0);
+            check(reported.size() == 1 && reported.front().kind == ViewportPointer::Kind::Click &&
+                reported.front().x == 80 && reported.front().y == 60, "A click on the surface was not reported");
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"duplicate_makes_an_independent_camera", [] {
+            Fixture f;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto* first = viewport.view();
+            check(first && viewport.views() == std::vector<ViewportView*>{first} &&
+                f.views.editors().location(viewport_view), "The module did not open its view as an editor tab");
+            first->camera().orbit(10, 0);
+            check(f.views.split_editor(viewport_view, SplitDirection::Right), "Split Right did not copy the view");
+            const auto views = viewport.views();
+            check(views.size() == 2 && views.front() == first && views.back()->element(),
+                "The copy is not the second view, or it is not mounted");
+            auto* copy = views.back();
+            check(f.views.editors().location("viewport.2") && f.views.editors().active_groups().size() == 2,
+                "The copy is not viewport.2 in a group of its own");
+            check(copy->camera() == first->camera(), "The copy did not start with the first view's camera");
+            const auto camera = first->camera();
+            copy->camera().orbit(40, 0);
+            check(first->camera() == camera && copy->camera() != camera,
+                "Orbiting the copy changed the first view's camera, or did not orbit the copy");
+            // Both render the same document, each through its own camera.
+            const auto place = [&] {
+                first->place({0, 0, target_width, target_height}, 1);
+                copy->place({target_width, 0, target_width, target_height}, 1);
+                content.render();
+            };
+            place();
+            const Vec3 moved{2, 0, 0};
+            const auto shows_cube_at = [&](ViewportView& view, const Vec3& at) {
+                const auto texel = project(view.camera(), at);
+                return texel[0] >= 0 && texel[1] >= 0 && texel[0] < target_width && texel[1] < target_height &&
+                    shows_object(read(view.texture(), texel));
+            };
+            check(shows_cube_at(*first, {}) && shows_cube_at(*copy, {}) &&
+                project(first->camera(), moved) != project(copy->camera(), moved),
+                "The views do not both show cube-1, or their cameras project alike");
+            check(f.move("cube-1", moved) && viewport.tick(f.context), "An edit did not ask for a frame");
+            place();
+            check(shows_cube_at(*first, moved) && shows_cube_at(*copy, moved) &&
+                !shows_object(read(first->texture(), project(first->camera(), {}))) &&
+                !shows_object(read(copy->texture(), project(copy->camera(), {}))),
+                "The views do not both show the moved cube-1");
+            check(!viewport.tick(f.context), "Both views rendered, but the module asked for a frame");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"copies_take_the_smallest_free_number", [] {
+            Fixture f;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto* first = viewport.view();
+            check(f.views.split_editor(viewport_view, SplitDirection::Right) &&
+                f.views.split_editor(viewport_view, SplitDirection::Down) && viewport.views().size() == 3,
+                "Two splits did not make two copies");
+            auto* third = viewport.views().back();
+            third->place({0, 0, target_width, target_height}, 1);
+            content.render();
+            // Closing a copy unregisters and destroys it, which removes its pane.
+            check(f.views.close_editor("viewport.2") && viewport.views() == std::vector<ViewportView*>{first, third} &&
+                !f.views.open_editor("viewport.2") && content.host->GetNumChildren() == 2,
+                "Closing viewport.2 did not unregister and destroy it");
+            check(f.views.split_editor(viewport_view, SplitDirection::Right) && viewport.views().size() == 3 &&
+                f.views.editors().location("viewport.2") && f.views.editors().location("viewport.3"),
+                "A new copy did not take the free number 2");
+            content.render();
+            // Detaching unregisters every view.
+            viewport.detach(f.context);
+            check(viewport.views().empty() && !viewport.view() && !f.views.open_editor(viewport_view) &&
+                !f.views.open_editor("viewport.2") && !f.views.open_editor("viewport.3"),
+                "Detach left a view registered");
+            content.render();
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"two_views_drag_as_two_undo_steps", [] {
+            // Each view counts its own gestures from 1, and the merge key holds no object ID, so the module numbers
+            // the drags of every view apart.
+            Fixture f;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            check(f.views.split_editor(viewport_view, SplitDirection::Right), "Split Right did not copy the view");
+            auto* first = viewport.views().front();
+            auto* copy = viewport.views().back();
+            first->place({0, 0, target_width, target_height}, 1);
+            copy->place({target_width, 0, target_width, target_height}, 1);
+            content.render();
+            f.selection.select("cube-1");
+            f.undo.clear();
+            const auto centre = project(first->camera(), {0, 0, 0});
+            drag(*first->element(), centre, {centre[0] + 20, centre[1]}, "ctrl_key");
+            const auto once = f.transform("cube-1");
+            const auto at = project(copy->camera(), once.translation);
+            drag(*copy->element(), {target_width + at[0], at[1]}, {target_width + at[0], at[1] + 20}, "ctrl_key");
+            check(f.transform("cube-1") != once && f.undo.undo() && f.transform("cube-1") == once && f.undo.undo() &&
+                f.transform("cube-1") == Transform{} && !f.undo.can_undo(),
+                "The drags in two views were not two undo steps");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"keys_act_on_the_focused_view_only", [] {
+            Fixture f;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            check(f.views.split_editor(viewport_view, SplitDirection::Right), "Split Right did not copy the view");
+            auto* first = viewport.views().front();
+            auto* copy = viewport.views().back();
+            first->place({0, 0, target_width, target_height}, 1);
+            copy->place({target_width, 0, target_width, target_height}, 1);
+            content.render();
+            const auto camera = first->camera();
+            auto& context = *content.context;
+            check(copy->element()->Focus(), "The copy did not take focus");
+            context.ProcessKeyDown(Rml::Input::KI_LEFT, 0);
+            check(first->camera() == camera && copy->camera() != camera,
+                "An arrow key did not orbit the focused copy alone");
+            context.ProcessKeyDown(Rml::Input::KI_B, 0);
+            check(copy->element()->IsClassSet("box-select") && !first->element()->IsClassSet("box-select"),
+                "B did not arm the focused copy alone");
+            check(first->element()->Focus(), "The first view did not take focus");
+            context.ProcessKeyDown(Rml::Input::KI_ESCAPE, 0);
+            check(copy->element()->IsClassSet("box-select"), "Escape in the first view disarmed the copy");
+            check(copy->element()->Focus(), "The copy did not take focus again");
+            context.ProcessKeyDown(Rml::Input::KI_ESCAPE, 0);
+            check(!copy->element()->IsClassSet("box-select"), "Escape did not disarm the focused copy");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"replace_ends_a_ctrl_press_before_it_moves", [] {
+            Fixture f;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& element = *placed_view(viewport, content).element();
+            const auto centre = project(viewport.view()->camera(), {0, 0, 0});
+            const auto loaded = [] {
+                Document document;
+                document.apply(Change().create("cube-1", cube_object_type, {{object_transform_property, Transform{}}}));
+                return document;
+            };
+            Rml::Dictionary parameters;
+            parameters["ctrl_key"] = 1;
+            parameters["button"] = 0;
+            parameters["mouse_x"] = centre[0];
+            parameters["mouse_y"] = centre[1];
+            // The release of a Ctrl+press made before the replace toggles nothing.
+            dispatch(element, "mousedown", parameters);
+            f.document.replace(loaded());
+            dispatch(element, "mouseup", parameters);
+            check(f.selection.empty(), "A Ctrl+press made before the replace toggled the new cube-1");
+            // The drag of a Ctrl+press made before the replace moves nothing.
+            dispatch(element, "mousedown", parameters);
+            f.selection.select("cube-1");
+            f.document.replace(loaded());
+            dispatch(element, "dragstart", parameters);
+            parameters["mouse_x"] = centre[0] + 40;
+            dispatch(element, "drag", parameters);
+            dispatch(element, "mouseup", parameters);
+            dispatch(element, "dragend", parameters);
+            check(f.transform("cube-1") == Transform{} && !f.undo.can_undo(),
+                "The drag of a Ctrl+press made before the replace moved the new cube-1");
+            // The next gesture moves the new cube-1.
+            drag(element, centre, {centre[0] + 30, centre[1]}, "ctrl_key");
+            check(f.transform("cube-1").translation.x > 0, "A drag after the replace did not move cube-1");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
     });
 }
