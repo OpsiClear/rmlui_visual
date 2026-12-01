@@ -1532,6 +1532,17 @@ void check_idle(Studio& studio, GLFWwindow* window) {
     draw(studio);
     check(idles(studio), "Edit wakes: the frame after the edit left another frame to draw");
 
+    // The object-type registry decides what the Outliner lists, so a module that registers or removes a type between
+    // frames asks for the frame that shows it.
+    studio.types.add("check-hidden", {"Check", false});
+    check(studio.frame_needed(), "Type wakes: a registered type did not ask for a frame");
+    draw(studio);
+    check(idles(studio), "Type wakes: the frame after the registration left another frame to draw");
+    check(studio.types.remove("check-hidden") && studio.frame_needed(),
+        "Type wakes: a removed type did not ask for a frame");
+    draw(studio);
+    check(idles(studio), "Type wakes: the frame after the removal left another frame to draw");
+
     bool completed = false;
     auto job = studio.jobs.submit<int>([](JobProgress&) { return 7; },
         [&completed](JobResult<int> result) { completed = result.value == 7; });

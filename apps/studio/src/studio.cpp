@@ -193,6 +193,7 @@ StudioShown shown_now(const Studio& studio) {
     shown.reports = studio.reports;
     shown.quick_pick = studio.workbench.quick_pick_open() ? studio.workbench.quick_pick_session() : 0;
     shown.selection_revision = studio.selection.revision();
+    shown.types = studio.types.revision();
     shown.alert = studio.alert;
     shown.layout = studio.layout.serialize();
     shown.pending_focus = studio.controller.pending_focus();
@@ -207,9 +208,10 @@ StudioShown shown_now(const Studio& studio) {
 
 bool same(const StudioShown& a, const StudioShown& b) {
     return a.revision == b.revision && a.undo_state == b.undo_state && a.keys == b.keys && a.reports == b.reports &&
-        a.quick_pick == b.quick_pick && a.selection_revision == b.selection_revision && a.alert == b.alert &&
-        a.layout == b.layout && a.pending_focus == b.pending_focus && a.light == b.light && a.scale == b.scale &&
-        a.contrast == b.contrast && a.title == b.title && a.file_operation == b.file_operation && a.tools == b.tools;
+        a.quick_pick == b.quick_pick && a.selection_revision == b.selection_revision && a.types == b.types &&
+        a.alert == b.alert && a.layout == b.layout && a.pending_focus == b.pending_focus && a.light == b.light &&
+        a.scale == b.scale && a.contrast == b.contrast && a.title == b.title && a.file_operation == b.file_operation &&
+        a.tools == b.tools;
 }
 
 // Seconds before a frame that the window surface could not take is tried again.

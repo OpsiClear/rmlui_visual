@@ -59,6 +59,8 @@ struct StudioShown {
     // workbench's focus, which the next frame's placements show.
     std::uint64_t quick_pick = 0;
     std::uint64_t selection_revision = 0;
+    // The object-type registry's revision. The registry decides what the Outliner lists.
+    std::uint64_t types = 0;
     std::string alert, layout, pending_focus;
     bool light = false;
     float scale = 1;
