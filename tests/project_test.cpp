@@ -352,17 +352,30 @@ int main(int argc, char** argv) {
             check(read_project(write_project(loaded)).referrers("r").size() == 2, "a reference did not save");
         }},
         {"version2_fixture_loads", [&] {
-            const auto document = load_project(fixtures / "version2.rvis-project");
-            check(document.referrers("cube-1").size() == 1, "the fixture's channel does not refer to cube-1");
+            const auto path = fixtures / "version2.rvis-project";
+            const auto document = load_project(path);
+            // camera-1 comes before cube-1, so its reference points forward in the file.
+            auto referrers = document.referrers("cube-1");
+            std::sort(referrers.begin(), referrers.end(), [](const Referrer& left, const Referrer& right) {
+                return left.object < right.object;
+            });
+            check(referrers == std::vector<Referrer>{{"camera-1", "look_at"}, {"channel-1", "target"}},
+                "the fixture's camera and channel do not refer to cube-1");
+            check(document.roots() == std::vector<std::string>{"camera-1", "cube-1", "sequence-1"}, "the roots");
             check(std::get<Time>(*document.get("key-1", "time")) == Time{705600000}, "the fixture's key time");
-            check(document.size() == 6 && document.parent("key-1") == "channel-1" &&
+            check(std::get<Time>(*document.get("key-1", "min")).flicks == std::numeric_limits<std::int64_t>::min() &&
+                std::get<Time>(*document.get("key-1", "max")).flicks == std::numeric_limits<std::int64_t>::max(),
+                "the fixture's int64 limits");
+            check(document.size() == 7 && document.parent("key-1") == "channel-1" &&
                 document.parent("channel-1") == "clip-1" && document.parent("clip-1") == "track-1" &&
                 document.parent("track-1") == "sequence-1", "the fixture's hierarchy");
             check(std::get<Ref>(*document.get("channel-1", "target")) == Ref{"cube-1"} &&
                 std::get<Time>(*document.get("clip-1", "start")) == Time{-705600000} &&
                 std::get<Time>(*document.get("clip-1", "duration")) == Time{2822400000}, "the fixture's values");
-            check(read_project(write_project(document)).properties("clip-1") == document.properties("clip-1"),
-                "the fixture does not save back");
+            // The fixture is what the writer produced. A checkout may turn its line breaks into CRLF.
+            auto bytes = read_file(path);
+            bytes.erase(std::remove(bytes.begin(), bytes.end(), '\r'), bytes.end());
+            check(write_project(document) == bytes, "the fixture does not save back byte for byte");
         }},
         {"reference_and_time_tags_are_strict", [] {
             const auto invalid = [](const std::string& value) {
@@ -375,6 +388,14 @@ int main(int argc, char** argv) {
             check(invalid(R"({"time":9223372036854775808})"), "a time above the int64 range");
             check(invalid(R"({"time":-9223372036854775809})"), "a time below the int64 range");
             check(invalid(R"({"ref":"a","time":1})"), "two tags");
+            // Version 1 had neither tag, so a file that claims version 1 cannot hold them.
+            check(read_message(object_with(R"({"n":{"time":1}})", 1)) == "Invalid value for property: a.n",
+                "a time in a version 1 file");
+            check(read_message(object_with(R"({"n":{"ref":"a"}})", 1)) == "Invalid value for property: a.n",
+                "a reference in a version 1 file");
+            check(std::get<Time>(*read_project(object_with(R"({"n":{"time":1}})", 2)).get("a", "n")) == Time{1} &&
+                std::get<Ref>(*read_project(object_with(R"({"n":{"ref":"a"}})", 2)).get("a", "n")) == Ref{"a"},
+                "the same values at version 2");
             const auto loaded = read_project(object_with(
                 R"({"lo":{"time":-9223372036854775808},"hi":{"time":9223372036854775807},"me":{"ref":"a"}})", 2));
             check(std::get<Time>(*loaded.get("a", "lo")).flicks == std::numeric_limits<std::int64_t>::min() &&

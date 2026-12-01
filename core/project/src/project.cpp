@@ -306,7 +306,8 @@ bool read_vec3(const Json& json, Vec3& out) {
         read_number(json[2], out.z);
 }
 
-DocumentValue read_value(const Json& value, const std::string& id, const std::string& name) {
+// The file's own version, before any migration, decides which tags it may hold: ref and time came in version 2.
+DocumentValue read_value(const Json& value, const std::string& id, const std::string& name, std::size_t version) {
     const auto invalid = [&] { return std::runtime_error("Invalid value for property: " + id + "." + name); };
     if (!value.is_object() || value.size() != 1) throw invalid();
     const auto entry = value.begin();
@@ -327,6 +328,7 @@ DocumentValue read_value(const Json& value, const std::string& id, const std::st
         return content.get<std::int64_t>();
     };
     if (tag == "int") return integer();
+    if ((tag == "time" || tag == "ref") && version < 2) throw invalid();
     if (tag == "time") return Time{integer()};
     if (tag == "ref") {
         if (!content.is_string()) throw invalid();
@@ -389,7 +391,8 @@ std::string write_project(const Document& document) {
 
 Document read_project(std::string_view text) {
     auto root = parse(text);
-    for (auto version = file_version(root); version < static_cast<std::size_t>(project_version); ++version)
+    const auto original = file_version(root);
+    for (auto version = original; version < static_cast<std::size_t>(project_version); ++version)
         migrations.at(version - 1)(root);
     check_keys(root, {"format", "version", "objects"});
     const auto objects = root.find("objects");
@@ -429,7 +432,7 @@ Document read_project(std::string_view text) {
             throw std::runtime_error("Invalid project object: " + name);
         Properties values;
         for (const auto& entry : properties->items())
-            values.emplace(entry.key(), read_value(entry.value(), name, entry.key()));
+            values.emplace(entry.key(), read_value(entry.value(), name, entry.key(), original));
         change.create_child(parent, name, type->get<std::string>(), std::move(values));
         for (std::size_t index = 0; index < children->size(); ++index)
             pending.push_back({&(*children)[index], name, depth + 1, index});
