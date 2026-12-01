@@ -107,10 +107,14 @@ void Canvas::set_view(const CanvasView& view) {
 const CanvasView& Canvas::view() const { return impl_->view; }
 
 void Canvas::set_layer(std::string_view layer, int order, CanvasLayer items) {
+    impl_->check_not_building();
     impl_->scene.set_layer(layer, order, std::move(items));
 }
 
-bool Canvas::remove_layer(std::string_view layer) { return impl_->scene.remove_layer(layer); }
+bool Canvas::remove_layer(std::string_view layer) {
+    impl_->check_not_building();
+    return impl_->scene.remove_layer(layer);
+}
 
 void Canvas::set_selection(std::vector<std::string> ids) { impl_->scene.set_selection(std::move(ids)); }
 

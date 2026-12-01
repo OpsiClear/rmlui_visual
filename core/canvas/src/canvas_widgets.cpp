@@ -9,6 +9,7 @@
 #include <RmlUi/Core/Property.h>
 
 #include <cmath>
+#include <stdexcept>
 #include <unordered_set>
 #include <utility>
 
@@ -45,16 +46,16 @@ bool holds_focus(const Rml::Element* focus, const Rml::Element* container) {
 
 }
 
+// Each layer keeps its widget items, so finding the visible ones costs the widgets, not the visible items.
 std::vector<const CanvasItem*> CanvasScene::widget_items(const ContentRect& rect) const {
     std::vector<const CanvasItem*> out;
-    std::vector<std::size_t> found;
-    for (const auto* layer : drawing_order()) {
-        layer->index.query(rect, found);
-        for (const auto k : found) {
-            const auto& item = (*layer->items)[k];
-            if (item.widget) out.push_back(&item);
+    for (const auto* layer : drawing_order())
+        for (const auto k : layer->widgets) {
+            ++canvas_widget_visits;
+            const auto& b = layer->index.bounds[k];
+            if (b.left <= rect.right && rect.left <= b.right && b.top <= rect.bottom && rect.top <= b.bottom)
+                out.push_back(&(*layer->items)[k]);
         }
-    }
     return out;
 }
 
@@ -96,7 +97,17 @@ void Canvas::Impl::update_widgets() {
         container->SetProperty("drag", "block");
         place(*container, *element, scene.item_box(*at, *item));
         widgets.emplace(item->id, container->GetObserverPtr());
-        widget_builder(*item, *container);
+        // A builder that throws leaves no container; the exception leaves the context's update.
+        building = true;
+        try {
+            widget_builder(*item, *container);
+        } catch (...) {
+            building = false;
+            widgets.erase(item->id);
+            element->RemoveChild(container);
+            throw;
+        }
+        building = false;
     }
     if (!at) return;
     for (const auto& [id, container] : widgets) {
@@ -105,7 +116,12 @@ void Canvas::Impl::update_widgets() {
     }
 }
 
+void Canvas::Impl::check_not_building() const {
+    if (building) throw std::logic_error("Canvas changed from its widget builder");
+}
+
 void Canvas::set_widget_builder(std::function<void(const CanvasItem& item, Rml::Element& container)> builder) {
+    impl_->check_not_building();
     impl_->widget_builder = std::move(builder);
 }
 

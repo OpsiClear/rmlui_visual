@@ -74,6 +74,8 @@ struct Canvas::Impl {
     std::function<void(const CanvasItem&, Rml::Element&)> widget_builder;
     // The widget containers by item ID.
     std::map<std::string, Rml::ObserverPtr<Rml::Element>, std::less<>> widgets;
+    // Set while the widget builder runs, which may not change the canvas.
+    bool building = false;
     // The item of the last single Click, which a double click must repeat.
     std::optional<std::string> last_click;
     // Where the queued Move is, so a newer one replaces it.
@@ -110,6 +112,8 @@ struct Canvas::Impl {
     void leave(Rml::Event& event);
     // Reports the leave that waited for the press to end.
     void leave_after_press();
+    // Throws std::logic_error while the widget builder runs.
+    void check_not_building() const;
     // Queues a Move in place of a queued one.
     void queue_move(CanvasEvent move);
 };

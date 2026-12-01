@@ -404,6 +404,17 @@ bool hits_item(const TileSpace& space, const CanvasItem& item, CanvasPoint q, do
     return false;
 }
 
+// Drawing rounds each edge in the tile that holds it, where its local coordinate is at least 0, so half a pixel rounds
+// up. A tile before every edge of the item rounds them all the same way.
+PixelBox CanvasScene::item_box(const CanvasPlacement& placement, const CanvasItem& item) const {
+    const auto bounds = item_bounds(item);
+    const double reach = item_extent_dp(item) * placement.ratio + canvas_fixed_extent_px;
+    const auto space = tile_at(placement, {bounds.left * placement.sx - reach, bounds.top * placement.sy - reach});
+    const auto box = item_pixel_box(space, item);
+    const double x = space.ox + placement.base_x, y = space.oy + placement.base_y;
+    return {box.left + x, box.top + y, box.right + x, box.bottom + y};
+}
+
 PixelBox item_pixel_box(const TileSpace& space, const CanvasItem& item) {
     switch (item.shape) {
     case CanvasShape::Rect:
@@ -488,6 +499,7 @@ void CanvasScene::set_layer(std::string_view name, int order, CanvasLayer items)
     const auto existing = layers_.find(name);
     if (existing != layers_.end() && existing->second.items == items) {
         existing->second.order = order;
+        neighbours_.reset();
         return;
     }
     SceneLayer layer;
@@ -503,6 +515,7 @@ void CanvasScene::set_layer(std::string_view name, int order, CanvasLayer items)
                 throw std::invalid_argument("Duplicate canvas item ID: " + item.id);
         validate(item);
         layer.extent_dp = std::max(layer.extent_dp, item_extent_dp(item));
+        if (item.widget) layer.widgets.push_back(k);
         if (item.shape == CanvasShape::Text) {
             layer.text = true;
             layer.text_dp = std::max(layer.text_dp, static_cast<double>(item.size_dp));
@@ -510,6 +523,7 @@ void CanvasScene::set_layer(std::string_view name, int order, CanvasLayer items)
     }
     layer.colors = CanvasTheme::ids(*items);
     theme_.use(layer.colors, existing != layers_.end() ? existing->second.colors : std::vector<std::string>());
+    neighbours_.reset();
     layer.index.build(*items);
     layer.items = std::move(items);
     if (existing != layers_.end()) existing->second = std::move(layer);
@@ -520,6 +534,7 @@ bool CanvasScene::remove_layer(std::string_view name) {
     const auto found = layers_.find(name);
     if (found == layers_.end()) return false;
     theme_.use({}, found->second.colors);
+    neighbours_.reset();
     layers_.erase(found);
     return true;
 }

@@ -2064,6 +2064,125 @@ void keys_are_reported_and_enter_activates() {
     check(h.log.empty(), "RmlUi logged a message");
 }
 
+// A Rect given bottom-right first, with its left edge at 511.5 px, one half pixel before the tile border at 512: its
+// bounds, its rectangle query and its widget all take the pixels it draws, which start at 512.
+void item_boxes_match_drawn_half_pixels() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto item = widget_item("w", 520.5, 60, 511.5, 20);
+    item.style.fill = "charts.green";
+    canvas.set_layer("a", 0, layer_of({item}));
+    canvas.set_widget_builder([](const CanvasItem&, Rml::Element&) {});
+    h.frame();
+    h.frame();
+    const auto green = h.theme_color("charts.green");
+    check(!same_rgb(h.pixel(511, 40), green) && same_rgb(h.pixel(512, 40), green) &&
+        same_rgb(h.pixel(520, 40), green) && !same_rgb(h.pixel(521, 40), green),
+        "the fixture Rect did not draw from 512 to 520");
+    const auto bounds = canvas.item_bounds("w");
+    check(bounds && close(bounds->x, 512) && close(bounds->width, 9), "the bounds are not the drawn pixels");
+    check(canvas.hit_rect({511, 30, 0.5f, 1}).empty() && canvas.hit_rect({520.5f, 30, 0.25f, 1}).size() == 1,
+        "the rectangle query does not meet the drawn pixels");
+    auto* container = canvas.element()->GetChild(0);
+    check(container && close(container->GetBox().GetSize(Rml::BoxArea::Border).x, 9) &&
+        close(container->GetAbsoluteOffset(Rml::BoxArea::Border).x, 512),
+        "the widget is not on the drawn pixels");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// The widget builder may not change the canvas; a builder that throws leaves no container and no guard behind.
+void widget_builder_cannot_change_the_canvas() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, layer_of({widget_item("w", 100, 50, 200, 80)}));
+    h.frame();
+    for (int change = 0; change < 3; ++change) {
+        canvas.set_widget_builder([&canvas, change](const CanvasItem&, Rml::Element&) {
+            if (change == 0) canvas.set_layer("b", 0, layer_of({}));
+            else if (change == 1) canvas.remove_layer("a");
+            else canvas.set_widget_builder({});
+        });
+        std::string message;
+        try {
+            h.frame();
+        } catch (const std::logic_error& error) {
+            message = error.what();
+        }
+        check(message == "Canvas changed from its widget builder", "the builder changed the canvas");
+        check(canvas.element()->GetNumChildren() == 0, "a failed build left its container");
+    }
+    canvas.set_widget_builder([](const CanvasItem&, Rml::Element&) { throw std::runtime_error("builder failed"); });
+    bool thrown = false;
+    try {
+        h.frame();
+    } catch (const std::runtime_error&) {
+        thrown = true;
+    }
+    check(thrown && canvas.element()->GetNumChildren() == 0, "a throwing builder left its container");
+    std::size_t runs = 0;
+    canvas.set_widget_builder([&runs](const CanvasItem&, Rml::Element&) { ++runs; });
+    canvas.set_layer("b", 1, layer_of({}));
+    h.frame();
+    check(runs == 1 && canvas.element()->GetNumChildren() == 1 && canvas.stats().widgets == 1,
+        "the canvas did not recover after a builder threw");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// Finding the widgets costs the widget items, not the visible items.
+void widget_scan_follows_the_widgets() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("grid", 0, grid_layer("g", 200, 100));
+    canvas.set_layer("w", 1, layer_of({widget_item("w1", 10, 10, 50, 30), widget_item("w2", 100, 10, 150, 30),
+        widget_item("far", 5000, 10, 5050, 30)}));
+    canvas.set_widget_builder([](const CanvasItem&, Rml::Element&) {});
+    h.frame();
+    h.frame();
+    canvas_widget_visits = 0;
+    h.context().Update();
+    check(canvas.stats().widgets == 2 && canvas_widget_visits == 3, "an update visited more than the widget items");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// A neighbour step costs the row or the adjacent row, not every accessible item.
+void neighbour_steps_cost_the_row() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    std::vector<CanvasItem> items;
+    for (int row = 0; row < 100; ++row)
+        for (int column = 0; column < 100; ++column) {
+            auto item = marker("k" + std::to_string(row) + "." + std::to_string(column), 20.0 * column,
+                30.0 * row, 8);
+            item.accessible_name = "Key";
+            items.push_back(std::move(item));
+        }
+    canvas.set_layer("a", 0, layer_of(std::move(items)));
+    h.frame();
+    check(canvas.neighbour("k50.50", CanvasKey::Right) == std::optional<std::string>("k50.51"), "Right did not step");
+    for (const auto key : {CanvasKey::Left, CanvasKey::Right, CanvasKey::Up, CanvasKey::Down}) {
+        canvas_neighbour_visits = 0;
+        check(canvas.neighbour("k50.50", key).has_value(), "the step found no neighbour");
+        check(canvas_neighbour_visits <= 100, "a step visited more than a row");
+    }
+    check(canvas.neighbour("k50.50", CanvasKey::Up) == std::optional<std::string>("k49.50") &&
+        canvas.neighbour("k50.50", CanvasKey::Home) == std::optional<std::string>("k0.0") &&
+        canvas.neighbour("k50.50", CanvasKey::End) == std::optional<std::string>("k99.99"), "a step went wrong");
+    // A layer change rebuilds the order.
+    auto extra = marker("extra", 1010, 1500, 8);
+    extra.accessible_name = "Extra";
+    canvas.set_layer("b", 1, layer_of({extra}));
+    check(canvas.neighbour("k50.50", CanvasKey::Right) == std::optional<std::string>("extra"),
+        "a new layer was missed");
+    canvas.remove_layer("b");
+    check(canvas.neighbour("k50.50", CanvasKey::Right) == std::optional<std::string>("k50.51"),
+        "a removed layer was still stepped to");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
 std::vector<int> click_counts(const Events& events) {
     std::vector<int> counts;
     for (const auto& event : events)
@@ -2179,7 +2298,8 @@ void neighbours_step_by_position_within_a_row() {
     // b's diamond reaches higher than a's, so b's top is above a's.
     check(next("a", CanvasKey::Right) == "b" && next("a", CanvasKey::Left).empty(), "Right from a did not reach b");
     check(next("b", CanvasKey::Left) == "a" && next("b", CanvasKey::Right).empty(), "Left from b did not reach a");
-    check(next("p", CanvasKey::Right) == "q" && next("q", CanvasKey::Right) == "r" && next("r", CanvasKey::Right).empty(),
+    check(next("p", CanvasKey::Right) == "q" && next("q", CanvasKey::Right) == "r" &&
+        next("r", CanvasKey::Right).empty(),
         "Right did not step through a mixed-height row by position");
     check(next("r", CanvasKey::Left) == "q" && next("q", CanvasKey::Left) == "p" && next("p", CanvasKey::Left).empty(),
         "Left did not step through a mixed-height row by position");
@@ -2402,6 +2522,10 @@ int main() {
         {"neighbours_step_by_position_within_a_row", neighbours_step_by_position_within_a_row},
         {"double_clicks_count_on_one_item", double_clicks_count_on_one_item},
         {"moves_report_hover_and_leave", moves_report_hover_and_leave},
+        {"item_boxes_match_drawn_half_pixels", item_boxes_match_drawn_half_pixels},
+        {"widget_builder_cannot_change_the_canvas", widget_builder_cannot_change_the_canvas},
+        {"widget_scan_follows_the_widgets", widget_scan_follows_the_widgets},
+        {"neighbour_steps_cost_the_row", neighbour_steps_cost_the_row},
         {"widgets_exist_only_for_visible_items", widgets_exist_only_for_visible_items},
         {"widget_follows_its_item_while_panning", widget_follows_its_item_while_panning},
         {"focused_widget_survives_culling", focused_widget_survives_culling},

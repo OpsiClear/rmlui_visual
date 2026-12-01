@@ -40,6 +40,10 @@ inline constexpr double canvas_fixed_extent_px = 4;
 
 // Test hook: the items LayerIndex::query() examined, each once per query.
 inline std::size_t canvas_index_visits = 0;
+// Test hook: the widget items CanvasScene::widget_items() examined.
+inline std::size_t canvas_widget_visits = 0;
+// Test hook: the accessible items CanvasScene::neighbour() examined.
+inline std::size_t canvas_neighbour_visits = 0;
 
 // Where the canvas's pixels are. A content point p is at scene pixel S(p) = (p.x * sx, p.y * sy), and scene pixel q at
 // framebuffer pixel q + base: every tile moves by that one whole-pixel translation.
@@ -143,11 +147,32 @@ struct SceneLayer {
     double extent_dp = 0;
     // The distinct color IDs of its items.
     std::vector<std::string> colors;
+    // The positions of its widget items.
+    std::vector<std::size_t> widgets;
     // Whether the layer holds Text items, whose tiles a font change drops, and their largest size_dp.
     bool text = false;
     double text_dp = 0;
     bool warned = false;
     std::unordered_map<TileKey, Tile, TileKeyHash> tiles;
+};
+
+// An accessible item for keyboard steps: its points' bounds, half a Marker's size, its centre and drawing position.
+struct NeighbourEntry {
+    ContentRect bounds;
+    double marker_dp = 0;
+    CanvasPoint centre;
+    std::size_t draw = 0;
+    const std::string* id = nullptr;
+};
+
+// Every layer's accessible items by centre y, then centre x, then drawing order, with the largest half height of their
+// bounds and the largest half marker, which bound how far a row's centres spread, and the first and last by top, then
+// left, then drawing order.
+struct NeighbourOrder {
+    std::vector<NeighbourEntry> entries;
+    std::unordered_map<std::string_view, std::size_t> positions;
+    double half_height = 0, marker_dp = 0;
+    std::size_t first = 0, last = 0;
 };
 
 // Test hook: the build passes a frame runs before it leaves tiles whose font atlas keeps changing to the next frame.
@@ -169,6 +194,8 @@ class CanvasScene {
     // Set when the document's style sheets or the element's properties changed, so variables that read nothing are read
     // again.
     bool styles_changed_ = true;
+    // Built when a step first needs it after a layer change.
+    mutable std::optional<NeighbourOrder> neighbours_;
 
     // How far past a tile its item query reaches, in device pixels.
     double grow_px(const SceneLayer& layer) const;
@@ -207,6 +234,7 @@ public:
     PixelBox item_box(const CanvasPlacement& placement, const CanvasItem& item) const;
     // The widget items whose content bounds meet the rectangle, in drawing order.
     std::vector<const CanvasItem*> widget_items(const ContentRect& rect) const;
+    const NeighbourOrder& neighbour_order() const;
     std::optional<std::string> neighbour(std::string_view from, CanvasKey direction, const CanvasView& view) const;
 };
 

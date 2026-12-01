@@ -119,8 +119,8 @@ struct CanvasEvent {
     CanvasPoint view, content;
     // Drag, Up and Click: the view point of the Down.
     CanvasPoint start;
-    // Down and Move: the topmost item under the pointer; Drag, Up and Click repeat the Down's; Key, Focus, Activate: the
-    // focused item.
+    // Down and Move: the topmost item under the pointer; Drag, Up and Click repeat the Down's; Key, Focus and
+    // Activate: the focused item.
     std::string item;
     int button = 0;
     // Wheel: RmlUi's wheel deltas in lines, positive y scrolling down.
@@ -207,10 +207,11 @@ public:
     // queued between drains (a newer one replaces it), and leaving the canvas gives one Move with left set, after the
     // Up when a press ends outside. Moves over a widget are the widget's.
     // A wheel over the canvas gives Wheel and does not scroll anything; the canvas never changes its view. Keys reach
-    // the canvas while its element has keyboard focus: Enter on a focused item gives Activate, and every other key gives
-    // Key.
+    // the canvas while its element has keyboard focus: Enter on a focused item gives Activate, and every other key
+    // gives Key.
     std::vector<CanvasEvent> take_events();
-    // Empty when no item is focused or the focused item is gone.
+    // Empty when no item is focused or the focused item is gone. Item focus is state the host sets and the canvas does
+    // not draw: the host draws its own highlight at item_bounds(), in the theme's focusBorder color.
     std::string_view focused_item() const;
     // Moves keyboard focus to an item with an accessible name; false for any other ID.
     bool focus_item(std::string_view id);
@@ -219,7 +220,8 @@ public:
     // current view. Left and Right step through the row, the items whose vertical extent meets that of `from`, in
     // order of centre x, then top, then drawing order. Up and Down pick the nearest item whose centre is above or
     // below, by vertical, then horizontal distance, then drawing order, from any row. Home and End take the first and
-    // last item ordered by top, then left, then drawing order.
+    // last item by the top, then the left of its points' bounds, then drawing order. A step costs the items of its row
+    // or of the adjacent one; the order is rebuilt after a layer changes.
     std::optional<std::string> neighbour(std::string_view from, CanvasKey direction) const;
     // Called when an item whose widget flag is set becomes visible: fill the container, a positioned child of the
     // canvas kept over the item's bounds each frame. The canvas removes the container when the item leaves the
@@ -227,7 +229,11 @@ public:
     // the visible content box grown by canvas_cull_margin. The container is a div with position: absolute and drag:
     // block, whose border box the canvas puts on the item's pixels rounded to whole device pixels during the
     // context's update, before its layout, so the host calls nothing per frame. A replaced item keeps its container and
-    // is not built again. The builder must not change the canvas's layers.
+    // is not built again. The builder may not call set_layer(), remove_layer() or set_widget_builder(), which then
+    // throw std::logic_error ("Canvas changed from its widget builder"). An exception from the builder, that one
+    // included, leaves Context::Update() and the host's frame, and the canvas removes the container it was building, so
+    // the next update builds it again. Containers follow the content box as of the last layout, so a frame that resizes
+    // or moves the canvas places them where it was, and the next frame corrects them.
     void set_widget_builder(std::function<void(const CanvasItem& item, Rml::Element& container)> builder);
 };
 
