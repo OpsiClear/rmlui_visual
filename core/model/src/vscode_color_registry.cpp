@@ -197,6 +197,8 @@ ColorRegistry make_registry() {
             0.18), transparent(hex("#ffffff"), 0.18), transparent(hex("#000000"), 0.18)});
     registry.add("statusBarItem.errorBackground", {darken(reference("errorForeground"), 0.4),
             darken(reference("errorForeground"), 0.4), no_color(), hex("#b5200d")});
+    registry.add("statusBarItem.focusBorder", {reference("statusBar.foreground"), reference("statusBar.foreground"),
+            no_color(), reference("contrastActiveBorder")});
     registry.add("statusBarItem.hoverBackground", {transparent(hex("#ffffff"), 0.12), transparent(hex("#000000"), 0.12),
             hex("#000000"), hex("#ffffff")});
     registry.add("statusBarItem.hoverForeground", same(reference("statusBar.foreground")));

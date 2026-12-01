@@ -579,6 +579,9 @@ int main(int argc, char** argv) {
             const CollectionSnapshot snapshot{"probe", "Probe", CollectionState::Ready, {}, {{"a", "A"}, {"b", "B"}}};
             workbench.place_collection(snapshot, {40, 40, 300, 200}, "probe");
             check(workbench.select_collection_row("a", "probe"), "Row a of the probe collection was not selected");
+            // A list selects with list.activeSelectionBackground while it has focus.
+            check(workbench.focus_collection("probe"), "The probe collection did not take focus");
+            workbench.update(Frame{900, 600}, std::vector<ControlState>(1));
             check(gpu().begin_frame(900, 600), "No offscreen frame");
             workbench.render(900, 600);
             gpu().end_frame();

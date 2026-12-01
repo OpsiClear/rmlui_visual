@@ -609,8 +609,10 @@ struct OverlayMount {
         placed_scale = 0;
         root->SetClass("warning", spec.severity == OverlaySeverity::Warning);
         root->SetClass("error", spec.severity == OverlaySeverity::Error);
-        std::string markup = "<div class=\"overlay-head\"><span class=\"overlay-title\">" +
-            escaped(spec.title) + "</span>";
+        const char* severity = spec.severity == OverlaySeverity::Error ? "$(error)" :
+            spec.severity == OverlaySeverity::Warning ? "$(warning)" : "$(info)";
+        std::string markup = "<div class=\"overlay-head\">" + glyph_markup(severity) +
+            "<span class=\"overlay-title\">" + escaped(spec.title) + "</span>";
         if (spec.dismissible) {
             markup += "<button id=\"" + escaped(overlay_control_id(spec.id)) +
                 "\" class=\"overlay-close\">&#215;</button>";

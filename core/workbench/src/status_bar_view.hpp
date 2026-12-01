@@ -51,15 +51,21 @@ inline constexpr char status_bar_stylesheet[] = R"rcss(
 .workbench-status .icon { flex-shrink: 0; }
 .workbench-status .icon + .status-text, .workbench-status .status-text + .icon { margin-left: var(--space-1); }
 .workbench-status button { cursor: pointer; background-color: transparent; }
+/* A fill covers the item's border, so the item is one rectangle. */
 .workbench-status .status-alert { color: var(--vscode-statusBarItem-warningForeground);
-    background-color: var(--vscode-statusBarItem-warningBackground); }
+    background-color: var(--vscode-statusBarItem-warningBackground);
+    border-color: var(--vscode-statusBarItem-warningBackground); }
 .workbench-status button:hover { color: var(--vscode-statusBarItem-hoverForeground);
-    background-color: var(--vscode-statusBarItem-hoverBackground); }
-.workbench-status button:active { background-color: var(--vscode-statusBarItem-activeBackground); }
+    background-color: var(--vscode-statusBarItem-hoverBackground);
+    border-color: var(--vscode-statusBarItem-hoverBackground); }
+.workbench-status button:active { background-color: var(--vscode-statusBarItem-activeBackground);
+    border-color: var(--vscode-statusBarItem-activeBackground); }
 /* High-contrast themes keep the hover fill on a pressed item, as VS Code's do. */
 body.contrast .workbench-status button:active { background-color: var(--vscode-statusBarItem-hoverBackground); }
-.workbench-status button:disabled { cursor: default; opacity: var(--opacity-disabled); background-color: transparent; }
-.keyboard-navigation .workbench-status button:focus { border-color: var(--vscode-focusBorder); }
+.workbench-status button:disabled { cursor: default; opacity: var(--opacity-disabled); background-color: transparent;
+    border-color: transparent; }
+.keyboard-navigation .workbench-status button:focus { border-color: var(--vscode-statusBarItem-focusBorder); }
+body.contrast.keyboard-navigation .workbench-status button:focus { border-color: var(--vscode-contrastActiveBorder); }
 )rcss";
 
 }

@@ -41,10 +41,12 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
 .workbench-view-header button:hover { background-color: var(--vscode-toolbar-hoverBackground); }
 .workbench-view-header button.view-tab.selected { background-color: var(--vscode-tab-activeBackground);
     border-top-color: var(--vscode-tab-activeBorderTop); }
-/* The bottom borders of the tabs and the strip's spacer draw editorGroupHeader.tabsBorder inside the strip. */
+/* The bottom borders of the tabs and the strip's spacer draw editorGroupHeader.tabsBorder inside the strip. An editor
+   tab's top border is one border wide, as VS Code's tab.activeBorderTop is. */
 .workbench-view-header button.editor-tab { color: var(--vscode-tab-inactiveForeground);
     background-color: var(--vscode-tab-inactiveBackground); padding: 0 var(--space-2) 0 var(--space-tab);
-    border-right: 0; border-bottom-color: var(--vscode-editorGroupHeader-tabsBorder); }
+    border-right: 0; border-top-width: var(--border-width); line-height: var(--line-editor-tab);
+    border-bottom-color: var(--vscode-editorGroupHeader-tabsBorder); }
 /* Hover changes only inactive tabs: the selected tab's rule comes after it, as VS Code never hovers that tab. */
 .workbench-view-header button.editor-tab:hover { color: var(--vscode-tab-hoverForeground);
     background-color: var(--vscode-tab-hoverBackground); }
@@ -68,9 +70,8 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
     border-top: var(--border-width) var(--vscode-sideBarSectionHeader-border); }
 .workbench-view-header button.view-command:hover { background-color: var(--vscode-toolbar-hoverBackground); }
 .workbench-view-header button.view-close { width: var(--size-tab-close); height: var(--size-header);
-    line-height: var(--line-tab); margin: 0; font-size: var(--font-icon);
-    padding: 0; border: var(--border-width) transparent;
-    border-top-width: var(--border-indicator); border-right: var(--border-width) var(--vscode-tab-border);
+    line-height: var(--line-editor-tab); margin: 0; font-size: var(--font-icon);
+    padding: 0; border: var(--border-width) transparent; border-right: var(--border-width) var(--vscode-tab-border);
     border-bottom-color: var(--vscode-editorGroupHeader-tabsBorder); border-radius: 0;
     color: transparent; text-align: center; background-color: var(--vscode-tab-inactiveBackground); }
 .workbench-view-header button.view-close.dirty { color: var(--vscode-tab-inactiveForeground); }
@@ -129,12 +130,15 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
 .workbench-overlay { position: absolute; box-sizing: border-box; z-index: 3; padding: var(--space-3) var(--space-4);
     max-width: var(--size-popup-max); background-color: var(--vscode-notifications-background);
     color: var(--vscode-notifications-foreground); border: var(--border-width) var(--vscode-notificationToast-border);
-    border-left-width: var(--border-indicator); border-left-color: var(--vscode-notificationsInfoIcon-foreground);
     border-radius: var(--radius); pointer-events: auto; }
-.workbench-overlay.warning { border-left-color: var(--vscode-notificationsWarningIcon-foreground); }
-.workbench-overlay.error { border-left-color: var(--vscode-notificationsErrorIcon-foreground); }
 .workbench-overlay .overlay-head { display: flex; align-items: center; margin-bottom: var(--space-2); }
-.workbench-overlay .overlay-title { flex: 1; font-size: var(--font-body); font-weight: bold; }
+/* The severity icon is a larger glyph in an icon-wide slot, as in VS Code's notifications. */
+.workbench-overlay .overlay-head .icon { flex: 0 0 var(--size-icon-s); width: var(--size-icon-s);
+    height: var(--size-row); margin: 0 var(--space-2); font-size: var(--size-icon-toast); line-height: var(--size-row);
+    color: var(--vscode-notificationsInfoIcon-foreground); }
+.workbench-overlay.warning .overlay-head .icon { color: var(--vscode-notificationsWarningIcon-foreground); }
+.workbench-overlay.error .overlay-head .icon { color: var(--vscode-notificationsErrorIcon-foreground); }
+.workbench-overlay .overlay-title { flex: 1 1 auto; font-size: var(--font-body); font-weight: bold; }
 .workbench-overlay .overlay-message { font-size: var(--font-small); line-height: var(--line-tight); margin-bottom: var(--space-3); }
 .workbench-overlay .overlay-actions { display: flex; flex-wrap: wrap; }
 .workbench-overlay button { width: auto; height: var(--size-row); line-height: var(--line-row); padding: 0 var(--space-3);
@@ -165,10 +169,16 @@ inline constexpr char collection_stylesheet[] = R"rcss(
 .workbench-collection .collection-row { position: absolute; left: 0; width: 100%; box-sizing: border-box; pointer-events: auto;
     margin: 0; padding: 0 var(--space-3); line-height: var(--line-row); font-size: var(--font-body); text-align: left;
     white-space: nowrap; overflow: hidden; border: var(--border-width) transparent; color: var(--vscode-foreground); }
-.workbench-collection .collection-row:hover { background-color: var(--vscode-list-hoverBackground); }
-.workbench-collection .collection-row.selected { background-color: var(--vscode-list-activeSelectionBackground);
-    color: var(--vscode-list-activeSelectionForeground); border-left-color: var(--vscode-focusBorder); }
-.keyboard-navigation .workbench-collection .collection-row:focus { border-color: var(--vscode-list-focusOutline); }
+/* A state fills the whole row: its border takes the fill's color. A list selects with the active colors only while it
+   has focus, and its focused row has a list.focusOutline outline, as VS Code's lists do. */
+.workbench-collection .collection-row:hover { background-color: var(--vscode-list-hoverBackground);
+    border-color: var(--vscode-list-hoverBackground); }
+.workbench-collection .collection-row.selected { background-color: var(--vscode-list-inactiveSelectionBackground);
+    border-color: var(--vscode-list-inactiveSelectionBackground); }
+.workbench-collection.focused .collection-row.selected {
+    background-color: var(--vscode-list-activeSelectionBackground);
+    border-color: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+.workbench-collection.focused .collection-row:focus { border-color: var(--vscode-list-focusOutline); }
 .workbench-collection .collection-title, .workbench-collection .collection-detail { display: block;
     overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .workbench-collection .collection-detail { font-size: var(--font-small); line-height: var(--line-tight);
@@ -234,25 +244,31 @@ button { position: relative; display: block; box-sizing: border-box; width: var(
     background-color: var(--vscode-disabledForeground); }
 button:hover { background-color: var(--vscode-toolbar-hoverBackground); }
 button.selected { background-color: var(--vscode-toolbar-activeBackground); }
+/* A toolbar or action bar fill covers the button's border, so the state is one shape that keyboard focus outlines. */
+.toolbar button:hover, .workbench-action-bar button:hover { border-color: var(--vscode-toolbar-hoverBackground); }
+.toolbar button.selected { border-color: var(--vscode-toolbar-activeBackground); }
 .keyboard-navigation button:focus { border-color: var(--vscode-focusBorder); }
 button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; }
 /* Icons center on their button with auto margins, so a size change never needs new offsets. */
 .control-icon { display: block; position: absolute; left: 0; right: 0; top: 0; bottom: 0; margin: auto;
     width: var(--size-icon-s); height: var(--size-icon-s); pointer-events: none; }
-/* Activity destinations: muted at rest, full contrast when selected or hovered. */
-.activity button { width: 100%; height: var(--size-rail); font-size: var(--font-glyph-l); line-height: var(--line-rail);
-    border-radius: 0; color: var(--vscode-activityBar-inactiveForeground); }
-.activity button.selected { color: var(--vscode-activityBar-foreground); background-color: transparent; }
-.activity button:hover { color: var(--vscode-activityBar-foreground);
-    background-color: var(--vscode-toolbar-hoverBackground); }
+/* Activity destinations: muted at rest, full contrast when selected, hovered or focused. Only the icon color changes,
+   and the items have no border, so the indicator spans the item. High-contrast themes give them one for outlines. */
+.activity button { width: 100%; height: var(--size-rail); font-size: var(--font-glyph-l); line-height: var(--size-rail);
+    border-width: 0; border-radius: 0; color: var(--vscode-activityBar-inactiveForeground); }
+.activity button.selected, .activity button:hover, .keyboard-navigation .activity button:focus {
+    color: var(--vscode-activityBar-foreground); background-color: transparent; }
 .activity .control-icon { width: var(--size-icon-l); height: var(--size-icon-l); }
-.activity.top button { width: var(--size-control); height: 100%; font-size: var(--font-glyph-m); line-height: var(--line-control); }
+.activity.top button { width: var(--size-control); height: 100%; font-size: var(--font-glyph-m);
+    line-height: var(--size-control); }
 .activity.top .control-icon { width: var(--size-icon-m); height: var(--size-icon-m); }
-/* The marker sits outside the icon layout so selection never moves the glyph. It spans the icon. */
-.activity .active-indicator { display: none; position: absolute; left: 0; top: 0; bottom: 0; margin: auto 0;
-    width: var(--border-indicator); height: var(--size-icon-l); border-radius: var(--radius-indicator);
-    background-color: var(--vscode-activityBar-activeBorder); pointer-events: none; }
+/* The indicator sits outside the icon layout so selection never moves the glyph. It spans the item along the window
+   edge, and keyboard focus draws it in focusBorder, as VS Code's does. */
+.activity .active-indicator { display: none; position: absolute; left: 0; top: 0; bottom: 0;
+    width: var(--border-indicator); background-color: var(--vscode-activityBar-activeBorder); pointer-events: none; }
 .activity button.selected .active-indicator { display: block; }
+.keyboard-navigation .activity button:focus .active-indicator { display: block;
+    background-color: var(--vscode-focusBorder); }
 .activity.right .active-indicator { left: auto; right: 0; }
 .activity.top .active-indicator { left: 0; right: 0; top: auto; bottom: 0; margin: 0 auto;
     width: var(--size-icon-m); height: var(--border-indicator); }

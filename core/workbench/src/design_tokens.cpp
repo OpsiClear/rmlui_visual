@@ -44,6 +44,7 @@ constexpr Token metric_tokens[] = {
     {"--size-header", "35dp"},
     {"--size-input", "28dp"},
     {"--line-tab", "32dp"},
+    {"--line-editor-tab", "33dp"},
     {"--size-rail", "48dp"},
     {"--line-rail", "46dp"},
 
@@ -134,6 +135,8 @@ constexpr UnsetColor unset_colors[] = {
     {"list.hoverForeground", {"menu.foreground"}},
     {"quickInputList.focusForeground", {"quickInput.foreground"}},
     {"menu.border", {"editorWidget.border"}},
+    // Without an outline the selected menu item shows its fill, which its border carries.
+    {"menu.selectionBorder", {"list.hoverBackground"}},
     {"activityBar.border", {"activityBar.background"}},
     {"activityWarningBadge.background", {"activityBarBadge.background"}},
     {"statusBar.background", {"editor.background"}},

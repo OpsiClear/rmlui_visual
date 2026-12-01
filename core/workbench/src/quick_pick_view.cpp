@@ -57,11 +57,11 @@ constexpr char styles[] = R"rcss(
     background-color: var(--vscode-scrollbarSlider-hoverBackground); }
 #quick-pick-results scrollbarvertical sliderbar:active {
     background-color: var(--vscode-scrollbarSlider-activeBackground); }
-/* A one-line row is exactly --size-row: one row line plus its top and bottom borders. */
+/* A one-line row is exactly --size-row: one row line plus its top and bottom borders. A state fills the whole row,
+   border included, and only an outline takes the border a color of its own. */
 #quick-pick .quick-pick-row { position: relative; display: block; box-sizing: border-box; width: 100%;
     padding: 0 var(--space-3); line-height: var(--line-row); border: var(--border-width) transparent;
-    border-left-width: var(--border-indicator); border-radius: var(--radius-row); tab-index: none; word-break: break-word;
-    pointer-events: auto; }
+    border-radius: var(--radius-row); tab-index: none; word-break: break-word; pointer-events: auto; }
 #quick-pick.view-menu .quick-pick-row { min-height: var(--size-menu-item); line-height: var(--line-menu-item);
     margin: 0 var(--space-2); width: auto; border-radius: var(--radius-l); white-space: nowrap; }
 #quick-pick.view-menu .quick-pick-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -75,19 +75,24 @@ constexpr char styles[] = R"rcss(
     color: var(--vscode-pickerGroup-foreground); font-size: var(--font-caption);
     line-height: var(--line-quick-pick-separator); white-space: nowrap; overflow: hidden; pointer-events: none; }
 #quick-pick .quick-pick-row.available { cursor: pointer; }
-#quick-pick .quick-pick-row.available:hover { background-color: var(--vscode-list-hoverBackground); }
+#quick-pick:not(.view-menu) .quick-pick-row.available:hover { background-color: var(--vscode-list-hoverBackground);
+    border-color: var(--vscode-list-hoverBackground); }
 #quick-pick .quick-pick-row.selected { background-color: var(--vscode-quickInputList-focusBackground);
-    color: var(--vscode-quickInputList-focusForeground); border-left-color: var(--vscode-focusBorder); }
-/* Menus select with the list hover colors, as VS Code's do, and outline the selected item in menu.selectionBorder
-   only while the keyboard moves the selection. High-contrast themes outline it always. */
-#quick-pick.view-menu .quick-pick-row.available:hover, #quick-pick.view-menu .quick-pick-row.selected {
-    background-color: var(--vscode-list-hoverBackground); color: var(--vscode-list-hoverForeground); }
+    border-color: var(--vscode-quickInputList-focusBackground); color: var(--vscode-quickInputList-focusForeground); }
+/* Menus select with the list hover colors, as VS Code's do, and the pointer moves the selection, so one item is filled.
+   The selected item has a menu.selectionBorder outline only while the keyboard moves the selection. High-contrast
+   themes outline it always. */
+#quick-pick.view-menu .quick-pick-row.selected { background-color: var(--vscode-list-hoverBackground);
+    border-color: var(--vscode-list-hoverBackground); color: var(--vscode-list-hoverForeground); }
 #quick-pick.view-menu.keyboard .quick-pick-row.selected { border-color: var(--vscode-menu-selectionBorder); }
 #quick-pick .quick-pick-row.unavailable { color: var(--vscode-disabledForeground); focus: none; }
 #quick-pick .quick-pick-caption { display: flex; align-items: center; }
 #quick-pick .quick-pick-label { flex: 1; min-width: 0; padding-right: var(--space-3); }
 #quick-pick .quick-pick-category { color: var(--vscode-descriptionForeground); }
-#quick-pick .available .quick-pick-match { color: var(--vscode-list-highlightForeground); }
+/* VS Code bolds a match. With one font weight loaded, a one-border shadow in the match color thickens its strokes, so a
+   match stays distinct on the selected row, whose highlight color can equal its label color. */
+#quick-pick .available .quick-pick-match { color: var(--vscode-list-highlightForeground);
+    font-effect: shadow(var(--border-width) 0 var(--vscode-list-highlightForeground)); }
 #quick-pick .quick-pick-check { display: block; flex-shrink: 0; width: var(--size-check); height: var(--size-check);
     margin-right: var(--space-3); border: var(--border-width) var(--vscode-input-border);
     border-radius: var(--radius-s); }
@@ -105,7 +110,8 @@ constexpr char styles[] = R"rcss(
 /* The selected row's text and marks take its focus foreground, as VS Code's do, so they stay legible on its fill. */
 #quick-pick .quick-pick-row.selected .quick-pick-category, #quick-pick .quick-pick-row.selected .quick-pick-reason,
 #quick-pick .quick-pick-row.selected .quick-pick-shortcut { color: var(--vscode-quickInputList-focusForeground); }
-#quick-pick .quick-pick-row.selected .quick-pick-match { color: var(--vscode-quickInputList-focusHighlightForeground); }
+#quick-pick .quick-pick-row.selected .quick-pick-match { color: var(--vscode-quickInputList-focusHighlightForeground);
+    font-effect: shadow(var(--border-width) 0 var(--vscode-quickInputList-focusHighlightForeground)); }
 #quick-pick .quick-pick-row.selected .quick-pick-check { border-color: var(--vscode-quickInputList-focusForeground); }
 #quick-pick .quick-pick-row.selected .quick-pick-check.checked {
     background-color: var(--vscode-quickInputList-focusForeground); }
@@ -544,7 +550,8 @@ void QuickPickView::input(const QuickPickInput& input) {
     const int mods = (p.ctrl ? Rml::Input::KM_CTRL : 0) | (p.shift ? Rml::Input::KM_SHIFT : 0) |
         (input.alt ? Rml::Input::KM_ALT : 0);
     // A navigation key shows keyboard selection; a moved pointer or a click hides it again, as :focus-visible does.
-    if (p.down || !pointer_ || pointer_->first != p.x || pointer_->second != p.y) surface_->SetClass("keyboard", false);
+    const bool moved = !pointer_ || pointer_->first != p.x || pointer_->second != p.y;
+    if (p.down || moved) surface_->SetClass("keyboard", false);
     pointer_ = std::pair{p.x, p.y};
     for (const auto key : input.keys)
         if (key == QuickPickKey::Up || key == QuickPickKey::Down || key == QuickPickKey::Home ||
@@ -552,6 +559,17 @@ void QuickPickView::input(const QuickPickInput& input) {
     const bool inside = contains(element_rect(surface_, ratio_), p.x, p.y);
     context_->ProcessMouseMove(inside ? static_cast<int>(p.x * ratio_) : -10000,
         inside ? static_cast<int>(p.y * ratio_) : -10000, mods);
+    // The pointer moves a menu's selection to the item it enters, as VS Code's menus focus the hovered item.
+    bool hovered = false;
+    if (menu() && inside && moved) {
+        for (auto* target = context_->GetHoverElement(); target && target != list_; target = target->GetParentNode()) {
+            const auto index = target->GetAttribute("pick-index", -1);
+            if (index < 0) continue;
+            hovered = model_.selected() != static_cast<std::size_t>(index) &&
+                model_.select(static_cast<std::size_t>(index), commands_);
+            break;
+        }
+    }
     if (p.down) {
         if (!inside) {
             if (header_.controls.empty()) result_ = QuickPickResult{};
@@ -570,7 +588,7 @@ void QuickPickView::input(const QuickPickInput& input) {
             if (character >= U' ' && character != U'\x7f' && !(toggle && character == U' '))
                 context_->ProcessTextInput(static_cast<Rml::Character>(character));
     }
-    bool repaint = search_visible() && refresh();
+    bool repaint = (search_visible() && refresh()) || hovered;
     for (const auto key : input.keys) {
         if (key == QuickPickKey::Dismiss) {result_ = QuickPickResult{}; break;}
         const auto focus = std::find(buttons_.begin(), buttons_.end(), context_->GetFocusElement());

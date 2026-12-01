@@ -97,9 +97,12 @@ backend files.
 
 The default vertical activity bar uses 48 dp targets with centered icons. Choose
 one icon per destination from the same family and give each control a descriptive
-label for its tooltip and accessibility name. Use muted icons at rest, a brighter
-icon and a 2 × 24 dp edge marker for the selected destination, and a background
-fill on hover. Keep utility actions such as Settings at the bottom.
+label for its tooltip and accessibility name. Icons are muted at rest. The
+selected destination gets the full icon color and a 2 dp indicator in
+`activityBar.activeBorder` along the full height of its item, on the window
+edge. Hover only brightens the icon, and keyboard focus also draws the
+indicator in `focusBorder`. Keep utility actions such as Settings at the
+bottom.
 
 - Use `WorkbenchController` with `ContextKeyService` and `WhenClause` to register
   containers and `ViewPaneDescriptor`s once, manage dynamic per-container
@@ -112,7 +115,9 @@ fill on hover. Keep utility actions such as Settings at the bottom.
   via `set_editor_drop_zones()` and Activity Bar container drag-and-drop via
   `set_container_drop_zones()` / `take_container_placement()`.
 - Use `place_breadcrumbs()`, `place_overlay()`, and `place_action_bar()` for
-  managed retained breadcrumbs, toast/status overlays, and action bars.
+  managed retained breadcrumbs, toast/status overlays, and action bars. An
+  overlay shows its severity as a `$(info)`, `$(warning)` or `$(error)` icon in
+  the matching `notifications*Icon.foreground` color.
 - Register controls with stable IDs, their activity, utility or toolbar section
   and their toolbar group. The generated toolbar orders groups by group number
   and preserves the declaration order within each group. Each frame, supply
@@ -276,8 +281,9 @@ in `--vscode-sideBar-foreground: var(--vscode-foreground)`. An undefined
 takes `tab.inactiveBackground`, `statusBar.background` and
 `editorGroupHeader.tabsBackground` take `editor.background`,
 `activityBar.border` takes `activityBar.background`,
-`activityWarningBadge.background` takes `activityBarBadge.background` and
-`menu.border` takes `editorWidget.border`. Under a high-contrast theme an
+`activityWarningBadge.background` takes `activityBarBadge.background`,
+`menu.border` takes `editorWidget.border` and `menu.selectionBorder` takes
+`list.hoverBackground`, the selected item's fill. Under a high-contrast theme an
 undefined `editorGroupHeader.tabsBorder` takes `tab.border`, or
 `contrastBorder` without it. An undefined `tab.activeBorder` takes
 `editorGroupHeader.tabsBorder` when that has a color, and
@@ -360,6 +366,11 @@ The Ready state has rows. Loading, Empty and Error show a localized message.
 Publish a `shared_ptr<const CollectionSnapshot>` and replace it when the
 provider changes to avoid scanning unchanged data on every frame. The widget
 renders rows around the viewport and retains an offscreen keyboard cursor.
+A selected row fills with `list.inactiveSelectionBackground`, and with
+`list.activeSelectionBackground` and `list.activeSelectionForeground` while
+focus is inside the collection, whose element then has the `focused` class.
+The focused row has a 1 dp `list.focusOutline` outline. Rows have no edge
+marker.
 
 Arrow keys, Home and End move focus. Enter, Space and pointer clicks choose a
 row. Hosts can read the selection or consume a row activation and resolve it

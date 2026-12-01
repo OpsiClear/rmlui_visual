@@ -617,7 +617,7 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
         "sideBarSectionHeader.border", "editor.background", "editorGroupHeader.tabsBackground",
         "editorGroupHeader.tabsBorder", "tab.activeBackground", "tab.activeBorder", "tab.inactiveBackground",
         "tab.hoverBackground", "statusBar.background", "statusBar.border", "statusBarItem.hoverBackground",
-        "statusBarItem.activeBackground", "list.activeSelectionBackground", "list.hoverBackground",
+        "statusBarItem.activeBackground", "list.inactiveSelectionBackground", "list.hoverBackground",
         "quickInput.background", "quickInputList.focusBackground", "menu.background", "menu.selectionBorder",
         "editorWidget.border"};
     ColorCustomizations distinct;
@@ -704,8 +704,8 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     expect(strip, inactive.y + inactive.height - .5f, "editorGroupHeader.tabsBorder",
         "The editor tab strip does not draw editorGroupHeader.tabsBorder past its tabs");
     const auto row = workbench.bounds(collection_control_id("parts", "a", "parts"));
-    expect(row.x + row.width - 12, row.y + row.height * .5f, "list.activeSelectionBackground",
-        "A selected row does not draw list.activeSelectionBackground");
+    expect(row.x + row.width - 12, row.y + row.height * .5f, "list.inactiveSelectionBackground",
+        "A selected row of a list without focus does not draw list.inactiveSelectionBackground");
     expect(550, 430, "editor.background", "A collection does not draw editor.background");
     expect(600, 578.5f, "statusBar.border", "The status bar does not draw statusBar.border along its top");
     expect(600, 590, "statusBar.background", "The status bar does not draw statusBar.background");
@@ -880,6 +880,202 @@ void verify_contrast_outlines(GLFWwindow* window, const std::vector<unsigned cha
     workbench.close_quick_pick();
     check_no_messages();
     std::puts("High contrast outlined selections and kept undefined foregrounds visible");
+}
+
+// States draw as VS Code's do: fills that cover the whole item and thin outlines. The only edge indicator is the
+// activity bar's 2 px line along the full height of its item. Each color the check reads gets its own opaque value,
+// except focusBorder, which keeps the theme's value so a translucent one must blend.
+void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto options = check_options(font);
+    std::vector<ControlState> states(options.controls.size());
+    states[0].selected = true;
+    Workbench workbench(window, std::move(options));
+    ColorCustomizations distinct;
+    double step = 0;
+    for (const char* id : {"activityBar.background", "activityBar.activeBorder", "sideBar.background",
+            "editor.background", "list.activeSelectionBackground", "list.inactiveSelectionBackground",
+            "list.focusOutline", "list.hoverBackground", "quickInput.background", "quickInputList.focusBackground",
+            "menu.background", "tab.activeBackground", "tab.activeBorderTop", "statusBar.background",
+            "statusBarItem.hoverBackground", "notificationsWarningIcon.foreground"}) {
+        distinct[id] = ThemeColor{30 + 12 * step, 220 - 11 * step, 60 + 9 * step, 1};
+        ++step;
+    }
+    workbench.set_color_customizations(distinct);
+    const auto color = [&](const char* id) {
+        const auto found = workbench.theme_color(id);
+        check(found.has_value(), "A registered color the check reads has no value");
+        return *found;
+    };
+    const Frame frame{900, 600};
+    const auto pixel = [&](float x, float y) { return read_pixel(frame, x, y); };
+    const auto is = [&](const Pixel& value, const char* id) { return close_to(value, rgb(color(id))); };
+    const auto middle = [](const Rect& box) { return std::pair{box.x + box.width * .5f, box.y + box.height * .5f}; };
+    // The two pixels at an item's left edge match its middle on the same line, so no rail or gap runs down the edge.
+    const auto rail_free = [&](const Rect& box) {
+        const auto [x, y] = middle(box);
+        const auto center = pixel(x, y);
+        const Rgb fill{center[0], center[1], center[2]};
+        return close_to(pixel(box.x + .5f, y), fill) && close_to(pixel(box.x + 1.5f, y), fill);
+    };
+    // A frame starts with update(), which applies the focus and class changes made since the last frame.
+    const auto draw = [&] {
+        workbench.update(frame, states);
+        render_frame(workbench, frame);
+    };
+
+    workbench.update(frame, states);
+    workbench.place_rail(0, 0, 600);
+    workbench.place_toolbar(240, 0, 660);
+    draw();
+
+    // no_left_rails: a selected row is one fill from edge to edge. A list without focus selects with
+    // list.inactiveSelectionBackground; a focused list with list.activeSelectionBackground, and its focused row has a
+    // 1 px list.focusOutline outline.
+    const CollectionSnapshot list{"states", "States", CollectionState::Ready, {}, {{"a", "Alpha"}, {"b", "Beta"}}};
+    workbench.place_collection(list, {400, 300, 300, 150}, "states");
+    check(workbench.select_collection_row("a", "states"), "Row a of the states collection was not selected");
+    draw();
+    const auto row = workbench.bounds(collection_control_id("states", "a", "states"));
+    check(rail_free(row), "no_left_rails: a selected collection row draws a left rail");
+    const auto [row_x, row_y] = middle(row);
+    check(is(pixel(row_x, row_y), "list.inactiveSelectionBackground"),
+        "A selected row of a list without focus does not draw list.inactiveSelectionBackground");
+    check(workbench.focus_collection("states"), "The states collection did not take focus");
+    draw();
+    check(is(pixel(row_x, row_y), "list.activeSelectionBackground"),
+        "A selected row of a focused list does not draw list.activeSelectionBackground");
+    check(is(pixel(row_x, row.y + .5f), "list.focusOutline") && is(pixel(row_x, row.y + 1.5f), "list.activeSelectionBackground"),
+        "The focused row has no 1 px list.focusOutline outline");
+    workbench.clear_focus();
+    draw();
+    check(is(pixel(row_x, row_y), "list.inactiveSelectionBackground"),
+        "A list that lost focus kept list.activeSelectionBackground");
+    workbench.hide_collection("states");
+
+    // no_left_rails: the selected Quick Pick row is a quickInputList.focusBackground fill without a rail.
+    workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
+    workbench.place_quick_pick({{"alpha", "Alpha", "", ""}, {"beta", "Beta", "", ""}}, {0, 0, 900, 600});
+    draw();
+    const auto pick = workbench.quick_pick_bounds("alpha");
+    check(is(pixel(middle(pick).first, middle(pick).second), "quickInputList.focusBackground") && rail_free(pick),
+        "no_left_rails: a selected Quick Pick row draws a left rail");
+    const auto hovered = workbench.quick_pick_bounds("beta");
+    workbench.input_quick_pick({{middle(hovered).first, middle(hovered).second}});
+    draw();
+    check(is(pixel(hovered.x + hovered.width - 8, middle(hovered).second), "list.hoverBackground") &&
+        is(pixel(middle(pick).first, middle(pick).second), "quickInputList.focusBackground"),
+        "A hovered Quick Pick row does not draw list.hoverBackground beside the selected row");
+    // A match thickens its strokes, as VS Code bolds it, so it stays distinct where its color equals the label's.
+    workbench.update_quick_pick({"Search", "No results", QuickPickPresentation::Search}, {}, "al");
+    workbench.place_quick_pick({{"alpha", "Alpha", "", ""}, {"beta", "Beta", "", ""}}, {0, 0, 900, 600});
+    draw();
+    Rml::ElementList matches;
+    Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0)->GetElementsByClassName(matches, "quick-pick-match");
+    check(!matches.empty() && std::all_of(matches.begin(), matches.end(),
+        [](Rml::Element* match) { return match->GetComputedValues().has_font_effect(); }),
+        "A Quick Pick match is not thickened");
+    workbench.close_quick_pick();
+    // Hovering a menu item moves the selection to it, as VS Code's menus focus the hovered item, so one item is filled.
+    workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
+    workbench.place_view_menu({{"a", "Go", "", ""}, {"b", "Stop", "", ""}}, {800, 10, 20, 20}, {0, 0, 900, 600});
+    draw();
+    const auto first = workbench.quick_pick_bounds("a"), second = workbench.quick_pick_bounds("b");
+    workbench.input_quick_pick({{middle(second).first, middle(second).second}});
+    draw();
+    check(is(pixel(second.x + second.width - 8, middle(second).second), "list.hoverBackground") &&
+        is(pixel(first.x + first.width - 8, middle(first).second), "menu.background"),
+        "Hovering a menu item did not move the selection to it");
+    check(rail_free(second), "A selected menu item draws a left rail");
+    workbench.close_quick_pick();
+
+    // activity_indicator_full_height: the selected destination's indicator is 2 px wide and spans its item.
+    const auto item = workbench.bounds("explore");
+    check(item.width > 0 && item.height > 0, "The explore activity has no bounds");
+    bool spans = true;
+    for (const float y : {item.y + .5f, item.y + 1.5f, item.y + item.height - 1.5f, item.y + item.height - .5f})
+        spans = spans && is(pixel(item.x + .5f, y), "activityBar.activeBorder") &&
+            is(pixel(item.x + 1.5f, y), "activityBar.activeBorder");
+    check(spans && is(pixel(item.x + 2.5f, item.y + .5f), "activityBar.background"),
+        "activity_indicator_full_height: the activity indicator is not 2 px along its item's full height");
+    // Hover changes only the icon color, as VS Code's activity bar does.
+    const auto other = workbench.bounds("find");
+    workbench.input({other.x + other.width * .5f, other.y + other.height * .5f});
+    draw();
+    check(is(pixel(other.x + 4, other.y + 4), "activityBar.background"), "A hovered activity item draws a fill");
+    workbench.input({380, 250});
+
+    // The active editor tab carries a 1 px tab.activeBorderTop.
+    workbench.place_view_header(probe_editor_tabs(), 400, 100, 480, 60, "states-editor", true);
+    draw();
+    const auto tab = workbench.bounds(view_mount_control_id("states-editor",
+        view_header_id(ViewHeaderAction::View, "doc-1")));
+    check(is(pixel(tab.x + tab.width * .5f, tab.y + .5f), "tab.activeBorderTop") &&
+        is(pixel(tab.x + tab.width * .5f, tab.y + 1.5f), "tab.activeBackground"),
+        "The active editor tab's top border is not 1 px of tab.activeBorderTop");
+
+    // A hovered status item fills its whole rectangle.
+    workbench.place_status_bar({0, 578, 900, 22}, {"states/status", "Status Bar", {{"ready", "Ready"}}});
+    const auto status_item = workbench.bounds(status_control_id("ready"));
+    workbench.input({middle(status_item).first, middle(status_item).second});
+    draw();
+    check(is(pixel(status_item.x + .5f, status_item.y + .5f), "statusBarItem.hoverBackground") &&
+        is(pixel(status_item.x + status_item.width - .5f, status_item.y + status_item.height - .5f),
+            "statusBarItem.hoverBackground"),
+        "A hovered status item does not fill its whole rectangle");
+    workbench.input({380, 250});
+    workbench.place_status_bar({}, {});
+
+    // toast_has_severity_icon: a toast shows its severity as a $(warning) icon instead of a stripe.
+    OverlayWidgetSpec toast;
+    toast.id = "states-toast";
+    toast.title = "Notice";
+    toast.message = "Check";
+    toast.severity = OverlaySeverity::Warning;
+    toast.anchor = OverlayAnchor::BottomRight;
+    toast.dismissible = true;
+    workbench.place_overlay(toast, {0, 0, 900, 600});
+    draw();
+    auto* toast_root = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0)->GetElementById(
+        "rmlui-overlay-states-toast");
+    check(toast_root != nullptr, "The states toast is missing");
+    Rml::ElementList icons;
+    toast_root->GetElementsByClassName(icons, "icon");
+    const auto& computed = toast_root->GetComputedValues();
+    check(icons.size() == 1 && computed.border_left_width() == computed.border_right_width() &&
+        computed.border_left_color() == computed.border_right_color(),
+        "toast_has_severity_icon: a warning toast does not have one icon and no left stripe");
+    const auto offset = icons.front()->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const auto size = icons.front()->GetBox().GetSize(Rml::BoxArea::Border);
+    check(std::abs(size.x - 16) < .5f && std::abs(icons.front()->GetComputedValues().font_size() - 18) < .5f &&
+        pixels_near(frame, {offset.x, offset.y, size.x, size.y}, color("notificationsWarningIcon.foreground")) > 0,
+        "A warning toast's icon is not an 18 px glyph in a 16 px slot drawn in notificationsWarningIcon.foreground");
+    workbench.hide_overlay("states-toast");
+
+    // focus_outline: a keyboard-focused toolbar button draws a 1 px focusBorder outline on its edge.
+    check(workbench.focus_control("reset"), "The reset button did not take keyboard focus");
+    draw();
+    const auto reset = workbench.bounds("reset");
+    check(close_to(pixel(reset.x + .5f, middle(reset).second), over(color("focusBorder"), color("sideBar.background"))) &&
+        is(pixel(reset.x + 1.5f, middle(reset).second), "sideBar.background"),
+        "focus_outline: a keyboard-focused toolbar button has no 1 px focusBorder outline");
+    workbench.clear_focus();
+
+    // High contrast outlines the selected activity item in contrastActiveBorder. Dark high contrast keeps its
+    // indicator; light high contrast shows the indicator only while the item has focus, as VS Code's do.
+    workbench.set_color_customizations({});
+    for (const auto theme : {BuiltinTheme::HighContrastDark, BuiltinTheme::HighContrastLight}) {
+        workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(theme)));
+        draw();
+        const auto selected = workbench.bounds("explore");
+        const auto indicator = pixel(selected.x + 1.5f, middle(selected).second);
+        const bool dark = theme == BuiltinTheme::HighContrastDark;
+        check(is(pixel(middle(selected).first, selected.y + .5f), "contrastActiveBorder") &&
+            is(indicator, "activityBar.activeBorder") == dark,
+            "A selected activity item under high contrast lacks its outline or shows the wrong indicator");
+    }
+    workbench.set_color_theme(nullptr);
+    check_no_messages();
+    std::puts("States drew fills and thin outlines without rails");
 }
 
 struct BackendCounts {
@@ -1636,6 +1832,7 @@ int main(int argc, char** argv) {
             verify_token_override(window.get(), font);
             verify_color_themes(window.get(), font);
             verify_activity_badges(window.get(), font);
+            verify_states(window.get(), font);
             verify_part_colors(window.get(), font);
             verify_contrast_outlines(window.get(), font);
             verify_custom_backend(window.get(), font);

@@ -80,6 +80,7 @@ statusBar.border
 statusBarItem.hoverBackground
 statusBarItem.hoverForeground
 statusBarItem.activeBackground
+statusBarItem.focusBorder
 statusBarItem.errorBackground
 statusBarItem.warningBackground
 statusBarItem.warningForeground
