@@ -18,6 +18,10 @@
 #include <rmlui_visual/widget_manager.hpp>
 #include <rmlui_visual/workbench.hpp>
 
+#include "canvas_diagnostics_view.hpp"
+
+#include <RmlUi/Core/ObserverPtr.h>
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -31,7 +35,10 @@
 #include <vector>
 
 struct GLFWwindow;
-namespace Rml { class Context; }
+namespace Rml {
+class Context;
+class Element;
+}
 
 namespace rmlui_visual {
 
@@ -39,6 +46,8 @@ inline constexpr auto new_action = "studio.new";          // Ctrl+N
 inline constexpr auto open_action = "studio.open";        // Ctrl+O, prompts for a path
 inline constexpr auto save_action = "studio.save";        // Ctrl+S, Save As without a path
 inline constexpr auto save_as_action = "studio.save_as";  // Ctrl+Shift+S, prompts for a path
+// Interim, removed with the Canvas Diagnostics view: opens its tab, or selects and focuses it.
+inline constexpr auto canvas_diagnostics_action = "studio.canvasDiagnostics";
 
 // The file job that runs. There is at most one at a time.
 enum class FileOperation { None, Save, Open };
@@ -118,7 +127,7 @@ public:
 };
 
 // The studio's host state. ~Studio() releases the input router, restores the window callbacks it replaced, detaches the
-// modules in reverse order and removes the content context. The members then go in reverse order, so the interim
+// modules in reverse order, destroys the Canvas Diagnostics view and removes the content context. The members then go in reverse order, so the interim
 // animation removes its provider and types before the type registry and the evaluated view go, the evaluated view
 // goes before the document it reads, the workbench and its backend go before the device, and the job system goes last.
 struct Studio {
@@ -195,6 +204,14 @@ struct Studio {
     SceneModule scene;
     InspectorModule inspector;
     ViewportModule viewport;
+    // Interim: the canvas's consumer until a timeline module replaces it. It goes before the content context.
+    std::unique_ptr<CanvasDiagnosticsView> canvas_diagnostics;
+    // The host controls of the last frame, as it passed them to Workbench::publish_accessibility().
+    AccessibilityFrame accessibility;
+    // Whether the workbench held keyboard input in the last frame, through a focused control or the open Quick Pick,
+    // and the content element that lost focus when it took it, with the document focus parked in its place.
+    bool workbench_keys = false;
+    Rml::ObserverPtr<Rml::Element> content_return, content_parked;
     // The attached modules in the order of attachment. Only these are ticked.
     std::vector<Module*> attached;
     std::unique_ptr<GlfwInput> input;
@@ -253,6 +270,10 @@ struct Studio {
     void attach(Module& module);
     // Detaches a module and forgets it. A module that is not attached is left alone.
     void detach(Module& module);
+    // Routes an accessibility request that the workbench drained to the host control it names, and returns whether a
+    // control handled it. A request that moves focus to the canvas moves keyboard input to the content, as a click
+    // there does.
+    bool route_accessibility(const AccessibilityRequest& request);
 };
 
 // Runs the studio's --check scenario in the window, drawing offscreen. Returns 0 when it passes, 1 when it fails and

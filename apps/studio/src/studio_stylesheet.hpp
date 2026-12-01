@@ -6,12 +6,14 @@ namespace rmlui_visual {
 // --vscode-* colors that sheet defines. Module panes are the direct children of #studio-panes. Each viewport pane
 // fills its editor group below the tab strip, and the Properties pane, in a side bar, holds the workbench's
 // property_panel_markup(), whose color swatch takes its size from here. The viewport's box selection marquee has the
-// focus border's outline over the translucent selection fill.
+// focus border's outline over the translucent selection fill. The interim Canvas Diagnostics pane is an editor.
 inline constexpr char studio_stylesheet[] = R"rcss(
 body { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; font-size: var(--font-body);
     color: var(--vscode-foreground); background-color: var(--vscode-editor-background); }
 #studio-panes { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 #studio-panes > div { background-color: var(--vscode-sideBar-background); color: var(--vscode-sideBar-foreground); }
+#studio-panes > .canvas-diagnostics { background-color: var(--vscode-editor-background);
+    color: var(--vscode-editor-foreground); }
 .properties-empty { display: block; padding: var(--space-3) var(--space-4); line-height: var(--line-body);
     color: var(--vscode-descriptionForeground); }
 .property { display: block; padding: var(--space-2) var(--space-4); }

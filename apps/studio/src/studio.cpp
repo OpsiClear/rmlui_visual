@@ -225,22 +225,25 @@ double update_delay(const Studio& studio) {
     return std::min(studio.workbench.next_update_delay(), content);
 }
 
-// The input router goes first, then the window callbacks, then the modules in reverse order of attachment, then the
-// content context.
+// The input router goes first, then the window callbacks, then the modules in reverse order of attachment and the
+// Canvas Diagnostics view, then the content context.
 void shut_down(Studio& studio) {
     studio.input.reset();
     remove_window_wakes(studio);
     studio.operators.set_prompt({});
     studio.document.unsubscribe(studio.replace_subscription);
     while (!studio.attached.empty()) studio.detach(*studio.attached.back());
+    studio.canvas_diagnostics.reset();
+    studio.content_return.reset();
+    studio.content_parked.reset();
     studio.context.content = nullptr;
     if (studio.content) Rml::RemoveContext(content_name);
     studio.content = nullptr;
 }
 
-// The studio's own actions: Exit in the File menu, and the Command Palette, the side bar toggles and Viewport in the
-// View menu. The title bar also shows the toggles as layout controls. Viewport is also in the palette, and opens the
-// viewport's tab again after it was closed, or selects and focuses it.
+// The studio's own actions: Exit in the File menu, and the Command Palette, the side bar toggles, Viewport and the
+// interim Canvas Diagnostics in the View menu. The title bar also shows the toggles as layout controls. Viewport and
+// Canvas Diagnostics are also in the palette, and open their tab again after it was closed, or select and focus it.
 void add_studio_actions(Studio& studio) {
     auto& actions = studio.actions;
     const auto text = [&studio](std::string_view english) {
@@ -272,6 +275,12 @@ void add_studio_actions(Studio& studio) {
             status.enabled = false;
             status.disabled_reason = text("The viewport is not available.");
             return status;
+        });
+    actions.add({canvas_diagnostics_action, text("Canvas Diagnostics"), text("View"), "", "",
+        {{"menubar.view", 2, 1}, {"palette", 2, 1}}},
+        [&studio] {
+            if (studio.controller.open_editor(canvas_diagnostics_view))
+                studio.controller.request_focus(canvas_diagnostics_view);
         });
 }
 
@@ -851,6 +860,33 @@ void dispatch(Studio& studio) {
     }
 }
 
+// RmlUi keeps one focus element per context, so the content keeps its focus while keyboard input goes to the
+// workbench, to a focused control or the open Quick Pick. When the workbench takes keyboard input, a content element
+// other than a field loses focus, as a click in the workbench takes it, so a canvas reports the loss and stops naming
+// itself focused. A field keeps it, so that a command run meanwhile commits the field's draft first. When the
+// workbench lets keyboard input go, the element takes focus back unless the content focused something else meanwhile.
+void follow_keyboard(Studio& studio) {
+    auto& workbench = studio.workbench;
+    const bool held = workbench.keyboard_active() || workbench.quick_pick_open();
+    if (held == std::exchange(studio.workbench_keys, held)) return;
+    auto* document = studio.context.content->GetOwnerDocument();
+    if (!held) {
+        auto* target = studio.content_return.get();
+        if (target && studio.content->GetFocusElement() == studio.content_parked.get()) target->Focus();
+        studio.content_return.reset();
+        studio.content_parked.reset();
+        return;
+    }
+    auto* focused = studio.content->GetFocusElement();
+    if (!focused || focused == document || focused->GetOwnerDocument() != document ||
+            dynamic_cast<Rml::ElementFormControl*>(focused))
+        return;
+    document->Focus();
+    studio.content_return = focused->GetObserverPtr();
+    auto* parked = studio.content->GetFocusElement();
+    studio.content_parked = parked ? parked->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>{};
+}
+
 // The provider ID that animation_provider() gives.
 constexpr auto animation_provider_id = "animation";
 
@@ -932,6 +968,8 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
         attach(scene);
         attach(inspector);
         attach(viewport);
+        canvas_diagnostics = std::make_unique<CanvasDiagnosticsView>(*context.content, controller, frame,
+            translated(*this, "Canvas Diagnostics"));
         use_editor_background(*this);
         GlfwInputOptions routing;
         routing.key = [this](int key, int action, int mods) { return shortcut(key, action, mods); };
@@ -975,7 +1013,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     }
     workbench.update(frame, states);
     follow_theme(*this);
-    workbench.take_accessibility_requests();
+    for (const auto& request : workbench.take_accessibility_requests()) route_accessibility(request);
     // The window title follows the document title, which the command center shows too.
     if (auto title = document_title(); title != caption) {
         glfwSetWindowTitle(window, title.c_str());
@@ -1005,6 +1043,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     run_commands(*this);
     controller.dispatch(workbench);
     dispatch(*this);
+    follow_keyboard(*this);
     frame_requested = false;
     // A copy, so a tick that attaches or detaches a module does not invalidate the loop.
     const auto ticked = attached;
@@ -1014,6 +1053,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         if (module == &viewport) render_requested = requested;
         else frame_requested = requested || frame_requested;
     }
+    if (canvas_diagnostics) canvas_diagnostics->tick();
     // The editor groups go after the input and the ticks, so the viewports render what they changed in this frame,
     // which is what the viewport's tick asked for. The controller handles the tab gestures and the tab menu of the
     // groups that the last frame placed. Without the editors no view shows.
@@ -1021,6 +1061,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         controller.place_editors(workbench, view_bounds);
     } else {
         for (auto* view : viewport.views()) view->hide();
+        if (canvas_diagnostics) canvas_diagnostics->hide();
         // The controller closes the tab menu it holds in the next dispatch, which learns that no editors were placed.
         frame_requested = frame_requested || controller.editor_menu_open();
     }
@@ -1034,7 +1075,9 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     place_pick(*this);
 
     content->Update();
-    workbench.publish_accessibility();
+    accessibility = {};
+    if (canvas_diagnostics) canvas_diagnostics->describe_accessibility(accessibility, frame.framebuffer_scale);
+    workbench.publish_accessibility(accessibility);
     workbench.render(framebuffer_width, framebuffer_height, *content);
     workbench.render_quick_pick(framebuffer_width, framebuffer_height);
     gpu.end_frame();
@@ -1152,6 +1195,14 @@ void Studio::detach(Module& module) {
     if (found == attached.end()) return;
     attached.erase(found);
     module.detach(context);
+}
+
+bool Studio::route_accessibility(const AccessibilityRequest& request) {
+    constexpr std::string_view canvas_controls = "host/canvas/";
+    if (!canvas_diagnostics || request.id.compare(0, canvas_controls.size(), canvas_controls) != 0) return false;
+    if (!canvas_diagnostics->handle_accessibility(request)) return false;
+    if (request.action != AccessibleAction::Invoke) workbench.clear_focus();
+    return true;
 }
 
 void Studio::open_palette() {

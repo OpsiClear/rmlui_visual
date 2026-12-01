@@ -1,4 +1,5 @@
 #include <rmlui_visual/animation.hpp>
+#include <rmlui_visual/canvas.hpp>
 #include <rmlui_visual/collection.hpp>
 #include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/design_tokens.hpp>
@@ -3189,6 +3190,173 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
     expect_settles(studio, "Files: the studio did not idle after the file steps");
 }
 
+void expect_no_device_errors(Studio& studio, const char* step) {
+    const auto errors = studio.gpu.take_errors();
+    if (!errors.empty()) throw std::runtime_error(std::string(step) + ": the device reported " + errors.front());
+}
+
+// The frame pixel at a view point of the canvas, in dp from its content box's top-left.
+Position canvas_pixel(Studio& studio, Canvas& canvas, CanvasPoint view) {
+    const auto offset = canvas.element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+    const double ratio = studio.frame.scale * studio.frame.framebuffer_scale;
+    return {static_cast<int>(std::floor(offset.x + view.x * ratio)),
+        static_cast<int>(std::floor(offset.y + view.y * ratio))};
+}
+
+// Moves the content's pointer to a view point of the canvas, as GlfwInput does.
+void canvas_pointer(Studio& studio, Canvas& canvas, CanvasPoint view) {
+    const auto at = canvas_pixel(studio, canvas, view);
+    studio.content->ProcessMouseMove(at[0], at[1], 0);
+}
+
+// A primary-button click on the canvas through the content context. GlfwInput clears the workbench's focus on a press
+// in the content, so this does too.
+void canvas_click(Studio& studio, Canvas& canvas, CanvasPoint view) {
+    canvas_pointer(studio, canvas, view);
+    studio.workbench.clear_focus();
+    studio.content->ProcessMouseButtonDown(0, 0);
+    studio.content->ProcessMouseButtonUp(0, 0);
+}
+
+bool canvas_controls(const AccessibilityFrame& frame) {
+    return frame.focused.rfind("host/canvas/", 0) == 0;
+}
+
+// Canvas Diagnostics, the canvas's interim consumer, an editor tab on Dawn: it opens from the palette, draws its
+// clips and playhead in theme colors, idles while nothing changes, selects on a click, zooms at the pointer, moves item
+// focus with the arrows and selects with Enter, publishes its controls and takes their requests, loses keyboard focus
+// to the workbench and gets it back, and follows a theme switch in one frame.
+void check_canvas_diagnostics(Studio& studio) {
+    using Selected = std::vector<std::string>;
+    auto& view = *studio.canvas_diagnostics;
+    const auto listed = studio.actions.actions_at("palette");
+    check(palette_lists(listed, canvas_diagnostics_action) &&
+        palette_lists(studio.actions.actions_at("menubar.view"), canvas_diagnostics_action) && !view.canvas(),
+        "Canvas: Canvas Diagnostics is not in the palette and the View menu, or its canvas exists before its tab");
+    run_from_palette(studio, U"Canvas Diagnostics");
+    expect_settles(studio, "Canvas: opening Canvas Diagnostics left frames to draw");
+    check(!editor_tab(studio, canvas_diagnostics_view).empty() && view.canvas() && view.focused(),
+        "Canvas: the palette did not open the Canvas Diagnostics tab with its canvas focused");
+    auto& canvas = *view.canvas();
+    expect_no_device_errors(studio, "Canvas: open");
+
+    // Idle: an open, unchanged view draws no frame.
+    for (int frames = 0; frames < 3; ++frames) {
+        draw(studio);
+        check(idles(studio), "Canvas: an open, unchanged Canvas Diagnostics view asked for a frame");
+    }
+
+    // Clip 41 is row 1, slot 1: from x 100 to 188 dp and y 66 to 94 dp at 4 dp per frame, its keys at x 120 and 168.
+    const auto expect_colors = [&](const char* failure) {
+        const auto background = theme_color(studio, "editor.background");
+        check(shows(frame_pixel(studio, canvas_pixel(studio, canvas, {180, 70})), theme_color(studio, "charts.blue")) &&
+            shows(frame_pixel(studio, canvas_pixel(studio, canvas, {240, 10})),
+                over(theme_color(studio, "focusBorder"), background)) &&
+            shows(frame_pixel(studio, canvas_pixel(studio, canvas, {96, 20})),
+                theme_color(studio, "editorRuler.foreground")), failure);
+    };
+    expect_colors("Canvas: a clip, the playhead or a tick does not draw its theme color");
+
+    // A click selects its clip, which draws the selected fill in that frame.
+    canvas_click(studio, canvas, {180, 70});
+    draw(studio);
+    check(view.selection() == Selected{"clip.41"} &&
+        shows(frame_pixel(studio, canvas_pixel(studio, canvas, {180, 70})),
+            over(theme_color(studio, "list.activeSelectionBackground"), theme_color(studio, "editor.background"))),
+        "Canvas: a click did not select the clip under it");
+    expect_idle(studio, "Canvas: the frame after a click left another frame to draw");
+    expect_no_device_errors(studio, "Canvas: click");
+
+    // Ctrl+wheel zooms x and keeps the clip under the pointer within a pixel.
+    const CanvasPoint anchor{300, 80};
+    const auto under = canvas.view().to_content(anchor);
+    const auto clip = canvas.hit(anchor);
+    canvas_pointer(studio, canvas, anchor);
+    studio.content->ProcessMouseWheel(Rml::Vector2f(0, -2), Rml::Input::KM_CTRL);
+    draw(studio);
+    const double ratio = studio.frame.scale * studio.frame.framebuffer_scale;
+    check(clip && canvas.view().scale_x > 4 && canvas.view().scale_y == 1 &&
+        std::abs(canvas.view().to_view(under).x - anchor.x) * ratio < 1 && canvas.hit(anchor) == clip,
+        "Canvas: Ctrl+wheel did not zoom x about the pointer");
+    expect_idle(studio, "Canvas: the frame after a zoom left another frame to draw");
+    expect_no_device_errors(studio, "Canvas: zoom");
+    canvas.set_view({{0, 0}, 4, 1});
+    draw(studio);
+
+    // The published frame holds the list and the visible clips, with bounds in logical pixels.
+    const auto& published = studio.accessibility;
+    const auto offset = canvas.element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+    const auto listed_clip = [&](const char* item) {
+        const auto id = std::string("host/canvas/diagnostics/item/") + item;
+        return std::any_of(published.controls.begin(), published.controls.end(),
+            [&](const AccessibleControl& control) { return control.id == id && control.selected == true; });
+    };
+    check(published.controls.size() > 10 && published.controls.front().id == "host/canvas/diagnostics" &&
+        published.controls.front().role == AccessibleRole::List &&
+        std::abs(published.controls.front().bounds.x - offset.x / studio.frame.framebuffer_scale) < 1 &&
+        listed_clip("clip.41") && canvas_controls(published),
+        "Canvas: the published frame does not hold the focused list and its visible clips");
+
+    // The arrows move item focus and Enter selects the focused item.
+    for (const auto key : {Rml::Input::KI_RIGHT, Rml::Input::KI_RIGHT, Rml::Input::KI_RETURN}) {
+        studio.content->ProcessKeyDown(key, 0);
+        draw(studio);
+    }
+    check(canvas.focused_item() == "clip.1" && view.selection() == Selected{"clip.1"} &&
+        published.focused == "host/canvas/diagnostics/item/clip.1",
+        "Canvas: the arrows did not move item focus, or Enter did not select");
+    expect_no_device_errors(studio, "Canvas: keys");
+
+    // Keyboard input that moves to the workbench takes the canvas's focus: the canvas reports the loss, and the
+    // published frame no longer names it.
+    check(studio.workbench.focus_control(add_object_operator), "Canvas: the toolbar's Add Cube took no focus");
+    draw(studio);
+    check(!view.focused() && !canvas_controls(published) && studio.content->GetFocusElement() != canvas.element(),
+        "Canvas: the canvas kept keyboard focus while the workbench took it");
+    canvas_click(studio, canvas, {20, 28});
+    draw(studio);
+    check(view.focused() && canvas_controls(published), "Canvas: a click on empty space did not focus the canvas");
+    // The Command Palette takes keyboard input too, and closing it gives the canvas its focus back.
+    check(studio.shortcut(GLFW_KEY_P, GLFW_PRESS, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT), "Canvas: no Command Palette");
+    draw(studio);
+    check(!view.focused() && !canvas_controls(published), "Canvas: the canvas kept keyboard focus under the palette");
+    studio.workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio);
+    expect_settles(studio, "Canvas: closing the palette left frames to draw");
+    check(view.focused() && published.focused == "host/canvas/diagnostics/item/clip.1",
+        "Canvas: closing the palette did not give the canvas its focus back");
+
+    // Requests for the canvas's controls reach it: Focus moves item focus, and Invoke activates, which selects.
+    check(studio.workbench.focus_control(add_object_operator), "Canvas: the toolbar's Add Cube took no focus again");
+    draw(studio);
+    check(studio.route_accessibility({AccessibleAction::Focus, "host/canvas/diagnostics/item/clip.2", ""}) &&
+        studio.route_accessibility({AccessibleAction::Invoke, "host/canvas/diagnostics/item/clip.3", ""}) &&
+        !studio.route_accessibility({AccessibleAction::Focus, "host/canvas/other/item/clip.2", ""}) &&
+        !studio.route_accessibility({AccessibleAction::Focus, "host/other", ""}),
+        "Canvas: the studio did not route the canvas's requests to it alone");
+    draw(studio);
+    check(canvas.focused_item() == "clip.2" && view.focused() && studio.workbench.focused_control().empty() &&
+        view.selection() == Selected{"clip.3"} && published.focused == "host/canvas/diagnostics/item/clip.2",
+        "Canvas: a Focus request did not focus the item and the canvas, or Invoke did not activate");
+    expect_settles(studio, "Canvas: the requests left frames to draw");
+
+    // A theme switch recolors the clips in the frame it takes effect.
+    studio.frame.light = true;
+    draw(studio);
+    expect_colors("Canvas: the light theme did not recolor the canvas in one frame");
+    studio.frame.light = false;
+    draw(studio);
+    expect_colors("Canvas: the dark theme did not recolor the canvas in one frame");
+    expect_no_device_errors(studio, "Canvas: themes");
+
+    // The check closes the tab between frames, where a click on its close button would close it in a frame.
+    check(studio.controller.close_editor(canvas_diagnostics_view), "Canvas: the tab did not close");
+    draw(studio);
+    expect_settles(studio, "Canvas: closing the tab left frames to draw");
+    check(!view.canvas() && !canvas_controls(published) && published.controls.empty(),
+        "Canvas: the closed tab kept its canvas or its controls");
+}
+
 void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& logged) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
@@ -3613,6 +3781,7 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     check_detached_refusals(studio);
     check_animation(studio, logged);
     check_files(studio, window, logged);
+    check_canvas_diagnostics(studio);
 
     // 16. Errors.
     const auto errors = studio.gpu.take_errors();
