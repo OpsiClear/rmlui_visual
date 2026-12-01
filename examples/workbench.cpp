@@ -3628,6 +3628,25 @@ void verify_editor_views(GLFWwindow* window, const std::vector<unsigned char>& f
     draw();
     check(!tab("viewport.2").empty() && workbench.focused_control() == tab("viewport.2"),
         "Editor views: focus did not follow the split into the copy's tab");
+
+    // A focus request for an editor view whose tab is closed neither focuses its hidden pane nor clears the focus.
+    int notes_focused = 0;
+    ViewPaneDescriptor notes;
+    notes.id = "notes";
+    notes.title = "Notes";
+    notes.default_area = ViewArea::Editor;
+    notes.open_by_default = false;
+    notes.on_focus = [&notes_focused] {
+        ++notes_focused;
+        return true;
+    };
+    controller.register_view(std::move(notes));
+    const std::string focused(workbench.focused_control());
+    controller.request_focus("notes");
+    draw();
+    check(notes_focused == 0 && workbench.focused_control() == focused && controller.pending_focus().empty(),
+        "Editor views: a focus request for a closed view focused its pane or cleared the workbench's focus");
+    controller.unregister_view("notes");
     check_no_messages();
     std::puts("Editor views passed the tab menu's Quick Pick session, host pickers and split focus");
 }

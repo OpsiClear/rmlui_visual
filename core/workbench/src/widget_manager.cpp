@@ -699,6 +699,9 @@ void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) 
 void WorkbenchController::flush_editor_focus(Workbench& workbench) {
     if (!editor_view(pending_focus_view_) || workbench.quick_pick_open()) return;
     const auto view = std::exchange(pending_focus_view_, {});
+    // A view whose tab is closed shows nowhere, so it takes no focus and the workbench keeps its own.
+    const auto group = editors_.location(view);
+    if (!group) return;
     const auto it = views_.find(view);
     if (it != views_.end() && it->second.descriptor.on_focus) {
         const auto on_focus = it->second.descriptor.on_focus;
@@ -708,7 +711,7 @@ void WorkbenchController::flush_editor_focus(Workbench& workbench) {
             return;
         }
     }
-    if (const auto group = editors_.location(view)) workbench.focus_control(editor_tab_control(*group, view));
+    workbench.focus_control(editor_tab_control(*group, view));
 }
 
 bool WorkbenchController::editor_menu_open() const {
