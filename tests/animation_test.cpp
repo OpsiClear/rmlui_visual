@@ -1862,7 +1862,9 @@ int main() {
             check(allocations == before, "a steady evaluation allocated");
         }},
         {"evaluation_cost_follows_channels", [] {
-            // n against 8n channels: linear against quadratic, a bound of 24, the fastest of five runs.
+            // n against 8n channels: linear against quadratic, the fastest of five runs. The bound is 32 rather than
+            // the suite's 24, because the case is cache-bound at 40,000 channels: the linear code measures about 10 and
+            // up to 21 on a loaded machine, and quadratic variants measure 54 to 57.
             const auto run = [](ChannelClip& clip) {
                 Tally out;
                 const auto start = std::chrono::steady_clock::now();
@@ -1871,7 +1873,7 @@ int main() {
                 check(out.sets > 0, "nothing was evaluated");
                 return Seconds(elapsed);
             };
-            check(cost_ratio([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }, 5) < 24,
+            check(cost_ratio([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }, 5) < 32,
                     "evaluation is not linear in the channels");
         }},
         {"evaluation_cost_ignores_unrelated_objects", [] {
