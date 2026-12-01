@@ -23,7 +23,7 @@ class CollectionView {
     CollectionViewport viewport_;
     std::optional<float> restore_scroll_;
     float row_height_ = 0;
-    bool visible_ = false, blocked_ = false, two_lines_ = false, pointer_down_ = false;
+    bool visible_ = false, blocked_ = false, pointer_down_ = false;
 
     bool ready() const { return snapshot_ && snapshot_->state == CollectionState::Ready; }
     float scroll_rows() const;

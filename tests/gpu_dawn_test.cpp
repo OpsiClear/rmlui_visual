@@ -572,7 +572,7 @@ int main(int argc, char** argv) {
             check(render.PushLayer() == 0 && recorded.messages.size() == logged, "A second PushLayer warned again");
             check_no_device_errors();
         }},
-        {"collection_renders_inside_its_clip_mask", [] {
+        {"collection_renders_over_the_part_beneath", [] {
             DawnWorkbench dawn;
             auto& workbench = *dawn.workbench;
             workbench.update(Frame{900, 600}, std::vector<ControlState>(1));
@@ -582,15 +582,15 @@ int main(int argc, char** argv) {
             // A list selects with list.activeSelectionBackground while it has focus.
             check(workbench.focus_collection("probe"), "The probe collection did not take focus");
             workbench.update(Frame{900, 600}, std::vector<ControlState>(1));
-            check(gpu().begin_frame(900, 600), "No offscreen frame");
+            check(gpu().begin_frame(900, 600, {0.2f, 0.4f, 0.6f, 1}), "No offscreen frame");
             workbench.render(900, 600);
             gpu().end_frame();
-            // .workbench-collection has a border radius and overflow-y: auto, so its rows draw through a clip mask.
-            // The selected row blends the translucent list.activeSelectionBackground over the list's editor.background.
-            const auto list = opaque(active_color(workbench, "editor.background"));
-            check(near(at(320, 52), drawn_over(active_color(workbench, "list.activeSelectionBackground"), list), 2),
-                "The selected row is not list.activeSelectionBackground over editor.background");
-            check(near(at(320, 200), list, 2), "The list background is not editor.background");
+            // .workbench-collection clips its rows with overflow-y: auto and has no surface of its own, as VS Code's
+            // lists do. The selected row blends the translucent list.activeSelectionBackground over the part beneath.
+            const Pixel beneath{51, 102, 153, 255};
+            check(near(at(320, 52), drawn_over(active_color(workbench, "list.activeSelectionBackground"), beneath), 2),
+                "The selected row is not list.activeSelectionBackground over the part beneath the list");
+            check(near(at(320, 200), beneath, 2), "The list drew a surface of its own");
             check_no_device_errors();
         }},
         {"workbench_log_receives_backend_warnings", [] {

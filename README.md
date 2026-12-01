@@ -117,7 +117,10 @@ on the others. Keep utility actions such as Settings at the bottom.
 - Use `place_breadcrumbs()`, `place_overlay()`, and `place_action_bar()` for
   managed retained breadcrumbs, toast/status overlays, and action bars. An
   overlay shows its severity as a `$(info)`, `$(warning)` or `$(error)` icon in
-  the matching `notifications*Icon.foreground` color.
+  the matching `notifications*Icon.foreground` color, and a dismissible one
+  closes from a `$(close)` icon. Breadcrumbs are one 22 px line of 13 px text
+  with 16 px `$(chevron_right)` separators. Items shrink to fit the slot, and
+  their labels end in an ellipsis.
 - Register controls with stable IDs, their activity, utility or toolbar section
   and their toolbar group. The generated toolbar orders groups by group number
   and preserves the declaration order within each group. Each frame, supply
@@ -135,8 +138,11 @@ on the others. Keep utility actions such as Settings at the bottom.
   document to the other group. `workbench_editor_columns()` gives both bodies
   their bounds. Mount each `editor_tab_header()` with a unique name, dispatch
   its close and select commands, and use `take_editor_tab_gestures()` for drag
-  and context actions. Hosts retain their document state and can validate a
-  saved group snapshot with `restore()`. Notes demonstrates the same actions
+  and context actions. A pinned tab shows a `$(push_pin)` icon before its
+  title, a tab's close button is a `$(close)` icon or a dirty tab's dot, and
+  the strip's overflow is `$(more_horiz)`. An editor tab whose glyph is one
+  icon shows it before its title. Hosts retain their document state and can
+  validate a saved group snapshot with `restore()`. Notes demonstrates the same actions
   on two drafts with matching titles.
 - Mount `PreferencesEditor` when opening Settings or Keyboard Shortcuts.
   Supply the typed values and shortcut profiles, pass the host's physical
@@ -182,7 +188,9 @@ on the others. Keep utility actions such as Settings at the bottom.
   captured target. Check that it still belongs to the host before opening it.
   Use `focus_status_bar()` when cycling through the workbench regions.
 - Use `CollectionRow::progress` with the host's measured counts and expose a
-  short phase or count in the row detail. `CollectionSnapshot::empty_action`
+  short phase or count in the row detail. The row draws only the
+  `progressBar.background` fill along its bottom, because VS Code's progress
+  bar has no track. `CollectionSnapshot::empty_action`
   adds a keyboard and pointer action to an empty or error view. The returned
   interaction carries the collection scope and action ID. Notes uses these
   controls for **Outline Checks**.
@@ -424,6 +432,14 @@ class and the row draws `list.activeSelectionBackground` and
 frame takes that state away. The focused row has a 1 dp `list.focusOutline`
 outline, or `list.focusAndSelectionOutline` when it is selected, and fills
 with `list.focusBackground` when it is not. Rows have no edge marker.
+
+A collection draws no border and no background of its own, as VS Code's
+lists do, so place it over the part it belongs to. Every row is one 22 px
+line. A row's detail follows its title on the same line as a description,
+0.5 em after it at 0.9 em and 70 % opacity. A tree row indents 8 px per
+level, up to 32 levels, and shows a 16 px `$(chevron_right)` or
+`$(expand_more)` twisty. A tree row's `color` swatch sits in a 16 px icon slot
+6 px before its title.
 
 Arrow keys, Home and End move focus. Enter, Space and pointer clicks choose a
 row. Hosts can read the selection or consume a row activation and resolve it

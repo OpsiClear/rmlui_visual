@@ -1405,7 +1405,7 @@ void verify_collection(Workbench& workbench, Notes& notes) {
     const auto first = note_row("notes.draft", "draft-1");
     const auto second = note_row("notes.draft", "draft-2");
     const auto bounds = workbench.bounds(first);
-    check(bounds.width > 300 && bounds.height > 28, "The provider draft did not render");
+    check(bounds.width > 300 && bounds.height == 22, "The provider draft did not render as one 22 px line");
     const auto x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
     workbench.input({x, y, 0, true});
     workbench.input({x, y, 0, false, true});
@@ -1827,23 +1827,26 @@ void verify_status_progress(Workbench& workbench) {
     glViewport(0, 0, frame.width, frame.height);
     glClear(GL_COLOR_BUFFER_BIT);
     workbench.render(frame.width, frame.height);
-    // The track draws sideBar.border over the list's editor.background, and the fill draws progressBar.background over
-    // the track.
-    const auto track = drawn_over(active_color(workbench, "sideBar.border"),
-        rgb_of(active_color(workbench, "editor.background")));
-    const auto fill = drawn_over(active_color(workbench, "progressBar.background"), track);
+    // The fill draws progressBar.background over the row. VS Code's progress bar has no track, so the rest of the bar
+    // shows the row itself. The row's one line leaves its right end free of text.
+    std::array<unsigned char, 4> beneath{};
+    const auto middle_y = frame.height - 1 - static_cast<int>(row.y + row.height * .5f);
+    glReadPixels(static_cast<int>(row.x + row.width - 40), middle_y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, beneath.data());
+    const std::array<int, 3> row_fill{beneath[0], beneath[1], beneath[2]};
+    const auto fill = drawn_over(active_color(workbench, "progressBar.background"), row_fill);
     bool filled = false, unfilled = false;
-    for (int offset = 4; offset < 13; ++offset) {
+    for (int offset = 1; offset < 13; ++offset) {
         const auto pixel_y = frame.height - 1 - static_cast<int>(row.y + row.height) + offset;
         std::array<unsigned char, 4> first{}, last{};
         glReadPixels(static_cast<int>(row.x + 40), pixel_y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, first.data());
         glReadPixels(static_cast<int>(row.x + row.width - 40), pixel_y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, last.data());
         if (close_to(first.data(), fill)) {
             filled = true;
-            unfilled |= close_to(last.data(), track);
+            unfilled |= close_to(last.data(), row_fill);
         }
     }
-    check(row.width >= 300 && filled && unfilled,"The measured collection row did not paint its partial progress");
+    check(row.width >= 300 && row.height == 22 * frame.scale && filled && unfilled,
+        "The measured collection row did not paint its partial progress on one 22 px line");
     workbench.hide_collection(meter);
     workbench.place_status_bar({0, 650, 208, 50}, {"test/status", "Status Bar", {
         {"working", "Checking all the outlines in this workspace", "Jobs", {}, "job-1"},
@@ -2944,6 +2947,13 @@ void verify_widget_management(Workbench& workbench) {
     // 5. Breadcrumbs & OverlayWidget interactions + ContextKey when-clause gating
     const auto bc_box = workbench.bounds("breadcrumb:" + editor_body_mount(0) + ":workspace");
     check(bc_box.width > 0 && bc_box.height > 0, "Breadcrumbs button did not render");
+    // The bar is one 22 px line, with a 16 px chevron between items.
+    const auto* split_draft = notes.find_draft(notes.editors.group(0).selected);
+    check(split_draft != nullptr, "The first group has no selected draft");
+    const auto bc_next = workbench.bounds("breadcrumb:" + editor_body_mount(0) + ":draft:" + split_draft->id);
+    check(bc_next.width > 0 && bc_next.y == bc_box.y && bc_next.height == bc_box.height &&
+        bc_box.height <= 22 * frame.scale && bc_next.x >= bc_box.x + bc_box.width + 16 * frame.scale,
+        "The breadcrumbs are not one 22 px line with chevrons between items");
     workbench.input({bc_box.x + bc_box.width * 0.5f, bc_box.y + bc_box.height * 0.5f, 0, true}, &notes.layout);
     workbench.input({bc_box.x + bc_box.width * 0.5f, bc_box.y + bc_box.height * 0.5f, 0, false, true}, &notes.layout);
     notes.dispatch(workbench);

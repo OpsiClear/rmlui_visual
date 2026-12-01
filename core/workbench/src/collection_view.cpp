@@ -1,5 +1,6 @@
 #include "collection_view.hpp"
 #include "design_tokens.hpp"
+#include "icon_markup.hpp"
 #include "rml_document.hpp"
 
 #include <cmath>
@@ -10,6 +11,12 @@
 #include <utility>
 
 namespace rmlui_visual {
+namespace {
+
+// A deeper row keeps this indent, so a pathological depth cannot grow its markup without bound.
+constexpr std::size_t max_indent_levels = 32;
+
+}
 
 void CollectionView::attach(Rml::ElementDocument& document, std::string_view mount, const Frame& frame) {
     if (root_) restore_scroll_ = scroll_rows();
@@ -26,6 +33,9 @@ void CollectionView::attach(Rml::ElementDocument& document, std::string_view mou
     position(frame.framebuffer_scale);
     set_blocked(frame.blocked);
     if (!visible_) root_->SetProperty("display", "none");
+    // RmlUi orders a new element among its positioned siblings in the next hover pass, before its styles apply, and
+    // never reorders it. Styling it now keeps it above the parts placed before it.
+    document.UpdateDocument();
 }
 
 float CollectionView::scroll_rows() const {
@@ -127,9 +137,6 @@ void CollectionView::present(std::shared_ptr<const CollectionSnapshot> snapshot,
             if (!ids.count(cursor_)) cursor_ = ids.count(selected_) ? selected_ : snapshot_->rows.front().id;
             cursor_index_ = row_index(cursor_);
         }
-        two_lines_ = !snapshot_->tree && std::any_of(snapshot_->rows.begin(), snapshot_->rows.end(), [](const auto& row) {
-            return !row.detail.empty();
-        });
         rebuild();
     }
     const bool shown = !visible_;
@@ -153,8 +160,7 @@ bool CollectionView::position(float ratio) {
     if (!ready()) return changed;
 
     const auto line = design_metric(*root_, "--size-row");
-    const auto pitch = std::max(1.f, std::round((two_lines_ ? 2.f * line : line) *
-        root_->GetContext()->GetDensityIndependentPixelRatio()));
+    const auto pitch = std::max(1.f, std::round(line * root_->GetContext()->GetDensityIndependentPixelRatio()));
     if (row_height_ != pitch) {
         restore_scroll_ = scroll_rows();
         row_height_ = pitch;
@@ -180,7 +186,6 @@ void CollectionView::mount_row(std::size_t index) {
     if (snapshot_->tree) {
         element->SetAttribute("aria-level", std::to_string(row.depth + 1));
         if (row.expanded) element->SetAttribute("aria-expanded", *row.expanded ? "true" : "false");
-        element->SetProperty("padding-left", std::to_string(7 + 10 * std::min<std::size_t>(8, row.depth)) + "dp");
     } else {
         element->SetAttribute("aria-posinset", std::to_string(index + 1));
         element->SetAttribute("aria-setsize", std::to_string(snapshot_->rows.size()));
@@ -189,36 +194,29 @@ void CollectionView::mount_row(std::size_t index) {
     const bool selected = row.id == selected_;
     element->SetClass("selected", selected);
     element->SetAttribute("aria-selected", selected ? "true" : "false");
-    std::string markup;
+    // One line, as VS Code's rows are: a tree's indent and twisty, the swatch in an icon slot, the label with its
+    // description, then the badge.
+    std::string markup = "<span class=\"collection-line\">";
+    const auto levels = std::min(row.depth, max_indent_levels);
     if (snapshot_->tree) {
-        markup = "<span class=\"collection-tree-line\">";
+        for (std::size_t level = 0; level < levels; ++level) markup += "<span class=\"collection-indent\"></span>";
         markup += "<span class=\"collection-disclosure\" aria-hidden=\"true\">";
-        if (row.expanded) markup += *row.expanded ? "−" : "+";
+        if (row.expanded) markup += glyph_markup(*row.expanded ? "$(expand_more)" : "$(chevron_right)");
         markup += "</span>";
         if (row.color) {
+            // The swatch's color is the host's data, so it is the row's only inline color.
             char color[8];
             std::snprintf(color, sizeof(color), "#%06x", static_cast<unsigned>(*row.color & 0xffffff));
-            markup += "<span class=\"collection-swatch\" aria-hidden=\"true\" style=\"background-color:" +
-                std::string(color) + "\"></span>";
+            markup += "<span class=\"collection-icon\" aria-hidden=\"true\"><span class=\"collection-swatch\" "
+                "style=\"background-color:" + std::string(color) + "\"></span></span>";
         }
     }
-    if (snapshot_->tree) {
-        markup += "<span class=\"collection-title\">" + escaped(row.title) + "</span>";
-        if (!row.detail.empty())
-            markup += "<span class=\"collection-detail\">" + escaped(row.detail) + "</span>";
-        if (!row.badge.empty())
-            markup += "<span class=\"collection-badge\" aria-hidden=\"true\">" + escaped(row.badge) + "</span>";
-        markup += "</span>";
-    } else if (!row.badge.empty()) {
-        markup += "<span class=\"collection-line\"><span class=\"collection-title\">" + escaped(row.title) +
-            "</span><span class=\"collection-badge\" aria-hidden=\"true\">" + escaped(row.badge) + "</span></span>";
-        if (!row.detail.empty())
-            markup += "<span class=\"collection-detail\">" + escaped(row.detail) + "</span>";
-    } else {
-        markup += "<span class=\"collection-title\">" + escaped(row.title) + "</span>";
-        if (!row.detail.empty())
-            markup += "<span class=\"collection-detail\">" + escaped(row.detail) + "</span>";
-    }
+    markup += "<span class=\"collection-label\"><span class=\"collection-title\">" + escaped(row.title) + "</span>";
+    if (!row.detail.empty()) markup += "<span class=\"collection-detail\">" + escaped(row.detail) + "</span>";
+    markup += "</span>";
+    if (!row.badge.empty())
+        markup += "<span class=\"collection-badge\" aria-hidden=\"true\">" + escaped(row.badge) + "</span>";
+    markup += "</span>";
     if (row.progress) {
         const auto& progress = *row.progress;
         markup += "<span class=\"collection-progress\" aria-hidden=\"true\">";
@@ -233,7 +231,7 @@ void CollectionView::mount_row(std::size_t index) {
     const auto next = std::next(entry);
     auto* rendered = content_->InsertBefore(std::move(element), next == items_.end() ? nullptr : next->second.element);
     entry->second = {collection_control_id(snapshot_->id, row.id, mount_), rendered,
-        snapshot_->tree && row.expanded ? rendered->GetChild(0)->GetChild(0) : nullptr};
+        snapshot_->tree && row.expanded ? rendered->GetChild(0)->GetChild(static_cast<int>(levels)) : nullptr};
 }
 
 bool CollectionView::sync_rows() {

@@ -400,14 +400,16 @@ struct HeaderMount {
                 if (idx > 0 && items[idx - 1].editor_tab() == item.editor_close() && items[idx - 1].selected)
                     classes += "active-tab ";
             }
-            if (icon && !item.stack_section()) classes += "has-icon ";
+            if (icon && !item.stack_section() && item.editor_tab().empty()) classes += "has-icon ";
             if (item.pinned) classes += "pinned ";
             if (item.dirty) classes += "dirty ";
             if (!classes.empty()) classes.pop_back();
             std::string label;
-            // A section's icon glyph is its twisty, which precedes the title.
+            // A section's icon glyph is its twisty, which precedes the title. An editor tab's icon, such as its pin,
+            // precedes its title too.
             if (item.stack_section() && icon)
                 label = glyph_markup(item.glyph) + "<span class=\"section-title\">" + escaped(item.title) + "</span>";
+            else if (!item.editor_tab().empty() && icon) label = glyph_markup(item.glyph) + escaped(item.title);
             else label = item.glyph.empty() ? escaped(item.title) : glyph_markup(item.glyph);
             if (part_tab(item) && item.editor_tab().empty()) label += "<span class=\"tab-indicator\" />";
             markup += "<button id=\"" + id + "\"" + (classes.empty() ? std::string{} : " class=\"" + classes + "\"") +
@@ -502,13 +504,16 @@ struct HeaderMount {
             const auto& item = items[i];
             const auto& label = item.glyph.empty() ? item.title : item.glyph;
             // Only a glyph that is exactly one token is an icon. A title and other glyphs show literally. A section
-            // shows its twisty icon before its title.
+            // shows its twisty icon before its title, and an editor tab its icon before its title.
             const auto parts = parse_icon_label(item.glyph);
             const bool icon = parts.size() == 1 && !parts.front().icon.empty();
             const bool upper = item.is_title() || item.stack_section() || (part_tab(item) && item.editor_tab().empty());
-            std::string text = icon ? (item.stack_section() ? item.title : std::string{}) : label;
+            const bool titled = item.stack_section() || !item.editor_tab().empty();
+            std::string text = icon ? (titled ? item.title : std::string{}) : label;
             if (upper) text = uppercase(std::move(text));
-            const float icon_width = icon ? design_metric(*root, "--size-icon-s") * scale : 0.f;
+            // An editor tab's icon keeps a gap before its title.
+            const float icon_gap = !item.editor_tab().empty() ? design_metric(*root, "--space-2") : 0.f;
+            const float icon_width = icon ? (design_metric(*root, "--size-icon-s") + icon_gap) * scale : 0.f;
             const float ink = static_cast<float>(Rml::ElementUtilities::GetStringWidth(button, text)) + icon_width;
             const float label_width = ink + decorations + 1;
             // An action's icon button is a control-size square.
@@ -617,13 +622,17 @@ struct BreadcrumbsMount {
         place(root, box, frame.framebuffer_scale);
         if (!visible) root->SetProperty("display", "none");
         activated.reset();
+        // Styled before the next hover pass orders it, as HeaderMount::attach explains.
+        document.UpdateDocument();
     }
 
     void rebuild(std::string_view mount, bool blocked) {
         placed_scale = 0;
         std::string markup;
         for (std::size_t i = 0; i < items.size(); ++i) {
-            if (i > 0) markup += "<span class=\"breadcrumb-sep\" aria-hidden=\"true\">&#8250;</span>";
+            if (i > 0)
+                markup += "<span class=\"breadcrumb-sep\" aria-hidden=\"true\">" + glyph_markup("$(chevron_right)") +
+                    "</span>";
             const auto& item = items[i];
             const auto id = breadcrumb_control_id(mount, item.id);
             markup += "<button id=\"" + escaped(id) + "\" class=\"breadcrumb-item\">" + escaped(item.label) + "</button>";
@@ -664,6 +673,8 @@ struct OverlayMount {
         rebuild(frame.blocked);
         position(frame.scale, frame.framebuffer_scale);
         if (!visible) root->SetProperty("display", "none");
+        // Styled before the next hover pass orders it, as HeaderMount::attach explains.
+        document.UpdateDocument();
     }
 
     void rebuild(bool blocked) {
@@ -676,7 +687,7 @@ struct OverlayMount {
             "<span class=\"overlay-title\">" + escaped(spec.title) + "</span>";
         if (spec.dismissible) {
             markup += "<button id=\"" + escaped(overlay_control_id(spec.id)) +
-                "\" class=\"overlay-close\">&#215;</button>";
+                "\" class=\"overlay-close has-icon\">" + glyph_markup("$(close)") + "</button>";
         }
         markup += "</div>";
         if (!spec.message.empty()) markup += "<div class=\"overlay-message\">" + escaped(spec.message) + "</div>";
@@ -1753,7 +1764,8 @@ bool Workbench::reload() {
         auto more = candidate->CreateElement("button");
         more->SetId(toolbar_overflow_id);
         more->SetClass("toolbar-more", true);
-        more->SetInnerRML("<span class=\"focus-ring\" />&#8230;");
+        more->SetClass("has-icon", true);
+        more->SetInnerRML("<span class=\"focus-ring\" />" + glyph_markup("$(more_horiz)"));
         more->SetProperty("display", "none");
         auto* toolbar_more = toolbar->AppendChild(std::move(more));
         auto collections = p.collections;
