@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstddef>
+#include <deque>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -175,8 +176,8 @@ class ViewportModule final : public Module {
     double depth_scale_ = 1;
     std::array<double, 4> clear_color_ = test_scene_clear_color;
     std::size_t subscription_ = 0;
-    // The last refused or failed drag commit or copy, until it is taken.
-    std::optional<OperatorResult> refusal_;
+    // The refused or failed drag commits and copies in the order they happened, until each is taken.
+    std::deque<OperatorResult> refusals_;
     // The document revision and the selection the views were last invalidated for.
     std::uint64_t seen_revision_ = 0;
     Selection seen_selection_;
@@ -201,9 +202,10 @@ public:
     bool tick(ModuleContext& context) override;
     // The first view, or null.
     ViewportView* view();
-    // The last refused or failed Ctrl+drag commit or copy, once, as InspectorModule::take_refusal() gives its own: a
-    // reason for the user and the caught exception's message in error for the host's log. A drag whose commit was
-    // refused or threw ends there. Exceptions from these runs never leave the module.
+    // The next refused or failed Ctrl+drag commit or copy, once, in the order they happened, as
+    // InspectorModule::take_refusal() gives its own: one per call, each with a reason for the user and the caught
+    // exception's message in error for the host's log. A drag whose commit was refused or threw ends there.
+    // Exceptions from these runs never leave the module.
     std::optional<OperatorResult> take_refusal();
     // The first view, then its copies in creation order.
     std::vector<ViewportView*> views();

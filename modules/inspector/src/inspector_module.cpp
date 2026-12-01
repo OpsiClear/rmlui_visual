@@ -85,7 +85,7 @@ void InspectorModule::attach(ModuleContext& context) {
             // The interaction comes from the controller's dispatch, which an exception must not cross.
             auto result = run_guarded(context_->operators,
                 [this] { return context_->operators.run(add_object_operator); }, context_->translate);
-            if (!result) refusal_ = std::move(result);
+            if (!result) refusals_.push_back(std::move(result));
         }
     };
     context.views.register_view(std::move(outliner));
@@ -116,7 +116,7 @@ void InspectorModule::detach(ModuleContext& context) {
     outliner_selection_.clear();
     tree_ = CollectionTree(outliner_view);
     outliner_changed_ = false;
-    refusal_.reset();
+    refusals_.clear();
     context_ = nullptr;
 }
 
@@ -125,9 +125,11 @@ bool InspectorModule::tick(ModuleContext&) {
 }
 
 std::optional<OperatorResult> InspectorModule::take_refusal() {
-    auto refused = pane_ ? pane_->take_refusal() : std::nullopt;
-    auto own = std::exchange(refusal_, std::nullopt);
-    return refused ? std::move(refused) : std::move(own);
+    if (auto refused = pane_ ? pane_->take_refusal() : std::nullopt) return refused;
+    if (refusals_.empty()) return {};
+    auto refused = std::move(refusals_.front());
+    refusals_.pop_front();
+    return refused;
 }
 
 }

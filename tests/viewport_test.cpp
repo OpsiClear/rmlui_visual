@@ -1482,6 +1482,28 @@ int main() {
             check_no_device_errors();
             check(content.messages.empty(), "RmlUi logged a message");
         }},
+        {"a_second_refusal_waits_for_the_next_take", [] {
+            // Two copies that fail before the host takes a refusal give two refusals, one per take, so both reasons
+            // and both errors reach the host.
+            Fixture f;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto outside = content.host->GetOwnerDocument()->CreateElement("div");
+            f.context.content = outside.get();
+            check(!f.views.split_editor(viewport_view, SplitDirection::Right) &&
+                !f.views.split_editor(viewport_view, SplitDirection::Down), "A copy that could not mount was split");
+            f.context.content = content.host;
+            const auto first = viewport.take_refusal();
+            const auto second = viewport.take_refusal();
+            check(first && second && first->reason == "The view could not be copied." &&
+                second->reason == first->reason && !first->error.empty() && second->error == first->error &&
+                !viewport.take_refusal(), "Two failed copies did not give two refusals, one per take");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
         {"focus_waits_for_the_first_place", [] {
             // The controller focuses a new copy before its first layout, so a view focused before it is mounted takes
             // the focus when it is first placed.

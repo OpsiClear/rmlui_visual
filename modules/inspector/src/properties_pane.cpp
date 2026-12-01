@@ -7,6 +7,7 @@
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Event.h>
 
+#include <algorithm>
 #include <utility>
 
 namespace rmlui_visual {
@@ -163,10 +164,19 @@ void InspectorModule::PropertiesPane::ProcessEvent(Rml::Event& event) {
     }, context_.translate);
     if (result) {
         shown->second = draft;
-        refusal_.reset();
+        // A caught exception still reaches the host's log.
+        refusals_.erase(std::remove_if(refusals_.begin(), refusals_.end(),
+            [](const OperatorResult& refused) { return refused.error.empty(); }), refusals_.end());
     } else {
-        refusal_ = std::move(result);
+        refusals_.push_back(std::move(result));
     }
+}
+
+std::optional<OperatorResult> InspectorModule::PropertiesPane::take_refusal() {
+    if (refusals_.empty()) return {};
+    auto refused = std::move(refusals_.front());
+    refusals_.pop_front();
+    return refused;
 }
 
 }

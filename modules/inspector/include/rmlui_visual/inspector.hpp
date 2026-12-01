@@ -5,6 +5,7 @@
 #include <rmlui_visual/property_panel.hpp>
 
 #include <cstddef>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <string>
@@ -76,8 +77,8 @@ class InspectorModule final : public Module {
     Selection outliner_selection_;
     // Set when a disclosure changed the Outliner, which the next frame shows.
     bool outliner_changed_ = false;
-    // The Outliner's last refused or failed Add Cube, until it is taken.
-    std::optional<OperatorResult> refusal_;
+    // The Outliner's refused or failed Add Cube runs in the order they happened, until each is taken.
+    std::deque<OperatorResult> refusals_;
     std::size_t subscription_ = 0;
 
 public:
@@ -88,8 +89,10 @@ public:
     void detach(ModuleContext& context) override;
     // Asks for another frame after a disclosure collapsed or expanded a row.
     bool tick(ModuleContext& context) override;
-    // The last refused or failed Properties commit, or else the Outliner's last refused or failed Add Cube, once.
-    // Nothing when nothing was refused since the last call or a later commit applied. Its reason is a full sentence,
+    // The next refused or failed Properties commit, or else the Outliner's next refused or failed Add Cube, once,
+    // in the order they happened. Each call takes one, so a host that takes one per frame shows each in turn, and
+    // nothing when every refusal was taken. A commit that applies drops the earlier commit refusals that carry no
+    // error, whose reasons it outdates, and keeps those whose error the log must see. Its reason is a full sentence,
     // which a host shows, as the studio does in its status bar, and its error is the message of the exception that
     // the module caught, for the host's log. Exceptions from these runs never leave the module.
     std::optional<OperatorResult> take_refusal();
