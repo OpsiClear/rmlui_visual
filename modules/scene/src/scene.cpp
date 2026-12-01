@@ -73,8 +73,8 @@ ActionStatus disabled(std::string reason) {
 std::vector<std::string> in_document_order(const Document& document, const std::vector<std::string>& ids) {
     const std::unordered_set<std::string_view> wanted(ids.begin(), ids.end());
     std::vector<std::string> ordered;
-    for (auto& id : document.objects())
-        if (wanted.count(id)) ordered.push_back(std::move(id));
+    for (const auto& id : document.preorder())
+        if (wanted.count(id)) ordered.push_back(id);
     return ordered;
 }
 

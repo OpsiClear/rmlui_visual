@@ -3,7 +3,10 @@
 #include "check.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <string>
+#include <vector>
 
 using namespace rmlui_visual;
 
@@ -440,19 +443,120 @@ void world_matrices_compose_the_ancestors() {
     Transform turned;
     turned.rotation_degrees = {90, 0, 90};
     check(maps(transform_matrix(turned), {0, 1, 0}, {0, 0, 1}), "the rotation is not Rz * Ry * Rx");
-    check(maps(object_world_matrix(f.document, "cube-3"), {0, 0, 0}, {1, 0, 0}) &&
-        parent_world_matrix(f.document, "cube-3") == identity_matrix, "a root's world matrix is not its own");
+    const EvaluatedView view(f.document);
+    check(maps(object_world_matrix(view, "cube-3"), {0, 0, 0}, {1, 0, 0}) &&
+        parent_world_matrix(view, "cube-3") == identity_matrix, "a root's world matrix is not its own");
     f.parent("cube-2", "cube-1");
     f.parent("cube-3", "cube-2");
     // cube-1 > cube-2 > cube-3, with a non-uniform scale on cube-3 and a turn on cube-2.
-    const auto world = object_world_matrix(f.document, "cube-3");
+    const auto world = object_world_matrix(view, "cube-3");
     check(maps(world, {0, 0, 0}, {1, 2, 0}) && maps(world, {1, 0, 0}, {1, 4, 0}) && maps(world, {0, 1, 0}, {0, 2, 0}),
         "cube-3's world matrix does not compose three levels");
-    check(maps(parent_world_matrix(f.document, "cube-3"), {1, 0, 0}, {1, 2, 0}) &&
-        parent_world_matrix(f.document, "cube-3") == object_world_matrix(f.document, "cube-2"),
+    check(maps(parent_world_matrix(view, "cube-3"), {1, 0, 0}, {1, 2, 0}) &&
+        parent_world_matrix(view, "cube-3") == object_world_matrix(view, "cube-2"),
         "cube-3's parent world matrix is not cube-2's world matrix");
-    check(object_world_matrix(f.document, "cube-9") == identity_matrix &&
-        parent_world_matrix(f.document, "cube-1") == identity_matrix, "an unknown object or a root is not identity");
+    check(object_world_matrix(view, "cube-9") == identity_matrix &&
+        parent_world_matrix(view, "cube-1") == identity_matrix, "an unknown object or a root is not identity");
+    check(object_world_matrix(f.document, "cube-3") == world &&
+        parent_world_matrix(f.document, "cube-3") == parent_world_matrix(view, "cube-3"),
+        "the document's world matrices are not the view's without providers");
+    const WorldMatrices worlds(view);
+    check(worlds.world("cube-3") == world && worlds.parent_world("cube-3") == parent_world_matrix(view, "cube-3") &&
+        worlds.world("cube-9") == identity_matrix && worlds.parent_world("cube-1") == identity_matrix,
+        "the cached world matrices are not the computed ones");
+}
+
+// cube-1 holds cube-2. The provider moves cube-1 to x = 3 plus the time in flicks, and counts the view's questions
+// about its revision, which the view asks on every read.
+void world_matrices_read_the_view() {
+    Fixture f;
+    f.add(2);
+    f.parent("cube-2", "cube-1");
+    int asked = 0;
+    EvaluatedView view(f.document);
+    EvaluationProvider provider;
+    provider.id = "move";
+    provider.evaluate = [](const Document&, Time time, OverrideSink& sink) {
+        Transform moved;
+        moved.translation.x = 3 + static_cast<double>(time.flicks);
+        sink.set("cube-1", object_transform_property, moved);
+    };
+    provider.revision = [&asked] {
+        ++asked;
+        return std::uint64_t(1);
+    };
+    view.add_provider(std::move(provider));
+    check(object_world_matrix(view, "cube-2")[12] == 3 && parent_world_matrix(view, "cube-2")[12] == 3,
+        "cube-2's world matrix did not read cube-1's override");
+    check(object_world_matrix(f.document, "cube-2")[12] == 0, "the document's world matrix read an override");
+    WorldMatrices worlds(view);
+    auto before = asked;
+    const auto first = worlds.world("cube-2");
+    const auto computed = asked - before;
+    before = asked;
+    check(worlds.world("cube-2") == first && asked - before < computed,
+        "an unchanged revision did not reuse the world matrix");
+    check(first == object_world_matrix(view, "cube-2"), "the cached world matrix is not the view's");
+    view.set_time(Time{4});
+    check(worlds.world("cube-2")[12] == 7 && worlds.parent_world("cube-2")[12] == 7,
+        "a time change left the cached world matrices stale");
+    check(f.move("cube-2", 1) && worlds.world("cube-2")[12] == 8, "a document change left the world matrix stale");
+    check(f.transform("cube-1").translation.x == 0, "reading the view wrote the override to the document");
+}
+
+// The scene's polls and writes read stored values, so the memo keys need no evaluated revision. A value shown by a
+// provider is stored when an operator writes it, and a stored value adds no step.
+void scene_operators_read_stored_values() {
+    Fixture f(true);
+    f.add(2);
+    EvaluatedView view(f.document);
+    EvaluationProvider provider;
+    provider.id = "drive";
+    provider.evaluate = [](const Document&, Time time, OverrideSink& sink) {
+        const auto t = static_cast<double>(time.flicks);
+        Transform moved;
+        moved.translation.x = 3 + t;
+        sink.set("cube-1", object_transform_property, moved);
+        sink.set("cube-1", object_color_property, DocumentColor{0.5, 0.5, t / 10, 1});
+        sink.set("cube-1", object_name_property, "Driven " + std::to_string(time.flicks));
+    };
+    view.add_provider(std::move(provider));
+    f.context.evaluated = &view;
+    f.selection.replace({"cube-1", "cube-2"}, "cube-2");
+    const auto statuses = [&] {
+        std::vector<std::string> found;
+        for (const auto id : {add_object_operator, delete_object_operator, set_transform_operator,
+                 rename_object_operator, set_parent_operator, clear_parent_operator, set_color_operator}) {
+            const auto status = f.actions.status(id);
+            found.push_back((status.enabled ? "on " : "off ") + status.disabled_reason);
+        }
+        return found;
+    };
+    const auto at_zero = statuses();
+    view.set_time(Time{5});
+    check(statuses() == at_zero, "a poll changed with the evaluated time");
+    f.context.evaluated = nullptr;
+    check(statuses() == at_zero, "a poll changed without the evaluated view");
+    f.context.evaluated = &view;
+    const auto shown = [&](std::string_view property) { return *view.get("cube-1", property); };
+    const auto transform = std::get<Transform>(shown(object_transform_property));
+    const auto color = std::get<DocumentColor>(shown(object_color_property));
+    const auto name = std::get<std::string>(shown(object_name_property));
+    const OperatorParams object{{"object", std::string("cube-1")}};
+    auto with = [&](const char* parameter, DocumentValue value) {
+        auto params = object;
+        params[parameter] = std::move(value);
+        return params;
+    };
+    check(f.operators.run(set_transform_operator, with("transform", Transform{})) && !f.undo.can_undo(),
+        "the stored transform added a step");
+    check(f.operators.run(set_transform_operator, with("transform", transform)) && f.transform("cube-1") == transform,
+        "the shown transform was not stored");
+    check(f.operators.run(set_color_operator, with("color", color)) && f.color("cube-1") == color,
+        "the shown color was not stored");
+    check(f.operators.run(rename_object_operator, with("name", name)) && f.name("cube-1") == name,
+        "the shown name was not stored");
+    check(f.undo.undo() && f.undo.undo() && f.undo.undo() && !f.undo.can_undo(), "the writes were not three steps");
 }
 
 void parent_cycle_is_disabled_with_a_reason() {
@@ -925,6 +1029,8 @@ int main() {
         {"parenting_carries_selected_descendants", parenting_carries_selected_descendants},
         {"unknown_ids_are_refused_with_reasons", unknown_ids_are_refused_with_reasons},
         {"world_matrices_compose_the_ancestors", world_matrices_compose_the_ancestors},
+        {"world_matrices_read_the_view", world_matrices_read_the_view},
+        {"scene_operators_read_stored_values", scene_operators_read_stored_values},
         {"set_parent_stops_at_the_depth_cap", set_parent_stops_at_the_depth_cap},
         {"set_color_on_the_selection_is_one_step", set_color_on_the_selection_is_one_step},
         {"equal_color_adds_no_step", equal_color_adds_no_step},

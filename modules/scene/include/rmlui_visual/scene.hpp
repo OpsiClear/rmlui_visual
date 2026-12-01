@@ -4,8 +4,11 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace rmlui_visual {
 
@@ -36,10 +39,28 @@ Matrix4 transform_matrix(const Transform& transform);
 // The product a * b, which applies b first.
 Matrix4 matrix_product(const Matrix4& a, const Matrix4& b);
 // Transforms are relative to the parent, so an object's world matrix is its parent's world matrix times its own
-// transform's matrix. An object without a transform property counts as the identity, as does an unknown ID.
-Matrix4 object_world_matrix(const Document& document, std::string_view object);
+// transform's matrix, with each transform as the view shows it. An object without a transform property counts as
+// the identity, as does an unknown ID.
+Matrix4 object_world_matrix(const EvaluatedView& view, std::string_view object);
 // The world matrix of the object's parent: the identity for a root or an unknown ID.
+Matrix4 parent_world_matrix(const EvaluatedView& view, std::string_view object);
+// The same over the stored transforms.
+Matrix4 object_world_matrix(const Document& document, std::string_view object);
 Matrix4 parent_world_matrix(const Document& document, std::string_view object);
+
+// World matrices cached until the view's revision changes, each computed once from its parent's. A time change
+// advances the revision as a document change does, so neither leaves a stale matrix. The view must outlive it.
+class WorldMatrices {
+    const EvaluatedView& view_;
+    mutable std::uint64_t revision_ = 0;
+    mutable std::unordered_map<std::string, Matrix4> cache_;
+
+public:
+    explicit WorldMatrices(const EvaluatedView& view);
+    // The identity for an unknown ID. Valid until the view's revision changes.
+    const Matrix4& world(std::string_view object) const;
+    Matrix4 parent_world(std::string_view object) const;
+};
 
 // Registers the object operators, each with a declared schema. Transforms are relative to the parent, and moving
 // an object keeps its transform, so it moves with its new parent. An operator finds its object in the "object"

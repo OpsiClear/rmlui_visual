@@ -3,6 +3,7 @@
 #include <rmlui_visual/actions.hpp>
 #include <rmlui_visual/context_keys.hpp>
 #include <rmlui_visual/document.hpp>
+#include <rmlui_visual/evaluated_view.hpp>
 #include <rmlui_visual/object_types.hpp>
 #include <rmlui_visual/operators.hpp>
 #include <rmlui_visual/selection.hpp>
@@ -11,6 +12,7 @@
 #include <rmlui_visual/workbench.hpp>
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -47,7 +49,17 @@ struct ModuleContext {
     // The object types that modules register on attach and remove on detach, which the host may also change between
     // frames. Null lists and selects every object.
     ObjectTypes* types = nullptr;
+    // Values as shown at the host's time. Null: each module reads through a pass-through view of its own.
+    EvaluatedView* evaluated = nullptr;
 };
+
+// The context's view, or else fallback, created over context.document on first use. A module keeps fallback as a
+// member and resets it on detach.
+inline const EvaluatedView& evaluated_view(const ModuleContext& context, std::unique_ptr<EvaluatedView>& fallback) {
+    if (context.evaluated) return *context.evaluated;
+    if (!fallback) fallback = std::make_unique<EvaluatedView>(context.document);
+    return *fallback;
+}
 
 // A linked feature. attach() registers its contributions and detach() removes every one of them, so a module
 // can attach again. Hosts attach modules after creating the workbench and detach them in reverse order before

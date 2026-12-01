@@ -6,6 +6,7 @@
 
 #include "check.hpp"
 
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -535,6 +536,26 @@ void shown_objects_cut_hidden_subtrees() {
         "the shown objects did not follow the registry");
 }
 
+// A context without a view reads through the module's own fallback, which shows the stored values, and a lent view
+// wins over it.
+void evaluated_view_falls_back_to_the_document() {
+    Fixture f;
+    std::unique_ptr<EvaluatedView> fallback;
+    const auto& own = evaluated_view(f.context, fallback);
+    check(fallback && &own == fallback.get() && &own.document() == &f.document,
+        "no lent view did not give a fallback over the context's document");
+    check(&evaluated_view(f.context, fallback) == &own, "a second call made another fallback");
+    const auto* shown = own.get("cube-1", object_name_property);
+    check(shown && *shown == *f.document.get("cube-1", object_name_property),
+        "the fallback did not show the stored name");
+    f.operators.run(rename_object_operator, {{"object", std::string("cube-1")}, {"name", std::string("Box")}});
+    shown = own.get("cube-1", object_name_property);
+    check(shown && std::get<std::string>(*shown) == "Box", "the fallback did not follow the document");
+    EvaluatedView lent(f.document);
+    f.context.evaluated = &lent;
+    check(&evaluated_view(f.context, fallback) == &lent, "the fallback won over a lent view");
+}
+
 }
 
 int main() {
@@ -739,5 +760,6 @@ int main() {
         {"object_types_refuse_bad_registrations", object_types_refuse_bad_registrations},
         {"object_types_carry_their_revision", object_types_carry_their_revision},
         {"shown_objects_cut_hidden_subtrees", shown_objects_cut_hidden_subtrees},
+        {"evaluated_view_falls_back_to_the_document", evaluated_view_falls_back_to_the_document},
     });
 }

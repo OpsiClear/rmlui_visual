@@ -176,5 +176,35 @@ int main() {
                 });
             });
         }},
+        {"world_matrices_are_linear", [] {
+            // Chains 64 deep, each object moved by one along x from its parent, read children first so most reads
+            // walk up to a cached ancestor. Each run starts with an empty cache.
+            struct Chains {
+                Document document;
+                EvaluatedView view{document};
+                explicit Chains(int n) {
+                    Change change;
+                    Transform step;
+                    step.translation.x = 1;
+                    for (int i = 0; i < n; ++i) {
+                        auto id = "cube-" + std::to_string(i);
+                        if (i % 64) change.create_child("cube-" + std::to_string(i - 1), id, cube_object_type,
+                            {{object_transform_property, step}});
+                        else change.create(id, cube_object_type, {{object_transform_property, step}});
+                    }
+                    document.apply(change);
+                }
+            };
+            linear("world matrices are not linear", [](int n) {
+                auto chains = std::make_shared<Chains>(n);
+                return timed([] {}, [chains, n] {
+                    const WorldMatrices worlds(chains->view);
+                    const auto& order = chains->document.preorder();
+                    for (auto at = order.rbegin(); at != order.rend(); ++at) worlds.world(*at);
+                    check(worlds.world("cube-" + std::to_string(n - 1))[12] == (n - 1) % 64 + 1,
+                        "the last chain's end is not at its depth");
+                });
+            });
+        }},
     });
 }
