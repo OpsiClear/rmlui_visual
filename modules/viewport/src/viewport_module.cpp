@@ -185,10 +185,11 @@ void ViewportModule::point(ViewportView& view, const ViewportPointer& pointer) {
     auto& selection = context_->selection;
     const auto& camera = view.camera();
     const int width = view.texture_width(), height = view.texture_height();
+    const auto revision = selection.revision();
     if (pointer.kind == ViewportPointer::Kind::Box) {
-        const auto boxed = renderer_->pick_rect(camera, width, height, pointer.box);
-        if (!pointer.shift) selection.clear();
-        for (const auto& object : boxed) selection.add(object);
+        auto boxed = renderer_->pick_rect(camera, width, height, pointer.box);
+        if (pointer.shift) selection.add_all(boxed);
+        else selection.replace(std::move(boxed));
     } else if (const auto hit = renderer_->pick(camera, width, height, pointer.x, pointer.y)) {
         if (pointer.ctrl) selection.toggle(*hit);
         else if (pointer.shift) selection.add(*hit);
@@ -196,6 +197,8 @@ void ViewportModule::point(ViewportView& view, const ViewportPointer& pointer) {
     } else if (!pointer.ctrl && !pointer.shift) {
         selection.clear();
     }
+    // The picture shows only the selection, so a pick that leaves it unchanged needs no render.
+    if (selection.revision() == revision) return;
     for (const auto& entry : views_) entry.view->invalidate();
 }
 

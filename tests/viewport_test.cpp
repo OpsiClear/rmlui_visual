@@ -802,6 +802,17 @@ int main() {
             box({std::min(first[0], second[0]) - 5, std::min(first[1], second[1]) - 5},
                 {std::max(first[0], second[0]) + 5, std::max(first[1], second[1]) + 5});
             check(selected({"cube-1", "cube-2"}, "cube-2"), "A box around both did not select both");
+            // A box over the selected set leaves the selection's revision, so the view needs no render.
+            const auto revision = f.selection.revision();
+            viewport.tick(f.context);
+            view.place({0, 0, target_width, target_height}, 1);
+            check(!view.needs_render() && !viewport.tick(f.context), "The view needs a render after it was placed");
+            box({std::min(first[0], second[0]) - 5, std::min(first[1], second[1]) - 5},
+                {std::max(first[0], second[0]) + 5, std::max(first[1], second[1]) + 5});
+            check(selected({"cube-1", "cube-2"}, "cube-2") && f.selection.revision() == revision,
+                "A box over the selected set changed the selection's revision");
+            check(!view.needs_render(), "A box over the selected set invalidated the view");
+            check(!viewport.tick(f.context), "A box over the selected set asked for a frame");
             box(empty, {empty[0] + 3, empty[1] + 3});
             check(f.selection.empty(), "A box around nothing did not clear the selection");
             check(!f.undo.can_undo(), "Selecting changed the document");
