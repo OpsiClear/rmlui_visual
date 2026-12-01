@@ -702,7 +702,11 @@ void WorkbenchController::flush_editor_focus(Workbench& workbench) {
     const auto it = views_.find(view);
     if (it != views_.end() && it->second.descriptor.on_focus) {
         const auto on_focus = it->second.descriptor.on_focus;
-        if (on_focus()) return;
+        // A view that took focus has it in the host's content, so the workbench lets go of the tab the click focused.
+        if (on_focus()) {
+            workbench.clear_focus();
+            return;
+        }
     }
     if (const auto group = editors_.location(view)) workbench.focus_control(editor_tab_control(*group, view));
 }

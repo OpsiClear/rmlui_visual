@@ -152,12 +152,17 @@ public:
     // Views registered with ViewArea::Editor stay out of the ViewLayout and open as tabs in editor groups that the
     // controller owns, in the focused group when open_by_default is set. They ignore when, collection, container and
     // move_targets. Their tabs are not persisted and are not part of ViewLayout::serialize(). unregister_view()
-    // closes a view's tab, reports on_visibility_changed(false) when it showed, and does not run on_close.
+    // closes a view's tab, reports on_visibility_changed(false) when it showed, and does not run on_close. When an
+    // editor view's on_focus returns true, the view took keyboard focus in the host's content, and the controller
+    // clears the workbench's focus.
     // place_editors() lays them out inside area, in logical coordinates: a tab strip per group, sashes between
     // groups, and each selected view's body through on_layout. Call it after present(), whose scale, blocked state
-    // and translate it uses, and before dispatch(); that translate must stay valid through dispatch(). Hosts that
-    // draw their own editors never call it, and then dispatch() leaves editor tab gestures to them. On a frame that
-    // calls it, dispatch() drains every editor tab gesture, so the host draws no editor tab strips of its own.
+    // and translate it uses, either before or after dispatch(); that translate must stay valid through dispatch().
+    // Called after, dispatch() acts on the groups that the previous frame placed, which are the ones the user saw,
+    // and each view's on_layout sees the frame's gestures in the same frame; the tab menu may then be placed twice on
+    // the frame that opens it. Hosts that draw their own editors never call it, and then dispatch() leaves editor tab
+    // gestures to them. On a frame that calls it, or that follows one that did, dispatch() drains every editor tab
+    // gesture, so the host draws no editor tab strips of its own.
     void place_editors(Workbench& workbench, const Rect& area);
     // Opens the view's tab in the focused group, or selects it where it is open.
     bool open_editor(std::string_view view);
