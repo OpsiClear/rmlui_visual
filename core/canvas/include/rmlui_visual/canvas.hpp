@@ -20,6 +20,12 @@ struct CanvasPoint {
     double x = 0, y = 0;
 };
 
+// Device pixels count from content 0, not from the view's origin. While |origin.x * scale_x * ratio| plus the content
+// box's width and canvas_cull_margin, all in device pixels, reaches 2^52, or the same sum for y does, a double no
+// longer holds whole pixels there: the canvas draws nothing, hit(), hit_rect() and item_bounds() find nothing, presses
+// and wheels give no events, describe_accessibility() publishes nothing and only a focused widget container stays,
+// until the view comes back. Within the limit, an item far from the view is culled and one reaching into it draws
+// clipped to the visible tiles.
 inline constexpr double canvas_min_scale = 1e-6, canvas_max_scale = 1e6;
 
 // Content (x, y) appears at view ((x - origin.x) * scale_x, (y - origin.y) * scale_y). View coordinates are dp from
@@ -164,11 +170,13 @@ public:
     // Throws std::invalid_argument for a non-finite origin or a scale outside the limits.
     void set_view(const CanvasView& view);
     const CanvasView& view() const;
-    // Replaces a layer's items. Layers draw in ascending order, then by name; items in vector order. The same pointer
-    // again changes nothing but the order. Throws std::invalid_argument for an empty layer name, a null layer, an
-    // empty or duplicate item ID ("Duplicate canvas item ID: " + id, across all layers), a wrong point count ("Wrong
-    // point count for canvas item: " + id), a non-finite point or size, a negative size, or an unknown color ID
-    // ("Unknown color ID: " + id), and then keeps the previous items.
+    // Replaces a layer's items. Layers draw in ascending order, then by name. Within a layer the shapes draw in vector
+    // order and the layer's Text items above all of them, those that share a glyph texture in vector order, so a shape
+    // that must cover text goes in a higher layer. Hit testing still takes the later item of a layer as the topmost.
+    // The same pointer again changes nothing but the order. Throws std::invalid_argument for an empty layer name, a
+    // null layer, an empty or duplicate item ID ("Duplicate canvas item ID: " + id, across all layers), a wrong point
+    // count ("Wrong point count for canvas item: " + id), a non-finite point or size, a negative size, or an unknown
+    // color ID ("Unknown color ID: " + id), and then keeps the previous items.
     void set_layer(std::string_view layer, int order, CanvasLayer items);
     bool remove_layer(std::string_view layer);
     // The IDs of the selected items, which draw with their selected colors. IDs of no item are kept and ignored. The
@@ -218,9 +226,9 @@ public:
     // the canvas while its element has keyboard focus: Enter on a focused item gives Activate, and every other key
     // gives Key.
     // Focus reports that the canvas element gained keyboard focus, or lost it with left set, from anywhere, a widget
-    // on the canvas included, or with the element when RmlUi destroys it (a press gains it before its Down), and that an accessibility request moved item focus
-    // (see handle_accessibility()). Neither focus_item() nor a key queues Focus: item focus moves only when the host
-    // moves it, so the host already knows.
+    // on the canvas included, or with the element when RmlUi destroys it (a press gains it before its Down), and that
+    // an accessibility request moved item focus (see handle_accessibility()). Neither focus_item() nor a key queues
+    // Focus: item focus moves only when the host moves it, so the host already knows.
     std::vector<CanvasEvent> take_events();
     // Empty when no item is focused or the focused item is gone. Item focus is state the host sets and the canvas does
     // not draw: the host draws its own highlight at item_bounds(), in the theme's focusBorder color.
@@ -256,11 +264,13 @@ public:
     // under parent, with the visible content box as bounds, then one ListItem per item with an accessible name whose
     // drawn pixels meet the visible content box, in drawing order: "host/canvas/<id>/item/<item id>", named with
     // accessible_name passed through verbatim (the canvas renders no $(icon) tokens), selected as set_selection()
-    // says, focusable and invokable, with the drawn pixels clipped to the visible
-    // content box as bounds. Bounds are in the frame's logical pixels: framebuffer pixels divided by
-    // framebuffer_scale, the Frame's. An item out of view is not published, the focused one included; the cost follows
-    // the items near the visible content box, not the layers. While the canvas element has keyboard focus,
-    // frame.focused names the focused item, or the list when the focused item is not published or there is none.
+    // says, focusable and invokable, with the drawn pixels clipped to the visible content box as bounds. Bounds are in
+    // the frame's logical pixels: framebuffer pixels divided by framebuffer_scale, the Frame's. The canvas measures
+    // them in its own RmlUi context's pixels, so a canvas in a host's content context publishes window bounds only
+    // when that context's origin is the window framebuffer's origin. An item out of view is not published, the focused
+    // one included; the cost follows the items near the visible content box, not the layers. While the canvas element
+    // has keyboard focus, frame.focused names the focused item, or the list when the focused item is not published or
+    // there is none.
     // RmlUi keeps one focus element per context, so a host with a content context beside the workbench's blurs the
     // content context's focus when keyboard input moves to the workbench; otherwise the canvas keeps reporting focus.
     // A detached or hidden canvas, one without layout, and a framebuffer_scale that is not positive and finite
@@ -269,11 +279,14 @@ public:
     void describe_accessibility(AccessibilityFrame& frame, std::string_view parent, float framebuffer_scale) const;
     // Handles a request from Workbench::take_accessibility_requests() for one of this canvas's item controls, against
     // the current items. Focus, Select, AddSelection and RemoveSelection move item focus to the item and keyboard focus
-    // to the canvas element, and queue one Focus event; the host owns selection and reads the Focus event. Invoke
-    // queues Activate for the item and moves no focus. Focus on the list moves keyboard focus to the canvas element and
-    // keeps the focused item; it queues one Focus event when the element gains focus and none when it had it. False,
-    // with nothing changed, for another action on the list or an item, any other control, an item that is gone or has
-    // no accessible name, and a detached or hidden canvas.
+    // to the canvas element, and queue one Focus event that names the item and carries no action. The host owns the
+    // selection: when this returns true, the host applies request.action to its own selection for the item the Focus
+    // event names (Select replaces the selection with it, AddSelection adds it, RemoveSelection removes it, and Focus
+    // leaves the selection as it is) and passes the result to set_selection(). Invoke queues Activate for the item and
+    // moves no focus. Focus on the list moves keyboard focus to the canvas element and keeps the focused item; it
+    // queues one Focus event when the element gains focus and none when it had it. False, with nothing changed, for
+    // another action on the list or an item, any other control, an item that is gone or has no accessible name, and a
+    // detached or hidden canvas.
     bool handle_accessibility(const AccessibilityRequest& request);
 };
 

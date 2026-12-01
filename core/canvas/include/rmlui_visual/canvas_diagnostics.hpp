@@ -6,7 +6,7 @@
 
 namespace rmlui_visual {
 
-// Interim: the timeline plan deletes this header with its consumers.
+// Interim: deleted, with its consumers, when a real consumer replaces them.
 struct CanvasDiagnostics {
     std::size_t clips = 1000;      // rounded rectangles in rows of 40, each labelled "Clip <n>"
     double frames_per_clip = 24;   // content x units per clip slot

@@ -142,9 +142,10 @@ public:
 };
 
 // The studio's host state. ~Studio() releases the input router, restores the window callbacks it replaced, detaches the
-// modules in reverse order, destroys the Canvas Diagnostics view and removes the content context. The members then go in reverse order, so the interim
-// animation removes its provider and types before the type registry and the evaluated view go, the evaluated view
-// goes before the document it reads, the workbench and its backend go before the device, and the job system goes last.
+// modules in reverse order, destroys the Canvas Diagnostics view, removes the content press listener and removes the
+// content context. The members then go in reverse order, so the interim animation removes its provider and types before
+// the type registry and the evaluated view go, the evaluated view goes before the document it reads, the workbench and
+// its backend go before the device, and the job system goes last.
 struct Studio {
     GLFWwindow* window;
     // Whether something outside the frames asks for one: the job system's wake callback sets it from a worker thread

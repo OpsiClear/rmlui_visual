@@ -309,7 +309,8 @@ void comparison_catches_real_differences() {
                 {f + 1 + shift, bottom}};
             link.style.stroke = "charts.purple";
             link.style.stroke_dp = 1.5f;
-            canvas.set_layer("links", 3, std::make_shared<const std::vector<CanvasItem>>(std::vector<CanvasItem>{link}));
+            canvas.set_layer("links", 3,
+                std::make_shared<const std::vector<CanvasItem>>(std::vector<CanvasItem>{link}));
         };
     };
     const auto reference = compare(gl, draw(Renderer::Dawn, 1, moved([](const std::string&) { return false; })));

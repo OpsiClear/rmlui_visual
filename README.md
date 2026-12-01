@@ -2103,7 +2103,10 @@ does not apply to its drawing.
 `set_layer(name, order, items)` replaces a layer with an immutable
 `CanvasLayer`, a `shared_ptr<const vector<CanvasItem>>`, as collections take
 snapshots. Replace the pointer only when the items change. Layers draw in
-ascending order, then by name, and items in vector order. Item IDs are unique
+ascending order, then by name. Within a layer the shapes draw in vector order
+and the layer's `Text` items above all of them, so put a shape that must cover
+text in a higher layer. Hit testing takes the later item of a layer as the
+topmost, text or not. Item IDs are unique
 across all layers. `set_layer()` throws `std::invalid_argument` for an empty
 name, a null layer, an empty or duplicate item ID, a wrong point count, a
 non-finite point or size, a negative size or an unknown color ID, and keeps
@@ -2131,7 +2134,11 @@ view coordinate, and `pan()` moves the content by a view distance. Scales are
 clamped to `canvas_min_scale` (1e-6) and `canvas_max_scale` (1e6), and
 `set_view()` throws `std::invalid_argument` for a non-finite origin or a scale
 outside them. Content coordinates are doubles, so large content coordinates
-keep their precision.
+keep their precision. Device pixels count from content 0, not from the view's
+origin: while the origin times the scale and the dp ratio, plus the content
+box and `canvas_cull_margin`, reaches 2^52 device pixels on either axis, the
+canvas draws nothing, hits nothing, reports no presses or wheels and publishes
+no controls until the view comes back.
 
 The canvas builds its meshes in 512-pixel tiles (`canvas_tile_px`) per layer,
 for the tiles that meet the visible content box grown by `canvas_cull_margin`
@@ -2273,13 +2280,19 @@ the `AccessibilityFrame` you pass to `publish_accessibility()`. It appends the
 list `host/canvas/<id>` and one list item per visible item with an accessible
 name, `host/canvas/<id>/item/<item id>`, selected as `set_selection()` says,
 focusable and invokable, with bounds in the frame's logical pixels: framebuffer
-pixels divided by `framebuffer_scale`. While the canvas element has keyboard
-focus, `frame.focused` names the focused item, or the list. Pass the requests
-from `take_accessibility_requests()` whose IDs start with `host/canvas/` to
-`handle_accessibility()`. Focus, Select, AddSelection and RemoveSelection on an
-item move item focus there and keyboard focus to the canvas element and queue
-a `Focus` event; you own the selection, so apply it from that event. Invoke
-queues `Activate`. Focus on the list focuses the canvas element.
+pixels divided by `framebuffer_scale`. The canvas measures bounds in its own
+RmlUi context's pixels, so a canvas in a content context publishes window
+bounds only when that context's origin is the window framebuffer's origin.
+While the canvas element has keyboard focus, `frame.focused` names the focused
+item, or the list. Pass the requests from `take_accessibility_requests()`
+whose IDs start with `host/canvas/` to `handle_accessibility()`. Focus,
+Select, AddSelection and RemoveSelection on an item move item focus there and
+keyboard focus to the canvas element and queue a `Focus` event that names the
+item and carries no action. You own the selection: when
+`handle_accessibility(request)` returns true, apply `request.action` to your
+selection for the item that `Focus` event names, and pass the result to
+`set_selection()`. Invoke queues `Activate`. Focus on the list focuses the
+canvas element.
 
 RmlUi keeps one focus element per context. A host with a content context
 beside the workbench's blurs the content context's focus when keyboard input
