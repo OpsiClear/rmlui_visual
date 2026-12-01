@@ -102,7 +102,11 @@ std::vector<TimeTick> TimeAxis::ticks(float min_spacing_dp, double frames_per_se
         const double unit = step.seconds ? frames_per_second : 1;
         if (!chosen && double(step.count) * unit / frames_per_dp >= spacing) chosen = step;
     };
-    for (std::int64_t frames = 1; frames <= 10; frames = next_decade(frames))
+    // Frame steps continue while they are at most half a second, so a high rate does not jump from 10 frames to 1 s.
+    const auto frame_step = [&](std::int64_t frames) {
+        return frames <= 10 || (timed && double(frames) <= frames_per_second / 2);
+    };
+    for (std::int64_t frames = 1; frames <= step_limit && frame_step(frames); frames = next_decade(frames))
         consider({frames, false, decade_major(frames)});
     if (timed) {
         for (const auto& step : clock_steps) consider({step.count, true, step.major});

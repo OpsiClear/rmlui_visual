@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -51,7 +52,12 @@ void steps_grow_with_the_scale(double frames_per_second, double max_scale) {
 }
 
 struct LadderStep {
-    double minor = 0, major = 0;  // frames at 24 frames per second
+    double minor = 0, major = 0;  // frames
+};
+
+struct RateLadder {
+    double rate = 0;
+    std::vector<LadderStep> steps;
 };
 
 Seconds tick_run(double frames_per_dp) {
@@ -102,6 +108,8 @@ int main() {
             steps_grow_with_the_scale(5, 1e7);     // a second is finer than 10 frames
             steps_grow_with_the_scale(0, 1e7);     // frames only
             steps_grow_with_the_scale(1e-8, 1e7);  // frames again once the hours reach 2^50 seconds
+            for (const auto rate : {24.0, 25.0, 30.0, 48.0, 50.0, 59.94, 60.0, 120.0, 1000.0})
+                steps_grow_with_the_scale(rate, 1e7);
         }},
         {"some_step_fits_at_every_scale", [] {
             const double rates[] = {0, 1e-8, 1e-3, 0.5, 5, 24, ntsc, 60, 1000, 1e6};
@@ -137,12 +145,39 @@ int main() {
                 const auto ticks = TimeAxis{0, step.minor / 10.5, 0, 1000}.ticks(10, rate);
                 check(step_of(ticks) == step.minor, "a step of the ladder was skipped");
                 check(ticks.size() == 96, "one tick per 10.5 dp from 0 to 1000 dp");
+                const auto every = std::size_t(std::llround(step.major / step.minor));
                 for (std::size_t i = 0; i < ticks.size(); ++i)
-                    check(ticks[i].frame == double(i) * step.minor &&
-                            ticks[i].major == (std::fmod(ticks[i].frame, step.major) == 0), "a major off its step");
+                    check(ticks[i].frame == double(i) * step.minor && ticks[i].index == std::int64_t(i) &&
+                            ticks[i].major == (i % every == 0), "a major off its step");
             };
             for (const auto& step : timed) run(step, 24);
             for (const auto& step : untimed) run(step, 0);
+            // From 10 frames to one second: frame steps continue in 1-2-5 decades while a step is at most half a
+            // second, so 24, 25 and 30 frames per second go straight to the second.
+            const RateLadder rates[] = {
+                {24, {{10, 50}, {24, 120}}},
+                {25, {{10, 50}, {25, 125}}},
+                {30, {{10, 50}, {30, 150}}},
+                {48, {{10, 50}, {20, 100}, {48, 240}}},
+                {50, {{10, 50}, {20, 100}, {50, 250}}},
+                {59.94, {{10, 50}, {20, 100}, {59.94, 299.7}}},
+                {60, {{10, 50}, {20, 100}, {60, 300}}},
+                {120, {{10, 50}, {20, 100}, {50, 100}, {120, 600}}},
+                {1000, {{10, 50}, {20, 100}, {50, 100}, {100, 500}, {200, 1000}, {500, 1000}, {1000, 5000}}},
+            };
+            for (const auto& ladder : rates)
+                for (const auto& step : ladder.steps) run(step, ladder.rate);
+        }},
+        {"frame_steps_continue_up_to_half_a_second", [] {
+            // At 60 frames per second and 1.25 frames per dp, 10 frames span 8 dp, 20 frames 16 dp and a second 48.
+            const auto ticks = TimeAxis{0, 1.25, 0, 1000}.ticks(10, 60);
+            check(step_of(ticks) == 20 && ticks.size() >= 40, "a 1,000 dp ruler at 60 frames per second");
+            // At 24 frames per second 20 frames exceed half a second, so a second follows 10 frames.
+            check(step_of(TimeAxis{0, 1.25, 0, 1000}.ticks(10, 24)) == 24, "24 frames per second changed");
+            // A step of exactly half a second takes part, and one just over it does not.
+            check(step_of(TimeAxis{0, 2, 0, 1000}.ticks(10, 40)) == 20, "half a second on the threshold");
+            check(step_of(TimeAxis{0, 2, 0, 1000}.ticks(10, std::nextafter(40.0, 0.0))) != 20,
+                    "a step just over half a second");
         }},
         {"negative_frames_take_the_multiple_below", [] {
             const auto ticks = TimeAxis{-7, 1, 0, 20}.ticks(4, 24);  // 5 frames = 5 dp
