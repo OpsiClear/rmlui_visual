@@ -1,5 +1,6 @@
 #include <rmlui_visual/animation.hpp>
 #include <rmlui_visual/document.hpp>
+#include <rmlui_visual/evaluated_view.hpp>
 
 #include "check.hpp"
 
@@ -7,17 +8,37 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <memory>
+#include <new>
 #include <optional>
 #include <random>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace rmlui_visual;
+
+namespace {
+
+// Every allocation in this executable, so a test can see that a steady evaluation makes none.
+std::size_t allocations = 0;
+
+}
+
+void* operator new(std::size_t size) {
+    ++allocations;
+    if (void* memory = std::malloc(size ? size : 1)) return memory;
+    throw std::bad_alloc();
+}
+
+void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 
 namespace {
 
@@ -109,6 +130,260 @@ double cost_ratio(const std::function<Seconds()>& small, const std::function<Sec
         best_large = std::min(best_large, large());
     }
     return best_large / best_small;
+}
+
+// cube-1 with a transform, and sequence-1 > track-1 > clip-1 (start 0, duration 1000, offset 0) > channel-1, which
+// drives cube-1's translation.x with key-1 (0 -> 0) and key-2 (100 -> 10).
+Document build() {
+    Document document;
+    document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}})
+            .create("sequence-1", sequence_type)
+            .create_child("sequence-1", "track-1", track_type, {{mute_property, false}})
+            .create_child("track-1", "clip-1", clip_type, {{start_property, Time{0}}, {duration_property, Time{1000}},
+                    {offset_property, Time{0}}})
+            .create_child("clip-1", "channel-1", channel_type, {{target_property, Ref{"cube-1"}},
+                    {channel_property_property, std::string("transform")},
+                    {component_property, std::string("translation.x")}})
+            .create_child("channel-1", "key-1", key_type, {{time_property, Time{0}}, {value_property, 0.0}})
+            .create_child("channel-1", "key-2", key_type, {{time_property, Time{100}}, {value_property, 10.0}}));
+    return document;
+}
+
+Properties channel_of(const std::string& target, const std::string& component,
+        const std::string& property = "transform") {
+    return {{target_property, Ref{target}}, {channel_property_property, property}, {component_property, component}};
+}
+
+Properties key_at(std::int64_t time, double value) {
+    return {{time_property, Time{time}}, {value_property, value}};
+}
+
+Properties clip_at(std::int64_t start, std::int64_t duration, std::int64_t offset = 0) {
+    return {{start_property, Time{start}}, {duration_property, Time{duration}}, {offset_property, Time{offset}}};
+}
+
+struct Recorded {
+    std::string object, property;
+    DocumentValue value;
+    bool operator==(const Recorded& other) const {
+        return object == other.object && property == other.property && value == other.value;
+    }
+};
+
+// Records every override in the order it was set; a test assigns Recorder() to start empty.
+class Recorder : public OverrideSink {
+public:
+    std::vector<Recorded> values;
+    void set(std::string_view object, std::string_view property, DocumentValue value) override {
+        values.push_back({std::string(object), std::string(property), std::move(value)});
+    }
+    const Recorded* last(std::string_view id, std::string_view property = "transform") const {
+        for (auto it = values.rbegin(); it != values.rend(); ++it)
+            if (it->object == id && it->property == property) return &*it;
+        return nullptr;
+    }
+    // The last recorded translation.x of the object's transform, or NaN.
+    double x(std::string_view id) const {
+        const auto* found = last(id);
+        const auto* transform = found ? std::get_if<Transform>(&found->value) : nullptr;
+        return transform ? transform->translation.x : std::numeric_limits<double>::quiet_NaN();
+    }
+    bool has(std::string_view id) const {
+        for (const auto& value : values)
+            if (value.object == id) return true;
+        return false;
+    }
+    std::size_t count(std::string_view id) const {
+        std::size_t total = 0;
+        for (const auto& value : values) total += value.object == id;
+        return total;
+    }
+};
+
+// Sums the translations it receives and allocates nothing, for the cost and allocation tests.
+class Tally : public OverrideSink {
+public:
+    double sum = 0;
+    std::size_t sets = 0;
+    void set(std::string_view, std::string_view, DocumentValue value) override {
+        ++sets;
+        if (const auto* transform = std::get_if<Transform>(&value)) sum += transform->translation.x;
+    }
+};
+
+std::vector<Recorded> sample(const AnimationIndex& index, std::int64_t time) {
+    Recorder out;
+    index.evaluate(Time{time}, out);
+    return std::move(out.values);
+}
+
+// One clip of sequence-1 from 0 to 1000 with n channels, each driving the translation.x of a cube of its own through
+// keys at 0, 100, 200 and on, valued 0, 1, 2 and on.
+Document many_channels(int n, int keys) {
+    Document document;
+    Change change;
+    change.create("sequence-1", sequence_type).create_child("sequence-1", "track-1", track_type)
+            .create_child("track-1", "clip-1", clip_type, clip_at(0, 1000));
+    for (int i = 0; i < n; ++i) {
+        const auto cube = "cube-" + std::to_string(i), channel = "channel-" + std::to_string(i);
+        change.create(cube, "cube", {{"transform", Transform{}}})
+                .create_child("clip-1", channel, channel_type, channel_of(cube, "translation.x"));
+        for (int k = 0; k < keys; ++k)
+            change.create_child(channel, channel + "-key-" + std::to_string(k), key_type, key_at(k * 100, k));
+    }
+    document.apply(change);
+    return document;
+}
+
+// Adds unrelated objects in groups of ten: a cube, and a channel of sequence-2 with eight keys that drives it.
+void add_unrelated(Document& document, int objects) {
+    Change change;
+    change.create("sequence-2", sequence_type).create_child("sequence-2", "track-u", track_type)
+            .create_child("track-u", "clip-u", clip_type, clip_at(0, 1000));
+    for (int i = 0; i < objects / 10; ++i) {
+        const auto cube = "unrelated-" + std::to_string(i), channel = "unrelated-channel-" + std::to_string(i);
+        change.create(cube, "cube", {{"transform", Transform{}}})
+                .create_child("clip-u", channel, channel_type, channel_of(cube, "translation.x"));
+        for (int k = 0; k < 8; ++k)
+            change.create_child(channel, channel + "-key-" + std::to_string(k), key_type, key_at(k * 100, k));
+    }
+    document.apply(change);
+}
+
+// n clips of 100 flicks one after another on track-1, each with one channel of eight keys on cube-1.
+Document many_clips(int n) {
+    Document document;
+    Change change;
+    change.create("cube-1", "cube", {{"transform", Transform{}}}).create("sequence-1", sequence_type)
+            .create_child("sequence-1", "track-1", track_type);
+    for (int i = 0; i < n; ++i) {
+        const auto clip = "clip-" + std::to_string(i), channel = "channel-" + std::to_string(i);
+        change.create_child("track-1", clip, clip_type, clip_at(i * 100, 100))
+                .create_child(clip, channel, channel_type, channel_of("cube-1", "translation.x"));
+        for (int k = 0; k < 8; ++k)
+            change.create_child(channel, channel + "-key-" + std::to_string(k), key_type, key_at(k * 10, k));
+    }
+    document.apply(change);
+    return document;
+}
+
+// The IDs of one type, in document order.
+std::vector<std::string> of_type(const Document& document, std::string_view type) {
+    std::vector<std::string> ids;
+    for (const auto& id : document.preorder())
+        if (document.type(id) == type) ids.push_back(id);
+    return ids;
+}
+
+std::string fresh_id(const Document& document, std::mt19937& random, const char* prefix) {
+    for (;;) {
+        auto id = std::string(prefix) + std::to_string(random() % 100000);
+        if (!document.contains(id)) return id;
+    }
+}
+
+// Mostly times inside the clips, sometimes one at or beyond the limit.
+Time random_time(std::mt19937& random) {
+    switch (random() % 16) {
+        case 0: return Time{time_limit + 1};
+        case 1: return Time{-time_limit};
+        default: return Time{std::int64_t(random() % 1200) - 100};
+    }
+}
+
+double random_value(std::mt19937& random) {
+    if (random() % 12 == 0) return std::numeric_limits<double>::quiet_NaN();
+    return double(int(random() % 2001) - 1000) / 10;
+}
+
+Properties random_key(std::mt19937& random) {
+    static const char* const names[] = {"constant", "linear", "bezier", "cubic"};
+    return {{time_property, random_time(random)}, {value_property, random_value(random)},
+            {interpolation_property, std::string(names[random() % 4])},
+            {left_time_property, Time{-std::int64_t(random() % 50)}},
+            {right_time_property, Time{std::int64_t(random() % 50)}},
+            {left_value_property, random_value(random)}, {right_value_property, random_value(random)}};
+}
+
+// One of ten edits: add, retime (or move), revalue or delete a key; add or delete a channel; add, move or delete a
+// clip; mute or unmute a track.
+void apply_random_edit(Document& document, std::mt19937& random) {
+    static const char* const addresses[] = {"translation.x", "translation.y", "scale.z", "w"};
+    const auto keys = of_type(document, key_type), channels = of_type(document, channel_type),
+            clips = of_type(document, clip_type), tracks = of_type(document, track_type),
+            cubes = of_type(document, "cube");
+    const auto pick = [&](const std::vector<std::string>& ids) { return ids[random() % ids.size()]; };
+    Change change;
+    switch (random() % 10) {
+        case 0:
+            if (!channels.empty()) change.create_child(pick(channels), fresh_id(document, random, "key-"), key_type,
+                    random_key(random));
+            break;
+        case 1:
+            if (keys.empty()) break;
+            if (random() % 4 == 0)
+                change.move(pick(keys), pick(channels), random() % 3);
+            else
+                change.set(pick(keys), time_property, random_time(random));
+            break;
+        case 2:
+            if (!keys.empty()) change.set(pick(keys), value_property, random_value(random));
+            break;
+        case 3:
+            if (!keys.empty()) change.remove(pick(keys));
+            break;
+        case 4: {
+            if (clips.empty()) break;
+            const auto channel = fresh_id(document, random, "channel-");
+            const std::string property = random() % 8 == 0 ? "missing" : "transform";
+            change.create_child(pick(clips), channel, channel_type,
+                    channel_of(pick(cubes), addresses[random() % 4], property), random() % 3)
+                    .create_child(channel, fresh_id(document, random, "key-"), key_type, random_key(random));
+            break;
+        }
+        case 5:
+            if (!channels.empty()) change.remove(pick(channels));
+            break;
+        case 6: {
+            const auto clip = fresh_id(document, random, "clip-"), channel = fresh_id(document, random, "channel-");
+            change.create_child(pick(tracks), clip, clip_type, clip_at(std::int64_t(random() % 1000) - 100,
+                    1 + std::int64_t(random() % 500), std::int64_t(random() % 100) - 50), random() % 3)
+                    .create_child(clip, channel, channel_type, channel_of(pick(cubes), addresses[random() % 4]))
+                    .create_child(channel, fresh_id(document, random, "key-"), key_type, random_key(random));
+            break;
+        }
+        case 7:
+            if (clips.empty()) break;
+            if (random() % 2)
+                change.move(pick(clips), pick(tracks), random() % 3);
+            else
+                change.set(pick(clips), start_property, Time{std::int64_t(random() % 1000) - 100});
+            break;
+        case 8:
+            if (!clips.empty()) change.remove(pick(clips));
+            break;
+        case 9: {
+            const auto track = pick(tracks);
+            const auto* mute = document.get(track, mute_property);
+            change.set(track, mute_property, !(mute && std::get<bool>(*mute)));
+            break;
+        }
+    }
+    document.apply(change);
+}
+
+// An evaluation provider around the index that counts its evaluations.
+EvaluationProvider counted(std::shared_ptr<AnimationIndex> index, int& calls) {
+    auto provider = animation_provider(std::move(index));
+    provider.evaluate = [&calls, inner = provider.evaluate](const Document& document, Time time, OverrideSink& out) {
+        ++calls;
+        inner(document, time, out);
+    };
+    return provider;
+}
+
+double view_x(const EvaluatedView& view, std::string_view id = "cube-1") {
+    return std::get<Transform>(*view.get(id, "transform")).translation.x;
 }
 
 }
@@ -531,6 +806,400 @@ int main() {
             // The same 50,000 lookups among 1,024 and 8,192 keys; a walk over the keys would cost eight times more.
             const auto ratio = cost_ratio([] { return lookups(1024, 50'000); }, [] { return lookups(8192, 50'000); });
             check(ratio < 3, "a lookup grows with the number of keys");
+        }},
+        {"a_channel_drives_one_component", [] {
+            auto document = build();
+            auto index = std::make_shared<AnimationIndex>(document, "sequence-1");
+            EvaluatedView view(document);
+            view.add_provider(animation_provider(index));
+            view.set_time(Time{50});
+            const auto& t = std::get<Transform>(*view.get("cube-1", "transform"));
+            check(t.translation.x == 5 && t.scale == Vec3{1, 1, 1}, "the other components were not kept");
+            check(view.state("cube-1", "transform", "translation.x") == PropertyState::Animated &&
+                    view.state("cube-1", "transform", "translation.y") == PropertyState::Stored, "state");
+            view.set_time(Time{100});
+            check(view.state("cube-1", "transform", "translation.x") == PropertyState::Keyed, "keyed state");
+            check(view.state("cube-1", "transform") == PropertyState::Keyed, "the whole property is not keyed");
+            check(view.driver("cube-1", "transform")->id == "animation" && view.driver("cube-1", "transform")->order ==
+                    100 && !view.keying(), "the provider's ID, order or key operator");
+        }},
+        {"clips_tracks_and_mute", [] {
+            auto document = build();
+            // A later track whose clip [40, 60) holds translation.x at 7 wins inside it.
+            document.apply(Change().create_child("sequence-1", "track-2", "track", {{"mute", false}})
+                    .create_child("track-2", "clip-2", "clip", {{"start", Time{40}}, {"duration", Time{20}},
+                            {"offset", Time{0}}})
+                    .create_child("clip-2", "channel-2", "channel", {{"target", Ref{"cube-1"}},
+                            {"property", std::string("transform")}, {"component", std::string("translation.x")}})
+                    .create_child("channel-2", "key-3", "key", {{"time", Time{0}}, {"value", 7.0}}));
+            AnimationIndex index(document, "sequence-1");
+            Recorder out;
+            index.evaluate(Time{50}, out);
+            check(out.x("cube-1") == 7, "the later track did not win");
+            index.evaluate(Time{70}, out);
+            check(out.x("cube-1") == 7, "outside clip-2 the first track gives 7 at t = 70");
+            document.apply(Change().set("track-2", "mute", true));
+            index.evaluate(Time{50}, out);
+            check(out.x("cube-1") == 5, "a muted track still drove the value");
+            document.apply(Change().set("clip-1", "offset", Time{50}));
+            index.evaluate(Time{0}, out);
+            check(out.x("cube-1") == 5, "the offset did not shift content time");
+            out = Recorder();
+            index.evaluate(Time{1000}, out);
+            check(!out.has("cube-1"), "a time past the clip's end still drove the value");
+        }},
+        {"times_beyond_the_limit_are_ignored", [] {
+            auto document = build();
+            document.apply(Change().create_child("channel-1", "key-far", "key",
+                    {{"time", Time{std::numeric_limits<std::int64_t>::max()}}, {"value", 99.0}}));
+            AnimationIndex index(document, "sequence-1");
+            Recorder out;
+            index.evaluate(Time{100}, out);
+            check(out.x("cube-1") == 10, "a key beyond the limit took part");
+            // Content time -500 lies before the first key, whose value holds there.
+            document.apply(Change().set("clip-1", "offset", Time{-600}));
+            index.evaluate(Time{100}, out);
+            check(out.x("cube-1") == 0, "a negative content time");
+            document.apply(Change().set("clip-1", "offset", Time{-50}));
+            index.evaluate(Time{100}, out);
+            check(out.x("cube-1") == 5, "a content time inside the keys");
+            // Clips whose times or end pass the limit are left out, and so are times beyond it.
+            document.apply(Change().set("clip-1", "start", Time{-time_limit}).set("clip-1", "duration",
+                    Time{time_limit}));
+            out = Recorder();
+            index.evaluate(Time{-time_limit}, out);
+            check(out.x("cube-1") == 0, "a clip that starts at the limit");
+            for (const auto time : {int64_max, int64_min, time_limit + 1, -time_limit - 1}) {
+                out = Recorder();
+                index.evaluate(Time{time}, out);
+                check(!out.has("cube-1"), "a time beyond the limit drove the value");
+            }
+            for (const auto& [start, duration] : std::vector<std::pair<std::int64_t, std::int64_t>>{
+                    {0, time_limit + 1}, {time_limit, 1}, {1, time_limit}, {int64_max, 1}, {int64_min, int64_max},
+                    {0, 0}, {0, -5}}) {
+                document.apply(Change().set("clip-1", "start", Time{start}).set("clip-1", "duration", Time{duration}));
+                for (const auto time : {std::int64_t(0), std::int64_t(50), time_limit - 1, int64_max, int64_min}) {
+                    out = Recorder();
+                    index.evaluate(Time{time}, out);
+                    check(!out.has("cube-1"), "a clip beyond the limit, or of no length, took part");
+                }
+            }
+            document.apply(Change().set("clip-1", "start", Time{0}).set("clip-1", "duration", Time{1000})
+                    .set("clip-1", "offset", Time{int64_max}));
+            out = Recorder();
+            index.evaluate(Time{50}, out);
+            check(!out.has("cube-1"), "an offset beyond the limit took part");
+            document.apply(Change().set("clip-1", "offset", Time{time_limit}));
+            out = Recorder();
+            index.evaluate(Time{50}, out);
+            check(!out.has("cube-1"), "a content time beyond the limit gave a value");
+        }},
+        {"components_compose_into_one_override", [] {
+            auto document = build();
+            // A second channel of clip-1 on scale.y, and a third on translation.x after channel-1, which it beats.
+            document.apply(Change().create_child("clip-1", "channel-s", channel_type, channel_of("cube-1", "scale.y"))
+                    .create_child("channel-s", "key-s", key_type, key_at(0, 3))
+                    .create_child("clip-1", "channel-late", channel_type, channel_of("cube-1", "translation.x"))
+                    .create_child("channel-late", "key-l", key_type, key_at(0, 40)));
+            AnimationIndex index(document, "sequence-1");
+            Recorder out;
+            index.evaluate(Time{50}, out);
+            check(out.count("cube-1") == 1, "two channels of one property gave two overrides");
+            const auto& transform = std::get<Transform>(out.last("cube-1")->value);
+            check(transform.translation.x == 40 && transform.scale == Vec3{1, 3, 1}, "the channels did not compose");
+            // An earlier sibling of the same component loses; a later track composes with the earlier one.
+            document.apply(Change().move("channel-late", "clip-1", 0)
+                    .create_child("sequence-1", "track-2", track_type)
+                    .create_child("track-2", "clip-2", clip_type, clip_at(0, 1000))
+                    .create_child("clip-2", "channel-r", channel_type, channel_of("cube-1", "rotation_degrees.z"))
+                    .create_child("channel-r", "key-r", key_type, key_at(0, 90)));
+            out = Recorder();
+            index.evaluate(Time{50}, out);
+            const auto& composed = std::get<Transform>(out.last("cube-1")->value);
+            check(out.count("cube-1") == 1 && composed.translation.x == 5 && composed.scale.y == 3 &&
+                    composed.rotation_degrees.z == 90, "tracks did not compose, or the later sibling lost");
+        }},
+        {"malformed_parts_are_skipped", [] {
+            const auto nan = std::numeric_limits<double>::quiet_NaN();
+            const auto infinity = std::numeric_limits<double>::infinity();
+            auto document = build();
+            Change change;
+            // Keys of channel-1 that must not take part, each between key-1 (0 -> 0) and key-2 (100 -> 10).
+            change.create_child("channel-1", "no-time", key_type, {{value_property, 99.0}})
+                    .create_child("channel-1", "no-value", key_type, {{time_property, Time{50}}})
+                    .create_child("channel-1", "int-value", key_type, {{time_property, Time{50}},
+                            {value_property, std::int64_t(99)}})
+                    .create_child("channel-1", "int-time", key_type, {{time_property, std::int64_t(50)},
+                            {value_property, 99.0}})
+                    .create_child("channel-1", "nan-value", key_type, key_at(50, nan))
+                    .create_child("channel-1", "infinite-value", key_type, key_at(60, -infinity))
+                    .create_child("channel-1", "beyond", key_type, {{time_property, Time{time_limit + 1}},
+                            {value_property, 99.0}});
+            Properties nan_handle = key_at(70, 99), infinite_handle = key_at(80, 99);
+            nan_handle[left_value_property] = nan;
+            infinite_handle[right_value_property] = infinity;
+            change.create_child("channel-1", "nan-handle", key_type, nan_handle)
+                    .create_child("channel-1", "infinite-handle", key_type, infinite_handle);
+            // key-1's unknown interpolation is linear.
+            change.set("key-1", interpolation_property, std::string("cubic"));
+            // Channels that contribute nothing: no fitting address, no property, a property of another type, no
+            // target, a component that is not text.
+            change.create("cube-2", "cube", {{"transform", Transform{}}, {"label", std::string("text")},
+                            {"count", std::int64_t(3)}})
+                    .create_child("clip-1", "bad-address", channel_type, channel_of("cube-2", "w"))
+                    .create_child("clip-1", "no-property", channel_type, channel_of("cube-2", "", "missing"))
+                    .create_child("clip-1", "text", channel_type, channel_of("cube-2", "", "label"))
+                    .create_child("clip-1", "integer", channel_type, channel_of("cube-2", "", "count"))
+                    .create_child("clip-1", "no-target", channel_type, {{channel_property_property,
+                            std::string("transform")}, {component_property, std::string("translation.x")}})
+                    .create_child("clip-1", "number-component", channel_type, {{target_property, Ref{"cube-2"}},
+                            {channel_property_property, std::string("transform")}, {component_property, 1.0}});
+            for (const auto* channel : {"bad-address", "no-property", "text", "integer", "no-target",
+                    "number-component"})
+                change.create_child(channel, std::string(channel) + "-key", key_type, key_at(0, 1));
+            // Values whose difference overflows, and handles that overflow on a bezier, on cube-3's translation.y.
+            Properties huge = key_at(0, 1e308);
+            huge[interpolation_property] = std::string("bezier");
+            huge[right_time_property] = Time{10};
+            huge[right_value_property] = 1e308;
+            Properties low = key_at(100, -1e308);
+            low[left_time_property] = Time{-10};
+            low[left_value_property] = -1e308;
+            change.create("cube-3", "cube", {{"transform", Transform{}}})
+                    .create_child("clip-1", "overflow", channel_type, channel_of("cube-3", "translation.y"))
+                    .create_child("overflow", "huge", key_type, huge).create_child("overflow", "low", key_type, low);
+            document.apply(change);
+            AnimationIndex index(document, "sequence-1");
+            for (std::int64_t t = -10; t <= 1010; t += 5) {
+                Recorder out;
+                index.evaluate(Time{t}, out);
+                for (const auto& value : out.values) {
+                    const auto& transform = std::get<Transform>(value.value);
+                    for (const auto& vector : {transform.translation, transform.rotation_degrees, transform.scale})
+                        check(std::isfinite(vector.x) && std::isfinite(vector.y) && std::isfinite(vector.z),
+                                "an override holds a non-finite number");
+                }
+                check(!out.has("cube-2"), "a channel that does not fit drove cube-2");
+                if (t < 0 || t >= 1000)
+                    check(!out.has("cube-1"), "a time outside clip-1 drove cube-1");
+                else
+                    check(out.x("cube-1") == std::min(double(t), 100.0) / 10, "a malformed key took part");
+            }
+            check(index.state(Time{50}, "cube-1", "transform", "translation.x") == PropertyState::Animated,
+                    "a malformed key at 50 made the property keyed");
+            check(index.state(Time{50}, "cube-2", "transform", "") == PropertyState::Stored, "cube-2 is driven");
+        }},
+        {"keys_sort_by_time_then_sibling", [] {
+            Document document = build();
+            // Keys added out of order, two of them at 200: the later sibling holds from 200 on.
+            document.apply(Change().create_child("channel-1", "key-c", key_type, key_at(200, 30), 0)
+                    .create_child("channel-1", "key-d", key_type, key_at(200, 50))
+                    .create_child("channel-1", "key-e", key_type, key_at(150, 20), 1));
+            AnimationIndex index(document, "sequence-1");
+            Recorder out;
+            for (const auto& [time, expected] : std::vector<std::pair<std::int64_t, double>>{{50, 5}, {125, 15},
+                    {175, 25}, {200, 50}, {500, 50}}) {
+                index.evaluate(Time{time}, out);
+                check(out.x("cube-1") == expected, "keys out of document order");
+            }
+            check(index.state(Time{150}, "cube-1", "transform", "translation.x") == PropertyState::Keyed, "key-e");
+        }},
+        {"overlapping_clips_resolve_to_the_later_sibling", [] {
+            auto document = build();
+            AnimationIndex live(document, "sequence-1");
+            sample(live, 0);
+            // clip-a, inserted before clip-1, starts later but loses to it; clip-b, after clip-1, wins.
+            document.apply(Change().create_child("track-1", "clip-a", clip_type, clip_at(500, 100), 0)
+                    .create_child("clip-a", "channel-a", channel_type, channel_of("cube-1", "translation.x"))
+                    .create_child("channel-a", "key-a", key_type, key_at(0, -1))
+                    .create_child("track-1", "clip-b", clip_type, clip_at(600, 100))
+                    .create_child("clip-b", "channel-b", channel_type, channel_of("cube-1", "translation.x"))
+                    .create_child("channel-b", "key-b", key_type, key_at(0, -2)));
+            Recorder out;
+            live.evaluate(Time{550}, out);
+            check(out.x("cube-1") == 10, "an earlier sibling won");
+            live.evaluate(Time{650}, out);
+            check(out.x("cube-1") == -2, "a later sibling lost");
+            document.apply(Change().move("clip-a", "track-1"));
+            live.evaluate(Time{550}, out);
+            check(out.x("cube-1") == -1, "a clip moved last did not win");
+            AnimationIndex fresh(document, "sequence-1");
+            for (const std::int64_t t : {0, 550, 599, 600, 650, 999})
+                check(sample(live, t) == sample(fresh, t), "the incremental index diverged");
+        }},
+        {"incremental_index_matches_a_rebuild", [] {
+            std::mt19937 random(1);
+            auto document = build();
+            document.apply(Change().create("cube-2", "cube", {{"transform", Transform{}}})
+                    .create_child("sequence-1", "track-2", track_type, {{mute_property, false}}));
+            AnimationIndex live(document, "sequence-1");
+            for (int i = 0; i < 300; ++i) {
+                apply_random_edit(document, random);
+                AnimationIndex fresh(document, "sequence-1");
+                for (const std::int64_t t : {-10, 0, 37, 100, 999})
+                    check(sample(live, t) == sample(fresh, t), "the incremental index diverged");
+                for (const auto* component : {"translation.x", "translation.y", ""})
+                    check(live.state(Time{37}, "cube-1", "transform", component) ==
+                            fresh.state(Time{37}, "cube-1", "transform", component), "the states diverged");
+            }
+        }},
+        {"a_listener_order_cannot_leave_it_stale", [] {
+            Document document = build();
+            double seen = -1;
+            std::unique_ptr<EvaluatedView> view;
+            // Subscribed before the index exists, so it runs first in every notification.
+            document.subscribe([&](const DocumentChange&) { seen = std::get<Transform>(*view->get("cube-1",
+                    "transform")).translation.x; });
+            auto index = std::make_shared<AnimationIndex>(document, "sequence-1");
+            view = std::make_unique<EvaluatedView>(document);
+            view->add_provider(animation_provider(index));
+            view->set_time(Time{100});
+            document.apply(Change().set("key-2", "value", 20.0));
+            check(seen == 20, "the view read a stale index inside the notification");
+            document.apply(Change().set("key-2", "value", 30.0));
+            check(seen == 30 && view_x(*view) == 30, "a second change");
+        }},
+        {"switching_the_sequence_reaches_the_view", [] {
+            auto document = build();
+            document.apply(Change().create("sequence-2", sequence_type)
+                    .create_child("sequence-2", "track-9", track_type)
+                    .create_child("track-9", "clip-9", clip_type, clip_at(0, 1000))
+                    .create_child("clip-9", "channel-9", channel_type, channel_of("cube-1", "translation.x"))
+                    .create_child("channel-9", "key-9", key_type, key_at(0, 42)));
+            auto index = std::make_shared<AnimationIndex>(document, "sequence-1");
+            EvaluatedView view(document);
+            int calls = 0;
+            view.add_provider(counted(index, calls));
+            view.set_time(Time{50});
+            check(view_x(view) == 5 && calls == 1, "the first sequence");
+            check(view_x(view) == 5 && calls == 1, "an unchanged index evaluated again");
+            index->set_sequence("sequence-2");
+            check(index->sequence() == "sequence-2" && view_x(view) == 42 && calls == 2, "the view kept the old "
+                    "sequence");
+            index->set_sequence("sequence-2");
+            check(view_x(view) == 42 && calls == 2, "setting the same sequence evaluated again");
+            index->set_sequence("");
+            check(view_x(view) == 0 && !view.driver("cube-1", "transform"), "an empty sequence drove the value");
+            index->set_sequence("cube-1");
+            check(view_x(view) == 0, "an object that is not a sequence drove the value");
+            index->set_sequence("sequence-3");
+            check(view_x(view) == 0, "a missing sequence drove the value");
+            // A sequence created under the ID the index waits for is picked up.
+            document.apply(Change().create("sequence-3", sequence_type).create_child("sequence-3", "track-3",
+                    track_type).create_child("track-3", "clip-3", clip_type, clip_at(0, 1000))
+                    .create_child("clip-3", "channel-3", channel_type, channel_of("cube-1", "translation.x"))
+                    .create_child("channel-3", "key-3", key_type, key_at(0, 3)));
+            check(view_x(view) == 3, "a sequence created later was not picked up");
+        }},
+        {"a_replace_rebuilds_and_a_moved_from_document_drives_nothing", [] {
+            auto document = build();
+            AnimationIndex index(document, "sequence-1");
+            Recorder out;
+            index.evaluate(Time{50}, out);
+            check(out.x("cube-1") == 5, "before the replace");
+            {
+                auto other = build();
+                other.apply(Change().set("key-2", "value", 30.0).create_child("clip-1", "channel-2", channel_type,
+                        channel_of("cube-1", "scale.x")).create_child("channel-2", "key-3", key_type, key_at(0, 2)));
+                document.replace(std::move(other));
+            }
+            out = Recorder();
+            index.evaluate(Time{50}, out);
+            check(out.x("cube-1") == 15 && std::get<Transform>(out.last("cube-1")->value).scale.x == 2,
+                    "a replace left the index stale");
+            check(index.state(Time{0}, "cube-1", "transform", "scale.x") == PropertyState::Keyed,
+                    "state after the replace");
+            const Document moved(std::move(document));
+            out = Recorder();
+            index.evaluate(Time{50}, out);
+            check(out.values.empty(), "an index over a moved-from document drove a value");
+            check(index.state(Time{0}, "cube-1", "transform", "scale.x") == PropertyState::Stored,
+                    "an index over a moved-from document reported a driven state");
+        }},
+        {"steady_evaluation_does_not_allocate", [] {
+            auto document = many_channels(50, 8);
+            document.apply(Change().create_child("clip-1", "channel-s", channel_type, channel_of("cube-7", "scale.z"))
+                    .create_child("channel-s", "key-s", key_type, key_at(0, 2)));
+            auto index = std::make_shared<AnimationIndex>(document, "sequence-1");
+            EvaluatedView view(document);
+            view.add_provider(animation_provider(index));
+            Tally tally;
+            view_x(view, "cube-7");
+            index->evaluate(Time{0}, tally);
+            const auto before = allocations;
+            for (std::int64_t t = 1; t <= 15; ++t) {
+                view.set_time(Time{t * 37});
+                check(near(view_x(view, "cube-7"), double(t * 37) / 100), "value");
+                view.state("cube-7", "transform", "translation.x");
+                view.state("cube-7", "transform");
+                index->evaluate(Time{t}, tally);
+            }
+            check(allocations == before, "a steady evaluation allocated");
+        }},
+        {"evaluation_cost_follows_channels", [] {
+            // n against 4n channels: linear against quadratic, a bound of 8.
+            struct Setup {
+                Document document;
+                AnimationIndex index;
+                explicit Setup(int channels) : document(many_channels(channels, 8)), index(document, "sequence-1") {}
+                Seconds run() {
+                    Tally out;
+                    const auto start = std::chrono::steady_clock::now();
+                    for (int t = 0; t < 100; ++t) index.evaluate(Time{t * 7}, out);
+                    const auto elapsed = std::chrono::steady_clock::now() - start;
+                    check(out.sets > 0, "nothing was evaluated");
+                    return elapsed;
+                }
+            };
+            Setup small(2500), large(10000);
+            check(cost_ratio([&] { return small.run(); }, [&] { return large.run(); }) < 8,
+                    "evaluation is not linear in the channels");
+        }},
+        {"evaluation_cost_ignores_unrelated_objects", [] {
+            // The same 100 channels in a document with n and with 8n unrelated objects: a bound of 3.
+            struct Setup {
+                Document document;
+                AnimationIndex index;
+                explicit Setup(int unrelated) : document(many_channels(100, 8)), index(document, "sequence-1") {
+                    add_unrelated(document, unrelated);
+                }
+                Seconds run() {
+                    Tally out;
+                    const auto start = std::chrono::steady_clock::now();
+                    for (int t = 0; t < 400; ++t) index.evaluate(Time{t % 100 * 7}, out);
+                    const auto elapsed = std::chrono::steady_clock::now() - start;
+                    check(out.sets == 40000, "the unrelated sequence took part");
+                    return elapsed;
+                }
+            };
+            Setup small(10000), large(80000);
+            check(cost_ratio([&] { return small.run(); }, [&] { return large.run(); }) < 3,
+                    "evaluation grows with the document");
+        }},
+        {"a_key_edit_costs_its_clip", [] {
+            // The same key edits, each followed by an evaluation, among n and 8n clips: a bound of 3.
+            struct Setup {
+                Document document;
+                AnimationIndex index;
+                double value = 0;
+                explicit Setup(int clips) : document(many_clips(clips)), index(document, "sequence-1") {}
+                Seconds run() {
+                    Tally out;
+                    double expected = 0;
+                    const auto start = std::chrono::steady_clock::now();
+                    for (int i = 0; i < 400; ++i) {
+                        document.apply(Change().set("channel-0-key-0", value_property, ++value));
+                        index.evaluate(Time{0}, out);
+                        expected += value;
+                    }
+                    const auto elapsed = std::chrono::steady_clock::now() - start;
+                    check(out.sets == 400 && out.sum == expected, "the edits were not seen");
+                    return elapsed;
+                }
+            };
+            Setup small(1000), large(8000);
+            check(cost_ratio([&] { return small.run(); }, [&] { return large.run(); }) < 3,
+                    "a key edit rebuilds more than its clip");
         }},
     });
 }

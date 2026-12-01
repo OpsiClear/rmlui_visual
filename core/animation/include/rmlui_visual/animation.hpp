@@ -1,8 +1,10 @@
 #pragma once
 
 #include <rmlui_visual/document.hpp>
+#include <rmlui_visual/evaluated_view.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -94,5 +96,60 @@ std::vector<std::string> components(const DocumentValue& value);
 std::optional<double> component_value(const DocumentValue& value, std::string_view component);
 // False, leaving the value as it was, when the component does not fit the value's type. Other components never change.
 bool set_component(DocumentValue& value, std::string_view component, double number);
+
+// Indexes one sequence of a document for evaluation. It subscribes to the document, which outlives it, and keeps
+// clip-sized parts current from each change; it rebuilds everything after a replace, or when it finds that the
+// document moved past what its listener saw.
+// The index reads only the shapes the schema allows and leaves out the rest, so nothing malformed reaches
+// evaluate_keys whatever the document holds:
+// - a track whose kind is not "animation", with its clips;
+// - a clip without a start or a duration, whose duration is not positive, or whose start, duration, offset or end
+//   lies beyond time_limit;
+// - a channel without a target or a property name;
+// - a key without a time or a double value, whose time lies beyond time_limit, or whose value or handle value is not
+//   finite.
+// A property of the wrong type counts as absent and takes the schema's default: mute false, kind "animation", offset
+// 0, component "", interpolation linear and handles 0. An unknown interpolation name is linear too.
+// Clips are sorted by start and keys by time, both by sibling order for equal times.
+// It reads the document by reference and holds no pointer into it: after a replace() it rebuilds, and over a document
+// that was moved from it drives nothing, because the targets are gone. Use it from the UI thread only.
+class AnimationIndex {
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+
+public:
+    AnimationIndex(const Document& document, std::string sequence);
+    ~AnimationIndex();
+    AnimationIndex(const AnimationIndex&) = delete;
+    AnimationIndex& operator=(const AnimationIndex&) = delete;
+    const Document& document() const;
+    // An empty ID, or one that names no sequence, evaluates nothing until a sequence with that ID appears.
+    void set_sequence(std::string sequence);
+    const std::string& sequence() const;
+    // Advances when set_sequence() picks another sequence, the one change to what evaluate() sets that the document
+    // and the time do not show. Never 0.
+    std::uint64_t revision() const;
+    // Sets one whole value per driven object and property, in the order the pairs were first driven:
+    // - Unmuted tracks apply in sibling order. A track's active clip at t is the last sibling with
+    //   start <= t < start + duration, and its channels apply in sibling order at content time t - start + offset.
+    // - Each channel writes its component into a working copy of the target property, which starts from the stored
+    //   value. Channels on different components of one property compose into one value. Where two channels write the
+    //   same component, the later one wins: a later track over an earlier one, and a later sibling within a clip.
+    // - A channel contributes nothing when its target or property is missing, when its component does not fit the
+    //   stored value's type, or when its value at that time is missing or not finite. The index writes only finite
+    //   numbers; the other components keep the stored ones.
+    // Evaluation costs the channels of the active clips, and allocates nothing while the index is current.
+    void evaluate(Time time, OverrideSink& out) const;
+    // For one component, the state of the channel whose write wins: Keyed when it has a key at exactly the content
+    // time, Animated when it writes, and Stored without one. An empty component asks about the whole property: Keyed
+    // when any winning channel is keyed.
+    PropertyState state(Time time, std::string_view object, std::string_view property,
+        std::string_view component) const;
+};
+
+// The provider "animation", order 100, with the index's evaluation, state and revision. It has no commit or key
+// operator, so the view refuses edits of the values it drives. It throws std::invalid_argument for a null index, and
+// its functions throw std::logic_error when the view's document is not the index's.
+EvaluationProvider animation_provider(std::shared_ptr<AnimationIndex> index);
 
 }
