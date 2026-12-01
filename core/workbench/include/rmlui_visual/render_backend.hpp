@@ -15,6 +15,9 @@ public:
     virtual void end_frame() = 0;
     // Clears the frame to opaque black, between begin_frame() and end_frame().
     virtual void clear() = 0;
+    // Whether the backend implements RmlUi layers and filters. Without them the workbench's popups cast no shadow,
+    // because RmlUi draws a filtered element, and everything inside it, into a layer.
+    virtual bool supports_layers() const { return true; }
 };
 
 }

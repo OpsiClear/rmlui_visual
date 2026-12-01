@@ -33,6 +33,8 @@ public:
     void begin_frame(int width, int height) override;
     void end_frame() override;
     void clear() override;
+    // False, so the workbench writes its shadow tokens as none.
+    bool supports_layers() const override;
 
     // Wraps a texture created on the same device as an RmlUi texture handle, without copying. The texture needs
     // TextureBinding usage and an RGBA8Unorm or BGRA8Unorm format. Throws std::invalid_argument for a null texture

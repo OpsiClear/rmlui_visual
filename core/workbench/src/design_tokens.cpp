@@ -111,6 +111,15 @@ constexpr Token metric_tokens[] = {
     {"--opacity-secondary", "0.82"},
 };
 
+// VS Code's widget shadows, 0 0 12px at 14% black (lg: menus, hovers and notifications) and 0 0 20px at 15% black
+// (xl: Quick Pick), as filter values. RmlUi masks a box-shadow's own box before blurring it, so a blurred shadow
+// without spread draws nothing; drop-shadow blurs first, with a sigma of half the blur radius. RmlUi reads an rgba()
+// alpha as 0 to 255, so the alphas are written in hex.
+constexpr Token shadow_tokens[] = {
+    {"--vscode-shadow-lg", "drop-shadow(#00000024 0dp 0dp 6dp)"},
+    {"--vscode-shadow-xl", "drop-shadow(#00000026 0dp 0dp 10dp)"},
+};
+
 // Host stylesheets read these under every high-contrast theme. A system
 // palette sets its own values on the body, which take precedence.
 constexpr Token contrast_tokens[] = {
@@ -201,10 +210,13 @@ const char* shown_color(std::string_view id, const ResolvedColors& colors, bool 
 
 }
 
-std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeType type) {
+std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeType type, bool layers) {
     const bool high_contrast = type == ColorThemeType::HighContrastDark || type == ColorThemeType::HighContrastLight;
     std::string css = "\nbody {\n";
     append_tokens(css, metric_tokens);
+    if (layers) append_tokens(css, shadow_tokens);
+    else
+        for (const auto& token : shadow_tokens) css += "    " + std::string(token.name) + ": none;\n";
     for (const auto& id : vscode_color_registry().ids()) {
         const auto found = colors.find(id);
         std::string value = "#00000000";

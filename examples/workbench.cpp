@@ -1564,7 +1564,7 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
 }
 
 struct BackendCounts {
-    int frames = 0, ended = 0, clears = 0, draws = 0, width = 0, height = 0;
+    int frames = 0, ended = 0, clears = 0, draws = 0, layers = 0, width = 0, height = 0;
     bool destroyed = false;
 };
 
@@ -1587,6 +1587,12 @@ class RecordingBackend final : public RenderBackend {
         void ReleaseTexture(Rml::TextureHandle) override {}
         void EnableScissorRegion(bool) override {}
         void SetScissorRegion(Rml::Rectanglei) override {}
+        Rml::LayerHandle PushLayer() override { return ++counts.layers; }
+        void CompositeLayers(Rml::LayerHandle, Rml::LayerHandle, Rml::BlendMode,
+                Rml::Span<const Rml::CompiledFilterHandle>) override {}
+        void PopLayer() override {}
+        Rml::CompiledFilterHandle CompileFilter(const Rml::String&, const Rml::Dictionary&) override { return 1; }
+        void ReleaseFilter(Rml::CompiledFilterHandle) override {}
     };
 
     std::shared_ptr<BackendCounts> counts_;
@@ -2106,6 +2112,112 @@ void verify_custom_backend(GLFWwindow* window, const std::vector<unsigned char>&
     std::puts("Workbench rendered through a host backend");
 }
 
+// Popups cast VS Code's widget shadows on a backend with layers: --vscode-shadow-xl around the Quick Pick and
+// --vscode-shadow-lg around a menu, as drop-shadow filters. Each fades out within its blur and leaves the popup's own
+// pixels, bounds and hit-testing as they were. Only an open popup pushes a layer.
+void verify_popup_shadows(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    const Frame frame{900, 600};
+    const std::vector<ControlState> states(6);
+    {
+        Workbench workbench(window, check_options(font));
+        const auto color = [&](const char* id) {
+            const auto found = workbench.theme_color(id);
+            check(found.has_value(), "A registered color the check reads has no value");
+            return *found;
+        };
+        const auto popup = [] {
+            auto* element = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0)->GetElementById("quick-pick");
+            check(element, "The Quick Pick element is missing");
+            return element;
+        };
+        const auto box = [&] {
+            const auto offset = popup()->GetAbsoluteOffset(Rml::BoxArea::Border);
+            const auto size = popup()->GetBox().GetSize(Rml::BoxArea::Border);
+            return Rect{offset.x, offset.y, size.x, size.y};
+        };
+        // A uniform gray beneath the popup alone, so only its shadow can darken a pixel outside it.
+        const auto draw = [&] {
+            glViewport(0, 0, frame.width, frame.height);
+            glClearColor(.5f, .5f, .5f, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            workbench.render_quick_pick(frame.width, frame.height);
+        };
+        const auto check_shadow = [&](const char* surface, const char* message) {
+            draw();
+            const auto bounds = box();
+            const float right = bounds.x + bounds.width, y = bounds.y + bounds.height * .5f;
+            const auto background = read_pixel(frame, 4, static_cast<float>(frame.height - 4));
+            const Rgb gray{background[0], background[1], background[2]};
+            const auto near_edge = read_pixel(frame, right + 4, y);
+            const bool darker = near_edge[0] + 3 <= gray[0] && near_edge[1] + 3 <= gray[1] &&
+                near_edge[2] + 3 <= gray[2];
+            check(darker && close_to(read_pixel(frame, right + 30, y), gray), message);
+            check(close_to(read_pixel(frame, bounds.x + 2.5f, y), rgb(color(surface))),
+                "The shadow filter changed the popup's own pixels");
+        };
+        // The popup's box and its rows are where they are without the filter.
+        const auto check_bounds_unchanged = [&](std::string_view row) {
+            const auto shadowed = box();
+            const auto shadowed_row = workbench.quick_pick_bounds(row);
+            popup()->SetProperty("filter", "none");
+            draw();
+            const auto plain = box();
+            const auto plain_row = workbench.quick_pick_bounds(row);
+            popup()->RemoveProperty("filter");
+            draw();
+            const auto same = [](const Rect& a, const Rect& b) {
+                return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+            };
+            check(same(shadowed, plain) && same(shadowed_row, plain_row) && shadowed_row.width > 0,
+                "The shadow filter moved the popup or its rows");
+        };
+        workbench.update(frame, states);
+        workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
+        workbench.place_quick_pick({{"alpha", "Alpha", "", ""}}, {0, 0, 900, 600});
+        check_shadow("quickInput.background", "The Quick Pick casts no shadow that fades within 30 pixels");
+        check_bounds_unchanged("alpha");
+        workbench.close_quick_pick();
+        workbench.update(frame, states);
+        workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
+        workbench.place_view_menu({{"alpha", "Alpha", "", ""}, {"beta", "Beta", "", ""}}, {300, 100, 20, 20},
+            {0, 0, 900, 600});
+        check_shadow("menu.background", "A menu casts no shadow that fades within 30 pixels");
+        check_bounds_unchanged("beta");
+        const auto beta = workbench.quick_pick_bounds("beta");
+        const float x = beta.x + beta.width * .5f, y = beta.y + beta.height * .5f;
+        workbench.input_quick_pick({{x, y, 0, true}});
+        workbench.input_quick_pick({{x, y, 0, false, true}});
+        const auto picked = workbench.take_quick_pick_result();
+        check(picked && picked->id == "beta", "A click on a shadowed menu item did not pick it");
+        workbench.close_quick_pick();
+        check_no_messages();
+    }
+
+    // Layers: a frame at rest pushes none. An open Quick Pick pushes its shadow's layer once per frame.
+    auto counts = std::make_shared<BackendCounts>();
+    Workbench workbench(window, check_options(font), std::make_unique<RecordingBackend>(counts));
+    workbench.update(frame, states);
+    workbench.place_rail(0, 0, 600);
+    workbench.place_toolbar(240, 0, 660);
+    workbench.render(900, 600);
+    workbench.render(900, 600);
+    check(counts->layers == 0, "A workbench without an open popup pushed a layer");
+    workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
+    workbench.place_quick_pick({{"alpha", "Alpha", "", ""}}, {0, 0, 900, 600});
+    workbench.render(900, 600);
+    workbench.render_quick_pick(900, 600);
+    const int open_frame = counts->layers;
+    workbench.render(900, 600);
+    workbench.render_quick_pick(900, 600);
+    check(open_frame == 1 && counts->layers == 2, "An open Quick Pick did not push one layer per frame");
+    workbench.close_quick_pick();
+    workbench.update(frame, states);
+    workbench.render(900, 600);
+    check(counts->layers == 2, "A closed Quick Pick still pushed a layer");
+    check_no_messages();
+    std::puts("Popups cast VS Code's widget shadows");
+}
+
 // A host stylesheet is appended after the token sheet, so redefining a token there must reach the layout.
 void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>& font) {
     const auto directory = std::filesystem::temp_directory_path() / "rmlui_visual_token_override";
@@ -2551,6 +2663,7 @@ int main(int argc, char** argv) {
             verify_narrow_title_rows(window.get(), font);
             verify_contrast_outlines(window.get(), font);
             verify_custom_backend(window.get(), font);
+            verify_popup_shadows(window.get(), font);
             verify_icons(window.get(), font);
 #ifdef _WIN32
             verify_custom_title_bar(window.get(), font);

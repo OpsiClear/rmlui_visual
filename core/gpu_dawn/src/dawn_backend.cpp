@@ -576,6 +576,8 @@ void DawnBackend::clear() {
     impl.open_pass(wgpu::LoadOp::Clear);
 }
 
+bool DawnBackend::supports_layers() const { return false; }
+
 std::uintptr_t DawnBackend::register_texture(WGPUTexture texture) {
     auto& impl = *impl_;
     const wgpu::Texture wrapped(texture);
