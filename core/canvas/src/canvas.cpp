@@ -55,10 +55,12 @@ void Canvas::Impl::render() {
     follow_layout();
 }
 
-// The press in progress ends with a cancelled Up, which take_events() still returns; nothing is queued afterwards.
+// The press in progress ends with a cancelled Up and keyboard focus with a Focus loss, which take_events() still
+// returns; nothing is queued afterwards.
 void Canvas::Impl::detach() {
     pending_leave = false;
     cancel_press();
+    set_element_focused(false);
     scene.drop_tiles();
     element = nullptr;
     press = {};

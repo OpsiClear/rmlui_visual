@@ -2202,9 +2202,12 @@ view as RmlUi dispatched it, the item it captured and the modifiers:
   button's `Drag` follows once the pointer leaves `canvas_drag_slop` (3 dp),
   and goes on outside the canvas until the release.
 - `Up` ends every press. `cancelled` is set when the press ended without a
-  release over the live canvas: the canvas lost keyboard focus, was hidden or
-  removed, or RmlUi sent the release elsewhere. Revert what the gesture
-  changed instead of committing it.
+  release over the live canvas: the canvas lost keyboard focus, to a widget
+  on it too, was hidden or removed, or RmlUi destroyed its element. A press
+  of a button other than the primary one, whose release RmlUi sends to the
+  element under the pointer, ends cancelled when the pointer leaves the
+  canvas or at the next press on it. Revert what the gesture changed instead
+  of committing it.
 - `Click` follows an `Up` without a drag within the slop, with `clicks` 2 for
   the second click of a double click on the same item.
 - `Move` reports the item under the pointer while no press is in progress, and
@@ -2214,7 +2217,9 @@ view as RmlUi dispatched it, the item it captured and the modifiers:
 - `Activate` for Enter on the focused item, and `Key` for every other key the
   canvas element receives while it has keyboard focus.
 - `Focus` when the canvas element gains keyboard focus, or loses it with
-  `left` set, and when an accessibility request moves item focus.
+  `left` set, and when an accessibility request moves item focus. A loss
+  during a press comes after the press's cancelled `Up`, and RmlUi
+  destroying a focused canvas's element reports the loss too.
 
 An event keeps the item ID it captured, so check the ID against your data
 when acting on it.

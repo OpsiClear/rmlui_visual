@@ -193,13 +193,14 @@ public:
     // outside the canvas until the release, which gives Up, and Click when no Drag came and the release is within the
     // slop. Another button pressed during a primary press is ignored. Every Down gets exactly one Up. The Up is
     // cancelled, with no Click, when the press ends because:
-    // - the canvas loses keyboard focus;
+    // - the canvas loses keyboard focus, to a widget on the canvas too (the Up comes before the Focus with left set);
     // - the canvas, or an ancestor, is hidden, or the release arrives while it is hidden;
     // - the canvas element leaves its parent;
-    // - RmlUi destroys the canvas element (the canvas then queues nothing more, and take_events() still returns what
-    //   it queued, that Up last);
-    // - RmlUi sent the release to another element, as it does for a button other than the primary one, so the press
-    //   ends at the next press on the canvas.
+    // - RmlUi destroys the canvas element, with the parent, the document or the context: a canvas whose element had
+    //   keyboard focus queues one Focus with left set after that Up, and nothing is queued once the element is gone;
+    //   take_events() still returns what the canvas queued;
+    // - a press of a button other than the primary one, whose release RmlUi sends to the element under the pointer,
+    //   ends when the pointer leaves the canvas, or at the next press on the canvas.
     // Escape is a Key like any other: the host decides whether it cancels its gesture.
     // A Click counts 2 when RmlUi reports the press as a double click (dblclick: the primary button pressed within
     // 0.5 s and 3 dp of the previous primary press on the canvas) and the previous press was a single Click on the same
@@ -214,7 +215,7 @@ public:
     // the canvas while its element has keyboard focus: Enter on a focused item gives Activate, and every other key
     // gives Key.
     // Focus reports that the canvas element gained keyboard focus, or lost it with left set, from anywhere, a widget
-    // on the canvas included (a press gains it before its Down), and that an accessibility request moved item focus
+    // on the canvas included, or with the element when RmlUi destroys it (a press gains it before its Down), and that an accessibility request moved item focus
     // (see handle_accessibility()). Neither focus_item() nor a key queues Focus: item focus moves only when the host
     // moves it, so the host already knows.
     std::vector<CanvasEvent> take_events();

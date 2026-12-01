@@ -392,6 +392,9 @@ void Canvas::Impl::hover(Rml::Event& event) {
 
 void Canvas::Impl::leave(Rml::Event& event) {
     leave_point = view_point(pointer(event));
+    // RmlUi sends the release of a button other than the primary one to the element under the pointer, which may lie
+    // outside the canvas or its context, so that press ends where the pointer leaves.
+    if (press.active && press.button != 0) cancel_press();
     if (press.active) pending_leave = true;
     else if (hovering) {
         pending_leave = true;
@@ -463,6 +466,8 @@ void Canvas::Impl::key(Rml::Event& event) {
 
 void Canvas::Impl::set_element_focused(bool focused) {
     if (!element || focused == element_focused) return;
+    // Focus that moves to a widget on the canvas sends the canvas no blur, so the loss ends the press here.
+    if (!focused) cancel_press();
     element_focused = focused;
     auto out = item_event(CanvasEventType::Focus, focused_target());
     out.left = !focused;

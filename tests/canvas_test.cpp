@@ -1996,6 +1996,78 @@ void capture_ends_with_the_gesture() {
     check(h.log.empty(), "RmlUi logged a message");
 }
 
+// RmlUi sends the release of a button other than the primary one to the element under the pointer, so that press ends
+// cancelled where the pointer leaves the canvas, and moves over the canvas report Move again.
+void secondary_press_ends_where_the_pointer_leaves() {
+    CanvasHarness h(1, 640, 400);
+    fill_body(h);
+    Canvas canvas(h.body(), "c");
+    canvas.element()->SetProperty("width", "300px");
+    canvas.element()->SetProperty("height", "200px");
+    canvas.set_layer("a", 0, layer_of({rect("r", 0, 0, 300, 200, "charts.blue")}));
+    h.frame();
+    const auto without_focus = [&] {
+        auto events = canvas.take_events();
+        events.erase(std::remove_if(events.begin(), events.end(), [](const CanvasEvent& event) {
+            return event.type == Type::Focus;
+        }), events.end());
+        return events;
+    };
+    move_to(h, 100, 100);
+    without_focus();
+    h.context().ProcessMouseButtonDown(1, 0);
+    move_to(h, 500, 300);
+    h.context().ProcessMouseButtonUp(1, 0);
+    auto events = without_focus();
+    check((types(events) == std::vector<Type>{Type::Down, Type::Up, Type::Move}) && events[1].cancelled &&
+        events[1].button == 1 && events[2].left, "leaving the canvas did not end a secondary press cancelled");
+    move_to(h, 120, 100);
+    events = without_focus();
+    check((types(events) == std::vector<Type>{Type::Move}) && events[0].item == "r" && !events[0].left,
+        "a move over the canvas after a secondary press was not reported");
+    // A secondary press released over the canvas still clicks.
+    click(h, 1);
+    events = without_focus();
+    check((types(events) == std::vector<Type>{Type::Down, Type::Up, Type::Click}) && !events[1].cancelled,
+        "a secondary press released over the canvas did not click");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// Unloading the document of a canvas with keyboard focus ends the press with a cancelled Up and reports the focus loss,
+// with the pointer under the canvas, where the pointer's leave reports it, and without, where the element's
+// destruction does; the canvas queues nothing afterwards.
+void destroyed_focused_canvas_reports_the_loss() {
+    for (const bool pressed : {true, false}) {
+        CanvasHarness h(1, 640, 400);
+        Canvas canvas(h.body(), "c");
+        fill_frame(h, canvas);
+        canvas.set_layer("a", 0, layer_of({rect("r", 0, 0, 300, 200, "charts.blue")}));
+        h.frame();
+        if (pressed) {
+            move_to(h, 100, 100);
+            h.context().ProcessMouseButtonDown(0, 0);
+        } else {
+            canvas.element()->Focus();
+        }
+        check(h.context().GetFocusElement() == canvas.element() &&
+            types(presses(canvas)) == (pressed ? std::vector<Type>{Type::Down} : std::vector<Type>{}),
+            "the press or Focus() did not focus the canvas");
+        h.context().UnloadDocument(h.body().GetOwnerDocument());
+        h.context().Update();
+        auto events = canvas.take_events();
+        events.erase(std::remove_if(events.begin(), events.end(), [](const CanvasEvent& event) {
+            return event.type == Type::Move && event.left;
+        }), events.end());
+        const std::vector<Type> ended = pressed ? std::vector<Type>{Type::Up, Type::Focus} :
+            std::vector<Type>{Type::Focus};
+        check(!canvas.attached() && types(events) == ended && (!pressed || events[0].cancelled) && events.back().left,
+            "unloading the focused canvas did not end with the cancelled Up and the focus loss");
+        h.context().ProcessMouseButtonUp(0, 0);
+        check(canvas.take_events().empty(), "a detached canvas queued events");
+        check(h.log.empty(), "RmlUi logged a message");
+    }
+}
+
 void wheel_is_reported_and_stopped() {
     CanvasHarness h(1, 640, 400);
     h.context().SetDefaultScrollBehavior(Rml::ScrollBehavior::Instant, 1);
@@ -2620,6 +2692,36 @@ void mouse_down_on_a_widget_is_not_a_canvas_press() {
     check((types(events) == std::vector<Type>{Type::Down, Type::Up, Type::Click}) && events[0].item.empty(),
         "a press beside the widget was not a canvas press");
     check(h.context().GetFocusElement() == canvas.element(), "the press beside the widget did not focus the canvas");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// Tab during a press moves keyboard focus to a widget on the canvas: the press ends with one cancelled Up, then the
+// canvas reports the focus loss.
+void focus_moving_to_a_widget_cancels_the_press() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, layer_of({widget_item("w", 100, 50, 200, 80)}));
+    InputBuilder builder;
+    canvas.set_widget_builder(builder.callback());
+    h.frame();
+    h.frame();
+    auto* input = canvas.element()->GetChild(0)->GetChild(0);
+    move_to(h, 300, 150);
+    h.context().ProcessMouseButtonDown(0, 0);
+    check(h.context().GetFocusElement() == canvas.element() && types(presses(canvas)) == std::vector<Type>{Type::Down},
+        "the press did not focus the canvas");
+    h.context().ProcessKeyDown(Rml::Input::KI_TAB, 0);
+    check(h.context().GetFocusElement() == input, "Tab did not move keyboard focus to the widget");
+    auto events = canvas.take_events();
+    events.erase(std::remove_if(events.begin(), events.end(), [](const CanvasEvent& event) {
+        return event.type == Type::Key || event.type == Type::Move;
+    }), events.end());
+    check((types(events) == std::vector<Type>{Type::Up, Type::Focus}) && events[0].cancelled && events[1].left,
+        "focus moving to a widget did not end the press cancelled before the focus loss");
+    move_to(h, 320, 150);
+    h.context().ProcessMouseButtonUp(0, 0);
+    check(presses(canvas).empty(), "the release after the cancelled press was reported");
     check(h.log.empty(), "RmlUi logged a message");
 }
 
@@ -3383,6 +3485,8 @@ int main() {
         {"hit_costs_follow_nearby_items", hit_costs_follow_nearby_items},
         {"pointer_events_report_content_points", pointer_events_report_content_points},
         {"capture_ends_with_the_gesture", capture_ends_with_the_gesture},
+        {"secondary_press_ends_where_the_pointer_leaves", secondary_press_ends_where_the_pointer_leaves},
+        {"destroyed_focused_canvas_reports_the_loss", destroyed_focused_canvas_reports_the_loss},
         {"wheel_is_reported_and_stopped", wheel_is_reported_and_stopped},
         {"keys_are_reported_and_enter_activates", keys_are_reported_and_enter_activates},
         {"neighbours_step_by_position_within_a_row", neighbours_step_by_position_within_a_row},
@@ -3400,6 +3504,7 @@ int main() {
         {"widgets_follow_a_layout_move", widgets_follow_a_layout_move},
         {"focused_widget_survives_culling", focused_widget_survives_culling},
         {"mouse_down_on_a_widget_is_not_a_canvas_press", mouse_down_on_a_widget_is_not_a_canvas_press},
+        {"focus_moving_to_a_widget_cancels_the_press", focus_moving_to_a_widget_cancels_the_press},
         {"visible_named_items_are_published", visible_named_items_are_published},
         {"publishing_costs_the_visible_items", publishing_costs_the_visible_items},
         {"focus_is_published_while_the_canvas_has_it", focus_is_published_while_the_canvas_has_it},
