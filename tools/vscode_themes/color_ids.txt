@@ -21,6 +21,8 @@ commandCenter.background
 commandCenter.foreground
 commandCenter.border
 commandCenter.activeBackground
+commandCenter.activeBorder
+commandCenter.activeForeground
 
 # Side bar
 sideBar.background

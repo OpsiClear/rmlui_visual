@@ -150,7 +150,21 @@ on the others. Keep utility actions such as Settings at the bottom.
   names. Route `take_command_center_actions()` to the same actions as the
   host's Quick Open and Command Palette shortcuts. Use
   `focus_view_header(command_center_mount)` to include it in keyboard
-  navigation. The top bar's bottom edge bounds tab tooltip placement.
+  navigation. The top bar's bottom edge bounds tab tooltip placement. The
+  command center is one pill: a search icon and label, then a palette icon
+  button.
+- Call `place_title_bar()` each frame to draw VS Code's title bar across the
+  top of the window, and use its returned height as the top inset. It places
+  the app icon, the command center and the `layout_controls`, which name
+  registered controls and report through `take_commands()`. Set
+  `Options::title_bar` to `TitleBar::Custom` to replace the native caption on
+  Windows: the workbench subclasses the window, draws minimize, maximize and
+  close, and answers hit testing so dragging, snapping, the snap layout flyout
+  and resizing work. Under `TitleBar::Custom` only the parts the bar places are
+  interactive over the caption area; the rest of the bar drags the window.
+  Pass `translate` to name the window controls. Other
+  platforms, and `TitleBar::Native`, keep the native caption and draw the bar
+  without window controls.
 - Quick Pick, collections and settings use `fold_search_text()` for canonical
   Unicode matching with case folding. The public helper gives native host
   filters the same search keys. Keep the original captions, paths and IDs

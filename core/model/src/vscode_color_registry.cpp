@@ -64,6 +64,10 @@ ColorRegistry make_registry() {
     registry.add("charts.yellow", same(reference("editorWarning.foreground")));
     registry.add("commandCenter.activeBackground", {transparent(hex("#ffffff"), 0.08), transparent(hex("#000000"),
             0.08), reference("menubar.selectionBackground"), reference("menubar.selectionBackground")});
+    registry.add("commandCenter.activeBorder", {transparent(reference("titleBar.activeForeground"), 0.3),
+            transparent(reference("titleBar.activeForeground"), 0.3), reference("titleBar.activeForeground"),
+            reference("titleBar.activeForeground")});
+    registry.add("commandCenter.activeForeground", same(reference("menubar.selectionForeground")));
     registry.add("commandCenter.background", {transparent(hex("#ffffff"), 0.05), transparent(hex("#000000"), 0.05),
             no_color(), no_color()});
     registry.add("commandCenter.border", {transparent(reference("titleBar.activeForeground"), 0.2),
@@ -144,6 +148,7 @@ ColorRegistry make_registry() {
             transparent(reference("foreground"), 0.2), reference("contrastBorder"), reference("contrastBorder")});
     registry.add("menubar.selectionBackground", {reference("toolbar.hoverBackground"),
             reference("toolbar.hoverBackground"), no_color(), no_color()});
+    registry.add("menubar.selectionForeground", same(reference("titleBar.activeForeground")));
     registry.add("notificationCenterHeader.background", {lighten(reference("notifications.background"), 0.3),
             darken(reference("notifications.background"), 0.05), reference("notifications.background"),
             reference("notifications.background")});

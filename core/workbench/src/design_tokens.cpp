@@ -209,6 +209,11 @@ std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeTyp
         css += "    " + color_variable(id) + ": " + value + ";\n";
     }
     if (high_contrast) append_color_references(css, contrast_tokens);
+    // VS Code's window controls: a 10 % white hover fill, 10 % black in light themes, and a red close button.
+    const bool light = type == ColorThemeType::Light || type == ColorThemeType::HighContrastLight;
+    const double shade = light ? 0 : 255;
+    css += "    --window-control-hover: " + css_color({shade, shade, shade, 0.1}) + ";\n";
+    css += "    --window-close-hover: " + css_color({232, 17, 35, 0.9}) + ";\n";
     css += "}\n";
     return css;
 }

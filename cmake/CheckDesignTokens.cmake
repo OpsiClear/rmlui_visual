@@ -8,6 +8,7 @@ endif()
 set(sheets
   core/workbench/src/default_stylesheet.hpp
   core/workbench/src/status_bar_view.hpp
+  core/workbench/src/title_bar_stylesheet.hpp
   core/workbench/src/quick_pick_view.cpp
   core/workbench/src/contrast_stylesheet.hpp)
 set(hex "[0-9a-fA-F]")

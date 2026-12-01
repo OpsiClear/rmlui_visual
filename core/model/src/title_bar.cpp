@@ -34,4 +34,20 @@ TitleBarRegion hit_test_title_bar(const TitleBarGeometry& geometry, float x, flo
     return TitleBarRegion::Client;
 }
 
+Rect caption_free_client_area(const Rect& window, const Rect& native_client, bool maximized, float frame,
+        TaskbarEdge autohide) {
+    constexpr float reveal = 2; // px left to an auto-hide taskbar
+    const float top = window.y + (maximized ? frame : 0);
+    Rect area{native_client.x, top, native_client.width, native_client.y + native_client.height - top};
+    if (!maximized) return area;
+    switch (autohide) {
+    case TaskbarEdge::Left: area.x += reveal; area.width -= reveal; break;
+    case TaskbarEdge::Top: area.y += reveal; area.height -= reveal; break;
+    case TaskbarEdge::Right: area.width -= reveal; break;
+    case TaskbarEdge::Bottom: area.height -= reveal; break;
+    case TaskbarEdge::None: break;
+    }
+    return area;
+}
+
 }

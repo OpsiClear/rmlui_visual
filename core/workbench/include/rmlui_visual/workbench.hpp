@@ -41,6 +41,25 @@ struct CommandCenterLabels {
 
 std::string command_center_control(CommandCenterAction action);
 
+// Custom draws the title bar in place of the native caption on Windows. Other platforms keep the native caption.
+enum class TitleBar { Native, Custom };
+inline constexpr auto title_bar_id = "workbench-title-bar";
+inline constexpr auto window_minimize_id = "workbench-window-minimize";
+inline constexpr auto window_maximize_id = "workbench-window-maximize";
+inline constexpr auto window_close_id = "workbench-window-close";
+
+struct TitleBarContent {
+    std::string app_icon;                 // a glyph or "$(name)"; empty draws nothing
+    CommandCenterLabels labels;
+    bool quick_open_enabled = true, palette_enabled = true;
+    // IDs of registered controls, drawn as 22 px icon buttons with their glyphs, labels and enabled and selected
+    // states, and reported by take_commands(). Their visibility in their own section does not apply here.
+    std::vector<std::string> layout_controls;
+};
+
+// The element ID of a layout control's button in the title bar.
+std::string title_bar_control(std::string_view control);
+
 struct Control {
     std::string id;
     Section section = Section::Toolbar;
@@ -128,6 +147,8 @@ struct Options {
     // Receives RmlUi errors and warnings logged outside document loading. Without it they go to
     // RmlUi's default log, which is the debugger output on Windows.
     std::function<void(std::string_view message)> log;
+    // The workbench subclasses the GLFW window for TitleBar::Custom on Windows until it is destroyed.
+    TitleBar title_bar = TitleBar::Native;
 };
 
 // The OpenGL constructor needs the window's OpenGL context current during creation,
@@ -178,6 +199,11 @@ public:
     Rect place_command_center(const Rect& slot, const CommandCenterLabels& labels,
         bool quick_open_enabled = true, bool palette_enabled = true);
     std::vector<CommandCenterAction> take_command_center_actions();
+    // Lays out the title bar across the top of the window and returns its height in logical pixels (35 × scale).
+    // With TitleBar::Native it draws the same bar inside the client area without window controls. The command
+    // center takes the bar's center, and translate names the window controls.
+    float place_title_bar(const TitleBarContent& content,
+        const std::function<std::string(std::string_view)>& translate = {});
     // Status items carry captured targets. Hosts validate them before dispatch.
     void place_status_bar(const Rect& slot, const StatusBarSnapshot&);
     std::vector<StatusInvocation> take_status_actions();
