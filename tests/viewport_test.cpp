@@ -5,6 +5,7 @@
 #include <rmlui_visual/viewport.hpp>
 
 #include "check.hpp"
+#include "cost.hpp"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
@@ -649,6 +650,41 @@ int main() {
             check(f.transform("cube-2").translation == Vec3{2, 0, 0}, "Ctrl+drag moved the selected child as well");
             check(f.undo.undo() && !f.undo.can_undo() && f.transform("cube-1") == Transform{},
                 "Ctrl+drag was not one undo step");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"a_drag_start_costs_the_selection", [] {
+            // n against 8n selected objects of one document, in pairs of a root and its child, so a drag moves the
+            // roots. Finding the objects whose ancestor is selected costs the selection times the depth, where a test
+            // of every pair is quadratic.
+            constexpr int n = 500;
+            Fixture f;
+            Change pairs;
+            for (int i = 2; i <= 8 * n; ++i) {
+                auto id = "cube-" + std::to_string(i);
+                const Properties identity{{object_transform_property, Transform{}}};
+                if (i % 2) pairs.create(std::move(id), cube_object_type, identity);
+                else pairs.create_child("cube-" + std::to_string(i - 1), std::move(id), cube_object_type, identity);
+            }
+            f.document.apply(pairs);
+            const auto all = f.document.preorder();
+            const std::vector<std::string> few(all.begin(), all.begin() + n);
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            const auto centre = project(view.camera(), {0, 0, 0});
+            const auto dragging = [&](const std::vector<std::string>& selected) {
+                return timed([&f, &selected] { f.selection.replace(selected); }, [&f, &view, centre] {
+                    const auto before = f.transform("cube-3");
+                    drag(*view.element(), centre, {centre[0] + 30, centre[1]}, "ctrl_key");
+                    check(f.transform("cube-3") != before && f.transform("cube-2") == Transform{},
+                        "the drag did not move the roots alone");
+                });
+            };
+            check(linear_cost(dragging(few), dragging(all)), "a drag start tests every pair of selected objects");
             viewport.detach(f.context);
             check_no_device_errors();
             check(content.messages.empty(), "RmlUi logged a message");

@@ -249,13 +249,18 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
         const double depth = back.x * (eye.x - at[12]) + back.y * (eye.y - at[13]) + back.z * (eye.z - at[14]);
         depth_scale_ = std::max(depth, viewport_near_plane) / camera.distance;
         // The drag starts from the primary, so it moves nothing without one. Transforms are relative to the parent,
-        // so an object whose ancestor is selected moves with it and is not moved again.
+        // so an object whose ancestor is selected moves with it and is not moved again. A walk up from each object
+        // finds a selected ancestor at a cost of the selection times the depth.
+        const auto carried = [&](const std::string& object) {
+            if (!document.contains(object)) return false;
+            for (auto at = document.parent(object); !at.empty(); at = document.parent(at))
+                if (selection.contains(at)) return true;
+            return false;
+        };
         bool left_out = false;
         if (!selection.primary().empty()) {
             for (const auto& object : selection.objects()) {
-                if (std::any_of(selection.objects().begin(), selection.objects().end(),
-                        [&](const std::string& other) { return document.is_ancestor(other, object); }))
-                    continue;
+                if (carried(object)) continue;
                 const auto* value = shown.get(object, object_transform_property);
                 const auto* transform = value ? std::get_if<Transform>(value) : nullptr;
                 const auto to_parent = inverse_linear(parent_world_matrix(shown, object));
