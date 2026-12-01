@@ -1,7 +1,8 @@
 # Creative tools: node graph, timeline, animation, video, assistant, real 3D
 
 Status: approved for now by the project owner, then revised after a consistency review
-against the code. Every decision marked **Call** was made by the author and can be
+against the code. Where the F0 plan's "Disagreements with the design" section differs, the plan is right.
+Every decision marked **Call** was made by the author and can be
 overturned.
 
 ## Intent
