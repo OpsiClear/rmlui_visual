@@ -12,15 +12,16 @@
 
 namespace rmlui_visual {
 
-void select_outliner_row(Selection& selection, std::string& anchor, const Document& document,
-        const CollectionInteraction& interaction, const OutlinerCollapsed& collapsed) {
+void select_outliner_row(Selection& selection, std::string& anchor, const CollectionSnapshot& outliner,
+        const CollectionInteraction& interaction) {
+    const auto& rows = outliner.rows;
+    const auto shows = [&](std::string_view id) {
+        return std::find_if(rows.begin(), rows.end(), [&](const CollectionRow& row) { return row.id == id; });
+    };
     const auto& row = interaction.row;
-    std::vector<std::string> rows;
-    auto snapshot = outliner_snapshot(document, collapsed);
-    for (auto& shown : snapshot.rows) rows.push_back(std::move(shown.id));
-    const auto to = std::find(rows.begin(), rows.end(), row);
+    const auto to = shows(row);
     if (to == rows.end()) return;
-    const auto from = std::find(rows.begin(), rows.end(), anchor);
+    const auto from = shows(anchor);
     if (!interaction.shift || interaction.ctrl || from == rows.end()) {
         anchor = row;
         return interaction.ctrl ? selection.toggle(row) : selection.select(row);
@@ -28,7 +29,7 @@ void select_outliner_row(Selection& selection, std::string& anchor, const Docume
     const auto first = from - rows.begin(), last = to - rows.begin();
     selection.clear();
     for (auto at = first;; at += first <= last ? 1 : -1) {
-        selection.add(rows[static_cast<std::size_t>(at)]);
+        selection.add(rows[static_cast<std::size_t>(at)].id);
         if (at == last) break;
     }
 }
@@ -41,19 +42,17 @@ std::string_view InspectorModule::id() const { return "inspector"; }
 void InspectorModule::attach(ModuleContext& context) {
     if (context_) throw std::logic_error("Module is already attached: inspector");
     context_ = &context;
+    tree_ = CollectionTree(outliner_view);
+    tree_.replace(outliner_rows(context.document));
     outliner_.reset();
     anchor_.clear();
-    collapsed_.clear();
     outliner_changed_ = false;
     if (context.content) pane_ = std::make_unique<PropertiesPane>(context);
     subscription_ = context.document.subscribe([this](const DocumentChange&) {
         const auto& document = context_->document;
+        tree_.replace(outliner_rows(document));
         outliner_.reset();
         if (!document.contains(anchor_)) anchor_.clear();
-        for (auto at = collapsed_.begin(); at != collapsed_.end();) {
-            if (document.contains(*at) && !document.children(*at).empty()) ++at;
-            else at = collapsed_.erase(at);
-        }
         if (pane_) pane_->mark_dirty();
     });
 
@@ -62,18 +61,15 @@ void InspectorModule::attach(ModuleContext& context) {
     outliner.title = "Outliner";
     outliner.default_area = ViewArea::PrimarySideBar;
     outliner.collection = [this] {
-        if (!outliner_)
-            outliner_ = std::make_shared<const CollectionSnapshot>(outliner_snapshot(context_->document, collapsed_));
+        if (!outliner_) outliner_ = outliner_snapshot(tree_);
         return outliner_;
     };
     outliner.on_interaction = [this](const CollectionInteraction& interaction) {
-        const auto& document = context_->document;
         if (interaction.action == CollectionAction::Select) {
-            select_outliner_row(context_->selection, anchor_, document, interaction, collapsed_);
+            if (!outliner_) outliner_ = outliner_snapshot(tree_);
+            select_outliner_row(context_->selection, anchor_, *outliner_, interaction);
         } else if (interaction.action == CollectionAction::ToggleBranch) {
-            const auto& row = interaction.row;
-            if (!document.contains(row) || document.children(row).empty()) return;
-            if (!collapsed_.erase(row)) collapsed_.insert(row);
+            if (!tree_.toggle(interaction.row)) return;
             outliner_changed_ = true;
             outliner_.reset();
         } else if (interaction.action == CollectionAction::ActivateEmpty) {
@@ -105,7 +101,7 @@ void InspectorModule::detach(ModuleContext& context) {
     pane_.reset();
     outliner_.reset();
     anchor_.clear();
-    collapsed_.clear();
+    tree_ = CollectionTree(outliner_view);
     outliner_changed_ = false;
     context_ = nullptr;
 }

@@ -136,15 +136,15 @@ void shift_click_extends_from_a_fixed_anchor() {
     Fixture f;
     add_four(f);
     std::string anchor;
-    select_outliner_row(f.selection, anchor, f.document, row_click("cube-1"));
+    select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-1"));
     check(anchor == "cube-1", "a plain click did not set the anchor");
-    select_outliner_row(f.selection, anchor, f.document, row_click("cube-3", false, true));
+    select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-3", false, true));
     check(f.selection.objects == Objects({"cube-1", "cube-2", "cube-3"}) && f.selection.primary == "cube-3" &&
         anchor == "cube-1", "Shift+click on cube-3 did not select cube-1 to cube-3");
-    select_outliner_row(f.selection, anchor, f.document, row_click("cube-4", false, true));
+    select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-4", false, true));
     check(f.selection.objects == Objects({"cube-1", "cube-2", "cube-3", "cube-4"}) &&
         f.selection.primary == "cube-4" && anchor == "cube-1", "Shift+click on cube-4 did not extend from cube-1");
-    select_outliner_row(f.selection, anchor, f.document, row_click("cube-2", false, true));
+    select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-2", false, true));
     check(f.selection.objects == Objects({"cube-1", "cube-2"}) && f.selection.primary == "cube-2" &&
         anchor == "cube-1", "Shift+click on cube-2 did not shrink the range to cube-1 and cube-2");
 }
@@ -153,8 +153,8 @@ void shift_click_toward_an_earlier_row() {
     Fixture f;
     add_four(f);
     std::string anchor;
-    select_outliner_row(f.selection, anchor, f.document, row_click("cube-3"));
-    select_outliner_row(f.selection, anchor, f.document, row_click("cube-1", false, true));
+    select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-3"));
+    select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-1", false, true));
     check(f.selection.objects == Objects({"cube-3", "cube-2", "cube-1"}) && f.selection.primary == "cube-1" &&
         anchor == "cube-3", "Shift+click toward cube-1 did not select cube-3 to cube-1 with cube-1 as the primary");
 }
@@ -163,12 +163,12 @@ void ctrl_click_removes_a_row_and_moves_the_anchor() {
     Fixture f;
     add_four(f);
     std::string anchor;
-    select_outliner_row(f.selection, anchor, f.document, row_click("cube-1"));
-    select_outliner_row(f.selection, anchor, f.document, row_click("cube-3", false, true));
-    select_outliner_row(f.selection, anchor, f.document, row_click("cube-2", true));
+    select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-1"));
+    select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-3", false, true));
+    select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-2", true));
     check(f.selection.objects == Objects({"cube-1", "cube-3"}) && f.selection.primary == "cube-3" &&
         anchor == "cube-2", "Ctrl+click did not remove cube-2 and make it the anchor");
-    select_outliner_row(f.selection, anchor, f.document, row_click("cube-4", false, true));
+    select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-4", false, true));
     check(f.selection.objects == Objects({"cube-2", "cube-3", "cube-4"}) && f.selection.primary == "cube-4" &&
         anchor == "cube-2", "Shift+click after a Ctrl+click did not extend from cube-2");
 }
@@ -177,11 +177,11 @@ void shift_click_without_an_anchor_is_a_plain_click() {
     Fixture f;
     add_four(f);
     std::string anchor;
-    select_outliner_row(f.selection, anchor, f.document, row_click("cube-2", false, true));
+    select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-2", false, true));
     check(f.selection.objects == Objects({"cube-2"}) && f.selection.primary == "cube-2" && anchor == "cube-2",
         "Shift+click without an anchor did not select cube-2 alone");
     f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}});
-    select_outliner_row(f.selection, anchor, f.document, row_click("cube-4", false, true));
+    select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-4", false, true));
     check(f.selection.objects == Objects({"cube-4"}) && anchor == "cube-4",
         "Shift+click from a removed anchor did not select cube-4 alone");
 }
@@ -208,17 +208,51 @@ void outliner_shows_the_tree() {
         "a row without children has a disclosure state");
 }
 
+// The Outliner as the module projects it, through a CollectionTree that keeps the collapse state.
+struct Outliner {
+    CollectionTree tree{outliner_view};
+    explicit Outliner(const Document& document) { tree.replace(outliner_rows(document)); }
+    CollectionSnapshot snapshot() { return *outliner_snapshot(tree); }
+};
+
 void outliner_hides_the_children_of_a_collapsed_row() {
     Fixture f;
     for (int i = 0; i < 4; ++i) f.operators.run(add_object_operator);
     parent(f, "cube-2", "cube-1");
     parent(f, "cube-3", "cube-2");
-    const auto snapshot = outliner_snapshot(f.document, {"cube-1"});
+    Outliner outer(f.document);
+    check(outer.tree.toggle("cube-1"), "cube-1 did not collapse");
+    const auto snapshot = outer.snapshot();
     check(snapshot.rows.size() == 2 && snapshot.rows[0].id == "cube-1" && snapshot.rows[0].expanded == false &&
         snapshot.rows[1].id == "cube-4", "the collapsed cube-1 still shows its descendants");
-    const auto inner = outliner_snapshot(f.document, {"cube-2"});
-    check(inner.rows.size() == 3 && inner.rows[1].id == "cube-2" && inner.rows[1].expanded == false &&
-        inner.rows[2].id == "cube-4", "the collapsed cube-2 still shows cube-3");
+    check(snapshot.tree && snapshot.multiple && snapshot.label == "Outliner", "the projected Outliner lost its kind");
+    Outliner inner(f.document);
+    inner.tree.toggle("cube-2");
+    const auto shown = inner.snapshot();
+    check(shown.rows.size() == 3 && shown.rows[1].id == "cube-2" && shown.rows[1].expanded == false &&
+        shown.rows[2].id == "cube-4", "the collapsed cube-2 still shows cube-3");
+}
+
+// The collapse state follows the document: it goes with the object or with the object's last child.
+void collapse_state_drops_with_the_branch() {
+    Fixture f;
+    for (int i = 0; i < 3; ++i) f.operators.run(add_object_operator);
+    parent(f, "cube-2", "cube-1");
+    Outliner outliner(f.document);
+    outliner.tree.toggle("cube-1");
+    f.operators.run(clear_parent_operator, {{"object", std::string("cube-2")}});
+    outliner.tree.replace(outliner_rows(f.document));
+    parent(f, "cube-2", "cube-1");
+    outliner.tree.replace(outliner_rows(f.document));
+    check(outliner.snapshot().rows.size() == 3 && outliner.snapshot().rows[0].expanded == true,
+        "cube-1 stayed collapsed after losing its last child");
+    outliner.tree.toggle("cube-1");
+    f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}});
+    outliner.tree.replace(outliner_rows(f.document));
+    f.undo.undo();
+    outliner.tree.replace(outliner_rows(f.document));
+    check(outliner.snapshot().rows.size() == 3 && outliner.snapshot().rows[0].expanded == true,
+        "cube-1 stayed collapsed after it disappeared");
 }
 
 // As in VS Code, a Shift range covers the rows that show, in display order.
@@ -226,19 +260,23 @@ void shift_range_covers_only_visible_rows() {
     Fixture f;
     add_four(f);
     parent(f, "cube-2", "cube-1");
+    Outliner outliner(f.document);
+    outliner.tree.toggle("cube-1");
+    const auto collapsed = outliner.snapshot();
     std::string anchor;
-    const std::set<std::string, std::less<>> collapsed{"cube-1"};
-    select_outliner_row(f.selection, anchor, f.document, row_click("cube-1"), collapsed);
-    select_outliner_row(f.selection, anchor, f.document, row_click("cube-4", false, true), collapsed);
+    select_outliner_row(f.selection, anchor, collapsed, row_click("cube-1"));
+    select_outliner_row(f.selection, anchor, collapsed, row_click("cube-4", false, true));
     check(f.selection.objects == Objects({"cube-1", "cube-3", "cube-4"}) && f.selection.primary == "cube-4",
         "Shift+click selected a row hidden inside the collapsed cube-1");
-    select_outliner_row(f.selection, anchor, f.document, row_click("cube-4", false, true));
+    select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-4", false, true));
     check(f.selection.objects == Objects({"cube-1", "cube-2", "cube-3", "cube-4"}),
         "Shift+click over the expanded cube-1 did not select its child");
-    // A hidden anchor acts as no anchor.
+    // A hidden anchor acts as no anchor, and a hidden row changes nothing.
     std::string hidden = "cube-2";
-    select_outliner_row(f.selection, hidden, f.document, row_click("cube-4", false, true), collapsed);
+    select_outliner_row(f.selection, hidden, collapsed, row_click("cube-4", false, true));
     check(f.selection.objects == Objects({"cube-4"}) && hidden == "cube-4", "Shift+click ranged from a hidden anchor");
+    select_outliner_row(f.selection, hidden, collapsed, row_click("cube-2"));
+    check(f.selection.objects == Objects({"cube-4"}) && hidden == "cube-4", "a click on a hidden row selected it");
 }
 
 void attach_without_content_contributes_only_the_outliner() {
@@ -271,5 +309,6 @@ int main() {
         {"outliner_shows_the_tree", outliner_shows_the_tree},
         {"outliner_hides_the_children_of_a_collapsed_row", outliner_hides_the_children_of_a_collapsed_row},
         {"shift_range_covers_only_visible_rows", shift_range_covers_only_visible_rows},
+        {"collapse_state_drops_with_the_branch", collapse_state_drops_with_the_branch},
     });
 }

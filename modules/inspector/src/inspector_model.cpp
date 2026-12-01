@@ -3,10 +3,11 @@
 
 #include <charconv>
 #include <cstddef>
-#include <map>
-#include <optional>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace rmlui_visual {
 
@@ -44,44 +45,33 @@ std::string trimmed(std::string_view text) {
 
 }
 
-CollectionSnapshot outliner_snapshot(const Document& document, const OutlinerCollapsed& collapsed) {
-    CollectionSnapshot snapshot;
-    snapshot.id = outliner_view;
-    snapshot.label = "Outliner";
-    snapshot.multiple = true;
-    snapshot.tree = true;
-    std::map<std::string_view, std::size_t> depths;
-    // The pre-order lists a subtree right after its root, so the rows hidden under a collapsed object are the ones
-    // that follow it at a greater depth.
-    std::optional<std::size_t> hiding;
+std::vector<CollectionRow> outliner_rows(const Document& document) {
+    std::vector<CollectionRow> rows;
     for (const auto& object : document.objects()) {
-        const auto parent = document.parent(object);
-        const auto depth = parent.empty() ? 0 : depths.at(parent) + 1;
-        depths.emplace(object, depth);
-        if (hiding && depth > *hiding) continue;
-        hiding.reset();
         CollectionRow row;
         row.id = object;
-        row.parent = std::string(parent);
-        row.depth = depth;
+        row.parent = std::string(document.parent(object));
         const auto* name = document.get(object, object_name_property);
         const auto* text = name ? std::get_if<std::string>(name) : nullptr;
         row.title = text ? *text : object;
         row.detail = std::string(document.type(object));
-        if (!document.children(object).empty()) {
-            row.expanded = !collapsed.count(object);
-            if (!*row.expanded) hiding = depth;
-        }
-        snapshot.rows.push_back(std::move(row));
+        rows.push_back(std::move(row));
     }
-    if (snapshot.rows.empty()) {
-        snapshot.state = CollectionState::Empty;
-        snapshot.message = "No objects yet.";
-        snapshot.empty_action = CollectionEmptyAction{add_object_operator, "Add Cube", true};
-    } else {
-        snapshot.state = CollectionState::Ready;
-    }
-    return snapshot;
+    return rows;
+}
+
+std::shared_ptr<const CollectionSnapshot> outliner_snapshot(CollectionTree& tree) {
+    auto projected = tree.snapshot({}, "Outliner", "No objects yet.", {}, true);
+    if (projected->state != CollectionState::Empty) return projected;
+    auto empty = std::make_shared<CollectionSnapshot>(*projected);
+    empty->empty_action = CollectionEmptyAction{add_object_operator, "Add Cube", true};
+    return empty;
+}
+
+CollectionSnapshot outliner_snapshot(const Document& document) {
+    CollectionTree tree(outliner_view);
+    tree.replace(outliner_rows(document));
+    return *outliner_snapshot(tree);
 }
 
 std::vector<PropertyField> property_fields(const Document& document, std::string_view object) {
