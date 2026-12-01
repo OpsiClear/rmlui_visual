@@ -160,12 +160,12 @@ on the others. Keep utility actions such as Settings at the bottom.
   and context actions. A host that lets `WorkbenchController` present its editor
   views calls `place_editors()` instead (see
   [Editor-area views](#editor-area-views)), and the controller's `dispatch()`
-  then takes those gestures. A tab's close button is a `$(close)` icon or a dirty tab's
-  dot. A pinned tab's close button shows a `$(push_pin)` icon until the pointer
-  is over it, then its `$(close)` icon, and it still closes the tab. The strip's
-  overflow is `$(more_horiz)`. Hosts retain their document state and can
-  validate a saved group snapshot with `restore()`. Notes demonstrates the same
-  actions on two drafts with matching titles.
+  then takes those gestures. A tab's close button is a `$(close)` icon or a
+  dirty tab's dot. A pinned tab's close button shows a `$(push_pin)` icon until
+  the pointer is over it, then its `$(close)` icon, and it still closes the tab.
+  The strip's overflow is `$(more_horiz)`. Hosts retain their document state and
+  can validate a saved group snapshot with `restore()`. Notes demonstrates the
+  same actions on two drafts with matching titles.
 - Pass the editor's actions to `editor_tab_header()` as `Command` items with
   an icon glyph such as `$(add)` and a title. They follow the overflow at the
   strip's end as 22 px icon buttons, 4 px apart, with the strip's line under
@@ -701,21 +701,21 @@ moved, but it has no assignment, so `replace()` is the one way to swap an
 observed document's content. Do not move from a document that has listeners;
 `listener_count()` tells whether it has any.
 
-`UndoStack` subscribes to its document. Construct it right after the
-document, so it is notified before other listeners. A `replace()` drops every
-step and any open group, and the replaced content becomes the saved state.
-`state()` identifies the document state at the cursor, and a commit that
-changes the document, one that merges into a step included, gives a new
-state. Take `state()` when a save copies the document and pass it to
-`mark_saved()` when the save completes, so edits made while it ran stay
-unsaved. `modified()` is true while the state differs from the saved one. When
-a listener throws during a commit, undo or redo, the change stays in the
-document, the stack drops every step, the document stays modified until the
-next save, and the exception reaches the caller. `clear()` drops every step
-and any open group and keeps `modified()` as it was, so a Clear Undo History
-command never makes unsaved work read as saved; only a `replace()` marks the
-document saved. `clear_count()` counts the clears, those of a `replace()` and
-of a throwing listener included, so a guard can tell whether a run dropped the
+`UndoStack` subscribes to its document. Construct it right after the document,
+so it is notified before other listeners. A `replace()` drops every step and any
+open group, and the replaced content becomes the saved state. `state()`
+identifies the document state at the cursor, and a commit that changes the
+document, one that merges into a step included, gives a new state. Take
+`state()` when a save copies the document and pass it to `mark_saved()` when the
+save completes, so edits made while it ran stay unsaved. `modified()` is true
+while the state differs from the saved one. When a listener throws, or calls
+`clear()`, during a commit, undo or redo, the change stays in the document, the
+stack drops every step, the document stays modified until the next save, and the
+exception reaches the caller. `clear()` drops every step and any open group and
+keeps `modified()` as it was, so a Clear Undo History command never makes
+unsaved work read as saved; only a `replace()` and `mark_saved()` mark the
+document saved. `clear_count()` counts the clears, those of a `replace()` and of
+a throwing listener included, so a guard can tell whether a run dropped the
 steps.
 
 Every document edit goes through an operator in `OperatorRegistry`, and every
@@ -838,8 +838,12 @@ jobs.submit<bool>([copy, path](JobProgress&) {
     save_project(*copy, path);
     return true;
 }, [&undo, state, clears](JobResult<bool> result) {
-    if (result.value && undo.clear_count() == clears) undo.mark_saved(state);
-    else if (!result.cancelled) show_error(result.error);
+    if (result.value) {
+        // After a replace or a clear while the save ran, the open document is not what the file holds.
+        if (undo.clear_count() == clears) undo.mark_saved(state);
+    } else if (!result.cancelled) {
+        show_error(result.error);
+    }
 });
 ```
 
@@ -1189,10 +1193,11 @@ the contract:
   Outliner's rows itself. Pass the selection to
   `Workbench::select_collection_rows()` after dispatching each frame's input and
   ticking the modules, so the rows show it in the same frame. The inspector's
-  tick asks for another frame after a row collapses or expands. Properties needs
-  the content element. A field commits on Enter or when it loses focus, and only
-  after the user edits it. A focused field without an edit follows undo and
-  redo. `property_fields()` builds the form for the selection: the name, then
+  tick asks for another frame after a row collapses or expands, and after
+  Properties commits a draft while it is placed. Properties needs the content
+  element. A field commits on Enter or when it loses focus, and only after the
+  user edits it. A focused field without an edit follows undo and redo.
+  `property_fields()` builds the form for the selection: the name, then
   location, rotation and scale as vector fields with X, Y and Z, then the color.
   It shows the primary's values, relative to its parent. A value that differs
   across the selected objects shows an empty field with the placeholder "Mixed",
@@ -1205,11 +1210,15 @@ the contract:
   showed. When the selection changes while a field keeps an edited draft, as on
   an Outliner click, the pane commits the draft to the objects it was typed for,
   then shows the new selection, and a refused draft goes to the refusals as
-  usual. A `Document::replace()` drops the drafts instead, because the objects
-  belong to the old document. A selection made elsewhere, such as a click in the
-  viewport, moves the anchor to the selection's primary. `commit_property()`
-  returns an `OperatorResult` whose reason says in a full sentence why a commit
-  was refused, such as "Enter a finite number." or the operator's reason.
+  usual. Like leaving the field, a draft committed this way after an undo
+  records a new step and drops the redo history. The commit happens while the
+  host places the side bars, so the inspector's tick then asks for another
+  frame. A draft whose objects have all gone is dropped without a refusal. A
+  `Document::replace()` drops the drafts too, because the objects belong to the
+  old document. A selection made elsewhere, such as a click in the viewport,
+  moves the anchor to the selection's primary. `commit_property()` returns an
+  `OperatorResult` whose reason says in a full sentence why a commit was
+  refused, such as "Enter a finite number." or the operator's reason.
   `InspectorModule::take_refusal()` gives the refusals of Properties commits and
   of the Outliner's Add Cube one per call, in the order they happened. Show each
   reason and log each error. A commit that applies drops the earlier refusals
