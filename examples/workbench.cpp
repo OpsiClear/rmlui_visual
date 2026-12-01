@@ -12,6 +12,7 @@
 #include <rmlui_visual/grid.hpp>
 #include <rmlui_visual/icon_names.hpp>
 #include <rmlui_visual/media_widgets.hpp>
+#include <rmlui_visual/property_panel.hpp>
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/render_backend.hpp>
 #include <rmlui_visual/rml_panes.hpp>
@@ -4126,6 +4127,174 @@ void verify_scrubber(GLFWwindow* window, const std::vector<unsigned char>& font)
     std::puts("Scrubber passed its theme colors in the built-in themes, a customization, Frame::light and contrast");
 }
 
+// A host's sheet for the property panel, as a Properties pane would style it: the key button is a row-high square
+// whose glyph takes the color of its key state.
+constexpr char property_host_stylesheet[] = R"rcss(
+.property { display: block; padding: var(--space-2) var(--space-4); }
+.property label { display: block; font-size: var(--font-small); line-height: var(--line-tight);
+    color: var(--vscode-descriptionForeground); }
+.property input { display: block; box-sizing: border-box; width: 100%; height: var(--size-row);
+    padding: 0 var(--space-2); line-height: var(--line-row); border: var(--border-width) var(--vscode-input-border);
+    background-color: var(--vscode-input-background); color: var(--vscode-input-foreground); tab-index: auto; }
+.property-controls { display: flex; flex-direction: row; align-items: center; }
+.property-controls input { flex: 1; min-width: 0; }
+.property-key { display: flex; flex: none; align-items: center; justify-content: center; width: var(--size-row);
+    height: var(--size-row); color: var(--vscode-icon-foreground); cursor: pointer; tab-index: auto; }
+.property-key .icon { display: block; font-family: "Material Symbols"; font-size: var(--size-icon-s);
+    line-height: var(--size-icon-s); width: var(--size-icon-s); height: var(--size-icon-s); text-align: center; }
+.property-key.property-animated { color: var(--vscode-charts-green); }
+.property-key.property-keyed { color: var(--vscode-charts-yellow); }
+)rcss";
+
+// The property panel's time field and key buttons in a host's content document: the time field shows frames and
+// commits flicks, each key state draws its color, a field without a key state has no button, the buttons take
+// their size from the metric tokens, take focus from the keyboard and report clicks by ID.
+void verify_property_fields(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto options = check_options(font);
+    options.controls.clear();
+    Workbench workbench(window, std::move(options));
+    workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(BuiltinTheme::Dark2026)));
+    Frame frame{900, 600};
+
+    auto* content = Rml::CreateContext("property-content", {frame.width, frame.height});
+    check(content, "Property fields: the content context was not created");
+    struct RemoveContent {
+        ~RemoveContent() { Rml::RemoveContext("property-content"); }
+    } remove_content;
+    std::string theme_sheet = workbench.theme_stylesheet();
+    auto* document = content->LoadDocumentFromMemory("<rml><head><style>" + theme_sheet + property_host_stylesheet +
+        "</style></head><body style=\"font-family: Workbench Sans; margin: 0;\"></body></rml>");
+    check(document, "Property fields: the content document did not load");
+    document->Show();
+    RmlPanes panes;
+    auto* pane = panes.create("properties", *document);
+    check(pane, "Property fields: the pane was not created");
+    pane->SetProperty("background-color", "var(--vscode-editor-background)");
+    panes.place("properties", {400, 100, 300, 240});
+
+    // A frame at 24000/1001 is 29,429,400 flicks.
+    const PropertyFrameRate rate{24000, 1001};
+    PropertyField time{"example-time", "Time", time_draft(12 * 29'429'400, rate), PropertyKind::Time};
+    time.frame_rate = rate;
+    time.key = PropertyKeyState::Keyed;
+    PropertyField location{"example-location", "Location", "", PropertyKind::Vector};
+    location.components = {{"x", "X", "1", ""}, {"y", "Y", "2", ""}, {"z", "Z", "3", ""}};
+    location.components[0].key = PropertyKeyState::Animated;
+    location.components[1].key = PropertyKeyState::Unkeyed;
+    PropertyField name{"example-name", "Name", "Cube"};
+    pane->SetInnerRML(property_panel_markup({time, location, name}));
+
+    // Clicks wait in a queue that the host drains after the frame, as change events do in a Properties pane. A click
+    // on the glyph targets the glyph, so the listener takes the button around it.
+    struct ClickQueue final : Rml::EventListener {
+        std::vector<std::string> clicked;
+        void ProcessEvent(Rml::Event& event) override {
+            auto* target = event.GetTargetElement();
+            while (target && target->GetTagName() != "button") target = target->GetParentNode();
+            if (target) clicked.push_back(target->GetId());
+        }
+    } clicks;
+    pane->AddEventListener(Rml::EventId::Click, &clicks);
+    struct RemoveListener {
+        Rml::Element* pane;
+        ClickQueue* clicks;
+        ~RemoveListener() { pane->RemoveEventListener(Rml::EventId::Click, clicks); }
+    } remove_listener{pane, &clicks};
+
+    const auto draw = [&] {
+        workbench.update(frame, {});
+        if (workbench.theme_stylesheet() != theme_sheet) {
+            theme_sheet = workbench.theme_stylesheet();
+            document->SetStyleSheetContainer(
+                Rml::Factory::InstanceStyleSheetString(theme_sheet + property_host_stylesheet));
+        }
+        content->Update();
+        glViewport(0, 0, frame.width, frame.height);
+        workbench.render(frame.width, frame.height, *content);
+    };
+    draw();
+
+    auto* time_input = dynamic_cast<Rml::ElementFormControl*>(document->GetElementById("example-time"));
+    check(time_input && time_input->GetValue() == "12", "Property fields: the time field does not show its frame");
+    const auto committed = validate_property(time, "12.5");
+    check(committed && std::get<std::int64_t>(*committed.value) == 25 * 14'714'700,
+        "Property fields: a typed frame did not commit its flicks");
+    check(!document->GetElementById("example-location-z-key") && !document->GetElementById("example-name-key") &&
+        !document->GetElementById("example-location-key"), "Property fields: a field without a key state has a button");
+
+    const auto color = [&](const char* id) {
+        const auto found = workbench.theme_color(id);
+        return found ? *found : ThemeColor{0, 0, 0, 0};
+    };
+    const auto row = design_metric(*pane, "--size-row");
+    check(row == 22, "Property fields: the row token is not VS Code's");
+    struct Button {
+        const char* id;
+        const char* input;
+        const char* name;
+        const char* color;
+    };
+    const Button buttons[] = {{"example-time-key", "example-time", "Key Time", "charts.yellow"},
+        {"example-location-x-key", "example-location-x", "Key Location X", "charts.green"},
+        {"example-location-y-key", "example-location-y", "Key Location Y", "icon.foreground"}};
+    const auto check_buttons = [&](const char* theme) {
+        const std::string where = std::string(" (") + theme + ")";
+        const auto background = color("editor.background");
+        for (const auto& button : buttons) {
+            auto* element = document->GetElementById(button.id);
+            auto* input = document->GetElementById(button.input);
+            check(element && element->GetTagName() == "button" && input,
+                ("Property fields: a key button is missing" + where).c_str());
+            check(element->GetAttribute<Rml::String>("aria-label", "") == button.name,
+                ("Property fields: a key button's accessible name" + where).c_str());
+            const auto box = element->GetBox().GetSize(Rml::BoxArea::Border);
+            const auto at = element->GetAbsoluteOffset(Rml::BoxArea::Border);
+            const auto input_at = input->GetAbsoluteOffset(Rml::BoxArea::Border);
+            const auto input_box = input->GetBox().GetSize(Rml::BoxArea::Border);
+            check(box.x == row && box.y == row && input_box.y == row,
+                ("Property fields: a key button is not a row-high square" + where).c_str());
+            check(at.y == input_at.y && at.x == input_at.x + input_box.x,
+                ("Property fields: a key button does not follow its input on its row" + where).c_str());
+            const auto expected = over(color(button.color), background);
+            const auto& computed = element->GetComputedValues().color();
+            check(std::abs(computed.red - expected[0]) <= 1 && std::abs(computed.green - expected[1]) <= 1 &&
+                std::abs(computed.blue - expected[2]) <= 1,
+                ("Property fields: a key button's color is not its state's color ID" + where).c_str());
+            // The glyph's stroke covers whole pixels, which show the state's color.
+            bool drawn = false;
+            for (int y = 0; y < int(row) && !drawn; ++y)
+                for (int x = 0; x < int(row) && !drawn; ++x)
+                    drawn = close_to(read_pixel(frame, at.x + x + .5f, at.y + y + .5f), expected);
+            check(drawn, ("Property fields: a key button's glyph does not draw its state's color" + where).c_str());
+        }
+    };
+    check_buttons("Dark 2026");
+
+    // Tab moves from the time field to its key button, and a click reaches the host by the button's ID.
+    time_input->Focus();
+    content->ProcessKeyDown(Rml::Input::KI_TAB, 0);
+    auto* focused = content->GetFocusElement();
+    check(focused && focused->GetId() == "example-time-key", "Property fields: Tab does not reach the key button");
+    auto* animated = document->GetElementById("example-location-x-key");
+    const auto centre = animated->GetAbsoluteOffset(Rml::BoxArea::Border) + Rml::Vector2f(row / 2, row / 2);
+    content->ProcessMouseMove(int(centre.x), int(centre.y), 0);
+    content->ProcessMouseButtonDown(0, 0);
+    content->ProcessMouseButtonUp(0, 0);
+    draw();
+    check(std::exchange(clicks.clicked, {}) == std::vector<std::string>{"example-location-x-key"},
+        "Property fields: a key button's click did not reach the host by its ID");
+
+    for (const auto& [theme, theme_name] : {std::pair{BuiltinTheme::Light2026, "Light 2026"},
+            std::pair{BuiltinTheme::HighContrastDark, "Dark High Contrast"},
+            std::pair{BuiltinTheme::HighContrastLight, "Light High Contrast"}}) {
+        workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(theme)));
+        draw();
+        check_buttons(theme_name);
+    }
+    check_no_messages();
+    std::puts("Property fields passed the time field and key buttons in dark, light and high-contrast themes");
+}
+
 struct Events {
     Input input;
     std::vector<QuickPickKey> keys;
@@ -4356,6 +4525,7 @@ int main(int argc, char** argv) {
             verify_editor_views(window.get(), font);
             verify_canvas(window.get(), font);
             verify_scrubber(window.get(), font);
+            verify_property_fields(window.get(), font);
             verify_token_override(window.get(), font);
             verify_color_themes(window.get(), font);
             check(!theme_folder.empty(), "The check needs a theme extension folder: pass --theme");
