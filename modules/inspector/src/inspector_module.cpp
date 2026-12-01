@@ -46,6 +46,7 @@ void InspectorModule::attach(ModuleContext& context) {
     tree_.replace(outliner_rows(context.document));
     outliner_.reset();
     anchor_.clear();
+    outliner_selection_ = context.selection;
     outliner_changed_ = false;
     if (context.content) pane_ = std::make_unique<PropertiesPane>(context);
     subscription_ = context.document.subscribe([this](const DocumentChange&) {
@@ -53,6 +54,7 @@ void InspectorModule::attach(ModuleContext& context) {
         tree_.replace(outliner_rows(document));
         outliner_.reset();
         if (!document.contains(anchor_)) anchor_.clear();
+        outliner_selection_.prune(document);
         if (pane_) pane_->mark_dirty();
     });
 
@@ -67,7 +69,10 @@ void InspectorModule::attach(ModuleContext& context) {
     outliner.on_interaction = [this](const CollectionInteraction& interaction) {
         if (interaction.action == CollectionAction::Select) {
             if (!outliner_) outliner_ = outliner_snapshot(tree_);
-            select_outliner_row(context_->selection, anchor_, *outliner_, interaction);
+            auto& selection = context_->selection;
+            if (selection != outliner_selection_) anchor_ = selection.primary;
+            select_outliner_row(selection, anchor_, *outliner_, interaction);
+            outliner_selection_ = selection;
         } else if (interaction.action == CollectionAction::ToggleBranch) {
             if (!tree_.toggle(interaction.row)) return;
             outliner_changed_ = true;
@@ -101,6 +106,7 @@ void InspectorModule::detach(ModuleContext& context) {
     pane_.reset();
     outliner_.reset();
     anchor_.clear();
+    outliner_selection_.clear();
     tree_ = CollectionTree(outliner_view);
     outliner_changed_ = false;
     context_ = nullptr;

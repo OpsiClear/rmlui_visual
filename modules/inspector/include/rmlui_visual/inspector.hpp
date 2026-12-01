@@ -41,7 +41,9 @@ void select_outliner_row(Selection& selection, std::string& anchor, const Collec
 
 // The Outliner in the primary side bar, and Properties in the secondary side bar. Properties needs
 // ModuleContext::content; without it only the Outliner is contributed. The Outliner's rows start expanded, and
-// its disclosures and the Left and Right keys collapse and expand them.
+// its disclosures and the Left and Right keys collapse and expand them. A selection changed elsewhere, such as a
+// click in a viewport, moves the Outliner's Shift anchor to the selection's primary, so a Shift+click ranges from the
+// object chosen last.
 class InspectorModule final : public Module {
     class PropertiesPane;
 
@@ -51,8 +53,11 @@ class InspectorModule final : public Module {
     // disappeared or lost its last child.
     CollectionTree tree_{outliner_view};
     std::shared_ptr<const CollectionSnapshot> outliner_;
-    // The Outliner's Shift range anchor, view state that is dropped when its object disappears.
+    // The Outliner's Shift range anchor, view state that is dropped when its object disappears, and the selection
+    // the Outliner's last click left, pruned as the selection is. A selection that differs from it was made
+    // elsewhere.
     std::string anchor_;
+    Selection outliner_selection_;
     // Set when a disclosure changed the Outliner, which the next frame shows.
     bool outliner_changed_ = false;
     std::size_t subscription_ = 0;
