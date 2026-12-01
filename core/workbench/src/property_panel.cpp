@@ -9,6 +9,7 @@
 #include <limits>
 #include <locale>
 #include <sstream>
+#include <utility>
 
 namespace rmlui_visual {
 namespace {
@@ -112,23 +113,29 @@ Natural shifted(const Natural& number, std::size_t bits) {
     return out;
 }
 
-// The quotient rounded to the nearest natural number, a half up: floor((2 * dividend + divisor) / (2 * divisor)). It
-// costs a subtraction per bit of the quotient. The divisor is not zero.
-Natural rounded_quotient(const Natural& dividend, const Natural& divisor) {
-    auto remainder = shifted(dividend, 1);
-    add(remainder, divisor);
-    const auto twice = shifted(divisor, 1);
+// floor(dividend / divisor), and in inexact whether it left a remainder. It costs a subtraction per bit of the
+// quotient. The divisor is not zero.
+Natural floor_quotient(Natural remainder, const Natural& divisor, bool& inexact) {
     Natural quotient;
-    const auto top = bit_length(remainder), bottom = bit_length(twice);
+    const auto top = bit_length(remainder), bottom = bit_length(divisor);
     for (auto bit = top >= bottom ? top - bottom + 1 : 0; bit-- > 0;) {
-        const auto step = shifted(twice, bit);
+        const auto step = shifted(divisor, bit);
         if (compare(remainder, step) < 0) continue;
         subtract(remainder, step);
         if (quotient.size() <= bit / 32) quotient.resize(bit / 32 + 1, 0);
         quotient[bit / 32] |= std::uint32_t(1) << (bit % 32);
     }
     trim(quotient);
+    inexact = !remainder.empty();
     return quotient;
+}
+
+// The quotient rounded to the nearest natural number, a half up: floor((2 * dividend + divisor) / (2 * divisor)).
+Natural rounded_quotient(const Natural& dividend, const Natural& divisor) {
+    auto doubled = shifted(dividend, 1);
+    add(doubled, divisor);
+    bool inexact = false;
+    return floor_quotient(std::move(doubled), shifted(divisor, 1), inexact);
 }
 
 std::string decimal(Natural number) {
@@ -261,10 +268,10 @@ PropertyValidation validate_time(PropertyFrameRate rate, std::string_view draft)
     if (!number) return {{}, "Enter a finite number"};
     if (number->digits.empty()) return {PropertyValue{std::int64_t{0}}, {}};
     // A frame lasts between 705,600,000 / (2^63 - 1) and (2^63 - 1) * 705,600,000 flicks, so 10^30 frames or more
-    // leave int64 and less than 10^-29 frames round to no flick.
+    // leave int64, and less than 10^-29 frames lie within a flick after zero or before it.
     const auto order = std::int64_t(number->digits.size()) + number->exponent;
     if (order > 30) return {{}, "Enter a finite number"};
-    if (order <= -29) return {PropertyValue{std::int64_t{0}}, {}};
+    if (order <= -29) return {PropertyValue{std::int64_t{number->negative ? 0 : 1}}, {}};
     Natural digits;
     for (const char c : number->digits) multiply_add(digits, 10, static_cast<std::uint32_t>(c - '0'));
     const auto frame = product(natural(std::uint64_t(rate.denominator)), natural(property_flicks_per_second));
@@ -274,7 +281,11 @@ PropertyValidation validate_time(PropertyFrameRate rate, std::string_view draft)
         dividend = product(dividend, power_of_ten(std::size_t(number->exponent)));
     else
         divisor = product(divisor, power_of_ten(std::size_t(-number->exponent)));
-    const auto flicks = rounded_quotient(dividend, divisor);
+    // The first flick at or after the exact time: the ceiling of a positive product, the floor of a negative one's
+    // magnitude.
+    bool inexact = false;
+    auto flicks = floor_quotient(std::move(dividend), divisor, inexact);
+    if (inexact && !number->negative) add(flicks, natural(1));
     // -2^63 is the one magnitude that fits only when negative.
     const auto limit = natural(std::uint64_t(std::numeric_limits<std::int64_t>::max()) + (number->negative ? 1 : 0));
     if (compare(flicks, limit) > 0) return {{}, "Enter a finite number"};

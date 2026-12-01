@@ -170,18 +170,27 @@ int main() {
                 time_draft(least, {1, most}) == "0", "extreme rates");
             check(time_draft(1, {-24, 1}).empty() && time_draft(1, {24, 0}).empty(), "a rate without positive parts");
         }},
-        {"typed_frames_convert_to_the_nearest_flick", [] {
+        {"typed_frames_convert_to_the_first_flick_at_or_after", [] {
             const auto fps24 = time_field({24, 1});
             check(flicks_of(fps24, "1.5") == 44'100'000 && flicks_of(fps24, "-1") == -29'400'000 &&
                 flicks_of(fps24, " +2 ") == 58'800'000 && flicks_of(fps24, ".5") == 14'700'000 &&
                 flicks_of(fps24, "3.") == 88'200'000 && flicks_of(fps24, "1e2") == 2'940'000'000 &&
                 flicks_of(fps24, "250E-2") == 73'500'000 && flicks_of(fps24, "-0") == 0, "frames at 24 fps");
-            // One flick per frame: a half flick rounds away from zero.
+            // One flick per frame: a position between two flicks takes the later one, before zero too.
             const auto flick_frames = time_field({705'600'000, 1});
-            check(flicks_of(flick_frames, "0.5") == 1 && flicks_of(flick_frames, "-0.5") == -1 &&
-                flicks_of(flick_frames, "0.4999999999999999999999") == 0 &&
-                flicks_of(flick_frames, "2.5000000000000000000001") == 3, "half flicks");
-            check(flicks_of(fps24, "1e-40") == 0 && flicks_of(fps24, "0.000000000000000000000000000000001") == 0,
+            check(flicks_of(flick_frames, "0.5") == 1 && flicks_of(flick_frames, "-0.5") == 0 &&
+                flicks_of(flick_frames, "0.4999999999999999999999") == 1 &&
+                flicks_of(flick_frames, "2.0000000000000000000001") == 3 &&
+                flicks_of(flick_frames, "-2.9999999999999999999999") == -2 && flicks_of(flick_frames, "7") == 7,
+                "positions between flicks");
+            check(flicks_of(flick_frames, "-9223372036854775808") == std::numeric_limits<std::int64_t>::min() &&
+                flicks_of(flick_frames, "-9223372036854775808.5") == std::numeric_limits<std::int64_t>::min() &&
+                flicks_of(flick_frames, "9223372036854775807") == std::numeric_limits<std::int64_t>::max() &&
+                flicks_of(flick_frames, "9223372036854775806.5") == std::numeric_limits<std::int64_t>::max() &&
+                !validate_property(flick_frames, "9223372036854775807.5") &&
+                !validate_property(flick_frames, "-9223372036854775809"), "the int64 ends of the first flick");
+            check(flicks_of(fps24, "1e-40") == 1 && flicks_of(fps24, "0.000000000000000000000000000000001") == 1 &&
+                flicks_of(fps24, "-1e-40") == 0 && flicks_of(fps24, "-0.000000000000000000000000000000001") == 0,
                 "tiny frames");
             // 313,720,137,307 frames of 29,400,000 flicks fit int64; one more frame does not.
             check(flicks_of(fps24, "313720137307") == 9'223'372'036'825'800'000 &&
@@ -192,6 +201,24 @@ int main() {
                 check(validate_property(fps24, draft).error == "Enter a finite number",
                     ("a draft that is not a time was accepted: " + std::string(draft)).c_str());
             check(!validate_property(time_field({0, 1}), "1"), "a field without a valid rate accepted a time");
+        }},
+        {"typed_frames_land_in_their_frames_at_inexact_rates", [] {
+            // The frame that holds a time is floor(time * numerator / (denominator * flicks per second)), and a typed
+            // frame converts to the first flick of that frame, so the flick before it lies in the previous frame.
+            const auto frame_of = [](std::int64_t flicks, PropertyFrameRate rate) {
+                const auto numerator = flicks * rate.numerator;
+                const auto denominator = rate.denominator * property_flicks_per_second;
+                return numerator >= 0 ? numerator / denominator : -((-numerator + denominator - 1) / denominator);
+            };
+            for (const PropertyFrameRate rate : {PropertyFrameRate{2997, 125}, PropertyFrameRate{2997, 100},
+                    PropertyFrameRate{11, 1}, PropertyFrameRate{13, 1}}) {
+                const auto field = time_field(rate);
+                for (std::int64_t frame = -1000; frame <= 1000; ++frame) {
+                    const auto flicks = flicks_of(field, std::to_string(frame));
+                    check(frame_of(flicks, rate) == frame, "a typed frame landed outside its frame");
+                    check(frame_of(flicks - 1, rate) == frame - 1, "a typed frame did not land on its first flick");
+                }
+            }
         }},
         {"frames_round_trip_without_drift", [] {
             // At 24000/1001 a frame is 29,429,400 flicks: a frame's draft is its number, and the number converts

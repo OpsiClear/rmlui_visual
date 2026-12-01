@@ -86,7 +86,8 @@ std::string property_field_markup(const PropertyField& field);
 // The draft of a Time field: the frame of the flicks at the rate with up to three decimals, trailing zeros and a
 // trailing point removed, "-0" written as "0". An empty string for a rate whose parts are not both positive.
 // The frame is the exact fraction flicks * numerator / (denominator * property_flicks_per_second) rounded once to the
-// nearest thousandth, a half away from zero, so a time on a frame shows that frame's number.
+// nearest thousandth, a half away from zero, so a time on a frame shows that frame's number. A typed draft converts
+// back to the first flick at or after the exact time it names (see validate_property()).
 std::string time_draft(std::int64_t flicks, PropertyFrameRate rate);
 
 // Validate on commit so the form can retain partially entered numeric drafts.
@@ -94,8 +95,10 @@ std::string time_draft(std::int64_t flicks, PropertyFrameRate rate);
 // A Vector field validates one component's draft as a Real against the field's range. A Color field accepts
 // #RRGGBB or #RRGGBBAA in either case, and its value is the upper-case #RRGGBBAA string.
 // A Time field accepts a decimal number of frames at its frame rate, with an optional sign and exponent, and its value
-// is the std::int64_t flicks of that many frames, the exact product rounded once to the nearest flick, a half away
-// from zero. A number that is not finite, or whose flicks leave int64, is refused.
+// is std::int64_t flicks: the first flick at or after the exact time of that many frames (the ceiling of the exact
+// product, before zero too). A frame holds the times from its start up to the next frame's start, so a typed whole
+// frame lands in that frame at every rate whose frame lasts at least a flick, and on exactly its start at a rate with
+// whole flicks per frame. A number that is not finite, or whose flicks leave int64, is refused.
 PropertyValidation validate_property(const PropertyField& field, std::string_view draft);
 
 }
