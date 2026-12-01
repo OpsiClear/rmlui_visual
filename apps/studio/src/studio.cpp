@@ -37,6 +37,7 @@ constexpr auto commands_action = "studio.commands";
 constexpr auto primary_side_bar_action = "studio.toggle-primary-side-bar";
 constexpr auto secondary_side_bar_action = "studio.toggle-secondary-side-bar";
 constexpr auto last_operator_item = "studio.last-operator";
+constexpr auto alert_item = "studio.alert";
 constexpr float status_bar_height = 22;  // dp
 constexpr float palette_margin = 12;     // dp beside the palette
 constexpr float palette_top = 6;         // dp, over the command center
@@ -102,6 +103,7 @@ void follow_theme(Studio& studio) {
 // The input router goes first, then the modules in reverse order of attachment, then the content context.
 void shut_down(Studio& studio) {
     studio.input.reset();
+    studio.operators.set_prompt({});
     while (!studio.attached.empty()) studio.detach(*studio.attached.back());
     studio.context.content = nullptr;
     if (studio.content) Rml::RemoveContext(content_name);
@@ -129,14 +131,72 @@ void add_studio_actions(Studio& studio) {
     side_bar(secondary_side_bar_action, "Toggle Secondary Side Bar", ViewArea::SecondarySideBar, 1);
 }
 
-StatusBarSnapshot status_bar(const UndoStack& undo) {
+// The last operator, and the alert of the last refusal while there is one. A click on the alert dismisses it.
+StatusBarSnapshot status_bar(const UndoStack& undo, const std::string& alert) {
     StatusItem item;
     item.id = last_operator_item;
     item.label = undo.can_undo() ? std::string(undo.undo_label()) : "No changes";
     if (undo.can_undo()) item.description = "Undo";
     item.target = undo_action;
     item.enabled = undo.can_undo();
-    return {"studio/status", "Status Bar", {std::move(item)}};
+    StatusBarSnapshot snapshot{"studio/status", "Status Bar", {std::move(item)}};
+    if (alert.empty()) return snapshot;
+    StatusItem warning;
+    warning.id = alert_item;
+    warning.label = "$(warning) " + alert;
+    warning.description = "Dismiss";
+    warning.alert = true;
+    snapshot.items.push_back(std::move(warning));
+    return snapshot;
+}
+
+// Shows a palette, menu, prompt or Properties outcome: a refusal becomes the alert, and a run that applies dismisses
+// the alert.
+void report(Studio& studio, const OperatorResult& result) {
+    if (result) {
+        studio.alert.clear();
+        return;
+    }
+    studio.alert = result.reason;
+    studio.alert_state = studio.undo.state();
+}
+
+// Whether the open Quick Pick shows the prompt's question.
+bool prompting(const Studio& studio) {
+    const auto& workbench = studio.workbench;
+    return studio.prompt.active() && studio.prompt_session && workbench.quick_pick_open() &&
+        workbench.quick_pick_session() == *studio.prompt_session;
+}
+
+// A prompt whose Quick Pick closed or another picker replaced is dropped without taking that picker's result. A
+// question whose prompt ended, as a Document::replace() ends it, is closed.
+void follow_prompt(Studio& studio) {
+    if (prompting(studio)) return;
+    auto& workbench = studio.workbench;
+    const auto& session = studio.prompt_session;
+    if (session && workbench.quick_pick_open() && workbench.quick_pick_session() == *session)
+        workbench.close_quick_pick();
+    studio.prompt.cancel();
+    studio.prompt_session.reset();
+}
+
+// Opens the prompt's current question in the Quick Pick in place of the palette or menu.
+void ask(Studio& studio) {
+    auto& workbench = studio.workbench;
+    studio.offered.clear();
+    studio.menu.reset();
+    workbench.open_quick_pick(studio.prompt.prompt());
+    if (workbench.quick_pick_open()) {
+        studio.prompt_session = workbench.quick_pick_session();
+    } else {
+        studio.prompt.cancel();
+        studio.prompt_session.reset();
+    }
+}
+
+// The registry's prompt: an operator run without a parameter it needs asks for it.
+void begin_prompt(Studio& studio, std::string_view id, const ActionContext& context) {
+    if (studio.prompt.begin(id, context)) ask(studio);
 }
 
 TitleBarContent title_bar() {
@@ -149,12 +209,21 @@ TitleBarContent title_bar() {
     return title;
 }
 
-// Places the open Quick Pick: the Command Palette over the command center, or a menu below its title. A menu groups
-// its actions by placement group, which it draws as separators. The collapsed menu bar's menu lists the menus.
+// Places the open Quick Pick: the prompt's question or the Command Palette over the command center, or a menu below
+// its title. A menu groups its actions by placement group, which it draws as separators. The collapsed menu bar's
+// menu lists the menus. The editor tab menu is the controller's to place.
 void place_pick(Studio& studio) {
     auto& workbench = studio.workbench;
-    if (!workbench.quick_pick_open()) return;
+    follow_prompt(studio);
+    if (!workbench.quick_pick_open() || studio.controller.editor_menu_open()) return;
     const auto& frame = studio.frame;
+    const auto margin = palette_margin * frame.scale;
+    const Rect palette{margin, palette_top * frame.scale, std::max(1.f, frame.width - 2 * margin),
+        frame.height * palette_height};
+    if (prompting(studio)) {
+        workbench.place_quick_pick(studio.prompt.items(workbench.quick_pick_query()), palette);
+        return;
+    }
     const auto presented = studio.actions.present(studio.offered);
     std::vector<std::string> groups;
     for (const auto& action : presented) groups.push_back(std::to_string(action.group));
@@ -170,14 +239,12 @@ void place_pick(Studio& studio) {
         const auto menus = menu_bar();
         if (studio.menu->surface == menu_bar_surface)
             for (const auto& menu : menus) items.push_back({menu.id, menu.title, {}, {}});
-        const auto margin = menu_margin * frame.scale;
-        workbench.place_view_menu(items, studio.menu->anchor, {margin, margin,
-            std::max(1.f, frame.width - 2 * margin), std::max(1.f, frame.height - 2 * margin)});
+        const auto edge = menu_margin * frame.scale;
+        workbench.place_view_menu(items, studio.menu->anchor, {edge, edge,
+            std::max(1.f, frame.width - 2 * edge), std::max(1.f, frame.height - 2 * edge)});
         return;
     }
-    const auto margin = palette_margin * frame.scale;
-    workbench.place_quick_pick(items, {margin, palette_top * frame.scale, std::max(1.f, frame.width - 2 * margin),
-        frame.height * palette_height});
+    workbench.place_quick_pick(items, palette);
 }
 
 // Opens a menu bar request's menu with the actions on its surface, captured with the selected object as their item.
@@ -195,13 +262,29 @@ void open_menu(Studio& studio, const MenuBarRequest& request) {
 
 // Runs what the frame's input asked for, after the controller has dispatched the toolbar, the title bar's layout
 // controls and the views. The menu bar's request is taken before the open Quick Pick's result, so the result closes a
-// menu before the menu that replaces it opens.
+// menu before the menu that replaces it opens. A result of the prompt's question answers it, and the next question
+// opens in its place. Palette and menu runs go through the prompt's invoke(), which turns a refusal or an exception
+// into the alert.
 void dispatch(Studio& studio) {
     auto& workbench = studio.workbench;
-    for (const auto& event : workbench.take_status_actions())
+    for (const auto& event : workbench.take_status_actions()) {
         if (event.id == last_operator_item && event.target == undo_action) studio.actions.invoke(undo_action);
+        else if (event.id == alert_item) studio.alert.clear();
+    }
+    if (auto refusal = studio.inspector.take_refusal()) {
+        OperatorResult refused;
+        refused.reason = std::move(*refusal);
+        report(studio, refused);
+    }
+    follow_prompt(studio);
     auto request = workbench.take_menu_bar_request();
-    if (const auto picked = workbench.take_quick_pick_result()) {
+    const bool asking = prompting(studio);
+    const std::string query(asking ? workbench.quick_pick_query() : std::string_view());
+    if (const auto picked = workbench.take_quick_pick_result(); picked && asking) {
+        if (const auto result = studio.prompt.accept(*picked, query)) report(studio, *result);
+        if (studio.prompt.active()) ask(studio);
+        else studio.prompt_session.reset();
+    } else if (picked) {
         const auto targets = std::exchange(studio.offered, {});
         const auto menu = std::exchange(studio.menu, std::nullopt);
         const auto target = std::find_if(targets.begin(), targets.end(),
@@ -210,7 +293,7 @@ void dispatch(Studio& studio) {
         const auto chosen = std::find_if(menus.begin(), menus.end(),
             [&](const MenuBarMenu& candidate) { return candidate.id == picked->id; });
         if (!picked->dismissed() && target != targets.end()) {
-            studio.actions.invoke(*target);
+            report(studio, studio.prompt.invoke(studio.actions, *target));
         } else if (!picked->dismissed() && !request && menu && menu->surface == menu_bar_surface &&
                 chosen != menus.end()) {
             // The collapsed menu bar opens the chosen menu in its place.
@@ -234,6 +317,7 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
     // Actions' when and enablement clauses, such as Clear Selection's, read the studio's context keys.
     actions.use_context_keys(&keys);
     add_studio_actions(*this);
+    operators.set_prompt([this](std::string_view id, const ActionContext& at) { begin_prompt(*this, id, at); });
     content = Rml::CreateContext(content_name, {1, 1});
     if (!content) throw std::runtime_error("The studio content context was not created");
     try {
@@ -296,7 +380,9 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     const auto toolbar = workbench.place_toolbar(editor.x, editor.y, editor.width);
     view_bounds = {editor.x, editor.y + toolbar, editor.width, std::max(0.f, editor.height - toolbar)};
 
-    workbench.place_status_bar(geometry.status_bar, status_bar(undo));
+    // A change of the undo state, such as a later edit or an undo, outdates the alert.
+    if (!alert.empty() && undo.state() != alert_state) alert.clear();
+    workbench.place_status_bar(geometry.status_bar, status_bar(undo, alert));
 
     controller.dispatch(workbench);
     dispatch(*this);

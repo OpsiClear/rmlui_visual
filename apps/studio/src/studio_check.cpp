@@ -752,6 +752,148 @@ void check_replace(Studio& studio) {
         "Replace: Location X does not show the new document's value");
 }
 
+// Opens the Command Palette with Ctrl+Shift+P and runs the command whose title is typed, as Enter does.
+void run_from_palette(Studio& studio, const char32_t* title) {
+    auto& workbench = studio.workbench;
+    check(studio.shortcut(GLFW_KEY_P, GLFW_PRESS, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT) && workbench.quick_pick_open(),
+        "Prompt: Ctrl+Shift+P did not open the Command Palette");
+    draw(studio);
+    workbench.input_quick_pick({{}, title});
+    draw(studio);
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+    draw(studio);
+}
+
+// Types an answer into the open question, and presses Enter in the frame after the rows show it.
+void answer(Studio& studio, const char32_t* text) {
+    studio.workbench.input_quick_pick({{}, text});
+    draw(studio);
+    studio.workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+    draw(studio);
+}
+
+// Whether the status bar shows the alert with the reason.
+bool shows_alert(Studio& studio, std::string_view reason) {
+    const auto bounds = studio.workbench.bounds(status_control_id("studio.alert"));
+    return studio.alert == reason && bounds.width > 0 && bounds.height > 0;
+}
+
+// Prompt. Rename Object and Set Color from the palette ask for the name and the color in the Quick Pick. Escape on the
+// question runs nothing. A refusal, an exception and a rejected Properties draft show in the status bar's alert.
+void check_prompt(Studio& studio) {
+    auto& workbench = studio.workbench;
+    auto& actions = studio.actions;
+    const auto& document = studio.document;
+    const auto& undo = studio.undo;
+    check(actions.invoke(select_all_action) && actions.invoke(delete_object_operator) &&
+        actions.invoke(add_object_operator) && document.objects() == std::vector<std::string>{"cube-1"},
+        "Prompt: the document does not hold cube-1 alone");
+    draw(studio);
+    click_row(studio, outliner_bounds(studio, "cube-1"));
+    check(studio.selection.primary == "cube-1", "Prompt: the click did not select cube-1");
+
+    // Rename Object asks for the name, and Enter renames cube-1.
+    run_from_palette(studio, U"Rename Object");
+    check(studio.prompt.active() && workbench.quick_pick_open() && workbench.quick_pick_bounds("accept").height > 0,
+        "Prompt: Rename Object from the palette did not ask for the name");
+    answer(studio, U"Box");
+    check(name_of(studio, "cube-1") == "Box" && undo.undo_label() == "Rename Object" && !studio.prompt.active() &&
+        !workbench.quick_pick_open(), "Prompt: the answer did not rename cube-1 as one step");
+    draw(studio);
+    check(outliner_row("Box, cube") != nullptr, "Prompt: the Outliner does not show Box");
+
+    // Set Color asks for the color, and the cube draws red once it is no longer selected.
+    run_from_palette(studio, U"Set Color");
+    answer(studio, U"#FF0000");
+    check(undo.undo_label() == "Set Color" && !studio.prompt.active(), "Prompt: Set Color did not run");
+    check(actions.invoke(clear_selection_action), "Prompt: Clear Selection did not run");
+    draw(studio);
+    draw(studio);
+    auto* view = studio.viewport.view();
+    check(view != nullptr, "Prompt: the viewport has no view");
+    const auto centre = project(*view, transform_of(studio, "cube-1").translation);
+    const auto pixel = read(studio, view->texture(), centre);
+    check(inside(*view, centre) && pixel[0] > pixel[1] + 30 && pixel[0] > pixel[2] + 30,
+        "Prompt: the viewport does not draw cube-1 red");
+
+    // Escape on the question runs nothing.
+    click_row(studio, outliner_bounds(studio, "cube-1"));
+    const auto state = undo.state();
+    run_from_palette(studio, U"Rename Object");
+    check(studio.prompt.active(), "Prompt: Rename Object did not ask again");
+    workbench.input_quick_pick({{}, U"Crate"});
+    draw(studio);
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio);
+    check(!studio.prompt.active() && !workbench.quick_pick_open() && undo.state() == state &&
+        undo.undo_label() == "Set Color" && name_of(studio, "cube-1") == "Box",
+        "Prompt: Escape on the question ran the operator or changed the undo label");
+
+    // Another picker that opens over the question drops the prompt, and the palette shows its commands.
+    run_from_palette(studio, U"Rename Object");
+    check(studio.prompt.active(), "Prompt: Rename Object did not ask again");
+    studio.open_palette();
+    draw(studio);
+    check(!studio.prompt.active() && workbench.quick_pick_open() &&
+        workbench.quick_pick_bounds(add_object_operator).height > 0,
+        "Prompt: the Command Palette that replaced the question does not show its commands");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio);
+    check(!workbench.quick_pick_open() && undo.state() == state, "Prompt: the replaced question ran");
+
+    // A replaced document ends the prompt and closes its question.
+    run_from_palette(studio, U"Rename Object");
+    Document reopened(studio.document);
+    studio.document.replace(std::move(reopened));
+    draw(studio);
+    check(!studio.prompt.active() && !workbench.quick_pick_open() && name_of(studio, "cube-1") == "Box",
+        "Prompt: a replace did not end the prompt and close its question");
+
+    // A target removed while the question is open makes the run refuse, and the alert shows the reason until a click
+    // dismisses it.
+    run_from_palette(studio, U"Rename Object");
+    check(bool(studio.operators.run(delete_object_operator, {{"object", std::string("cube-1")}})),
+        "Prompt: cube-1 was not deleted");
+    answer(studio, U"Crate");
+    draw(studio);
+    check(!studio.prompt.active() && !workbench.quick_pick_open() && shows_alert(studio, "Select an object."),
+        "Prompt: the refused run did not show its reason in the status bar");
+    click(studio, workbench.bounds(status_control_id("studio.alert")));
+    draw(studio);
+    check(studio.alert.empty() && workbench.bounds(status_control_id("studio.alert")).width == 0,
+        "Prompt: a click did not dismiss the alert");
+    check(actions.invoke("edit.undo") && document.contains("cube-1"), "Prompt: undo did not restore cube-1");
+
+    // An operator that throws from the palette is a refusal with the exception's message, and the studio goes on.
+    studio.operators.add({"check.throw", "Throw in the Check", "Check", "", "", {{"palette", 9, 0}}},
+        [](const Document&, const OperatorParams&, const ActionContext&) -> Change {
+            throw std::runtime_error("The check operator failed");
+        });
+    run_from_palette(studio, U"Throw in the Check");
+    draw(studio);
+    studio.operators.remove("check.throw");
+    check(shows_alert(studio, "The check operator failed."), "Prompt: the exception did not show as the alert");
+
+    // A rejected Properties draft shows its reason in the same alert, and an edit that applies outdates it.
+    click_row(studio, outliner_bounds(studio, "cube-1"));
+    check(studio.selection.primary == "cube-1", "Prompt: the click did not select cube-1 again");
+    // The pane builds the form for the new selection in the frame after the click.
+    draw(studio);
+    auto* location_x = field(studio, "inspector-location-x");
+    check(location_x != nullptr, "Prompt: the Properties pane has no Location X field");
+    press_enter(*location_x, "abc");
+    draw(studio);
+    draw(studio);
+    check(shows_alert(studio, "Enter a finite number."), "Prompt: the rejected draft did not show its reason");
+    location_x = field(studio, "inspector-location-x");
+    press_enter(*location_x, "0.5");
+    draw(studio);
+    draw(studio);
+    check(transform_of(studio, "cube-1").translation.x == 0.5 && studio.alert.empty() &&
+        workbench.bounds(status_control_id("studio.alert")).width == 0,
+        "Prompt: an applied commit did not dismiss the alert");
+}
+
 void run_steps(Studio& studio, GLFWwindow* window) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
@@ -1116,6 +1258,7 @@ void run_steps(Studio& studio, GLFWwindow* window) {
 
     check_hierarchy(studio);
     check_replace(studio);
+    check_prompt(studio);
 
     // 13. Errors.
     const auto errors = studio.gpu.take_errors();

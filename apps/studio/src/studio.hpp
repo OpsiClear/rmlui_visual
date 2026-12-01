@@ -9,12 +9,14 @@
 #include <rmlui_visual/inspector.hpp>
 #include <rmlui_visual/module.hpp>
 #include <rmlui_visual/operators.hpp>
+#include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/viewport.hpp>
 #include <rmlui_visual/views.hpp>
 #include <rmlui_visual/widget_manager.hpp>
 #include <rmlui_visual/workbench.hpp>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -66,6 +68,14 @@ struct Studio {
     // Built-in labels stay in English.
     ModuleContext context{operators, document, selection, controller, layout, nullptr, &frame, &gpu, backend, &actions,
         &keys, nullptr};
+    // Asks in the Quick Pick for the parameters that an operator run from the palette, a menu or a shortcut lacks. It
+    // owns the Quick Pick while prompt_session is the open session, and another picker that opens drops it.
+    ParameterPrompt prompt{operators, context.translate};
+    std::optional<std::uint64_t> prompt_session;
+    // Why the last palette or menu run, prompt or Properties commit was refused. The status bar shows it as an alert
+    // until a click on it, a run that applies or a change of the undo state from alert_state.
+    std::string alert;
+    std::uint64_t alert_state = 0;
     SceneModule scene;
     InspectorModule inspector;
     ViewportModule viewport;

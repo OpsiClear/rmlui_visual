@@ -623,8 +623,9 @@ SDK, so a subdirectory build stays on OpenGL.
 - `RMLUI_VISUAL_BUILD_DAWN` builds `rmlui_visual::gpu_dawn`. Pass
   `VispyNativeSDK_DIR` with the absolute path of the SDK's
   `lib/cmake/VispyNativeSDK` directory.
-- `RMLUI_VISUAL_BUILD_MODULES` builds the `module` contract and the `scene`
-  and `inspector` modules, and the `viewport` module when Dawn is on.
+- `RMLUI_VISUAL_BUILD_MODULES` builds the `module` contract, a static
+  library that also holds the parameter prompt, and the `scene` and
+  `inspector` modules, and the `viewport` module when Dawn is on.
 - `RMLUI_VISUAL_BUILD_STUDIO` builds the `rmlui_visual_studio` reference app.
   It needs both other options.
 
@@ -729,6 +730,32 @@ dispatching that frame's input, and never on a detached one. Inside it a
 module may change the selection, run operators and publish context keys. A
 module returns true to ask for another frame.
 
+An operator invoked as an action runs without parameters. Its action's
+status is its poll with the parameters' initial values filled in, as a run
+fills them. A declared operator that lacks a required parameter is disabled
+with "The parameter <name> is required." To ask for such parameters instead,
+construct a `ParameterPrompt` from `rmlui_visual/parameter_prompt.hpp` and
+pass `OperatorRegistry::set_prompt()` a callback that calls its `begin()` and
+opens `prompt()` in the Quick Pick. An operator whose missing required
+parameters are all String, Integer, Real or Color is then enabled as its
+poll allows, and invoking it calls the callback instead of running. Place
+`items(query)` with the Quick Pick's query each frame and pass each result
+to `accept()`: a choice parameter offers its choices, and other parameters
+offer one "accept" row that is disabled with a reason, such as "Type a
+number.", until the query is a valid value. `accept()` asks the next question
+and returns the run's result after the last answer. Escape cancels without
+running anything. Compare `Workbench::quick_pick_session()` with the session
+the question opened, and call `cancel()` when another picker replaced it. The
+run gets the context captured when the action was invoked, so a target removed
+meanwhile makes it refuse with the operator's reason, and it reads the
+selection as it is when the last answer is accepted. `Document::replace()`
+cancels the prompt. Invoke palette and menu actions through
+`ParameterPrompt::invoke()`, which returns the disabled reason of an action
+that cannot run. Both `invoke()` and `accept()` turn an exception from the
+operator or a document listener into a refusal with the exception's message,
+so it never reaches the frame loop. Show a refusal's reason to the user, as
+the studio does in its status bar.
+
 A module contributes nothing that needs a missing field. These modules use
 the contract:
 - `SceneModule` registers the undoable object operators `object.add`,
@@ -771,7 +798,10 @@ the contract:
   field commits on Enter or when it loses focus, and only after the user
   edits it. A focused field without an edit follows undo and redo. A
   selection made elsewhere, such as a click in the viewport, moves the anchor
-  to the selection's primary.
+  to the selection's primary. `commit_property()` returns an
+  `OperatorResult` whose reason says in a full sentence why a commit was
+  refused, such as "Enter a finite number." or the operator's reason. Take the
+  pane's last refusal with `InspectorModule::take_refusal()` and show it.
 - `ViewportModule` shows the document's cubes in a `ViewportView`, drawn on
   the shared device by a `TestSceneRenderer` at their world matrices. It
   needs the device, the backend and the content element. Tick the module,
@@ -831,7 +861,10 @@ the File, Edit and View menus, which list the actions on `menubar.file`,
 that toggle the side bars. The command center, the View menu and
 Ctrl+Shift+P open the Command Palette. Ctrl+Z undoes and Ctrl+Shift+Z redoes.
 `OperatorRegistry` places Undo and Redo on `menubar.edit` as well as on
-`palette`.
+`palette`. Rename Object and Set Color from the palette ask for the name or
+the color in the Quick Pick. A refused palette or menu run, prompt or
+Properties commit shows its reason as an alert in the status bar until a
+click dismisses it or the undo state changes.
 
 ```sh
 build-dawn/Release/rmlui_visual_studio examples/notes/resources/IBMPlexSans-Regular.ttf
@@ -844,7 +877,9 @@ frame pixels, and checks each undo step. It selects cubes with clicks and a
 box in the viewport and checks that frames without input do not render the
 viewport again. It then opens the menus, collapses
 the menu bar in a narrow frame and switches to the light theme, and reads its
-expected colors from `theme_color()`.
+expected colors from `theme_color()`. Last, it renames and colors a cube
+through the palette's prompts, cancels a prompt with Escape, and checks the
+alerts of a refused run, a throwing operator and a rejected draft.
 
 ## View and command contributions
 
