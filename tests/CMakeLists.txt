@@ -50,6 +50,10 @@ if(RMLUI_VISUAL_BUILD_MODULES)
   add_executable(project_test project_test.cpp)
   target_link_libraries(project_test PRIVATE rmlui_visual::project)
   add_test(NAME project COMMAND project_test "${CMAKE_CURRENT_SOURCE_DIR}/project_fixtures")
+
+  add_executable(animation_test animation_test.cpp)
+  target_link_libraries(animation_test PRIVATE rmlui_visual::animation)
+  add_test(NAME animation COMMAND animation_test)
 endif()
 
 add_executable(theme_loader_test theme_loader_test.cpp)
