@@ -18,9 +18,11 @@ CanvasElement::CanvasElement(const Rml::String& tag) : Rml::Element(tag) {
     SetProperty("display", "block");
     SetProperty("drag", "drag");
     SetProperty("tab-index", "auto");
-    // Widget containers are placed relative to the canvas and clipped by it, even while out of view with focus.
+    // Widget containers are placed relative to the canvas and clipped by it, even while out of view with focus. RmlUi
+    // clips overflow only past the right and bottom edges unless an element clips always.
     SetProperty("position", "relative");
     SetProperty("overflow", "hidden");
+    SetProperty("clip", "always");
     for (const char* type : listened_events) AddEventListener(type, this);
 }
 

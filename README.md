@@ -2090,8 +2090,9 @@ target in the same build. Its consumers today are interim. The example's
 go when a real consumer arrives.
 
 Construct a `Canvas` with a parent element in a document and an ID without a
-`/`. It appends its own element, which is `position: relative` and
-`overflow: hidden`, and the destructor removes it. Size the element with RCSS.
+`/`. It appends its own element, which is `position: relative`,
+`overflow: hidden` and `clip: always`, so widget containers clip at every
+edge, and the destructor removes it. Size the element with RCSS.
 A canvas whose element RmlUi destroyed is detached: it stays safe to use and
 destroy and draws nothing. The canvas clips its own drawing to its element. A
 CSS transform on the canvas or an ancestor is not supported, and CSS opacity

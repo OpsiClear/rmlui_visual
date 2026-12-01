@@ -2657,6 +2657,43 @@ void widgets_follow_a_layout_move() {
     check(h.log.empty(), "RmlUi logged a message");
 }
 
+// The canvas clips widget containers at every edge: RmlUi clips overflow only past the right and bottom edges unless an
+// element asks to clip always.
+void widgets_are_clipped_at_every_edge() {
+    CanvasHarness h(1, 640, 400);
+    fill_body(h);
+    Canvas canvas(h.body(), "c");
+    for (const auto& [name, value] : {std::pair<const char*, const char*>{"position", "absolute"}, {"left", "100px"},
+            {"top", "120px"}, {"width", "300px"}, {"height", "200px"}})
+        canvas.element()->SetProperty(name, value);
+    h.frame();
+    const auto before = h.pixels();
+    canvas.set_layer("a", 0, layer_of({widget_item("left", -50, 80, 50, 120), widget_item("top", 120, -50, 180, 40),
+        widget_item("right", 250, 80, 350, 120), widget_item("bottom", 120, 160, 180, 250)}));
+    canvas.set_widget_builder([](const CanvasItem&, Rml::Element& container) {
+        auto fill = container.GetOwnerDocument()->CreateElement("div");
+        fill->SetProperty("display", "block");
+        fill->SetProperty("width", "100%");
+        fill->SetProperty("height", "100%");
+        fill->SetProperty("background-color", "var(--vscode-charts-red)");
+        container.AppendChild(std::move(fill));
+    });
+    h.frame();
+    h.frame();
+    check(canvas.stats().widgets == 4, "the widgets were not built");
+    const auto after = h.pixels();
+    bool drawn = false;
+    for (int y = 0; y < 400; ++y)
+        for (int x = 0; x < 640; ++x) {
+            const bool inside = x >= 100 && x < 400 && y >= 120 && y < 320;
+            const auto old = pixel_at(before, 640, x, y), now = pixel_at(after, 640, x, y);
+            if (inside) drawn = drawn || !same_rgb(old, now);
+            else check(same_rgb(old, now), "a widget container drew outside the canvas");
+        }
+    check(drawn, "the widget containers drew nothing inside the canvas");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
 void focused_widget_survives_culling() {
     CanvasHarness h(1, 640, 400);
     Canvas canvas(h.body(), "c");
@@ -3532,6 +3569,7 @@ int main() {
         {"widgets_exist_only_for_visible_items", widgets_exist_only_for_visible_items},
         {"widget_follows_its_item_while_panning", widget_follows_its_item_while_panning},
         {"widgets_follow_a_layout_move", widgets_follow_a_layout_move},
+        {"widgets_are_clipped_at_every_edge", widgets_are_clipped_at_every_edge},
         {"focused_widget_survives_culling", focused_widget_survives_culling},
         {"mouse_down_on_a_widget_is_not_a_canvas_press", mouse_down_on_a_widget_is_not_a_canvas_press},
         {"focus_moving_to_a_widget_cancels_the_press", focus_moving_to_a_widget_cancels_the_press},

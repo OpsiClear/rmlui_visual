@@ -138,8 +138,8 @@ struct CanvasEvent {
 
 // The canvas draws its tiles under scissors in framebuffer pixels, so a CSS transform on the canvas or an ancestor is
 // not supported, and CSS opacity on the canvas or an ancestor does not apply to its drawing. visibility and display
-// hide it as usual. The element is position: relative and overflow: hidden, so widget containers are placed in it and
-// clipped by it.
+// hide it as usual. The element is position: relative, overflow: hidden and clip: always, so widget containers are
+// placed in it and clipped by it at every edge.
 class Canvas {
     struct Impl;
     std::unique_ptr<Impl> impl_;
