@@ -325,6 +325,32 @@ int main() {
             check(plain[0] == plain[1] && plain[1] == plain[2], "The unselected cube is not grey");
             check_no_device_errors();
         }},
+        {"object_color_is_drawn", [] {
+            Fixture f;
+            const DocumentColor red{1, 0, 0, 1};
+            check(bool(f.operators.run(set_color_operator, {{"object", std::string("cube-1")}, {"color", red}})),
+                "object.set_color did not run");
+            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            Target target;
+            ViewportCamera camera;
+            const auto centre = project(camera, {0, 0, 0});
+            renderer.render(target.texture, camera, target_width, target_height);
+            const auto colored = target.at(centre);
+            check(colored[0] > colored[1] + 30 && colored[0] > colored[2] + 30, "The red cube is not drawn red");
+            // A selected object keeps the selected tint.
+            f.selection.select("cube-1");
+            renderer.render(target.texture, camera, target_width, target_height);
+            const auto tinted = target.at(centre);
+            check(tinted[2] > tinted[0] + 30, "The selected red cube is not tinted");
+            // An object without a color draws in the base color.
+            f.selection.clear();
+            f.document.apply(Change().unset("cube-1", object_color_property));
+            renderer.render(target.texture, camera, target_width, target_height);
+            const auto plain = target.at(centre);
+            check(plain[0] == plain[1] && plain[1] == plain[2] && shows_object(plain),
+                "A cube without a color is not grey");
+            check_no_device_errors();
+        }},
         {"two_selected_objects_are_both_tinted", [] {
             Fixture f;
             check(f.operators.run(add_object_operator) && f.move("cube-2", {2, 0, 0}), "cube-2 was not added");

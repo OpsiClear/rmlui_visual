@@ -40,6 +40,15 @@ struct Fixture {
         const auto* value = document.get(object, object_transform_property);
         return value ? std::get<Transform>(*value) : Transform{};
     }
+    DocumentColor color(std::string_view object) const {
+        const auto* value = document.get(object, object_color_property);
+        return value ? std::get<DocumentColor>(*value) : DocumentColor{};
+    }
+    OperatorResult paint(const DocumentColor& color, std::string_view object = {}) {
+        OperatorParams params{{"color", color}};
+        if (!object.empty()) params["object"] = std::string(object);
+        return operators.run(set_color_operator, params);
+    }
     OperatorResult parent(std::string_view object, std::string_view parent) {
         return operators.run(set_parent_operator, {{"object", std::string(object)}, {"parent", std::string(parent)}});
     }
@@ -302,8 +311,9 @@ void labels_use_the_translate_callback() {
         f.actions.describe(select_all_action)->definition.category == "x:Selection",
         "the selection actions do not use the Translate callback");
     check(title(set_parent_operator) == "x:Set Parent" && title(clear_parent_operator) == "x:Clear Parent" &&
-        title(add_object_operator) == "x:Add Cube" && f.actions.describe(add_object_operator)->definition.category ==
-        "x:Object", "the operators do not use the Translate callback");
+        title(add_object_operator) == "x:Add Cube" && title(set_color_operator) == "x:Set Color" &&
+        f.actions.describe(add_object_operator)->definition.category == "x:Object",
+        "the operators do not use the Translate callback");
     check(f.actions.status(set_parent_operator).disabled_reason == "x:Select the children, then the parent last." &&
         f.actions.status(clear_parent_operator).disabled_reason == "x:Select an object that has a parent." &&
         f.actions.status(delete_object_operator).disabled_reason == "x:Select an object to delete.",
@@ -560,6 +570,52 @@ void set_parent_stops_at_the_depth_cap() {
         "a move under an object at the depth cap is not refused with its reason");
 }
 
+constexpr DocumentColor red{1, 0, 0, 1};
+
+// Color is not inherited, so a selected object whose ancestor is selected too is colored as well.
+void set_color_on_the_selection_is_one_step() {
+    Fixture f;
+    f.add(3);
+    f.parent("cube-2", "cube-1");
+    f.undo.clear();
+    check(f.color("cube-1") == default_object_color && f.color("cube-2") == default_object_color &&
+        f.color("cube-3") == default_object_color, "a new cube does not have the default object color");
+    f.selection.select("cube-2");
+    f.selection.add("cube-1");
+    const auto status = f.actions.status(set_color_operator);
+    check(!status.enabled && status.disabled_reason == "Set Color needs a color.",
+        "Set Color without a color is not disabled with its reason");
+    check(bool(f.paint(red)) && f.color("cube-1") == red && f.color("cube-2") == red &&
+        f.color("cube-3") == default_object_color, "Set Color did not color the selected parent and child alone");
+    check(f.undo.undo_label() == "Set Color", "the undo step is not Set Color");
+    check(f.undo.undo() && !f.undo.can_undo() && f.color("cube-1") == default_object_color &&
+        f.color("cube-2") == default_object_color, "one undo did not restore both colors");
+    // An "object" parameter colors that object alone.
+    check(f.paint(red, "cube-3") && f.color("cube-3") == red && f.color("cube-1") == default_object_color,
+        "Set Color with an object parameter did not color that object alone");
+    check(f.paint(red, "cube-9").reason == "The object does not exist.",
+        "Set Color of an unknown object is not refused with its reason");
+    f.selection.clear();
+    const auto none = f.paint(red);
+    check(!none && none.reason == "Select an object.", "Set Color without a target is not refused with its reason");
+}
+
+void equal_color_adds_no_step() {
+    Fixture f;
+    f.add(2);
+    check(f.paint(red, "cube-1") && f.undo.undo() && f.undo.can_redo(), "undo left nothing to redo");
+    const auto revision = f.document.revision();
+    check(f.paint(default_object_color, "cube-1") && f.undo.can_redo() && !f.undo.can_undo() &&
+        f.document.revision() == revision, "an equal color added an undo step");
+    f.selection.select("cube-1");
+    f.selection.add("cube-2");
+    check(f.paint(default_object_color) && f.undo.can_redo() && !f.undo.can_undo() &&
+        f.document.revision() == revision, "an equal color on the selection added an undo step");
+    // Only the objects whose color differs change.
+    check(f.paint(red, "cube-2") && f.paint(red) && f.undo.undo() && f.color("cube-1") == default_object_color &&
+        f.color("cube-2") == red, "a selection with one equal color did not change the other alone");
+}
+
 struct Declared {
     std::string name;
     ParameterType type;
@@ -576,6 +632,7 @@ void operators_are_described() {
         {rename_object_operator, {{"object", ParameterType::String, false}, {"name", ParameterType::String, true}}},
         {set_parent_operator, {{"object", ParameterType::String, false}, {"parent", ParameterType::String, false}}},
         {clear_parent_operator, {{"object", ParameterType::String, false}}},
+        {set_color_operator, {{"object", ParameterType::String, false}, {"color", ParameterType::Color, true}}},
     };
     for (const auto& [id, parameters] : expected) {
         const auto described = f.operators.describe(id);
@@ -640,5 +697,7 @@ int main() {
         {"unknown_ids_are_refused_with_reasons", unknown_ids_are_refused_with_reasons},
         {"world_matrices_compose_the_ancestors", world_matrices_compose_the_ancestors},
         {"set_parent_stops_at_the_depth_cap", set_parent_stops_at_the_depth_cap},
+        {"set_color_on_the_selection_is_one_step", set_color_on_the_selection_is_one_step},
+        {"equal_color_adds_no_step", equal_color_adds_no_step},
     });
 }

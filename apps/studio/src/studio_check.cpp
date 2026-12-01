@@ -870,6 +870,24 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     check(selected_rows().empty() && !actions.status(clear_selection_action).enabled,
         "Multi-select: an empty selection left a highlighted row or Clear Selection enabled");
 
+    // Color. object.set_color colors every selected object in one undo step, and the viewport draws each object's
+    // own color once it is no longer selected.
+    const auto red = [](const Pixel& pixel) { return pixel[0] > pixel[1] + 30 && pixel[0] > pixel[2] + 30; };
+    const auto grey = [](const Pixel& pixel) { return pixel[0] == pixel[1] && pixel[1] == pixel[2]; };
+    check(actions.invoke(select_all_action) &&
+        bool(studio.operators.run(set_color_operator, {{"color", DocumentColor{1, 0, 0, 1}}})) &&
+        undo.undo_label() == "Set Color", "Color: object.set_color did not color the selection as one step");
+    // Clear Selection follows scene.selectionCount, which the frame's tick publishes.
+    draw(studio);
+    check(actions.invoke(clear_selection_action), "Color: Clear Selection did not run");
+    draw(studio);
+    check(red(read(studio, view->texture(), first_cube)) && red(read(studio, view->texture(), second_cube)),
+        "Color: the viewport does not draw both cubes red");
+    check(actions.invoke("edit.undo"), "Color: undo did not run");
+    draw(studio);
+    check(grey(read(studio, view->texture(), first_cube)) && grey(read(studio, view->texture(), second_cube)),
+        "Color: undo did not draw both cubes in the default color again");
+
     check_title_bar(studio);
     check_menus(studio, window);
     check_theme(studio);

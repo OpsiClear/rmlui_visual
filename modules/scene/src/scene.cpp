@@ -199,7 +199,8 @@ Change add_cube(const Document& document, const OperatorParams& params, const Ac
     if (const auto* given = string_parameter(params, "name")) name = *given;
     Change change;
     change.create("cube-" + std::to_string(number), cube_object_type,
-        {{object_name_property, name}, {object_transform_property, Transform{}}});
+        {{object_name_property, name}, {object_transform_property, Transform{}},
+            {object_color_property, default_object_color}});
     return change;
 }
 
@@ -238,6 +239,26 @@ Change rename_object(const Document& document, const OperatorParams& params, con
     const auto* stored = document.get(object, object_name_property);
     const auto* current = stored ? std::get_if<std::string>(stored) : nullptr;
     if (!name.empty() && (!current || *current != name)) change.set(object, object_name_property, name);
+    return change;
+}
+
+const DocumentColor* color_of(const OperatorParams& params) {
+    const auto found = params.find("color");
+    return found == params.end() ? nullptr : std::get_if<DocumentColor>(&found->second);
+}
+
+// A child does not inherit its parent's color, so every target is colored, even one whose ancestor is a target too.
+// The targets that already have the color are left out, so an equal color gives an empty change.
+Change set_color(const Document& document, const OperatorParams& params, const ActionContext& context,
+        const Selection& selection) {
+    Change change;
+    const auto* color = color_of(params);
+    if (!color) return change;
+    for (const auto& object : targets(document, params, context, selection)) {
+        const auto* stored = document.get(object, object_color_property);
+        const auto* current = stored ? std::get_if<DocumentColor>(stored) : nullptr;
+        if (!current || *current != *color) change.set(object, object_color_property, *color);
+    }
     return change;
 }
 
@@ -346,6 +367,21 @@ void SceneModule::attach(ModuleContext& context) {
                 return parented(document, params, run, selection).empty() ? disabled(text(clear_parent_reason))
                                                                           : ActionStatus();
             });
+        add({set_color_operator, text("Set Color"), category},
+            "Sets the color of objects as one undo step, where a child does not inherit its parent's color.",
+            {parameter("object", "The object to color; when omitted, the operator colors the selected objects, or the "
+                "context item alone when that item is not selected.", ParameterType::String),
+                parameter("color", "The new color.", ParameterType::Color, true)},
+            [&selection](const Document& document, const OperatorParams& params, const ActionContext& run) {
+                return set_color(document, params, run, selection);
+            },
+            // A palette or menu has no color to pass, so only a run with one is enabled.
+            [&selection, text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+                if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
+                if (!color_of(params)) return disabled(text("Set Color needs a color."));
+                return targets(document, params, run, selection).empty() ? disabled(text("Select an object."))
+                                                                         : ActionStatus();
+            });
 
         if (auto* actions = context.actions) {
             const auto selection_category = text("Selection");
@@ -379,7 +415,7 @@ void SceneModule::detach(ModuleContext& context) {
     if (!context_) return;
     context.document.unsubscribe(subscription_);
     for (const auto id : {add_object_operator, delete_object_operator, set_transform_operator,
-             rename_object_operator, set_parent_operator, clear_parent_operator})
+             rename_object_operator, set_parent_operator, clear_parent_operator, set_color_operator})
         context.operators.remove(id);
     if (context.actions) {
         context.actions->remove(select_all_action);

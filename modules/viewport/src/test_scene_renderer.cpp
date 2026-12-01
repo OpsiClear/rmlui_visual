@@ -4,6 +4,7 @@
 
 #include <webgpu/webgpu_cpp.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -31,7 +32,10 @@ constexpr std::uint64_t uniform_binding_size = 128;
 constexpr std::size_t initial_uniform_slots = 64;
 // Below this determinant the model's upper 3x3 counts as singular.
 constexpr double singular_determinant = 1e-12;
-constexpr std::array<float, 4> base_color{0.78f, 0.78f, 0.78f, 1};
+// An object without a color property is drawn in the color that object.add gives a new cube.
+constexpr std::array<float, 4> base_color{static_cast<float>(default_object_color.r),
+    static_cast<float>(default_object_color.g), static_cast<float>(default_object_color.b),
+    static_cast<float>(default_object_color.a)};
 constexpr std::array<float, 4> selected_color{0x72 / 255.f, 0xa4 / 255.f, 0xdc / 255.f, 1};
 
 // Draws a cube with its clip-space transform, and shades it with a fixed light in world space.
@@ -64,6 +68,15 @@ fn fragment_main(input: Varyings) -> @location(0) vec4f {
     return vec4f(cube.color.rgb * shade, 1.0);
 }
 )wgsl";
+
+// The object's own color, each channel clamped to 0 to 1 with NaN as 0, or base_color without one.
+std::array<float, 4> object_color(const Document& document, std::string_view object) {
+    const auto* value = document.get(object, object_color_property);
+    const auto* color = value ? std::get_if<DocumentColor>(value) : nullptr;
+    if (!color) return base_color;
+    const auto channel = [](double level) { return static_cast<float>(level > 0 ? std::min(level, 1.0) : 0.0); };
+    return {channel(color->r), channel(color->g), channel(color->b), channel(color->a)};
+}
 
 struct Vertex {
     float position[3], normal[3];
@@ -329,7 +342,8 @@ struct TestSceneRenderer::Impl {
         for (const auto& id : document.objects()) {
             if (document.type(id) != cube_object_type) continue;
             const auto cube = cube_draw(view_projection, object_world_matrix(document, id),
-                [&] { return world_rotation(document, id); }, selection.contains(id) ? selected_color : base_color);
+                [&] { return world_rotation(document, id); },
+                selection.contains(id) ? selected_color : object_color(document, id));
             uniforms.push_back(cube.uniforms);
             mirrored.push_back(cube.mirrored);
         }

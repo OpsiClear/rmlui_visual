@@ -12,12 +12,16 @@ namespace rmlui_visual {
 inline constexpr auto cube_object_type = "cube";
 inline constexpr auto object_name_property = "name";            // std::string
 inline constexpr auto object_transform_property = "transform";  // Transform
+inline constexpr auto object_color_property = "color";          // DocumentColor
 inline constexpr auto add_object_operator = "object.add";
 inline constexpr auto delete_object_operator = "object.delete";
 inline constexpr auto set_transform_operator = "object.set_transform";
 inline constexpr auto rename_object_operator = "object.rename";
 inline constexpr auto set_parent_operator = "object.set_parent";
 inline constexpr auto clear_parent_operator = "object.clear_parent";
+inline constexpr auto set_color_operator = "object.set_color";
+// The color object.add gives a new cube. A renderer draws an object without a color property in this color too.
+inline constexpr DocumentColor default_object_color{0.78, 0.78, 0.78, 1};
 inline constexpr auto select_all_action = "selection.all";
 inline constexpr auto clear_selection_action = "selection.clear";
 inline constexpr auto selection_count_key = "scene.selectionCount";   // double
@@ -39,15 +43,16 @@ Matrix4 parent_world_matrix(const Document& document, std::string_view object);
 
 // Registers the object operators, each with a declared schema. Transforms are relative to the parent, and moving
 // an object keeps its transform, so it moves with its new parent. An operator finds its object in the "object"
-// parameter. Without one, object.set_transform and object.rename use ActionContext::item, and object.delete and
-// object.clear_parent use the selection, unless the item is outside the selection, which then acts alone.
+// parameter. Without one, object.set_transform and object.rename use ActionContext::item, and object.delete,
+// object.clear_parent and object.set_color use the selection, unless the item is outside the selection, which then
+// acts alone.
 // An "object" or "parent" parameter that names a missing object is refused with "The object does not exist." or
 // "The parent does not exist."
-// One rule covers every operator and gesture that acts on several objects: an object whose ancestor is also acted
-// on is carried by that ancestor and left alone. Delete, Set Parent, Clear Parent and the viewport's Ctrl+drag
-// follow it.
+// One rule covers every operator and gesture that moves or removes several objects: an object whose ancestor is
+// also acted on is carried by that ancestor and left alone. Delete, Set Parent, Clear Parent and the viewport's
+// Ctrl+drag follow it. Set Color does not, because a child does not inherit its parent's color.
 //   object.add            Creates cube-N, with the smallest unused N >= 1, named "Cube N", with an identity
-//                         transform. A "name" parameter overrides the name.
+//                         transform and default_object_color. A "name" parameter overrides the name.
 //   object.delete         Removes the targets with their descendants in one change. Disabled with "Select an
 //                         object to delete." without a target.
 //   object.set_transform  Parameters "object", "transform" (Transform) and an optional "gesture" (int64).
@@ -64,7 +69,10 @@ Matrix4 parent_world_matrix(const Document& document, std::string_view object);
 //                         one of its descendants would land deeper than the cap.
 //   object.clear_parent   Moves each target that has a parent to the end of the roots. Disabled with "Select an
 //                         object that has a parent." when none has one.
-// A transform or name equal to the stored one changes nothing, so it adds no undo step and keeps the redo steps.
+//   object.set_color      Parameters "object" and "color" (DocumentColor). Colors every target in one change.
+//                         Disabled with "Set Color needs a color." without a color and with "Select an object."
+//                         without a target.
+// A transform, name or color equal to the stored one changes nothing, so it adds no undo step and keeps the redo steps.
 // The selection drops the objects that stop existing.
 // With ModuleContext::actions it also registers two view-state actions, which add no undo step:
 //   selection.all         Select All: every object in pre-order, with the last as the primary.
