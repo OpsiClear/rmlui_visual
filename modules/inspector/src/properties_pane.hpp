@@ -5,7 +5,6 @@
 
 #include <RmlUi/Core/EventListener.h>
 
-#include <deque>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -32,9 +31,9 @@ class InspectorModule::PropertiesPane final : private Rml::EventListener {
     std::unordered_map<std::string, std::string> shown_;
     std::string swatch_;
     bool built_ = false, dirty_ = true, updating_ = false;
-    // The refused or failed commits in the order they happened, until each is taken. A commit that applies drops
-    // the refusals without an error, whose reasons it outdates.
-    std::deque<OperatorResult> refusals_;
+    // The refused or failed commits, until each is taken. A commit that applies drops the refusals without an error,
+    // whose reasons it outdates.
+    RefusalQueue refusals_;
 
     std::vector<PropertyField> fields(const Selection& selection) const;
     void rebuild();
@@ -53,7 +52,7 @@ public:
     // Builds the form again now, dropping every draft without committing it. For a DocumentChange::replaced.
     void drop_drafts();
     void clear();
-    std::optional<OperatorResult> take_refusal();
+    std::optional<OperatorResult> take_refusal() { return refusals_.take(); }
 };
 
 }

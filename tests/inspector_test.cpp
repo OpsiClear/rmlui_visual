@@ -1,4 +1,5 @@
 #include <rmlui_visual/inspector.hpp>
+#include <rmlui_visual/refusal_queue.hpp>
 #include <rmlui_visual/scene.hpp>
 
 #include "check.hpp"
@@ -542,6 +543,50 @@ void shift_range_covers_only_visible_rows() {
     check(f.selection.objects == Objects({"cube-4"}) && hidden == "cube-4", "a click on a hidden row selected it");
 }
 
+OperatorResult refusal(std::string reason, std::string error = {}) {
+    OperatorResult result;
+    result.reason = std::move(reason);
+    result.error = std::move(error);
+    return result;
+}
+
+void refusals_are_taken_one_at_a_time_in_order() {
+    // The Outliner's Add Cube and the Properties commits keep their refusals in such a queue.
+    RefusalQueue queue;
+    check(!queue.take() && queue.empty(), "an empty queue gave a refusal");
+    queue.push(refusal("First.", "first failed"));
+    queue.push(refusal("Second."));
+    queue.push(refusal("Third.", "third failed"));
+    const auto first = queue.take(), second = queue.take(), third = queue.take();
+    check(first && first->reason == "First." && first->error == "first failed" && second &&
+        second->reason == "Second." && third && third->reason == "Third." && third->error == "third failed",
+        "the refusals were not taken in the order they happened");
+    check(!queue.take() && queue.empty(), "a taken refusal came back");
+}
+
+void an_applied_run_keeps_only_the_refusals_with_an_error() {
+    RefusalQueue queue;
+    queue.push(refusal("Enter a finite number."));
+    queue.push(refusal("The listener failed. The change was made.", "The listener failed"));
+    queue.push(refusal("Select an object."));
+    queue.applied();
+    const auto kept = queue.take();
+    check(kept && kept->error == "The listener failed" && !queue.take(),
+        "an applied run did not drop the outdated reasons and keep the error for the log");
+    queue.push(refusal("Later."));
+    queue.clear();
+    check(queue.empty(), "clear() kept a refusal");
+}
+
+void a_detached_inspector_has_no_refusal() {
+    Fixture f;
+    InspectorModule inspector;
+    inspector.attach(f.context);
+    check(!inspector.take_refusal(), "an inspector without refusals gave one");
+    inspector.detach(f.context);
+    check(!inspector.take_refusal(), "a detached inspector gave a refusal");
+}
+
 void attach_without_content_contributes_only_the_outliner() {
     Fixture f;
     InspectorModule inspector;
@@ -566,6 +611,9 @@ int main() {
         {"commit_rejects_invalid_drafts", commit_rejects_invalid_drafts},
         {"refused_commits_give_their_reason", refused_commits_give_their_reason},
         {"attach_without_content_contributes_only_the_outliner", attach_without_content_contributes_only_the_outliner},
+        {"refusals_are_taken_one_at_a_time_in_order", refusals_are_taken_one_at_a_time_in_order},
+        {"an_applied_run_keeps_only_the_refusals_with_an_error", an_applied_run_keeps_only_the_refusals_with_an_error},
+        {"a_detached_inspector_has_no_refusal", a_detached_inspector_has_no_refusal},
         {"shift_click_extends_from_a_fixed_anchor", shift_click_extends_from_a_fixed_anchor},
         {"shift_click_toward_an_earlier_row", shift_click_toward_an_earlier_row},
         {"ctrl_click_removes_a_row_and_moves_the_anchor", ctrl_click_removes_a_row_and_moves_the_anchor},

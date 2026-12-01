@@ -3,9 +3,9 @@
 #include <rmlui_visual/collection.hpp>
 #include <rmlui_visual/module.hpp>
 #include <rmlui_visual/property_panel.hpp>
+#include <rmlui_visual/refusal_queue.hpp>
 
 #include <cstddef>
-#include <deque>
 #include <memory>
 #include <optional>
 #include <string>
@@ -77,8 +77,8 @@ class InspectorModule final : public Module {
     Selection outliner_selection_;
     // Set when a disclosure changed the Outliner, which the next frame shows.
     bool outliner_changed_ = false;
-    // The Outliner's refused or failed Add Cube runs in the order they happened, until each is taken.
-    std::deque<OperatorResult> refusals_;
+    // The Outliner's refused or failed Add Cube runs, until each is taken.
+    RefusalQueue refusals_;
     std::size_t subscription_ = 0;
 
 public:

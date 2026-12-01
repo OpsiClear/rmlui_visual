@@ -131,7 +131,7 @@ std::optional<std::string> ViewportModule::duplicate(ViewportView& source) {
     refused.reason = translate && *translate ? (*translate)("The view could not be copied.") :
         std::string("The view could not be copied.");
     refused.error = std::move(error);
-    refusals_.push_back(std::move(refused));
+    refusals_.push(std::move(refused));
     return {};
 }
 
@@ -164,12 +164,7 @@ bool ViewportModule::tick(ModuleContext& context) {
 
 ViewportView* ViewportModule::view() { return views_.empty() ? nullptr : views_.front().view.get(); }
 
-std::optional<OperatorResult> ViewportModule::take_refusal() {
-    if (refusals_.empty()) return {};
-    auto refused = std::move(refusals_.front());
-    refusals_.pop_front();
-    return refused;
-}
+std::optional<OperatorResult> ViewportModule::take_refusal() { return refusals_.take(); }
 
 std::vector<ViewportView*> ViewportModule::views() {
     std::vector<ViewportView*> out;
@@ -257,7 +252,7 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
         }, context_->translate);
         if (result) continue;
         // A refused or failed commit ends the drag, so its later moves neither commit nor fail again.
-        refusals_.push_back(std::move(result));
+        refusals_.push(std::move(result));
         drag_view_ = nullptr;
         view_gesture_ = 0;
         starts_.clear();

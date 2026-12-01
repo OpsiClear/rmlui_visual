@@ -3,11 +3,11 @@
 #include <rmlui_visual/accessibility.hpp>
 #include <rmlui_visual/document.hpp>
 #include <rmlui_visual/module.hpp>
+#include <rmlui_visual/refusal_queue.hpp>
 #include <webgpu/webgpu.h>
 
 #include <array>
 #include <cstddef>
-#include <deque>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -176,8 +176,8 @@ class ViewportModule final : public Module {
     double depth_scale_ = 1;
     std::array<double, 4> clear_color_ = test_scene_clear_color;
     std::size_t subscription_ = 0;
-    // The refused or failed drag commits and copies in the order they happened, until each is taken.
-    std::deque<OperatorResult> refusals_;
+    // The refused or failed drag commits and copies, until each is taken.
+    RefusalQueue refusals_;
     // The document revision and the selection the views were last invalidated for.
     std::uint64_t seen_revision_ = 0;
     Selection seen_selection_;
