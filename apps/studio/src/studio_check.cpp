@@ -2185,7 +2185,9 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
     // why, and the document, its undo and redo steps, its path and its title stay.
     check(actions.invoke(add_object_operator) && actions.invoke(add_object_operator) && actions.invoke("edit.undo") &&
         undo.can_undo() && undo.can_redo() && undo.modified(), "Open a newer file: no undo and redo steps");
-    write_file(dir / "newer.rvis-project", R"({"format": "rmlui-visual-project", "version": 2, "objects": []})");
+    const auto newer = std::to_string(project_version + 1);
+    write_file(dir / "newer.rvis-project",
+        R"({"format": "rmlui-visual-project", "version": )" + newer + R"(, "objects": []})");
     write_file(dir / "damaged.rvis-project", R"({"format": "rmlui-visual-project", "version": )");
     for (const char* name : {"newer.rvis-project", "damaged.rvis-project"}) {
         const auto text = write_project(document);
@@ -2207,7 +2209,7 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
     check(studio.open(dir / "newer.rvis-project"), "Open a newer file: open() did not start again");
     finish_file_job(studio, "Open a newer file: the load did not complete again");
     draw(studio);
-    check(shows_alert(studio, "Could not open newer.rvis-project: The project needs a newer version: 2."),
+    check(shows_alert(studio, "Could not open newer.rvis-project: The project needs a newer version: " + newer + "."),
         "Open a newer file: the alert does not say that the file needs a newer version");
     check(actions.invoke("edit.undo") && !undo.modified(), "Open a newer file: undo did not reach the saved state");
 
