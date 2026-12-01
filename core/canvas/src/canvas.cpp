@@ -1,0 +1,84 @@
+#include <rmlui_visual/canvas.hpp>
+
+#include "canvas_element.hpp"
+
+#include <RmlUi/Core/Context.h>
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <utility>
+
+namespace rmlui_visual {
+
+namespace {
+
+bool valid_scale(double scale) { return scale >= canvas_min_scale && scale <= canvas_max_scale; }
+
+// The new origin keeps the content at the view coordinate in place.
+void zoom_axis(double& origin, double& scale, double view, double factor) {
+    if (!(factor > 0)) return;
+    const auto anchor = view / scale + origin;
+    scale = std::clamp(scale * factor, canvas_min_scale, canvas_max_scale);
+    origin = anchor - view / scale;
+}
+
+}
+
+CanvasPoint CanvasView::to_view(CanvasPoint content) const {
+    return {(content.x - origin.x) * scale_x, (content.y - origin.y) * scale_y};
+}
+
+CanvasPoint CanvasView::to_content(CanvasPoint view) const {
+    return {view.x / scale_x + origin.x, view.y / scale_y + origin.y};
+}
+
+void CanvasView::zoom_x_at(double view_x, double factor) { zoom_axis(origin.x, scale_x, view_x, factor); }
+
+void CanvasView::zoom_y_at(double view_y, double factor) { zoom_axis(origin.y, scale_y, view_y, factor); }
+
+void CanvasView::pan(double view_dx, double view_dy) {
+    origin.x -= view_dx / scale_x;
+    origin.y -= view_dy / scale_y;
+}
+
+void Canvas::Impl::render() { stats = {}; }
+
+Canvas::Canvas(Rml::Element& parent, std::string id) : impl_(std::make_unique<Impl>()) {
+    if (id.empty()) throw std::invalid_argument("Empty canvas ID");
+    impl_->id = std::move(id);
+    auto* element = static_cast<CanvasElement*>(parent.AppendChild(create_canvas_element(parent)));
+    element->set_owner(impl_.get());
+    impl_->element = element;
+}
+
+Canvas::~Canvas() {
+    auto* element = impl_->element;
+    if (!element) return;
+    element->set_owner(nullptr);
+    if (auto* parent = element->GetParentNode()) parent->RemoveChild(element);
+}
+
+Rml::Element& Canvas::element() const { return *impl_->element; }
+
+CanvasPoint Canvas::view_size() const {
+    auto& element = *impl_->element;
+    const auto size = element.GetBox().GetSize(Rml::BoxArea::Content);
+    const auto* context = element.GetContext();
+    const double ratio = context ? context->GetDensityIndependentPixelRatio() : 1;
+    return {size.x / ratio, size.y / ratio};
+}
+
+void Canvas::set_view(const CanvasView& view) {
+    if (!std::isfinite(view.origin.x) || !std::isfinite(view.origin.y))
+        throw std::invalid_argument("Non-finite canvas origin: " + impl_->id);
+    if (!valid_scale(view.scale_x) || !valid_scale(view.scale_y))
+        throw std::invalid_argument("Canvas scale outside the limits: " + impl_->id);
+    impl_->view = view;
+}
+
+const CanvasView& Canvas::view() const { return impl_->view; }
+
+const CanvasStats& Canvas::stats() const { return impl_->stats; }
+
+}

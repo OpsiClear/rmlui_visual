@@ -64,6 +64,12 @@ if(TARGET rmlui_visual::workbench)
   add_executable(editor_views_test editor_views_test.cpp)
   target_link_libraries(editor_views_test PRIVATE rmlui_visual::workbench)
   add_test(NAME editor_views COMMAND editor_views_test)
+
+  add_executable(canvas_test canvas_test.cpp)
+  target_link_libraries(canvas_test PRIVATE rmlui_visual::canvas rmlui_visual::workbench glfw OpenGL::GL RmlUi::Core)
+  target_compile_definitions(canvas_test PRIVATE
+    "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
+  add_test(NAME canvas COMMAND canvas_test)
 endif()
 
 if(RMLUI_VISUAL_BUILD_MODULES AND RMLUI_VISUAL_BUILD_DAWN)

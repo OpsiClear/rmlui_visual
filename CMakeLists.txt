@@ -179,6 +179,7 @@ endif()
 
 find_package(OpenGL REQUIRED)
 add_subdirectory(core/workbench)
+add_subdirectory(core/canvas)
 if(RMLUI_VISUAL_BUILD_DAWN)
   add_subdirectory(core/gpu_dawn)
 endif()
