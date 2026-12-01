@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <exception>
+#include <functional>
+#include <string>
 #include <utility>
 #include <variant>
 
@@ -35,6 +37,26 @@ std::optional<PropertyValue> validated(PropertyKind kind, std::string_view query
     return std::move(validation.value);
 }
 
+}
+
+OperatorResult run_guarded(const Document& document, const std::function<OperatorResult()>& run,
+        const Translate* translate) {
+    const auto text = [&](std::string_view english) {
+        return translate && *translate ? (*translate)(english) : std::string(english);
+    };
+    const auto revision = document.revision();
+    std::string reason;
+    try {
+        return run();
+    } catch (const std::exception& error) {
+        reason = sentence(error.what(), text("The command failed."));
+    } catch (...) {
+        reason = text("The command failed.");
+    }
+    // The UndoStack drops its steps when a listener throws after a change, so the change stays without a step.
+    if (document.revision() != revision)
+        reason += " " + text("The change was made, and the undo history was cleared.");
+    return refused(std::move(reason));
 }
 
 ParameterPrompt::ParameterPrompt(OperatorRegistry& operators, const Translate* translate)
@@ -163,27 +185,18 @@ void ParameterPrompt::cancel() {
 
 OperatorResult ParameterPrompt::guarded_run(const std::string& id, const OperatorParams& params,
         const ActionContext& context) {
-    try {
-        return operators_.run(id, params, context);
-    } catch (const std::exception& error) {
-        return refused(sentence(error.what(), text("The command failed.")));
-    } catch (...) {
-        return refused(text("The command failed."));
-    }
+    return run_guarded(operators_.document(), [&] { return operators_.run(id, params, context); }, translate_);
 }
 
 OperatorResult ParameterPrompt::invoke(const ActionRegistry& actions, const ActionTarget& target) {
-    try {
-        if (actions.invoke(target)) {
-            OperatorResult done;
-            done.done = true;
-            return done;
-        }
-    } catch (const std::exception& error) {
-        return refused(sentence(error.what(), text("The command failed.")));
-    } catch (...) {
-        return refused(text("The command failed."));
-    }
+    bool ran = false;
+    auto result = run_guarded(operators_.document(), [&] {
+        ran = actions.invoke(target);
+        OperatorResult done;
+        done.done = true;
+        return done;
+    }, translate_);
+    if (!result || ran) return result;
     const auto shown = actions.present({target});
     if (shown.empty() || shown.front().status.disabled_reason.empty())
         return refused(text("The command is not available."));

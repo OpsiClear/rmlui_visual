@@ -1,11 +1,12 @@
 #include "properties_pane.hpp"
 
+#include <rmlui_visual/parameter_prompt.hpp>
+
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Event.h>
 
-#include <exception>
 #include <utility>
 
 namespace rmlui_visual {
@@ -155,15 +156,11 @@ void InspectorModule::PropertiesPane::ProcessEvent(Rml::Event& event) {
     // committing it would bring the undone change back as a new step that drops the redo history.
     if (shown == shown_.end() || shown->second == draft) return;
     // The event comes from RmlUi's input processing, which an exception must not cross, so a commit that throws
-    // is reported as a refusal.
-    OperatorResult result;
-    try {
-        result = commit_property(context_.operators, context_.document, rendered_, shown->first, draft,
+    // anything is reported as a refusal, which says when a listener threw after the change was made.
+    auto result = run_guarded(context_.document, [&] {
+        return commit_property(context_.operators, context_.document, rendered_, shown->first, draft,
             context_.translate);
-    } catch (const std::exception& error) {
-        result.reason = *error.what() ? error.what() : "The change failed";
-        if (result.reason.back() != '.') result.reason += '.';
-    }
+    }, context_.translate);
     if (result) {
         shown->second = draft;
         refusal_.reset();

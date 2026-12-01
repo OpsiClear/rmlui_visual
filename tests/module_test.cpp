@@ -218,7 +218,23 @@ void exceptions_become_refusals() {
         check(false, "a listener's exception escaped accept()");
     }
     f.document.unsubscribe(token);
-    check(result && !*result && result->reason == "Listener failed.", "the listener's exception was not a refusal");
+    check(result && !*result && result->reason ==
+        "Listener failed. The change was made, and the undo history was cleared." && f.document.contains("label") &&
+        !f.undo.can_undo(), "the listener's exception did not say that the change was made and undo was cleared");
+
+    // So does invoke(), for an action whose change a listener rejects.
+    const auto rejecting = f.document.subscribe([](const DocumentChange&) { throw 7; });
+    const auto add = f.actions.capture_action(add_object_operator);
+    const auto added = prompt.invoke(f.actions, *add);
+    f.document.unsubscribe(rejecting);
+    check(!added && added.reason == "The command failed. The change was made, and the undo history was cleared." &&
+        f.document.contains("cube-3") && !f.undo.can_undo(),
+        "invoke() did not say that a rejected change was made and undo was cleared");
+    // run_guarded() is the same boundary for any run, and an exception before a change is a plain refusal.
+    const auto plain = run_guarded(f.document, []() -> OperatorResult { throw std::runtime_error("Nothing done"); });
+    check(!plain && plain.reason == "Nothing done.", "run_guarded() did not refuse with the exception's message");
+    const auto done = run_guarded(f.document, [&] { return f.operators.run(add_object_operator); });
+    check(done && f.document.contains("cube-4"), "run_guarded() did not pass a run's result on");
 
     // invoke() is the palette's boundary for operators that need nothing, for disabled ones and for prompts.
     f.operators.add({"test.boom", "Boom", "Test", "", "", {{"palette", 0, 1}}},

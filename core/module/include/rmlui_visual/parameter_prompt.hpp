@@ -6,6 +6,7 @@
 #include <rmlui_visual/quick_pick.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -13,15 +14,23 @@
 
 namespace rmlui_visual {
 
+// Runs run and returns its result. An exception from it, as from an operator or a document listener, becomes a refusal
+// whose reason is the exception's message as a sentence, or "The command failed." without one. When the document's
+// revision changed before the exception, as when a listener throws after an operator's change was applied and the
+// UndoStack dropped its steps, the reason adds that the change was made and that the undo history was cleared.
+// Built-in texts go through translate when it is set.
+OperatorResult run_guarded(const Document& document, const std::function<OperatorResult()>& run,
+        const Translate* translate = nullptr);
+
 // Asks for an operator's missing promptable parameters one at a time in a Quick Pick, then runs it. A host shows
 // prompt() and items() in its Quick Pick and passes each result to accept(). Hand it the operator through
 // OperatorRegistry::set_prompt(), so palette, menu and shortcut runs that lack a parameter ask for it.
 // The run gets the context that begin() captured, so an item that disappears meanwhile makes it refuse with the
 // operator's reason. Operators that read view state, such as the scene's operators reading the selection, read it
 // as it is when the last answer is accepted. A Document::replace() cancels the prompt, because the captured context
-// names objects of the old document. The prompt never throws from an operator: accept() and invoke() turn an
-// exception from the operator or a document listener into a refusal whose reason is the exception's message.
-// Built-in texts go through translate when it is set. Both the registry and its document outlive the prompt.
+// names objects of the old document. The prompt never throws from an operator: accept() and invoke() run through
+// run_guarded(). Built-in texts go through translate when it is set. Both the registry and its document outlive
+// the prompt.
 class ParameterPrompt {
     OperatorRegistry& operators_;
     const Translate* translate_;
