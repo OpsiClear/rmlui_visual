@@ -2810,6 +2810,22 @@ int main() {
             round_trip(document, add_clip(document, track, Time{-time_limit}, Time{time_limit}));
             round_trip(document, set_sequence_rate(document, sequence, {24000, 1001}));
         }},
+        {"clip_ranges_at_the_int64_extremes_are_refused_before_any_sum", [] {
+            // A start and a duration whose sum leaves int64 are refused as beyond the limit, never added first.
+            TwoClips setup;
+            const std::string beyond = "A time must lie within about 74 days of zero.";
+            for (const auto start : {int64_max, int64_min, std::int64_t(1), std::int64_t(-1), std::int64_t(0)})
+                for (const auto duration : {int64_max, int64_min, std::int64_t(1), std::int64_t(-1)}) {
+                    const auto extreme = [](std::int64_t value) { return value == int64_max || value == int64_min; };
+                    if (!extreme(start) && !extreme(duration)) continue;
+                    check(set_clip_ranges(setup.document, {{"clip-b", Time{start}, Time{duration}}}).refusal ==
+                            beyond, "an extreme range was not refused as beyond the limit");
+                    check(set_clip_ranges(setup.document, {{"clip-b", Time{start}, Time{duration}, Time{int64_min}}})
+                            .refusal == beyond, "an extreme range with an extreme offset");
+                }
+            check(set_clip_ranges(setup.document, {{"clip-b", frame(48), frame(48), Time{int64_max}}}).refusal ==
+                    beyond, "an extreme offset");
+        }},
         {"clips_on_one_track_cannot_overlap", [] {
             TwoClips setup;
             auto& document = setup.document;

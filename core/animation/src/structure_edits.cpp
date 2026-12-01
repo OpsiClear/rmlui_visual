@@ -178,10 +178,9 @@ AnimationEdit set_clip_ranges(const Document& document, const std::vector<ClipRa
     std::unordered_map<std::string_view, Window> windows;
     for (const auto clip : order) {
         const auto& range = *last.at(clip);
-        const Window window{range.start, range.start + range.duration,
-                range.offset ? *range.offset : typed_or(document, clip, offset_property, Time{})};
-        if (!reachable(range.start, range.duration) || !within_time_limit(window.offset)) return refuse(beyond);
-        windows.emplace(clip, window);
+        const auto offset = range.offset ? *range.offset : typed_or(document, clip, offset_property, Time{});
+        if (!reachable(range.start, range.duration) || !within_time_limit(offset)) return refuse(beyond);
+        windows.emplace(clip, Window{range.start, range.start + range.duration, offset});
     }
     for (const auto clip : order)
         if (last.at(clip)->duration.flicks <= 0) return refuse(not_positive);
