@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,14 +36,17 @@ CollectionSnapshot outliner_snapshot(const Document& document);
 std::vector<PropertyField> property_fields(const Document& document, const Selection& selection,
     const Translate* translate = nullptr);
 // Applies one committed control ("inspector-name", "inspector-location-x", ..., "inspector-color") to every
-// selected object that still exists, as one undo step. Returns false, changing nothing, for an invalid draft,
-// an unknown control, an empty selection or an operator that refuses any of the objects.
+// selected object that still exists, as one undo step. Refuses, changing nothing, an invalid draft, an unknown
+// control, an empty selection or an operator that refuses any of the objects, with the reason as a full sentence:
+// the field's validation message, "Type a name." for a blank name, "Select an object.", "The field does not
+// exist." or the operator's reason. The built-in reasons go through translate when it is set. A result that is
+// done lists nothing as created.
 // A vector component sets that component of each object's local transform and keeps its other components, so a
 // selected parent and its selected child each get the value relative to their own parent. A color goes through
 // object.set_color, and the name through object.rename, which only one object enables. A commit equal to the
 // stored values records no undo step.
-bool commit_property(OperatorRegistry& operators, const Document& document, const Selection& selection,
-    std::string_view control, std::string_view draft);
+OperatorResult commit_property(OperatorRegistry& operators, const Document& document, const Selection& selection,
+    std::string_view control, std::string_view draft, const Translate* translate = nullptr);
 // Applies an Outliner row selection, as VS Code's lists do, to the rows that the outliner snapshot shows. A selection
 // without Shift (a plain click selects the row, Ctrl toggles it) makes the row the anchor. Shift selects the rows
 // from the anchor to the row in display order, with the row as the primary, and keeps the anchor, so rows hidden
@@ -82,6 +86,9 @@ public:
     void detach(ModuleContext& context) override;
     // Asks for another frame after a disclosure collapsed or expanded a row.
     bool tick(ModuleContext& context) override;
+    // The reason the last refused Properties commit gave, once. Nothing when no commit was refused since the last
+    // call or a later commit applied. A host shows it, as the studio does in its status bar.
+    std::optional<std::string> take_refusal();
 };
 
 }

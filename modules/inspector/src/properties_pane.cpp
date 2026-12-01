@@ -5,6 +5,7 @@
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Event.h>
 
+#include <exception>
 #include <utility>
 
 namespace rmlui_visual {
@@ -153,8 +154,22 @@ void InspectorModule::PropertiesPane::ProcessEvent(Rml::Event& event) {
     // Only an edit commits. The pane's own text can be older than the document, as right after an undo, and
     // committing it would bring the undone change back as a new step that drops the redo history.
     if (shown == shown_.end() || shown->second == draft) return;
-    if (commit_property(context_.operators, context_.document, rendered_, shown->first, draft))
+    // The event comes from RmlUi's input processing, which an exception must not cross, so a commit that throws
+    // is reported as a refusal.
+    OperatorResult result;
+    try {
+        result = commit_property(context_.operators, context_.document, rendered_, shown->first, draft,
+            context_.translate);
+    } catch (const std::exception& error) {
+        result.reason = *error.what() ? error.what() : "The change failed";
+        if (result.reason.back() != '.') result.reason += '.';
+    }
+    if (result) {
         shown->second = draft;
+        refusal_.reset();
+    } else {
+        refusal_ = std::move(result.reason);
+    }
 }
 
 }

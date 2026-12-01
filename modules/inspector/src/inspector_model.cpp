@@ -69,21 +69,39 @@ const PropertyField* find_field(const std::vector<PropertyField>& fields, std::s
     return nullptr;
 }
 
+OperatorResult refused(std::string reason) {
+    OperatorResult result;
+    result.reason = std::move(reason);
+    return result;
+}
+
+// The property panel's validation messages are fragments, such as "Enter a finite number" or "Range 0.001 to
+// 1000". A refusal's reason is a full sentence.
+std::string validation_reason(const std::string& error) {
+    constexpr std::string_view range = "Range ";
+    if (error.compare(0, range.size(), range) == 0) return "Enter a number from " + error.substr(range.size()) + ".";
+    return error.empty() || error.back() == '.' ? error : error + ".";
+}
+
 // Runs the operator once per object, with the parameters that make_params gives it, as one undo step named after
-// the operator. When the operator refuses any object, it runs on none and the result is false.
+// the operator. When the operator refuses any object, it runs on none and the result is its refusal.
 template<typename MakeParams>
-bool run_on_each(OperatorRegistry& operators, std::string_view id, const std::vector<std::string>& objects,
+OperatorResult run_on_each(OperatorRegistry& operators, std::string_view id, const std::vector<std::string>& objects,
         const MakeParams& make_params) {
     std::vector<OperatorParams> runs;
     for (const auto& object : objects) {
         runs.push_back(make_params(object));
-        if (!operators.poll(id, runs.back())) return false;
+        if (auto polled = operators.poll(id, runs.back()); !polled) return polled;
     }
     const auto described = operators.describe(id);
     OperatorGroup group(operators, described ? described->title : std::string(id));
-    bool done = true;
-    for (const auto& params : runs) done = bool(operators.run(id, params)) && done;
-    return done;
+    OperatorResult result;
+    result.done = true;
+    for (const auto& params : runs) {
+        auto run = operators.run(id, params);
+        if (!run && result) result = std::move(run);
+    }
+    return result;
 }
 
 std::string trimmed(std::string_view text) {
@@ -187,22 +205,27 @@ std::vector<PropertyField> property_fields(const Document& document, const Selec
     return fields;
 }
 
-bool commit_property(OperatorRegistry& operators, const Document& document, const Selection& selection,
-        std::string_view control, std::string_view draft) {
+OperatorResult commit_property(OperatorRegistry& operators, const Document& document, const Selection& selection,
+        std::string_view control, std::string_view draft, const Translate* translate) {
+    const auto text = [translate](std::string_view english) {
+        return translate && *translate ? (*translate)(english) : std::string(english);
+    };
     const auto objects = present(document, selection);
-    if (objects.empty()) return false;
+    if (objects.empty()) return refused(text("Select an object."));
     const auto fields = property_fields(document, selection);
     if (control == name_control) {
         // Disabled for several objects, so the validation refuses it.
-        if (!validate_property(*find_field(fields, name_control), draft) || trimmed(draft).empty()) return false;
-        return bool(operators.run(rename_object_operator,
-            {{"object", objects.front()}, {"name", std::string(draft)}}));
+        const auto validation = validate_property(*find_field(fields, name_control), draft);
+        if (!validation) return refused(validation_reason(validation.error));
+        if (trimmed(draft).empty()) return refused(text("Type a name."));
+        return operators.run(rename_object_operator, {{"object", objects.front()}, {"name", std::string(draft)}});
     }
     if (control == color_control) {
         const auto validation = validate_property(*find_field(fields, color_control), draft);
+        if (!validation) return refused(validation_reason(validation.error));
         // The validation's value is the normalized #RRGGBBAA text, which parse_color accepts.
-        const auto color = validation ? parse_color(std::get<std::string>(*validation.value)) : std::nullopt;
-        if (!color) return false;
+        const auto color = parse_color(std::get<std::string>(*validation.value));
+        if (!color) return refused(text("Type a color such as #FF8000."));
         return run_on_each(operators, set_color_operator, objects, [&](const std::string& object) {
             return OperatorParams{{"object", object}, {"color", *color}};
         });
@@ -211,7 +234,7 @@ bool commit_property(OperatorRegistry& operators, const Document& document, cons
         for (std::size_t axis = 0; axis < 3; ++axis) {
             if (control != control_id(group, axis)) continue;
             const auto validation = validate_property(*find_field(fields, group.id), draft);
-            if (!validation) return false;
+            if (!validation) return refused(validation_reason(validation.error));
             const auto value = std::get<double>(*validation.value);
             return run_on_each(operators, set_transform_operator, objects, [&](const std::string& object) {
                 auto transform = transform_of(document, object);
@@ -220,7 +243,7 @@ bool commit_property(OperatorRegistry& operators, const Document& document, cons
             });
         }
     }
-    return false;
+    return refused(text("The field does not exist."));
 }
 
 }

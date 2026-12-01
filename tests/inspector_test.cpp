@@ -120,9 +120,9 @@ void commit_renames_and_moves() {
     f.operators.run(set_transform_operator,
         {{"object", std::string("cube-1")}, {"transform", Transform{{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}}});
     const auto one = selected({"cube-1"});
-    check(commit_property(f.operators, f.document, one, "inspector-name", "Box"), "rename failed");
+    check(bool(commit_property(f.operators, f.document, one, "inspector-name", "Box")), "rename failed");
     check(f.name("cube-1") == "Box", "name did not change");
-    check(commit_property(f.operators, f.document, one, "inspector-location-x", "2.5"), "move failed");
+    check(bool(commit_property(f.operators, f.document, one, "inspector-location-x", "2.5")), "move failed");
     const auto moved = f.transform("cube-1");
     check(moved.translation == Vec3{2.5, 2, 3} && moved.rotation_degrees == Vec3{4, 5, 6} &&
             moved.scale == Vec3{7, 8, 9},
@@ -147,6 +147,38 @@ void commit_rejects_invalid_drafts() {
     check(!commit_property(f.operators, f.document, Selection(), "inspector-location-x", "1"),
         "empty selection accepted");
     check(f.transform("cube-1") == before && f.name("cube-1") == "Cube 1", "document changed");
+}
+
+// A refused commit says why in a full sentence: the field's validation, the operator's reason or the selection.
+void refused_commits_give_their_reason() {
+    Fixture f;
+    f.operators.run(add_object_operator);
+    const auto one = selected({"cube-1"});
+    const auto reason = [&](const Selection& selection, std::string_view control, std::string_view draft) {
+        const auto result = commit_property(f.operators, f.document, selection, control, draft);
+        check(!result, "the commit was not refused");
+        return result.reason;
+    };
+    check(reason(one, "inspector-location-x", "abc") == "Enter a finite number.", "abc gave another reason");
+    check(reason(one, "inspector-color", "red") == "Enter a color as #RRGGBB or #RRGGBBAA.", "red gave another reason");
+    check(reason(one, "inspector-name", "  ") == "Type a name.", "a blank name gave another reason");
+    check(reason(Selection(), "inspector-location-x", "1") == "Select an object.", "no selection gave another reason");
+    check(reason(one, "inspector-unknown", "1") == "The field does not exist.", "an unknown field gave another reason");
+    check(reason(one, "inspector-scale-x", "0") == "Enter a number from 0.001 to 1000.",
+        "a zero scale gave another reason");
+    f.operators.remove(rename_object_operator);
+    f.operators.add({rename_object_operator, "Rename Object", "Object"},
+        [](const Document&, const OperatorParams&, const ActionContext&) { return Change(); },
+        [](const Document&, const OperatorParams&, const ActionContext&) {
+            ActionStatus status;
+            status.enabled = false;
+            status.disabled_reason = "The object is locked.";
+            return status;
+        });
+    check(reason(one, "inspector-name", "Box") == "The object is locked.", "the operator's reason was dropped");
+    const Translate translate = [](std::string_view english) { return "~" + std::string(english); };
+    check(commit_property(f.operators, f.document, Selection(), "inspector-name", "Box", &translate).reason ==
+        "~Select an object.", "the reason was not translated");
 }
 
 // Two cubes, cube-1 at x = 1 and cube-2 at x = 2, both selected with cube-2 as the primary.
@@ -180,13 +212,13 @@ void one_commit_edits_every_selected_object_in_one_step() {
     Fixture f;
     add_two_apart(f);
     const auto first = f.transform("cube-1"), second = f.transform("cube-2");
-    check(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "5"), "commit failed");
+    check(bool(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "5")), "commit failed");
     check(f.transform("cube-1") == Transform{{5, 0, 3}, {10, 0, 0}, {1, 1, 1}} &&
         f.transform("cube-2") == Transform{{5, 0, 4}, {20, 0, 0}, {2, 2, 2}},
         "the commit did not set x on both objects alone");
     check(f.undo.undo_label() == "Set Transform", "the step is not labelled Set Transform");
     // The same value again changes nothing and records no step.
-    check(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "5"), "a repeat failed");
+    check(bool(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "5")), "a repeat failed");
     check(f.undo.undo() && f.transform("cube-1") == first && f.transform("cube-2") == second,
         "one undo did not restore both objects");
     check(f.undo.redo() && f.transform("cube-1").translation.x == 5 && f.transform("cube-2").translation.x == 5,
@@ -199,7 +231,7 @@ void commit_skips_a_removed_member() {
     const auto stale = f.selection;
     check(bool(f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}})) &&
         !f.document.contains("cube-2"), "cube-2 was not deleted");
-    check(commit_property(f.operators, f.document, stale, "inspector-location-x", "5"),
+    check(bool(commit_property(f.operators, f.document, stale, "inspector-location-x", "5")),
         "the commit on a stale selection failed");
     check(f.transform("cube-1").translation.x == 5 && !f.document.contains("cube-2"),
         "the commit did not change cube-1 alone");
@@ -226,7 +258,7 @@ void color_commit_sets_every_selected_object() {
     const auto color = [&](std::string_view object) {
         return std::get<DocumentColor>(*f.document.get(object, object_color_property));
     };
-    check(commit_property(f.operators, f.document, f.selection, "inspector-color", "#ff000080"), "commit failed");
+    check(bool(commit_property(f.operators, f.document, f.selection, "inspector-color", "#ff000080")), "commit failed");
     const DocumentColor expected{1, 0, 0, 128 / 255.0};
     check(color("cube-1") == expected && color("cube-2") == expected, "the color is not on both objects");
     check(find_field(property_fields(f.document, f.selection), "inspector-color")->draft == "#FF000080",
@@ -284,7 +316,7 @@ void a_value_shared_with_one_member_changes_the_others() {
     Fixture f;
     add_two_apart(f);
     const auto state = f.undo.state();
-    check(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "1"), "commit failed");
+    check(bool(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "1")), "commit failed");
     check(f.transform("cube-1").translation.x == 1 && f.transform("cube-2").translation == Vec3{1, 0, 4},
         "x = 1 did not reach cube-2");
     check(f.undo.undo() && f.undo.state() == state && f.transform("cube-2").translation.x == 2,
@@ -314,7 +346,7 @@ void a_parent_and_its_child_each_get_the_local_value() {
     Fixture f;
     add_two_apart(f);
     parent(f, "cube-2", "cube-1");
-    check(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "5"), "commit failed");
+    check(bool(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "5")), "commit failed");
     check(f.transform("cube-1").translation.x == 5 && f.transform("cube-2").translation.x == 5 &&
         f.document.parent("cube-2") == "cube-1", "the parent and the child do not both hold the local x = 5");
     check(object_world_matrix(f.document, "cube-2")[12] == 10, "the child's world x is not its parent's plus its own");
@@ -323,9 +355,9 @@ void a_parent_and_its_child_each_get_the_local_value() {
 void an_unchanged_color_commit_records_no_step() {
     Fixture f;
     add_two_apart(f);
-    check(commit_property(f.operators, f.document, f.selection, "inspector-color", "#FF0000FF"), "commit failed");
+    check(bool(commit_property(f.operators, f.document, f.selection, "inspector-color", "#FF0000FF")), "commit failed");
     const auto state = f.undo.state();
-    check(commit_property(f.operators, f.document, f.selection, "inspector-color", "#ff0000"), "a repeat failed");
+    check(bool(commit_property(f.operators, f.document, f.selection, "inspector-color", "#ff0000")), "a repeat failed");
     check(f.undo.state() == state, "an unchanged color recorded a step");
     check(f.undo.undo() && stored_color(f, "cube-1") == default_object_color &&
         stored_color(f, "cube-2") == default_object_color, "one undo did not restore both default colors");
@@ -532,6 +564,7 @@ int main() {
         {"fields_for_a_missing_object_are_empty", fields_for_a_missing_object_are_empty},
         {"commit_renames_and_moves", commit_renames_and_moves},
         {"commit_rejects_invalid_drafts", commit_rejects_invalid_drafts},
+        {"refused_commits_give_their_reason", refused_commits_give_their_reason},
         {"attach_without_content_contributes_only_the_outliner", attach_without_content_contributes_only_the_outliner},
         {"shift_click_extends_from_a_fixed_anchor", shift_click_extends_from_a_fixed_anchor},
         {"shift_click_toward_an_earlier_row", shift_click_toward_an_earlier_row},

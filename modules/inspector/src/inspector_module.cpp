@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -117,5 +118,7 @@ void InspectorModule::detach(ModuleContext& context) {
 bool InspectorModule::tick(ModuleContext&) {
     return std::exchange(outliner_changed_, false);
 }
+
+std::optional<std::string> InspectorModule::take_refusal() { return pane_ ? pane_->take_refusal() : std::nullopt; }
 
 }

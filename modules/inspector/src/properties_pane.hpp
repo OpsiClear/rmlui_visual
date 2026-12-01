@@ -5,8 +5,10 @@
 
 #include <RmlUi/Core/EventListener.h>
 
+#include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Rml { class ElementFormControl; }
@@ -29,6 +31,8 @@ class InspectorModule::PropertiesPane final : private Rml::EventListener {
     std::unordered_map<std::string, std::string> shown_;
     std::string swatch_;
     bool built_ = false, dirty_ = true, updating_ = false;
+    // The reason of the last refused commit, until it is taken or a commit applies.
+    std::optional<std::string> refusal_;
 
     std::vector<PropertyField> fields(const Selection& selection) const;
     void rebuild();
@@ -47,6 +51,7 @@ public:
     // Builds the form again now, dropping every draft without committing it. For a DocumentChange::replaced.
     void drop_drafts();
     void clear();
+    std::optional<std::string> take_refusal() { return std::exchange(refusal_, std::nullopt); }
 };
 
 }
