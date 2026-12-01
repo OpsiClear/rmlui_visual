@@ -140,11 +140,13 @@ inline constexpr auto viewport_view = "viewport";
 // view plane through the primary: it starts from the transforms and world matrices that the view shows, and the offset
 // goes into the parent's space first. A stored transform is written through object.set_transform. A driven one goes
 // through its driver's commit operator with "object", "transform" holding the whole new transform, "time" holding the
-// view's time, and "gesture" when the operator declares it; when the driver has none, the drag leaves the object out
-// and reports "The property is animated. Edit its keys instead." once. Each move of the drag polls every commit first
-// and runs none when one is refused. A selected object whose ancestor is selected moves with that ancestor, and an
-// object whose parent's matrix is singular stays put. A replace of the document ends the drag, so the rest of it edits
-// nothing.
+// view's time when the drag began, and "gesture" when the operator declares it; when the driver has none, the drag
+// leaves the object out and reports "The property is animated. Edit its keys instead." once. A drag keys one time:
+// every move sends the pose the view showed when the drag began plus the offset so far, at that time, even when the
+// view's time moves during the drag, so the commit operator keys only what the user moved. Each move of the drag polls
+// every commit first and runs none when one is refused. A selected object whose ancestor is selected moves with that
+// ancestor, and an object whose parent's matrix is singular stays put. A replace of the document ends the drag, so the
+// rest of it edits nothing.
 // Clicks and boxes in a view change the selection:
 //   a click on an object selects it, Ctrl+click toggles it and Shift+click adds it;
 //   a click on empty space without a modifier clears the selection;
@@ -188,6 +190,8 @@ class ViewportModule final : public Module {
     const ViewportView* drag_view_ = nullptr;
     std::int64_t view_gesture_ = 0, gesture_ = 0;
     std::vector<DragStart> starts_;
+    // The view's time when the drag began, which every commit of a driven transform in the drag receives.
+    Time drag_time_;
     // The drag's scale from the view plane through the camera's target to the one through the primary.
     double depth_scale_ = 1;
     std::array<double, 4> clear_color_ = test_scene_clear_color;

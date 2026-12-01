@@ -237,6 +237,8 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
         view_gesture_ = gesture;
         gesture_ = next_gesture();
         starts_.clear();
+        // A drag keys one time: the pose it sends is the drag-start pose plus the offset, which holds at that time.
+        drag_time_ = shown.time();
         // The view measures the offset on the plane through the camera's target. World units per pixel grow with
         // the depth in front of the eye, so the primary follows the pointer on the plane through it.
         const auto& camera = view.camera();
@@ -308,7 +310,7 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
         if (now && *now == moved) continue;
         Run run{start.commit, {{"object", start.object}, {"transform", moved}}};
         if (start.driven) {
-            run.params.emplace("time", shown.time());
+            run.params.emplace("time", drag_time_);
             const auto described = operators.describe(run.id);
             const bool gestures = described && (!described->declared || std::any_of(described->parameters.begin(),
                 described->parameters.end(), [](const OperatorParameter& parameter) {

@@ -338,19 +338,22 @@ EvaluationProvider drive_x(std::string object, const double* x, std::string comm
     return provider;
 }
 
-// A declared commit operator for a driven transform, as a timeline's would be: it records the time of each run and
-// keys the whole transform into the object's "keyed" property, unless refuse is set.
+// A declared commit operator for a driven transform, as a timeline's would be: it records the time of each run, and
+// the transform when transforms is given, and keys the whole transform into the object's "keyed" property, unless
+// refuse is set.
 constexpr auto key_transform_operator = "test.key_transform";
 
-void add_key_transform(Fixture& f, std::vector<Time>& times, const bool& refuse) {
+void add_key_transform(Fixture& f, std::vector<Time>& times, const bool& refuse,
+        std::vector<Transform>* transforms = nullptr) {
     f.operators.add(OperatorDefinition({key_transform_operator, "Key Transform", "Test"},
             "Keys an object's transform at a time.",
             {{"object", "The object.", ParameterType::String, true},
                 {"transform", "The transform.", ParameterType::Transform, true},
                 {"time", "The time.", ParameterType::Time, true},
                 {"gesture", "The drag.", ParameterType::Integer, false}}),
-        [&times](const Document&, const OperatorParams& params, const ActionContext&) {
+        [&times, transforms](const Document&, const OperatorParams& params, const ActionContext&) {
             times.push_back(std::get<Time>(params.at("time")));
+            if (transforms) transforms->push_back(std::get<Transform>(params.at("transform")));
             Change change;
             change.set(std::get<std::string>(params.at("object")), "keyed", params.at("transform"));
             return change;
@@ -1838,6 +1841,63 @@ int main() {
             check(f.transform("cube-1") == turned && f.transform("cube-2").translation != Vec3{} &&
                 !viewport.take_refusal() && f.undo.undo() && !f.undo.can_undo(),
                 "The drag changed the parent or was not one step of the child's stored transform");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"a_drag_keys_the_time_it_began_at", [] {
+            // The provider turns cube-1 about Z by 90 degrees per second and lifts it by one unit per second. The time
+            // moves to half a second between two moves of the drag, and every commit still keys the drag-start pose
+            // plus the offset at the drag-start time.
+            Fixture f;
+            f.undo.clear();
+            std::vector<Time> times;
+            std::vector<Transform> keyed;
+            const bool refuse = false;
+            add_key_transform(f, times, refuse, &keyed);
+            EvaluationProvider provider;
+            provider.id = "test.turn";
+            provider.evaluate = [](const Document& document, Time time, OverrideSink& sink) {
+                const auto* stored = document.get("cube-1", object_transform_property);
+                auto transform = stored && std::holds_alternative<Transform>(*stored) ? std::get<Transform>(*stored) :
+                    Transform();
+                const double seconds = double(time.flicks) / flicks_per_second;
+                transform.rotation_degrees.z = 90 * seconds;
+                transform.translation.y = seconds;
+                sink.set("cube-1", object_transform_property, transform);
+            };
+            provider.commit_operator = [](std::string_view) { return std::string(key_transform_operator); };
+            f.view.add_provider(provider);
+            f.context.evaluated = &f.view;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            f.selection.select("cube-1");
+            const auto from = project(view.camera(), {0, 0, 0});
+            Rml::Dictionary parameters;
+            parameters["ctrl_key"] = 1;
+            parameters["mouse_x"] = from[0];
+            parameters["mouse_y"] = from[1];
+            dispatch(*view.element(), "dragstart", parameters);
+            parameters["mouse_x"] = from[0] + 15;
+            dispatch(*view.element(), "drag", parameters);
+            f.view.set_time(Time{flicks_per_second / 2});
+            parameters["mouse_x"] = from[0] + 30;
+            dispatch(*view.element(), "drag", parameters);
+            dispatch(*view.element(), "dragend", parameters);
+            check(times.size() >= 2 && keyed.size() == times.size(), "The drag did not commit on both moves");
+            check(std::all_of(times.begin(), times.end(), [](Time time) { return time == Time{0}; }),
+                "A move after the time changed keyed at the view's new time instead of the drag's");
+            check(std::all_of(keyed.begin(), keyed.end(), [](const Transform& transform) {
+                    return transform.rotation_degrees == Vec3{} && transform.scale == Vec3{1, 1, 1} &&
+                        transform.translation.y != 0.5;
+                }), "A move keyed a pose other than the drag-start pose plus the offset");
+            check(keyed.back().translation != keyed.front().translation && !viewport.take_refusal(),
+                "The second move did not move further, or the drag was refused");
+            check(f.undo.undo() && !f.undo.can_undo() && !f.document.get("cube-1", "keyed"),
+                "The drag across a time change was not one undo step");
             viewport.detach(f.context);
             check_no_device_errors();
             check(content.messages.empty(), "RmlUi logged a message");
