@@ -544,8 +544,11 @@ void clear_during_apply_records_nothing() {
     const auto token = document.subscribe([&](const DocumentChange&) {
         if (clear) undo.clear();
     });
+    // The listener clears the stack after the change was made, so no step holds the change, and the document reads
+    // modified until the next save, as after a listener throws.
     undo.commit("Move", move_to(2));
-    check(!undo.can_undo() && !undo.modified(), "a commit recorded its step on the stack cleared during it");
+    check(!undo.can_undo() && undo.modified(), "a commit recorded its step on the cleared stack or looked saved");
+    undo.mark_saved(undo.state());
     undo.begin_group("Nudge");
     undo.commit("Move", move_to(3));
     undo.end_group();

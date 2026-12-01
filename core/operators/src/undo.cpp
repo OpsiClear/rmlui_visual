@@ -30,8 +30,13 @@ UndoStack::~UndoStack() { document_.unsubscribe(subscription_); }
 
 Change UndoStack::apply(const Change& change) {
     const auto revision = document_.revision();
+    const auto clears = clears_;
     try {
-        return document_.apply(change);
+        auto inverse = document_.apply(change);
+        // A listener that cleared the stack after the change was made left the change in no step, so the document
+        // stays modified until the next save, as after a listener throws.
+        if (clears_ != clears && document_.revision() != revision) saved_ = 0;
+        return inverse;
     } catch (...) {
         // A listener threw after the change was made, so the steps no longer match the document. Serial 0 is
         // never issued, so the document stays modified until the next save.

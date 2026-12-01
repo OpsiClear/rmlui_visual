@@ -66,7 +66,8 @@ public:
     // Subscribes to the document, which must outlive the stack. Document::replace() clears the stack. Construct
     // the stack right after its document, so it is notified before other listeners. When a listener throws
     // during a commit, undo or redo, the change stays in the document, the stack drops every step and any open
-    // group, the document stays modified until the next save, and the exception reaches the caller.
+    // group, the document stays modified until the next save, and the exception reaches the caller. A listener that
+    // calls clear() during a commit, undo or redo also leaves the document modified until the next save.
     explicit UndoStack(Document& document, std::size_t limit = 256);
     ~UndoStack();
     UndoStack(const UndoStack&) = delete;
