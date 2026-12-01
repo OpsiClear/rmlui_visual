@@ -2563,6 +2563,14 @@ void check_animation(Studio& studio, std::vector<std::string>& logged) {
         index.sequence().empty() && actions.invoke("edit.redo") && actions.invoke("edit.redo") &&
         index.sequence() == sequence, "Animation: the two keys were not two undo steps");
     const auto keyed_text = write_project(document);
+    // Set Parent refuses the hidden track as a parent, as a palette run would meet it, and changes nothing.
+    const auto tracks = document.children(sequence);
+    check(tracks.size() == 1 && document.type(tracks[0]) == track_type, "Animation: the sequence does not hold one track");
+    const auto parented =
+        operators.run(set_parent_operator, {{"object", std::string("cube-1")}, {"parent", tracks[0]}});
+    check(!parented && parented.reason == "An object cannot go under a parent that the Outliner hides." &&
+        undo.undo_label() == "Key in the Check" && write_project(document) == keyed_text,
+        "Animation: Set Parent did not refuse the hidden track unchanged");
     draw(studio);
     check(outliner_labels().size() == 2 && outliner_bounds(studio, "cube-1").height > 0 &&
         outliner_bounds(studio, sequence.c_str()).height > 0,
