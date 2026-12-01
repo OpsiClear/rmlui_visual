@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -24,6 +25,12 @@ std::vector<PropertyField> property_fields(const Document& document, std::string
 // nothing, for an invalid draft, an unknown field or a missing object.
 bool commit_property(OperatorRegistry& operators, const Document& document, std::string_view object,
     std::string_view field, std::string_view draft);
+// Applies an Outliner row selection, as VS Code's lists do. A selection without Shift (a plain click selects the row,
+// Ctrl toggles it) makes the row the anchor. Shift selects the objects from the anchor to the row, in document
+// order, with the row as the primary, and keeps the anchor. Without an anchor in the document, Shift acts as a
+// plain click. A row missing from the document changes nothing.
+void select_outliner_row(Selection& selection, std::string& anchor, const Document& document,
+    const CollectionInteraction& interaction);
 
 // The Outliner in the primary side bar, and Properties in the secondary side bar. Properties needs
 // ModuleContext::content; without it only the Outliner is contributed.
@@ -33,6 +40,8 @@ class InspectorModule final : public Module {
     ModuleContext* context_ = nullptr;
     std::unique_ptr<PropertiesPane> pane_;
     std::shared_ptr<const CollectionSnapshot> outliner_;
+    // The Outliner's Shift range anchor, view state that is dropped when its object disappears.
+    std::string anchor_;
     std::size_t subscription_ = 0;
 
 public:

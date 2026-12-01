@@ -259,6 +259,32 @@ std::vector<std::string> selected_rows() {
     return labels;
 }
 
+// The accessible labels of the Outliner rows whose objects are selected, in row order.
+std::vector<std::string> rows_of_selection(const Studio& studio) {
+    std::vector<std::string> labels;
+    for (const auto& row : outliner_snapshot(studio.document).rows)
+        if (studio.selection.contains(row.id))
+            labels.push_back(row.detail.empty() ? row.title : row.title + ", " + row.detail);
+    return labels;
+}
+
+// A click on an Outliner row, like click(). The frame that changes the selection also highlights it.
+void click_row(Studio& studio, const Rect& bounds, bool ctrl = false, bool shift = false) {
+    Input pointer{bounds.x + bounds.width / 2, bounds.y + bounds.height / 2};
+    pointer.ctrl = ctrl;
+    pointer.shift = shift;
+    for (const bool down : {true, false}) {
+        pointer.down = down;
+        pointer.up = !down;
+        const auto before = studio.selection;
+        studio.workbench.input(pointer, &studio.layout);
+        draw(studio);
+        if (studio.selection != before)
+            check(selected_rows() == rows_of_selection(studio),
+                "Outliner: the frame that handled a click did not highlight the new selection");
+    }
+}
+
 // Whether a button shows one icon from a $(name) glyph instead of text.
 bool shows_icon(const std::string& id) {
     auto* button = workbench_document().GetElementById(id);
@@ -624,7 +650,7 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     draw(studio);
     check(shows_object(studio, read(studio, view->texture(), last)), "Delete: the restored cube-1 is not drawn");
     // Selection is view state, so undo does not restore it, and the Outliner follows the empty selection.
-    check(studio.selection.empty() && workbench.collection_selection(outliner_view).empty(),
+    check(studio.selection.empty() && workbench.collection_selection(outliner_view).empty() && selected_rows().empty(),
         "Delete: the Outliner highlights a row without a selection");
 
     // Detaching the inspector removes its views and its pane, and attaching it again restores them.
@@ -639,7 +665,8 @@ void run_steps(Studio& studio, GLFWwindow* window) {
         "Detach: attaching the inspector again did not restore its pane");
 
     // 9. Multi-select. A Ctrl+click on the second Outliner row adds cube-2 to the selection, both rows show as
-    // selected and both cubes show the selected tint. A plain click on the first row selects only cube-1 again.
+    // selected in the frame that handles the click and both cubes show the selected tint. A plain click on the first
+    // row selects only cube-1 again.
     check(actions.invoke(add_object_operator) && document.contains("cube-2"),
         "Multi-select: object.add did not create cube-2");
     Transform beside;
@@ -650,8 +677,8 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     const auto first_row = workbench.bounds(collection_control_id(outliner_view, "cube-1", outliner_view));
     const auto second_row = workbench.bounds(collection_control_id(outliner_view, "cube-2", outliner_view));
     check(first_row.height > 0 && second_row.height > 0, "Multi-select: the Outliner does not show both rows");
-    click(studio, first_row);
-    click(studio, second_row, true);
+    click_row(studio, first_row);
+    click_row(studio, second_row, true);
     check(studio.selection.objects == std::vector<std::string>{"cube-1", "cube-2"} &&
         studio.selection.primary == "cube-2", "Multi-select: a Ctrl+click on the second row did not add cube-2");
     draw(studio);
@@ -661,18 +688,19 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     check(inside(*view, first_cube) && inside(*view, second_cube), "Multi-select: a cube is outside the view");
     check(tinted(read(studio, view->texture(), first_cube)) && tinted(read(studio, view->texture(), second_cube)),
         "Multi-select: the two selected cubes do not both show the selected tint");
-    click(studio, first_row);
+    click_row(studio, first_row);
     check(studio.selection.objects == std::vector<std::string>{"cube-1"} && studio.selection.primary == "cube-1",
         "Multi-select: a plain click on the first row did not select cube-1 alone");
     draw(studio);
     check(selected_rows() == std::vector<std::string>{"Box, cube"} &&
         tinted(read(studio, view->texture(), first_cube)) && !tinted(read(studio, view->texture(), second_cube)),
         "Multi-select: the Outliner or the viewport still shows cube-2 as selected");
-    // Shift selects the rows from the primary to the clicked one, which becomes the primary.
-    click(studio, second_row, false, true);
+    // Shift selects the rows from the anchor, the row of the last plain or Ctrl click, to the clicked one, which
+    // becomes the primary.
+    click_row(studio, second_row, false, true);
     check(studio.selection.objects == std::vector<std::string>{"cube-1", "cube-2"} &&
         studio.selection.primary == "cube-2", "Multi-select: a Shift+click on the second row did not select both");
-    click(studio, first_row);
+    click_row(studio, first_row);
     check(studio.selection.objects == std::vector<std::string>{"cube-1"},
         "Multi-select: a plain click after a Shift+click did not select cube-1 alone");
     // Select All and Clear Selection come from the scene module. Clear Selection follows scene.selectionCount, which

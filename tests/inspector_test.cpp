@@ -117,6 +117,75 @@ void commit_rejects_invalid_drafts() {
     check(f.transform("cube-1") == before && f.name("cube-1") == "Cube 1", "document changed");
 }
 
+using Objects = std::vector<std::string>;
+
+CollectionInteraction row_click(std::string row, bool ctrl = false, bool shift = false) {
+    CollectionInteraction interaction;
+    interaction.row = std::move(row);
+    interaction.ctrl = ctrl;
+    interaction.shift = shift;
+    return interaction;
+}
+
+// cube-1 to cube-4, in document order.
+void add_four(Fixture& f) {
+    for (int i = 0; i < 4; ++i) f.operators.run(add_object_operator);
+}
+
+void shift_click_extends_from_a_fixed_anchor() {
+    Fixture f;
+    add_four(f);
+    std::string anchor;
+    select_outliner_row(f.selection, anchor, f.document, row_click("cube-1"));
+    check(anchor == "cube-1", "a plain click did not set the anchor");
+    select_outliner_row(f.selection, anchor, f.document, row_click("cube-3", false, true));
+    check(f.selection.objects == Objects({"cube-1", "cube-2", "cube-3"}) && f.selection.primary == "cube-3" &&
+        anchor == "cube-1", "Shift+click on cube-3 did not select cube-1 to cube-3");
+    select_outliner_row(f.selection, anchor, f.document, row_click("cube-4", false, true));
+    check(f.selection.objects == Objects({"cube-1", "cube-2", "cube-3", "cube-4"}) &&
+        f.selection.primary == "cube-4" && anchor == "cube-1", "Shift+click on cube-4 did not extend from cube-1");
+    select_outliner_row(f.selection, anchor, f.document, row_click("cube-2", false, true));
+    check(f.selection.objects == Objects({"cube-1", "cube-2"}) && f.selection.primary == "cube-2" &&
+        anchor == "cube-1", "Shift+click on cube-2 did not shrink the range to cube-1 and cube-2");
+}
+
+void shift_click_toward_an_earlier_row() {
+    Fixture f;
+    add_four(f);
+    std::string anchor;
+    select_outliner_row(f.selection, anchor, f.document, row_click("cube-3"));
+    select_outliner_row(f.selection, anchor, f.document, row_click("cube-1", false, true));
+    check(f.selection.objects == Objects({"cube-3", "cube-2", "cube-1"}) && f.selection.primary == "cube-1" &&
+        anchor == "cube-3", "Shift+click toward cube-1 did not select cube-3 to cube-1 with cube-1 as the primary");
+}
+
+void ctrl_click_removes_a_row_and_moves_the_anchor() {
+    Fixture f;
+    add_four(f);
+    std::string anchor;
+    select_outliner_row(f.selection, anchor, f.document, row_click("cube-1"));
+    select_outliner_row(f.selection, anchor, f.document, row_click("cube-3", false, true));
+    select_outliner_row(f.selection, anchor, f.document, row_click("cube-2", true));
+    check(f.selection.objects == Objects({"cube-1", "cube-3"}) && f.selection.primary == "cube-3" &&
+        anchor == "cube-2", "Ctrl+click did not remove cube-2 and make it the anchor");
+    select_outliner_row(f.selection, anchor, f.document, row_click("cube-4", false, true));
+    check(f.selection.objects == Objects({"cube-2", "cube-3", "cube-4"}) && f.selection.primary == "cube-4" &&
+        anchor == "cube-2", "Shift+click after a Ctrl+click did not extend from cube-2");
+}
+
+void shift_click_without_an_anchor_is_a_plain_click() {
+    Fixture f;
+    add_four(f);
+    std::string anchor;
+    select_outliner_row(f.selection, anchor, f.document, row_click("cube-2", false, true));
+    check(f.selection.objects == Objects({"cube-2"}) && f.selection.primary == "cube-2" && anchor == "cube-2",
+        "Shift+click without an anchor did not select cube-2 alone");
+    f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}});
+    select_outliner_row(f.selection, anchor, f.document, row_click("cube-4", false, true));
+    check(f.selection.objects == Objects({"cube-4"}) && anchor == "cube-4",
+        "Shift+click from a removed anchor did not select cube-4 alone");
+}
+
 void attach_without_content_contributes_only_the_outliner() {
     Fixture f;
     InspectorModule inspector;
@@ -140,5 +209,9 @@ int main() {
         {"commit_renames_and_moves", commit_renames_and_moves},
         {"commit_rejects_invalid_drafts", commit_rejects_invalid_drafts},
         {"attach_without_content_contributes_only_the_outliner", attach_without_content_contributes_only_the_outliner},
+        {"shift_click_extends_from_a_fixed_anchor", shift_click_extends_from_a_fixed_anchor},
+        {"shift_click_toward_an_earlier_row", shift_click_toward_an_earlier_row},
+        {"ctrl_click_removes_a_row_and_moves_the_anchor", ctrl_click_removes_a_row_and_moves_the_anchor},
+        {"shift_click_without_an_anchor_is_a_plain_click", shift_click_without_an_anchor_is_a_plain_click},
     });
 }

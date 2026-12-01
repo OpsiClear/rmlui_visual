@@ -58,13 +58,14 @@ struct Selection {
         objects.clear();
         primary.clear();
     }
-    // Drops IDs the document no longer holds. Returns whether anything changed.
+    // Drops IDs the document no longer holds. A removed or missing primary passes to the last remaining ID.
+    // Returns whether anything changed.
     bool prune(const Document& document) {
         const auto before = objects.size();
         objects.erase(std::remove_if(objects.begin(), objects.end(),
             [&](const std::string& id) { return !document.contains(id); }), objects.end());
         bool changed = objects.size() != before;
-        if (!primary.empty() && !contains(primary)) {
+        if (primary.empty() ? !objects.empty() : !contains(primary)) {
             primary = objects.empty() ? std::string() : objects.back();
             changed = true;
         }

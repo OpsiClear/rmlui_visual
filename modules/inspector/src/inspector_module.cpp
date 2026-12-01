@@ -11,18 +11,16 @@
 
 namespace rmlui_visual {
 
-namespace {
-
-// A plain click selects the row, Ctrl toggles it, and Shift selects the objects from the primary to the row, in
-// document order, with the row as the primary.
-void select_row(Selection& selection, const Document& document, const CollectionInteraction& interaction) {
+void select_outliner_row(Selection& selection, std::string& anchor, const Document& document,
+        const CollectionInteraction& interaction) {
     const auto& row = interaction.row;
     if (!document.contains(row)) return;
-    if (interaction.ctrl) return selection.toggle(row);
-    if (!interaction.shift) return selection.select(row);
     const auto objects = document.objects();
-    const auto from = std::find(objects.begin(), objects.end(), selection.primary);
-    if (from == objects.end()) return selection.select(row);
+    const auto from = std::find(objects.begin(), objects.end(), anchor);
+    if (!interaction.shift || interaction.ctrl || from == objects.end()) {
+        anchor = row;
+        return interaction.ctrl ? selection.toggle(row) : selection.select(row);
+    }
     const auto first = from - objects.begin();
     const auto last = std::find(objects.begin(), objects.end(), row) - objects.begin();
     selection.clear();
@@ -30,8 +28,6 @@ void select_row(Selection& selection, const Document& document, const Collection
         selection.add(objects[static_cast<std::size_t>(at)]);
         if (at == last) break;
     }
-}
-
 }
 
 InspectorModule::InspectorModule() = default;
@@ -43,9 +39,11 @@ void InspectorModule::attach(ModuleContext& context) {
     if (context_) throw std::logic_error("Module is already attached: inspector");
     context_ = &context;
     outliner_.reset();
+    anchor_.clear();
     if (context.content) pane_ = std::make_unique<PropertiesPane>(context);
     subscription_ = context.document.subscribe([this](const DocumentChange&) {
         outliner_.reset();
+        if (!context_->document.contains(anchor_)) anchor_.clear();
         if (pane_) pane_->mark_dirty();
     });
 
@@ -59,7 +57,7 @@ void InspectorModule::attach(ModuleContext& context) {
     };
     outliner.on_interaction = [this](const CollectionInteraction& interaction) {
         if (interaction.action == CollectionAction::Select)
-            select_row(context_->selection, context_->document, interaction);
+            select_outliner_row(context_->selection, anchor_, context_->document, interaction);
         else if (interaction.action == CollectionAction::ActivateEmpty) context_->operators.run(add_object_operator);
     };
     context.views.register_view(std::move(outliner));
@@ -86,6 +84,7 @@ void InspectorModule::detach(ModuleContext& context) {
     if (pane_) pane_->clear();
     pane_.reset();
     outliner_.reset();
+    anchor_.clear();
     context_ = nullptr;
 }
 

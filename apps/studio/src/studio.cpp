@@ -295,8 +295,6 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     title_height = workbench.place_title_bar(title_bar());
     const auto geometry = controller.present(workbench, frame, {title_height, 0, status_bar_height * frame.scale},
         {}, true, true);
-    workbench.select_collection_rows(selection.primary,
-        [this](std::string_view id) { return selection.contains(id); }, outliner_view);
 
     const auto& editor = geometry.editor;
     const auto toolbar = workbench.place_toolbar(editor.x, editor.y, editor.width);
@@ -310,6 +308,9 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     frame_requested = false;
     for (Module* module : std::array<Module*, 3>{&scene, &inspector, &viewport})
         frame_requested = module->tick(context) || frame_requested;
+    // The Outliner highlights the selection that this frame's input and ticks left, in the frame that changed it.
+    workbench.select_collection_rows(selection.primary,
+        [this](std::string_view id) { return selection.contains(id); }, outliner_view);
     place_pick(*this);
 
     content->Update();

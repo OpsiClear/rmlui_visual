@@ -738,7 +738,12 @@ the contract:
   palette, and with the context keys its tick publishes the selection's size
   as `scene.selectionCount`, which enables Clear Selection.
 - `InspectorModule` adds the Outliner to the primary side bar and Properties
-  to the secondary side bar. Properties needs the content element. A field
+  to the secondary side bar. In the Outliner a click selects a row and
+  Ctrl+click toggles it, and both make the row the anchor. Shift+click
+  selects the rows from the anchor to the clicked one, which becomes the
+  primary. Pass the selection to `Workbench::select_collection_rows()` after
+  dispatching each frame's input, so the rows show it in the same frame.
+  Properties needs the content element. A field
   commits on Enter or when it loses focus, and only after the user edits it.
   A focused field without an edit follows undo and redo.
 - `ViewportModule` shows the document's cubes in a `ViewportView`, drawn on

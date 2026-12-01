@@ -95,6 +95,17 @@ int main() {
                 selection.objects == std::vector<std::string>{"a", "b"}, "primary not passed on");
             check(!selection.prune(document), "a second prune changed the selection");
         }},
+        {"prune_repairs_a_missing_primary", [] {
+            Document document;
+            Change change;
+            change.create("a", "cube").create("b", "cube");
+            document.apply(change);
+            Selection selection;
+            selection.objects = {"a", "b"};
+            check(selection.prune(document) && selection.primary == "b" &&
+                selection.objects == std::vector<std::string>{"a", "b"}, "prune did not make b the primary");
+            check(!selection.prune(document), "a second prune changed the selection");
+        }},
         {"toggle_and_select", [] {
             Selection selection;
             selection.select("a");
