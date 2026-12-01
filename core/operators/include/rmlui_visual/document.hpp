@@ -60,7 +60,8 @@ struct DocumentChange {
     std::vector<ObjectChange> changes;
     // The document's revision after the change.
     std::uint64_t revision = 0;
-    // True when the whole content was swapped at once instead of edited.
+    // True when replace() swapped the whole content. The object and property lists are then empty, and any
+    // object may have changed or gone.
     bool replaced = false;
 };
 
@@ -112,14 +113,18 @@ class Document {
     std::uint64_t revision_ = 0;
     mutable std::map<std::size_t, std::function<void(const DocumentChange&)>> listeners_;
     mutable std::size_t next_token_ = 1;
+    bool notifying_ = false;
 
     void validate(const Change& change) const;
     std::vector<std::string>& siblings(const std::string& parent);
+    void notify(const DocumentChange& change);
 
 public:
     Document() = default;
     // Copies or moves the objects and the revision. Listeners stay with the original, and a moved-from
-    // document is empty. There is no assignment, because it would change an observed document silently.
+    // document is empty. There is no assignment, because it would change an observed document silently. Do not
+    // move from a document that has listeners, because they would see it empty without a notification; call
+    // replace() on the destination instead.
     Document(const Document& other);
     Document(Document&& other) noexcept;
     Document& operator=(const Document& other) = delete;
@@ -142,7 +147,12 @@ public:
     const DocumentValue* get(std::string_view id, std::string_view property) const;
     // Validates every edit before changing anything, so a throw leaves the document untouched.
     Change apply(const Change& change);
-    // Observing is not editing, so a module holding the read-only document can subscribe.
+    // The one change that bypasses operators, for New and Open. Takes the other document's objects, keeps this
+    // document's listeners, increases the revision past both documents' revisions and notifies with
+    // DocumentChange::replaced set. The other document is left empty.
+    void replace(Document&& other);
+    // Observing is not editing, so a module holding the read-only document can subscribe. A listener must not
+    // call apply() or replace() on the document that notifies it; both throw std::logic_error then.
     std::size_t subscribe(std::function<void(const DocumentChange&)> listener) const;
     void unsubscribe(std::size_t token) const;
 };

@@ -435,6 +435,52 @@ void trimmed_base_keeps_the_saved_state() {
     check(!undo.modified(), "the base after trimming is not the trimmed step's state");
 }
 
+void replace_clears_undo_and_marks_saved() {
+    Document document;
+    UndoStack undo(document);
+    undo.commit("Add", add_change());
+    document.replace(Document());
+    check(!undo.can_undo() && !undo.modified(), "undo survived a replace");
+}
+
+void replace_discards_an_open_group() {
+    Document document;
+    UndoStack undo(document);
+    undo.begin_group("Turn");
+    undo.commit("Add", add_change());
+    document.replace(Document());
+    undo.commit("Add", add_change());
+    check(undo.can_undo() && undo.undo() && !undo.can_undo(), "the group stayed open after replace");
+}
+
+void clear_during_apply_records_nothing() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    bool clear = true;
+    const auto token = document.subscribe([&](const DocumentChange&) {
+        if (clear) undo.clear();
+    });
+    undo.commit("Move", move_to(2));
+    check(!undo.can_undo() && !undo.modified(), "a commit recorded its step on the stack cleared during it");
+    undo.begin_group("Nudge");
+    undo.commit("Move", move_to(3));
+    undo.end_group();
+    check(!undo.can_undo() && !undo.modified(), "a group recorded a step on the stack cleared during it");
+    clear = false;
+    undo.commit("Move", move_to(4));
+    undo.commit("Move", move_to(5));
+    check(undo.undo(), "undo");
+    clear = true;
+    check(undo.redo() && !undo.can_undo() && !undo.can_redo() && !undo.modified(), "redo kept the cleared steps");
+    clear = false;
+    undo.commit("Move", move_to(6));
+    clear = true;
+    check(undo.undo() && !undo.can_undo() && !undo.can_redo() && !undo.modified(), "undo kept the cleared steps");
+    document.unsubscribe(token);
+    check(*transform_of(document) == moved(5), "the cleared undo did not apply");
+}
+
 void destructor_removes_actions() {
     Document document;
     UndoStack undo(document);
@@ -480,5 +526,8 @@ int main() {
         {"trimmed_base_keeps_the_saved_state", trimmed_base_keeps_the_saved_state},
         {"clear_discards_an_open_group", clear_discards_an_open_group},
         {"noop_commits_record_nothing", noop_commits_record_nothing},
+        {"replace_clears_undo_and_marks_saved", replace_clears_undo_and_marks_saved},
+        {"replace_discards_an_open_group", replace_discards_an_open_group},
+        {"clear_during_apply_records_nothing", clear_during_apply_records_nothing},
     });
 }

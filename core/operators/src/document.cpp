@@ -270,6 +270,7 @@ std::vector<std::string>& Document::siblings(const std::string& parent) {
 }
 
 Change Document::apply(const Change& change) {
+    if (notifying_) throw std::logic_error("apply while the document notifies its listeners");
     validate(change);
 
     // Validation passed, so nothing below throws except on allocation failure. Each edit gets one inverse
@@ -378,16 +379,39 @@ Change Document::apply(const Change& change) {
 
     if (!report.changes.empty()) {
         report.revision = ++revision_;
-        std::vector<std::size_t> tokens;
-        for (const auto& entry : listeners_) tokens.push_back(entry.first);
-        for (const auto token : tokens) {
-            const auto found = listeners_.find(token);
-            if (found == listeners_.end()) continue;
-            const auto listener = found->second;
-            listener(report);
-        }
+        notify(report);
     }
     return reverse;
+}
+
+void Document::replace(Document&& other) {
+    if (notifying_) throw std::logic_error("replace while the document notifies its listeners");
+    if (&other != this) {
+        objects_ = std::move(other.objects_);
+        roots_ = std::move(other.roots_);
+        other.objects_.clear();
+        other.roots_.clear();
+    }
+    DocumentChange report;
+    report.revision = revision_ = std::max(revision_, other.revision_) + 1;
+    report.replaced = true;
+    notify(report);
+}
+
+void Document::notify(const DocumentChange& change) {
+    struct Guard {
+        bool& notifying;
+        ~Guard() { notifying = false; }
+    } guard{notifying_};
+    notifying_ = true;
+    std::vector<std::size_t> tokens;
+    for (const auto& entry : listeners_) tokens.push_back(entry.first);
+    for (const auto token : tokens) {
+        const auto found = listeners_.find(token);
+        if (found == listeners_.end()) continue;
+        const auto listener = found->second;
+        listener(change);
+    }
 }
 
 std::size_t Document::subscribe(std::function<void(const DocumentChange&)> listener) const {

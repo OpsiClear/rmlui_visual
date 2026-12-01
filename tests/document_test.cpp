@@ -390,5 +390,72 @@ int main() {
             other.set("c", "color", DocumentColor{1, 0, 0, 0.5});
             check(!document.apply(other).empty() && document.revision() == revision + 1, "a new alpha was a no-op");
         }},
+        {"replace_notifies_and_keeps_listeners", [] {
+            auto document = tree();
+            bool replaced = false;
+            document.subscribe([&](const DocumentChange& change) { replaced = change.replaced; });
+            const auto before = document.revision();
+            Document next;
+            Change change;
+            change.create("z", "cube");
+            next.apply(change);
+            document.replace(std::move(next));
+            check(replaced && document.objects() == std::vector<std::string>{"z"} && document.revision() > before,
+                "replace");
+        }},
+        {"replace_revision_passes_both_documents", [] {
+            Document document;
+            Change create;
+            create.create("a", "cube");
+            document.apply(create);
+            Document next;
+            Change edits;
+            edits.create("b", "cube").set("b", "size", 1.0);
+            next.apply(edits);
+            next.apply(Change().set("b", "size", 2.0));
+            next.apply(Change().set("b", "size", 3.0));
+            const auto mine = document.revision(), theirs = next.revision();
+            check(theirs > mine, "the fixture needs the newer revision on the replacement");
+            std::uint64_t seen = 0;
+            std::size_t objects = 1;
+            document.subscribe([&](const DocumentChange& change) {
+                seen = change.revision;
+                objects = change.objects.size() + change.changes.size();
+            });
+            document.replace(std::move(next));
+            check(document.revision() > mine && document.revision() > theirs, "the revision did not pass both");
+            check(seen == document.revision() && objects == 0, "the notification's revision or object list");
+            check(document.objects() == std::vector<std::string>{"b"} && next.size() == 0 && next.roots().empty(),
+                "the content did not move");
+            document.replace(std::move(document));
+            check(document.objects() == std::vector<std::string>{"b"} && seen == document.revision(),
+                "a replace with itself lost the content");
+        }},
+        {"listeners_cannot_edit_the_notifying_document", [] {
+            auto document = tree();
+            int refused = 0;
+            bool edit_from_listener = true;
+            document.subscribe([&](const DocumentChange&) {
+                if (!edit_from_listener) return;
+                edit_from_listener = false;
+                try { document.apply(Change().set("e", "size", 9.0)); } catch (const std::logic_error&) { ++refused; }
+                try { document.replace(Document()); } catch (const std::logic_error&) { ++refused; }
+            });
+            document.apply(Change().set("e", "name", std::string("E")));
+            check(refused == 2, "a listener edited the document that notified it");
+            check(document.size() == 5 && !document.get("e", "size"), "the refused edits changed the document");
+            edit_from_listener = true;
+            document.replace(tree());
+            check(refused == 4, "a listener edited the document during a replace");
+            const auto token = document.subscribe([](const DocumentChange&) { throw std::runtime_error("listener"); });
+            try { document.apply(Change().set("e", "size", 1.0)); } catch (const std::runtime_error&) {}
+            document.unsubscribe(token);
+            document.apply(Change().set("e", "size", 2.0));
+            check(std::get<double>(*document.get("e", "size")) == 2.0, "a throwing listener left the guard set");
+            Document other;
+            document.subscribe([&](const DocumentChange&) { other.apply(Change().create("x", "cube")); });
+            document.apply(Change().set("e", "size", 3.0));
+            check(other.contains("x"), "a listener could not edit another document");
+        }},
     });
 }
