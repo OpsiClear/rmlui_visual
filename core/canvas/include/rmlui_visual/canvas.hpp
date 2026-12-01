@@ -193,10 +193,11 @@ public:
     // Moves keyboard focus to an item with an accessible name; false for any other ID.
     bool focus_item(std::string_view id);
     // The accessible item next to `from` in a direction (Left, Right, Up, Down, Home, End); nothing at the ends or
-    // for another key. Accessible items are ordered by their points' bounds, top then left, in content space. Left
-    // and Right step through that order within the row, the items whose vertical extent meets that of `from`; Up and
-    // Down pick the nearest item whose centre is above or below, by vertical then horizontal distance; Home and End
-    // take the ends of the order.
+    // for another key. An item's place is its points' bounds in content space, a Marker's grown by half its size at the
+    // current view. Left and Right step through the row, the items whose vertical extent meets that of `from`, in
+    // order of centre x, then top, then drawing order. Up and Down pick the nearest item whose centre is above or
+    // below, by vertical, then horizontal distance, then drawing order, from any row. Home and End take the first and
+    // last item ordered by top, then left, then drawing order.
     std::optional<std::string> neighbour(std::string_view from, CanvasKey direction) const;
     // Called when an item whose widget flag is set becomes visible: fill the container, a positioned child of the
     // canvas kept over the item's bounds each frame. The canvas removes the container when the item leaves the

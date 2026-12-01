@@ -2040,6 +2040,29 @@ void keys_are_reported_and_enter_activates() {
     check(h.log.empty(), "RmlUi logged a message");
 }
 
+// Left and Right step by centre x within a row, whatever the heights of its items.
+void neighbours_step_by_position_within_a_row() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto a = marker("a", 50, 100, 8), b = marker("b", 100, 100, 12);
+    auto p = rect("p", 10, 190, 30, 210, "charts.blue"), q = rect("q", 40, 170, 60, 205, "charts.blue");
+    auto r = rect("r", 70, 195, 90, 200, "charts.blue");
+    for (auto* item : {&a, &b, &p, &q, &r}) item->accessible_name = "Item " + item->id;
+    canvas.set_layer("a", 0, layer_of({a, b, p, q, r}));
+    h.frame();
+    const auto next = [&](std::string_view from, CanvasKey key) { return canvas.neighbour(from, key).value_or(""); };
+    // b's diamond reaches higher than a's, so b's top is above a's.
+    check(next("a", CanvasKey::Right) == "b" && next("a", CanvasKey::Left).empty(), "Right from a did not reach b");
+    check(next("b", CanvasKey::Left) == "a" && next("b", CanvasKey::Right).empty(), "Left from b did not reach a");
+    check(next("p", CanvasKey::Right) == "q" && next("q", CanvasKey::Right) == "r" && next("r", CanvasKey::Right).empty(),
+        "Right did not step through a mixed-height row by position");
+    check(next("r", CanvasKey::Left) == "q" && next("q", CanvasKey::Left) == "p" && next("p", CanvasKey::Left).empty(),
+        "Left did not step through a mixed-height row by position");
+    check(next("q", CanvasKey::Up) == "a" && next("b", CanvasKey::Down) == "q", "Up and Down did not cross rows");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
 // A builder that fills the container with a text input.
 struct InputBuilder {
     std::size_t runs = 0;
@@ -2252,6 +2275,7 @@ int main() {
         {"capture_ends_with_the_gesture", capture_ends_with_the_gesture},
         {"wheel_is_reported_and_stopped", wheel_is_reported_and_stopped},
         {"keys_are_reported_and_enter_activates", keys_are_reported_and_enter_activates},
+        {"neighbours_step_by_position_within_a_row", neighbours_step_by_position_within_a_row},
         {"widgets_exist_only_for_visible_items", widgets_exist_only_for_visible_items},
         {"widget_follows_its_item_while_panning", widget_follows_its_item_while_panning},
         {"focused_widget_survives_culling", focused_widget_survives_culling},

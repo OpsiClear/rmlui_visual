@@ -207,7 +207,7 @@ public:
     PixelBox item_box(const CanvasPlacement& placement, const CanvasItem& item) const;
     // The widget items whose content bounds meet the rectangle, in drawing order.
     std::vector<const CanvasItem*> widget_items(const ContentRect& rect) const;
-    std::optional<std::string> neighbour(std::string_view from, CanvasKey direction) const;
+    std::optional<std::string> neighbour(std::string_view from, CanvasKey direction, const CanvasView& view) const;
 };
 
 }
