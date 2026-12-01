@@ -813,6 +813,22 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     render_frame(workbench, frame);
     expect(active.x + 4, active.y + active.height - .5f, "tab.activeBackground",
         "Without tab.activeBorder and tabsBorder the active editor tab does not join its editor");
+    // VS Code draws a part border that the theme leaves undefined in contrastBorder, in any theme type.
+    for (const char* id : {"activityBar.border", "sideBar.border", "statusBar.border"}) distinct[id] = std::nullopt;
+    distinct["contrastBorder"] = ThemeColor{250, 0, 250, 1};
+    workbench.set_color_customizations(distinct);
+    workbench.place_sashes("part-split", {{"split", Orientation::Vertical, {378, 300, 4, 100}, {380, 300, 1, 100}}});
+    render_frame(workbench, frame);
+    check(!workbench.theme_color("activityBar.border") && !workbench.theme_color("sideBar.border") &&
+        !workbench.theme_color("statusBar.border"), "The part borders the check leaves undefined have a color");
+    const auto contrast_border = rgb(color("contrastBorder"));
+    check(close_to(read_pixel(frame, rail - .5f, 300), contrast_border),
+        "Without activityBar.border the activity bar's edge does not draw contrastBorder");
+    check(close_to(read_pixel(frame, 380.5f, 350), contrast_border),
+        "Without sideBar.border a sash does not draw contrastBorder");
+    check(close_to(read_pixel(frame, 600, 578.5f), contrast_border),
+        "Without statusBar.border the status bar does not draw contrastBorder along its top");
+    workbench.place_sashes("part-split", {});
     check_no_messages();
     std::puts("Each part drew the VS Code color ID of its counterpart");
 }

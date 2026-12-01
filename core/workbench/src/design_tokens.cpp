@@ -165,7 +165,10 @@ constexpr UnsetColor unset_colors[] = {
     {"menu.border", {"editorWidget.border"}},
     // Without an outline the selected menu item shows its fill, which its border carries.
     {"menu.selectionBorder", {"list.hoverBackground"}},
-    {"activityBar.border", {"activityBar.background"}},
+    // VS Code draws a part border the theme leaves undefined in contrastBorder, in any theme type.
+    {"activityBar.border", {"contrastBorder", "activityBar.background"}},
+    {"sideBar.border", {"contrastBorder"}},
+    {"statusBar.border", {"contrastBorder"}},
     {"activityWarningBadge.background", {"activityBarBadge.background"}},
     {"statusBar.background", {"editor.background"}},
     {"editorGroupHeader.tabsBackground", {"editor.background"}},
