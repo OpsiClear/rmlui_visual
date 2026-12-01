@@ -3684,11 +3684,25 @@ void verify_editor_views(GLFWwindow* window, const std::vector<unsigned char>& f
 
 // Interim: the Canvas Diagnostics view's host side, deleted with the diagnostics. navigate_canvas() zooms x at the
 // pointer with Ctrl+wheel and pans with the wheel and with a drag from empty space; a click selects its item, the
-// arrows move item focus and Enter selects the focused item.
+// arrows move item focus and Enter selects the focused item. The scene's widget item gets a label in the badge colors.
 struct CanvasDiagnosticsHost {
     Canvas& canvas;
     std::vector<std::string> selection;
     CanvasNavigation navigation;
+
+    static void build_widget(const CanvasItem&, Rml::Element& container) {
+        auto label = container.GetOwnerDocument()->CreateElement("div");
+        label->SetProperty("display", "block");
+        label->SetProperty("width", "100%");
+        label->SetProperty("height", "100%");
+        label->SetProperty("overflow", "hidden");
+        label->SetProperty("font-size", "var(--font-micro)");
+        label->SetProperty("line-height", "var(--line-badge)");
+        label->SetProperty("color", "var(--vscode-badge-foreground)");
+        label->SetProperty("background-color", "var(--vscode-badge-background)");
+        label->SetInnerRML("Widget");
+        container.AppendChild(std::move(label));
+    }
 
     void tick() {
         for (const auto& event : canvas.take_events()) {
@@ -3713,7 +3727,8 @@ struct CanvasDiagnosticsHost {
 
 // Interim, deleted with the diagnostics: the Canvas Diagnostics editor view with 1,000 clips, in a content context on
 // OpenGL, driven through the workbench's editor groups and the content context's input: hits, culling, label pixels, a
-// click, a drag, Ctrl+wheel, the arrows and Enter, both built-in themes and a dp ratio change.
+// click, a drag, Ctrl+wheel, the widget on clip 0 and its clipping, the arrows and Enter, both built-in themes and a
+// dp ratio change.
 void verify_canvas(GLFWwindow* window, const std::vector<unsigned char>& font) {
     auto options = check_options(font);
     options.controls.clear();
@@ -3746,6 +3761,7 @@ void verify_canvas(GLFWwindow* window, const std::vector<unsigned char>& font) {
     show_canvas_diagnostics(*canvas);
     canvas->set_view({{0, 0}, 4, 1});
     CanvasDiagnosticsHost host{*canvas};
+    canvas->set_widget_builder(CanvasDiagnosticsHost::build_widget);
 
     Rect placed;
     ViewPaneDescriptor view;
@@ -3860,6 +3876,50 @@ void verify_canvas(GLFWwindow* window, const std::vector<unsigned char>& font) {
     const auto still = canvas->view().to_view(under);
     check(canvas->view().scale_x > 4 && std::abs(still.x - anchor.x) < 1 && canvas->view().scale_y == 1,
         "Canvas: Ctrl+wheel did not zoom x at the pointer");
+
+    // The widget item's container sits on clip 0 after a pan and a zoom, and the canvas clips it.
+    canvas->set_view({{0, 0}, 4, 1});
+    draw();
+    const auto beside = pixel(-10, 38);
+    move(300, 28);
+    content->ProcessMouseButtonDown(0, 0);
+    for (int step = 1; step <= 4; ++step) move(300 + 10.0 * step, 28);
+    content->ProcessMouseButtonUp(0, 0);
+    draw();
+    const bool panned = canvas->view().origin.x == -10;
+    move(300, 80);
+    content->ProcessMouseWheel(Rml::Vector2f(0, -1), Rml::Input::KM_CTRL);
+    draw();
+    const auto on_item = [&](std::string_view id) {
+        const auto box = *canvas->item_bounds(id);
+        const auto offset = canvas->element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+        const double ratio = content->GetDensityIndependentPixelRatio();
+        return Rect{static_cast<float>(offset.x + box.x * ratio), static_cast<float>(offset.y + box.y * ratio),
+            static_cast<float>(box.width * ratio), static_cast<float>(box.height * ratio)};
+    };
+    const auto container_box = [&] {
+        auto* container = canvas->element()->GetChild(0);
+        const auto offset = container->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const auto size = container->GetBox().GetSize(Rml::BoxArea::Border);
+        return Rect{offset.x, offset.y, size.x, size.y};
+    };
+    const auto widget_box = on_item("widget"), clip_zero = on_item("clip.0");
+    check(panned && canvas->view().scale_x > 4 && canvas->stats().widgets == 1 &&
+        canvas->element()->GetNumChildren() == 1, "Canvas: the pan and zoom left no widget container on clip 0");
+    const auto container = container_box();
+    check(std::abs(container.x - widget_box.x) <= 1 && std::abs(container.y - widget_box.y) <= 1 &&
+        std::abs(container.width - widget_box.width) <= 1 && std::abs(container.height - widget_box.height) <= 1 &&
+        container.x >= clip_zero.x && container.x + container.width <= clip_zero.x + clip_zero.width &&
+        container.y >= clip_zero.y && container.y + container.height <= clip_zero.y + clip_zero.height,
+        "Canvas: the widget container does not sit on clip 0 after a pan and a zoom");
+    // At 8 dp per frame from frame 12 the widget spans view x -24 to 24: the part inside the canvas draws its label's
+    // background over the clip, and nothing draws left of the canvas.
+    canvas->set_view({{12, 0}, 8, 1});
+    draw();
+    const auto clipped = container_box();
+    check(canvas->stats().widgets == 1 && clipped.x < placed.x - 20 &&
+        close_to(pixel(22, 38), over(color("badge.background"), color("charts.blue"))) &&
+        pixel(-10, 38) == beside, "Canvas: the canvas did not clip the widget container at its edge");
 
     // The arrows move item focus and Enter selects the focused item; the host moves focus as it takes each key.
     canvas->set_view({{0, 0}, 4, 1});
