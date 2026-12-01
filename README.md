@@ -266,7 +266,17 @@ customizations can set IDs outside the registry. They get no variable, and
 Each registered color reaches RCSS as a `--vscode-<id>` variable on `body`,
 named after its ID with `.` replaced by `-`, as in
 `--vscode-sideBar-background`. An ID without a color is `#00000000`, so a
-missing border draws nothing. The same sheet holds the metric tokens. It comes
+missing border draws nothing. A few IDs instead name the color VS Code shows
+in their place. An undefined `sideBar.foreground`,
+`sideBarTitle.foreground`, `sideBarSectionHeader.foreground`,
+`list.activeSelectionForeground`, `menu.selectionForeground` or
+`quickInputList.focusForeground` takes the foreground of its container, as in
+`--vscode-sideBar-foreground: var(--vscode-foreground)`. An undefined
+`statusBar.background` or `editorGroupHeader.tabsBackground` takes
+`editor.background`, `activityBar.border` takes `activityBar.background`,
+`tab.hoverBackground` takes `tab.inactiveBackground` and `tab.activeBorder`
+takes `tab.activeBackground`. The workbench's own sheets read colors only from
+these variables. The same sheet holds the metric tokens. It comes
 first in the workbench and Quick Pick documents, so a host stylesheet
 redefines any variable in its own `body { … }` rule. A change of theme,
 customizations, `Frame::light` or `Frame::contrast` replaces the sheet in the
@@ -279,7 +289,9 @@ The body classes follow the theme type: `vs` for light, `vs-dark` for dark,
 light type also sets `light`, and both high-contrast types set `contrast`.
 Without a system palette, a high-contrast theme defines the
 `--workbench-contrast-*` colors from its editor background, foreground, focus
-border and disabled foreground.
+border and disabled foreground. They remain for host stylesheets. Under a
+high-contrast theme the workbench outlines the hovered, selected and checked
+item in `contrastActiveBorder`, as VS Code does.
 
 ## View and command contributions
 

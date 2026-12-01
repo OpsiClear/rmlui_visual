@@ -21,32 +21,42 @@ namespace {
 constexpr auto context_name = "rmlui-visual-quick-pick";
 constexpr char styles[] = R"rcss(
 #quick-pick { position: absolute; box-sizing: border-box; overflow: hidden;
-    padding: var(--space-3); border: var(--border-width) var(--color-border-strong); border-radius: var(--radius-xxl);
-    background-color: var(--color-surface); color: var(--color-fg); font-size: var(--font-body); pointer-events: auto; }
-#quick-pick.view-menu { padding: var(--space-2) 0; border-radius: var(--radius-xl); }
+    padding: var(--space-3); border: var(--border-width) var(--vscode-widget-border); border-radius: var(--radius-xxl);
+    background-color: var(--vscode-quickInput-background); color: var(--vscode-quickInput-foreground);
+    font-size: var(--font-body); pointer-events: auto; }
+#quick-pick.view-menu { padding: var(--space-2) 0; border-radius: var(--radius-xl);
+    border-color: var(--vscode-menu-border); background-color: var(--vscode-menu-background);
+    color: var(--vscode-menu-foreground); }
 #quick-pick-search { display: block; width: 100%; height: var(--size-input); box-sizing: border-box;
-    margin-bottom: var(--space-2); padding: var(--space-2) var(--space-3); border: var(--border-width) var(--color-border);
-    line-height: var(--line-body); border-radius: var(--radius-l); background-color: var(--color-bg); color: var(--color-fg); cursor: text; tab-index: auto; }
-#quick-pick-search:focus { border-color: var(--color-accent); }
-#quick-pick-search:placeholder-shown { color: var(--color-fg-muted); }
+    margin-bottom: var(--space-2); padding: var(--space-2) var(--space-3);
+    border: var(--border-width) var(--vscode-input-border); line-height: var(--line-body);
+    border-radius: var(--radius-l); background-color: var(--vscode-input-background);
+    color: var(--vscode-input-foreground); cursor: text; tab-index: auto; }
+#quick-pick-search:focus { border-color: var(--vscode-focusBorder); }
+#quick-pick-search:placeholder-shown { color: var(--vscode-input-placeholderForeground); }
 #quick-pick.view-menu #quick-pick-search { display: none; }
 #quick-pick-controls .picker-controls-row { display: flex; margin-bottom: var(--space-2); }
 #quick-pick-controls button, #quick-pick-submit { flex: 1; min-width: 0; box-sizing: border-box;
-    padding: var(--space-2) var(--space-3); margin-right: var(--space-2); border: var(--border-width) var(--color-border);
-    border-radius: var(--radius); color: var(--color-fg); background-color: var(--color-bg); word-break: break-word;
-    cursor: pointer; }
-#quick-pick-controls button:hover, #quick-pick-submit:hover { background-color: var(--color-hover); }
-#quick-pick-controls button.current { border-color: var(--color-accent); background-color: var(--color-hover); }
-#quick-pick-controls button:focus, #quick-pick-submit:focus { border-color: var(--color-accent); }
+    padding: var(--space-2) var(--space-3); margin-right: var(--space-2);
+    border: var(--border-width) var(--vscode-button-secondaryBorder); border-radius: var(--radius);
+    color: var(--vscode-button-secondaryForeground); background-color: var(--vscode-button-secondaryBackground);
+    word-break: break-word; cursor: pointer; }
+#quick-pick-controls button:hover, #quick-pick-submit:hover {
+    background-color: var(--vscode-button-secondaryHoverBackground); }
+#quick-pick-controls button.current { border-color: var(--vscode-focusBorder);
+    background-color: var(--vscode-toolbar-activeBackground); }
+#quick-pick-controls button:focus, #quick-pick-submit:focus { border-color: var(--vscode-focusBorder); }
 #quick-pick-submit { display: block; margin-top: var(--space-2); word-break: break-word; }
-#quick-pick-submit:disabled { color: var(--color-fg-muted); cursor: default; }
+#quick-pick-submit:disabled { color: var(--vscode-disabledForeground); cursor: default; }
 #quick-pick-message { padding: var(--space-2) var(--space-3); word-break: break-word; }
 #quick-pick-results { overflow-y: auto; }
 #quick-pick-results scrollbarvertical { width: var(--size-scrollbar); pointer-events: auto; }
 #quick-pick-results scrollbarvertical sliderbar { width: var(--size-scrollbar); min-height: var(--space-5);
-    border-radius: var(--radius); background-color: var(--color-scrollbar); pointer-events: auto; }
-#quick-pick-results scrollbarvertical sliderbar:hover,
-#quick-pick-results scrollbarvertical sliderbar:active { background-color: var(--color-scrollbar-active); }
+    border-radius: var(--radius); background-color: var(--vscode-scrollbarSlider-background); pointer-events: auto; }
+#quick-pick-results scrollbarvertical sliderbar:hover {
+    background-color: var(--vscode-scrollbarSlider-hoverBackground); }
+#quick-pick-results scrollbarvertical sliderbar:active {
+    background-color: var(--vscode-scrollbarSlider-activeBackground); }
 /* A one-line row is exactly --size-row: one row line plus its top and bottom borders. */
 #quick-pick .quick-pick-row { position: relative; display: block; box-sizing: border-box; width: 100%;
     padding: 0 var(--space-3); line-height: var(--line-row); border: var(--border-width) transparent;
@@ -59,45 +69,49 @@ constexpr char styles[] = R"rcss(
     margin-right: var(--space-2); }
 #quick-pick .menu-separator { display: block; height: var(--size-menu-separator); pointer-events: none; }
 #quick-pick .menu-separator-line { display: block; height: var(--border-width); margin: var(--space-menu-separator) 0;
-    background-color: var(--color-border); }
+    background-color: var(--vscode-menu-separatorBackground); }
 #quick-pick .quick-pick-separator { display: block; box-sizing: border-box; height: var(--size-quick-pick-separator);
-    padding: 0 var(--space-3); border-top: var(--border-width) var(--color-border); color: var(--color-fg-muted);
-    font-size: var(--font-caption); line-height: var(--line-quick-pick-separator); white-space: nowrap; overflow: hidden;
-    pointer-events: none; }
+    padding: 0 var(--space-3); border-top: var(--border-width) var(--vscode-pickerGroup-border);
+    color: var(--vscode-pickerGroup-foreground); font-size: var(--font-caption);
+    line-height: var(--line-quick-pick-separator); white-space: nowrap; overflow: hidden; pointer-events: none; }
 #quick-pick .quick-pick-row.available { cursor: pointer; }
-#quick-pick .quick-pick-row.available:hover { background-color: var(--color-hover); }
-#quick-pick .quick-pick-row.selected { background-color: var(--color-hover); border-left-color: var(--color-accent); }
-#quick-pick .quick-pick-row.unavailable { color: var(--color-fg-muted); focus: none; }
+#quick-pick .quick-pick-row.available:hover { background-color: var(--vscode-list-hoverBackground); }
+#quick-pick .quick-pick-row.selected { background-color: var(--vscode-quickInputList-focusBackground);
+    color: var(--vscode-quickInputList-focusForeground); border-left-color: var(--vscode-focusBorder); }
+#quick-pick.view-menu .quick-pick-row.available:hover, #quick-pick.view-menu .quick-pick-row.selected {
+    background-color: var(--vscode-menu-selectionBackground); color: var(--vscode-menu-selectionForeground); }
+#quick-pick .quick-pick-row.unavailable { color: var(--vscode-disabledForeground); focus: none; }
 #quick-pick .quick-pick-caption { display: flex; align-items: center; }
 #quick-pick .quick-pick-label { flex: 1; min-width: 0; padding-right: var(--space-3); }
-#quick-pick .quick-pick-category { color: var(--color-fg-muted); }
-#quick-pick .available .quick-pick-match { color: var(--color-accent); }
+#quick-pick .quick-pick-category { color: var(--vscode-descriptionForeground); }
+#quick-pick .available .quick-pick-match { color: var(--vscode-list-highlightForeground); }
 #quick-pick .quick-pick-check { display: block; flex-shrink: 0; width: var(--size-check); height: var(--size-check);
-    margin-right: var(--space-3); border: var(--border-width) var(--color-fg-muted); border-radius: var(--radius-s); }
-#quick-pick .quick-pick-check.checked { background-color: var(--color-accent); border-color: var(--color-accent); }
-body.contrast #quick-pick .quick-pick-check { border-color: var(--workbench-contrast-text); }
-body.contrast #quick-pick .quick-pick-check.checked { background-color: var(--workbench-contrast-text); }
-body.contrast #quick-pick .quick-pick-row.selected .quick-pick-check,
-body.contrast #quick-pick .quick-pick-row.available:hover .quick-pick-check { border-color: var(--workbench-contrast-highlight-text); }
-body.contrast #quick-pick .quick-pick-row.selected .quick-pick-check.checked,
-body.contrast #quick-pick .quick-pick-row.available:hover .quick-pick-check.checked {
-    background-color: var(--workbench-contrast-highlight-text); }
+    margin-right: var(--space-3); border: var(--border-width) var(--vscode-input-border);
+    border-radius: var(--radius-s); }
+#quick-pick .quick-pick-check.checked { background-color: var(--vscode-focusBorder);
+    border-color: var(--vscode-focusBorder); }
 #quick-pick .quick-pick-shortcut { display: block; flex-shrink: 0; margin-left: auto;
-    padding: var(--space-chip-y) var(--space-chip-x); border: var(--border-width) var(--color-border-strong);
-    border-radius: var(--radius-row); background-color: var(--color-bg); color: var(--color-fg-muted);
+    padding: var(--space-chip-y) var(--space-chip-x); border: var(--border-width) var(--vscode-keybindingLabel-border);
+    border-bottom-color: var(--vscode-keybindingLabel-bottomBorder); border-radius: var(--radius-row);
+    background-color: var(--vscode-keybindingLabel-background); color: var(--vscode-keybindingLabel-foreground);
     font-size: var(--font-caption); line-height: var(--font-caption); white-space: nowrap; }
-#quick-pick .quick-pick-reason, #quick-pick .quick-pick-empty { display: block; color: var(--color-fg-muted);
-    font-size: var(--font-body); }
+#quick-pick .quick-pick-reason, #quick-pick .quick-pick-empty { display: block;
+    color: var(--vscode-descriptionForeground); font-size: var(--font-body); }
 #quick-pick .quick-pick-reason { line-height: var(--line-detail); }
 #quick-pick .quick-pick-empty { padding: var(--space-2) var(--space-3); word-break: break-word; }
-body.contrast #quick-pick-controls button, body.contrast #quick-pick-submit { color: var(--workbench-contrast-text);
-    background-color: var(--workbench-contrast-window); border-color: var(--workbench-contrast-text); }
+/* The selected row's text and marks take its focus foreground, as VS Code's do, so they stay legible on its fill. */
+#quick-pick .quick-pick-row.selected .quick-pick-category, #quick-pick .quick-pick-row.selected .quick-pick-reason,
+#quick-pick .quick-pick-row.selected .quick-pick-shortcut { color: var(--vscode-quickInputList-focusForeground); }
+#quick-pick .quick-pick-row.selected .quick-pick-match { color: var(--vscode-quickInputList-focusHighlightForeground); }
+#quick-pick .quick-pick-row.selected .quick-pick-check { border-color: var(--vscode-quickInputList-focusForeground); }
+#quick-pick .quick-pick-row.selected .quick-pick-check.checked {
+    background-color: var(--vscode-quickInputList-focusForeground); }
+#quick-pick.view-menu .quick-pick-row.selected .quick-pick-category,
+#quick-pick.view-menu .quick-pick-row.selected .quick-pick-reason,
+#quick-pick.view-menu .quick-pick-row.selected .quick-pick-shortcut { color: var(--vscode-menu-selectionForeground); }
 body.contrast #quick-pick-controls button.current, body.contrast #quick-pick-controls button:hover,
-body.contrast #quick-pick-submit:hover { color: var(--workbench-contrast-highlight-text);
-    background-color: var(--workbench-contrast-highlight); }
+body.contrast #quick-pick-submit:hover { border-color: var(--vscode-contrastActiveBorder); }
 body.contrast #quick-pick-controls button:focus, body.contrast #quick-pick-submit:focus { border-width: var(--border-indicator); }
-body.contrast #quick-pick-submit:disabled { color: var(--workbench-contrast-disabled);
-    background-color: var(--workbench-contrast-window); }
 )rcss";
 
 // The theme sheet goes first, so the host stylesheet can redefine any of its variables.

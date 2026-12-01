@@ -453,8 +453,8 @@ void verify_color_themes(GLFWwindow* window, const std::vector<unsigned char>& f
     const auto directory = std::filesystem::temp_directory_path() / "rmlui_visual_color_theme";
     std::filesystem::create_directories(directory);
     const auto file = directory / "check-color-theme.json";
-    std::ofstream(file, std::ios::binary) <<
-        R"({"colors": {"sideBar.background": "#123456", "check.unregistered": "#ff0000"}})";
+    std::ofstream(file, std::ios::binary) << R"({"colors": {"sideBar.background": "#123456",)"
+        R"( "quickInput.background": "#123456", "check.unregistered": "#ff0000"}})";
     auto loaded = load_color_theme(file, ColorThemeType::Dark, "Check");
     std::filesystem::remove_all(directory);
     check(loaded.theme.has_value(), "The check theme file did not load");
@@ -489,7 +489,7 @@ void verify_color_themes(GLFWwindow* window, const std::vector<unsigned char>& f
     check(close_to(toolbar_pixel(workbench, frame, states), {0x12, 0x34, 0x56}),
         "Leaving contrast lost the host theme");
 
-    // The Quick Pick surface draws sideBar.background and takes a changed theme while it stays open.
+    // The Quick Pick surface draws quickInput.background and takes a changed theme while it stays open.
     workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
     auto* picker = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0);
     const auto picker_pixel = [&] {
@@ -507,7 +507,7 @@ void verify_color_themes(GLFWwindow* window, const std::vector<unsigned char>& f
     workbench.set_color_theme(nullptr);
     frame.light = true;
     pixel = picker_pixel();
-    check(close_to(pixel, rgb(color("sideBar.background"))) && theme_classes(picker) == "vs light",
+    check(close_to(pixel, rgb(color("quickInput.background"))) && theme_classes(picker) == "vs light",
         "The open Quick Pick did not take Light 2026");
     frame.light = false;
     workbench.close_quick_pick();
@@ -529,16 +529,186 @@ void verify_color_themes(GLFWwindow* window, const std::vector<unsigned char>& f
         "translucent_colors_blend: a hovered row did not blend list.hoverBackground over editor.background");
     workbench.hide_collection("blend");
 
-    // A high-contrast host theme without contrast colors still defines the colors the contrast rules read.
+    // A high-contrast host theme without contrast colors sets the classes and defines every variable the sheets read.
     workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(BuiltinTheme::HighContrastDark)));
     pixel = toolbar_pixel(workbench, frame, states);
-    check(close_to(pixel, rgb(color("editor.background"))) && theme_classes(body) == "hc-black contrast",
+    check(close_to(pixel, rgb(color("sideBar.background"))) && theme_classes(body) == "hc-black contrast",
         "A high-contrast host theme did not set hc-black and contrast");
     workbench.set_color_theme(nullptr);
     check(close_to(toolbar_pixel(workbench, frame, states), {0x19, 0x1a, 0x1b}) && theme_classes(body) == "vs-dark",
         "Clearing the host theme did not return to Dark 2026");
     check_no_messages();
     std::puts("Color themes, customizations and contrast recolored the live workbench and Quick Pick");
+}
+
+// Clears to magenta, renders the workbench and, when it is open, the Quick Pick.
+void render_frame(Workbench& workbench, const Frame& frame) {
+    glViewport(0, 0, frame.width, frame.height);
+    glClearColor(1, 0, 1, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    workbench.render(frame.width, frame.height);
+    if (workbench.quick_pick_open()) workbench.render_quick_pick(frame.width, frame.height);
+}
+
+// Two editor tabs, the first active.
+std::vector<ViewHeaderItem> probe_editor_tabs() {
+    return editor_tab_header({{"doc-1", "Main", true, false, true}, {"doc-2", "Notes", false, false, true}}, "More",
+        "Close", false);
+}
+
+// Each part reads the color ID of its VS Code counterpart. The built-in themes give several of these IDs one value, so
+// the check customizes each to its own opaque color: a part that read a neighbor's ID would draw the wrong one.
+void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto options = check_options(font);
+    const std::vector<ControlState> states(options.controls.size());
+    Workbench workbench(window, std::move(options));
+    const char* const parts[] = {"activityBar.background", "activityBar.border", "sideBar.background",
+        "sideBarSectionHeader.border", "editor.background", "editorGroupHeader.tabsBackground",
+        "editorGroupHeader.tabsBorder", "tab.activeBackground", "tab.activeBorder", "tab.inactiveBackground",
+        "statusBar.background", "statusBar.border", "list.activeSelectionBackground", "quickInput.background",
+        "quickInputList.focusBackground", "menu.background"};
+    ColorCustomizations distinct;
+    double step = 0;
+    for (const char* id : parts) {
+        distinct[id] = ThemeColor{30 + 13 * step, 220 - 11 * step, 60 + 7 * step, 1};
+        ++step;
+    }
+    workbench.set_color_customizations(distinct);
+    const Frame frame{900, 600};
+    const auto expect = [&](float x, float y, const char* id, const char* message) {
+        const auto pixel = read_pixel(frame, x, y);
+        const auto color = workbench.theme_color(id);
+        check(color && *color == *distinct[id] && close_to(pixel, rgb(*color)), message);
+    };
+
+    workbench.update(frame, states);
+    workbench.place_rail(0, 0, 600);
+    workbench.place_toolbar(240, 0, 660);
+    workbench.place_view_header({{ViewHeaderAction::View, "probe", "Probe", 0, true}}, 60, 100, 300, 60, "part-side");
+    workbench.place_view_header({{ViewHeaderAction::StackSection, "section", "Section", 0}}, 60, 200, 300, 22,
+        "part-section", true);
+    workbench.place_view_header(probe_editor_tabs(), 400, 100, 480, 60, "part-editor", true);
+    const CollectionSnapshot list{"parts", "Parts", CollectionState::Ready, {}, {{"a", "Alpha"}, {"b", "Beta"}}};
+    workbench.place_collection(list, {400, 300, 300, 150}, "parts");
+    check(workbench.select_collection_row("a", "parts"), "Row a of the parts collection was not selected");
+    workbench.place_status_bar({0, 578, 900, 22}, {"parts/status", "Status Bar", {{"ready", "Ready"}}});
+    render_frame(workbench, frame);
+
+    const auto rail = workbench.rail_width();
+    expect(20, 300, "activityBar.background", "The activity bar does not draw activityBar.background");
+    expect(rail - .5f, 300, "activityBar.border", "The activity bar's edge does not draw activityBar.border");
+    const auto side = workbench.view_header_bounds("part-side");
+    expect(side.x + side.width - 10, side.y + side.height * .5f, "sideBar.background",
+        "A side bar header does not draw sideBar.background");
+    const auto section = workbench.bounds(view_mount_control_id("part-section",
+        view_header_id(ViewHeaderAction::StackSection, "section")));
+    expect(section.x + 4, section.y + .5f, "sideBarSectionHeader.border",
+        "A section header does not draw sideBarSectionHeader.border along its top");
+    const auto tab_bounds = [&](ViewHeaderAction action, const char* id) {
+        return workbench.bounds(view_mount_control_id("part-editor", view_header_id(action, id)));
+    };
+    const auto active = tab_bounds(ViewHeaderAction::View, "doc-1");
+    const auto inactive = tab_bounds(ViewHeaderAction::View, "doc-2");
+    const auto last_close = tab_bounds(ViewHeaderAction::EditorClose, "doc-2");
+    check(active.width > 0 && inactive.width > 0 && last_close.width > 0, "The probe editor tabs have no bounds");
+    expect(active.x + 4, active.y + active.height * .5f, "tab.activeBackground",
+        "The active editor tab does not draw tab.activeBackground");
+    expect(active.x + 4, active.y + active.height - .5f, "tab.activeBorder",
+        "The active editor tab does not draw tab.activeBorder along its bottom");
+    expect(inactive.x + 4, inactive.y + inactive.height * .5f, "tab.inactiveBackground",
+        "An inactive editor tab does not draw tab.inactiveBackground");
+    expect(inactive.x + 4, inactive.y + inactive.height - .5f, "editorGroupHeader.tabsBorder",
+        "An inactive editor tab does not draw editorGroupHeader.tabsBorder along its bottom");
+    const float strip = last_close.x + last_close.width + 20;
+    expect(strip, inactive.y + inactive.height * .5f, "editorGroupHeader.tabsBackground",
+        "The editor tab strip does not draw editorGroupHeader.tabsBackground");
+    expect(strip, inactive.y + inactive.height - .5f, "editorGroupHeader.tabsBorder",
+        "The editor tab strip does not draw editorGroupHeader.tabsBorder past its tabs");
+    const auto row = workbench.bounds(collection_control_id("parts", "a", "parts"));
+    expect(row.x + row.width - 12, row.y + row.height * .5f, "list.activeSelectionBackground",
+        "A selected row does not draw list.activeSelectionBackground");
+    expect(550, 430, "editor.background", "A collection does not draw editor.background");
+    expect(600, 578.5f, "statusBar.border", "The status bar does not draw statusBar.border along its top");
+    expect(600, 590, "statusBar.background", "The status bar does not draw statusBar.background");
+
+    workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
+    workbench.place_quick_pick({{"alpha", "Alpha", "", ""}, {"beta", "Beta", "", ""}}, {0, 0, 900, 600});
+    render_frame(workbench, frame);
+    const auto field = workbench.quick_pick_bounds();
+    expect(field.x - 4, field.y + field.height * .5f, "quickInput.background",
+        "The Quick Pick does not draw quickInput.background");
+    const auto pick = workbench.quick_pick_bounds("alpha");
+    expect(pick.x + pick.width - 8, pick.y + pick.height * .5f, "quickInputList.focusBackground",
+        "The selected Quick Pick row does not draw quickInputList.focusBackground");
+    workbench.close_quick_pick();
+    workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
+    const auto menu = workbench.place_view_menu({{"a", "Go", "", ""}}, {800, 10, 20, 20}, {0, 0, 900, 600});
+    render_frame(workbench, frame);
+    expect(menu.x + menu.width * .5f, menu.y + 2, "menu.background", "A view menu does not draw menu.background");
+    workbench.close_quick_pick();
+    // Without tab.activeBorder, VS Code draws no bottom border, so the active tab joins its editor.
+    distinct["tab.activeBorder"] = std::nullopt;
+    workbench.set_color_customizations(distinct);
+    render_frame(workbench, frame);
+    expect(active.x + 4, active.y + active.height - .5f, "tab.activeBackground",
+        "Without tab.activeBorder the active editor tab does not join its editor");
+    check_no_messages();
+    std::puts("Each part drew the VS Code color ID of its counterpart");
+}
+
+// High-contrast themes outline the selected item in contrastActiveBorder instead of filling it, as VS Code's do. A
+// foreground they leave undefined takes the color its part inherits in VS Code, never #00000000. Contrast colors fill
+// the Quick Pick's selected row with the highlight, so its highlight-text label stays legible.
+void verify_contrast_outlines(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto options = check_options(font);
+    const std::vector<ControlState> states(options.controls.size());
+    Workbench workbench(window, std::move(options));
+    workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(BuiltinTheme::HighContrastDark)));
+    const auto color = [&](const char* id) {
+        const auto found = workbench.theme_color(id);
+        check(found.has_value(), "A registered color the check reads has no value");
+        return *found;
+    };
+    Frame frame{900, 600};
+    workbench.update(frame, states);
+    workbench.place_rail(0, 0, 600);
+    const CollectionSnapshot list{"outline", "Outline", CollectionState::Ready, {}, {{"a", "Alpha"}, {"b", "Beta"}}};
+    workbench.place_collection(list, {400, 300, 300, 150}, "outline");
+    check(workbench.select_collection_row("a", "outline"), "Row a of the outline collection was not selected");
+    workbench.place_view_header(probe_editor_tabs(), 400, 100, 480, 60, "outline-editor", true);
+    render_frame(workbench, frame);
+    const auto outline = rgb(color("contrastActiveBorder"));
+    const auto row = workbench.bounds(collection_control_id("outline", "a", "outline"));
+    check(close_to(read_pixel(frame, row.x + row.width * .5f, row.y + .5f), outline),
+        "A selected row under a high-contrast theme has no contrastActiveBorder outline");
+    check(!workbench.theme_color("list.activeSelectionBackground") &&
+        close_to(read_pixel(frame, row.x + row.width - 12, row.y + row.height * .5f), rgb(color("editor.background"))),
+        "A high-contrast selection drew a fill where the theme defines none");
+    const auto tab = workbench.bounds(view_mount_control_id("outline-editor",
+        view_header_id(ViewHeaderAction::View, "doc-1")));
+    check(close_to(read_pixel(frame, tab.x + tab.width * .5f, tab.y + tab.height - .5f), outline),
+        "The active editor tab under a high-contrast theme has no contrastActiveBorder outline");
+    const auto declares = [&](const char* declaration) {
+        return workbench.theme_stylesheet().find(declaration) != std::string::npos;
+    };
+    check(!workbench.theme_color("sideBar.foreground") &&
+        declares("--vscode-sideBar-foreground: var(--vscode-foreground);") &&
+        declares("--vscode-sideBarSectionHeader-foreground: var(--vscode-sideBar-foreground);") &&
+        declares("--vscode-list-activeSelectionForeground: var(--vscode-foreground);"),
+        "A foreground the theme leaves undefined is transparent instead of inherited");
+
+    workbench.set_color_theme(nullptr);
+    frame.contrast = ContrastColors{0x000000, 0xffffff, 0x00ffff, 0x000000, 0xa0a0a0};
+    workbench.update(frame, states);
+    workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
+    workbench.place_quick_pick({{"alpha", "Alpha", "", ""}, {"beta", "Beta", "", ""}}, {0, 0, 900, 600});
+    render_frame(workbench, frame);
+    const auto pick = workbench.quick_pick_bounds("alpha");
+    check(close_to(read_pixel(frame, pick.x + pick.width - 8, pick.y + pick.height * .5f), {0x00, 0xff, 0xff}),
+        "Contrast colors did not fill the selected Quick Pick row with the highlight");
+    workbench.close_quick_pick();
+    check_no_messages();
+    std::puts("High contrast outlined selections and kept undefined foregrounds visible");
 }
 
 struct BackendCounts {
@@ -1294,6 +1464,8 @@ int main(int argc, char** argv) {
             verify_editor_context(window.get(), font);
             verify_token_override(window.get(), font);
             verify_color_themes(window.get(), font);
+            verify_part_colors(window.get(), font);
+            verify_contrast_outlines(window.get(), font);
             verify_custom_backend(window.get(), font);
             verify_icons(window.get(), font);
         }

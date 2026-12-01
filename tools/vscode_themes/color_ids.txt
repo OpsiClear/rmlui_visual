@@ -50,6 +50,7 @@ tab.inactiveForeground
 tab.activeBorderTop
 tab.border
 tab.hoverBackground
+tab.activeBorder
 editor.background
 
 # Lists
@@ -76,12 +77,14 @@ statusBarItem.hoverBackground
 statusBarItem.activeBackground
 statusBarItem.errorBackground
 statusBarItem.warningBackground
+statusBarItem.warningForeground
 
 # Quick Pick
 quickInput.background
 quickInput.foreground
 quickInputList.focusBackground
 quickInputList.focusForeground
+quickInputList.focusHighlightForeground
 pickerGroup.border
 pickerGroup.foreground
 keybindingLabel.background
@@ -115,8 +118,11 @@ notificationsInfoIcon.foreground
 button.background
 button.foreground
 button.hoverBackground
+button.border
 button.secondaryBackground
 button.secondaryForeground
+button.secondaryBorder
+button.secondaryHoverBackground
 
 # Progress, badges and miscellaneous
 progressBar.background

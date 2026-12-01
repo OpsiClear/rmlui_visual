@@ -420,10 +420,10 @@ int main(int argc, char** argv) {
                 "The dark toolbar is not the theme's sideBar.background");
             const auto pixels = gpu().read_pixels(gpu().frame().texture, static_cast<int>(reset.x),
                 static_cast<int>(reset.y), static_cast<int>(reset.width), static_cast<int>(reset.height));
-            // The glyph is drawn in foreground, and the font atlas leaves partly covered pixels at its edges.
+            // The glyph is drawn in icon.foreground, and the font atlas leaves partly covered pixels at its edges.
             // Untextured geometry would cover each pixel fully. A pixel is covered past halfway from the toolbar
             // color to the glyph color, and partly covered past a quarter. Green rules out the magenta clear color.
-            const auto text = opaque(active_color(workbench, "foreground"));
+            const auto text = opaque(active_color(workbench, "icon.foreground"));
             const auto toward = [&](std::uint8_t value, int channel, int quarters) {
                 const int from = surface[channel], to = text[channel];
                 return 4 * (value - from) * (to - from) > quarters * (to - from) * (to - from);
@@ -583,10 +583,10 @@ int main(int argc, char** argv) {
             workbench.render(900, 600);
             gpu().end_frame();
             // .workbench-collection has a border radius and overflow-y: auto, so its rows draw through a clip mask.
-            // The selected row blends the translucent list.hoverBackground over the list's editor.background.
+            // The selected row blends the translucent list.activeSelectionBackground over the list's editor.background.
             const auto list = opaque(active_color(workbench, "editor.background"));
-            check(near(at(320, 52), drawn_over(active_color(workbench, "list.hoverBackground"), list), 2),
-                "The selected row is not list.hoverBackground over editor.background");
+            check(near(at(320, 52), drawn_over(active_color(workbench, "list.activeSelectionBackground"), list), 2),
+                "The selected row is not list.activeSelectionBackground over editor.background");
             check(near(at(320, 200), list, 2), "The list background is not editor.background");
             check_no_device_errors();
         }},

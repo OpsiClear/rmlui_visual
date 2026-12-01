@@ -1,4 +1,5 @@
-# Fails when an embedded stylesheet holds a literal color, a literal dp length or a .light override.
+# Fails when an embedded stylesheet holds a literal color, a literal dp length or a .light override, or reads a
+# --color-* role token instead of a --vscode-* color.
 # Usage: cmake -DROOT=<repo> -P CheckDesignTokens.cmake
 if(NOT ROOT)
   message(FATAL_ERROR "Pass -DROOT=<repository root>")
@@ -40,6 +41,10 @@ foreach(sheet IN LISTS sheets)
         message(SEND_ERROR "${sheet}: literal in embedded RCSS: ${hit}")
       endif()
     endforeach()
+    string(REGEX MATCH "var\\(--color-[0-9a-zA-Z_-]*" hit "${block}")
+    if(hit)
+      message(SEND_ERROR "${sheet}: role token in embedded RCSS, read a --vscode-* color instead: ${hit}")
+    endif()
   endwhile()
   if(blocks EQUAL 0)
     message(SEND_ERROR "${sheet}: no R\"rcss( block found")

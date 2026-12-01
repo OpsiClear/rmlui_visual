@@ -63,7 +63,7 @@ Five static libraries (plus the header-only `module` target) are layered strictl
 
 Retained-UI conventions that span files:
 - Controls, views, commands and collection rows are identified by **stable string IDs**, and everything is dispatched by ID. Layout snapshots and accessibility depend on those IDs not changing.
-- The default RML markup is generated in `workbench.cpp`, and default RCSS is embedded as raw strings in `core/workbench/src/default_stylesheet.hpp` and `core/workbench/src/contrast_stylesheet.*` (Windows high-contrast palette). There are no external resource files at runtime. A custom `DocumentFiles` document must have `<body id="workspace" schema="N">` and the `activity`/`toolbar`/`tooltip` elements. `Control::required_since` gates controls by schema version.
+- The default RML markup is generated in `workbench.cpp`, and default RCSS is embedded as raw strings in `core/workbench/src/default_stylesheet.hpp` and `core/workbench/src/contrast_stylesheet.*` (high-contrast outlines, theme-type classes and palette variables). There are no external resource files at runtime. A custom `DocumentFiles` document must have `<body id="workspace" schema="N">` and the `activity`/`toolbar`/`tooltip` elements. `Control::required_since` gates controls by schema version.
 - `core/workbench/src/rml_document.hpp` has the shared helpers for writing RmlUi elements: `escaped()` for markup, and `set_px()`/`place()`, which skip unchanged properties to avoid relayout.
 - Hosts own their data. Collections take immutable `shared_ptr<const CollectionSnapshot>`, which the host replaces only when the data changes. Captured actions (`ActionTarget`, row contexts) are revalidated at invoke time against the current scope and document ID.
 
@@ -109,13 +109,16 @@ There is no `.clang-format`. Match the existing code, which follows these rules 
 - Additions must be new versioned symbols. Don't change existing structs.
 
 **Design tokens**
-- Tokens are RCSS custom properties defined in `core/workbench/src/design_tokens.cpp`: metric and dark-theme color tokens on `body`, light-theme colors on `body.light`. The workbench prepends that sheet to every document.
-- Embedded RCSS holds no literal colors and no `dp` lengths outside that table. Add a token instead of a literal.
-- Colors switch per theme only through `body.light` token values, never through `.light ...` override rules. One accent color, `--color-accent`, marks selection, focus and progress. New colors are role tokens named `--color-*`.
-- The `design_tokens_literals` CTest (`cmake/CheckDesignTokens.cmake`) fails on any hex color, `rgb(`, `rgba(`, number followed by `dp`, or `.light` selector in the embedded sheets.
+- The theme sheet, written by `core/workbench/src/design_tokens.cpp`, comes first in every workbench and Quick Pick document. On `body` it defines the metric tokens and one `--vscode-<id>` variable per color ID in `vscode_color_registry()`, named after the ID with `.` replaced by `-` and resolved from the active color theme. A change of theme, customizations, `Frame::light` or `Frame::contrast` replaces it in the live documents.
+- Embedded RCSS reads colors only from `--vscode-<id>` variables, and a part uses the color ID VS Code uses for the equivalent part. The only exceptions are `--vscode-shadow-lg`, `--vscode-shadow-xl`, `--window-control-hover` and `--window-close-hover`, defined in C++ next to the other tokens.
+- An ID without a color is `#00000000`, except the IDs in `unset_colors`, which name the color VS Code shows in their place (a container's foreground or the surface beneath).
+- To read an ID the registry lacks, add it to `tools/vscode_themes/color_ids.txt` and run the generator (`tools/vscode_themes/README.md`). Never write a color value by hand.
+- Sizes come only from metric tokens. Existing metric tokens keep their names, because host sheets read them, and take VS Code's values. New sizes get new tokens.
+- Embedded RCSS holds no literal colors, no `dp` lengths and no `.light` rules. High-contrast rules may be scoped by `hc-black`, `hc-light` or `contrast`. The theme supplies the high-contrast colors, so these rules only add VS Code's `contrastBorder` and `contrastActiveBorder` outlines.
+- The `design_tokens_literals` CTest (`cmake/CheckDesignTokens.cmake`) fails on any hex color, `rgb(`, `rgba(`, number followed by `dp`, `.light` selector or `var(--color-` reference in the embedded sheets.
 - C++ geometry that mirrors a stylesheet size reads it with `design_metric(element, "--name")`, which resolves host overrides. Constants that exist only as C++ policy stay named `constexpr` values with a `// dp` comment.
 - RmlUi does not recompute a `var()`-substituted dp length after a density change. Call `refresh_design_metrics()` on the document body after changing the dp ratio.
-- A host stylesheet restyles the workbench by redefining tokens in `body { ... }` and `body.light { ... }`.
+- A host restyles the workbench with `set_color_theme()` and `set_color_customizations()`, or by redefining `--vscode-*` and metric variables in its own `body { ... }` rule. The body carries VS Code's theme-type class (`vs`, `vs-dark`, `hc-black` or `hc-light`), and `light` and `contrast` remain for host sheets, as do the `--workbench-contrast-*` variables under high contrast.
 
 **RCSS, CMake and docs**
 - Embedded RCSS reads design tokens with `var(--name)` (see Design tokens) and scopes selectors under workbench classes.
