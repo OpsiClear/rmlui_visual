@@ -74,9 +74,11 @@ public:
 // Acting on the selection or the context item, Set Transform, Set Color, Set Parent and Clear Parent skip it, and the
 // carry rule counts the spatial objects only, so a selected non-spatial ancestor carries none of its descendants. An
 // "object" parameter naming one is refused with "The object has no transform." (Set Transform), "The object has no
-// color." (Set Color) or "Only scene objects can be parented." (Set Parent), and Set Parent refuses a non-spatial
-// parent, given or the primary, with "Only scene objects can be parents." Delete and Rename act on every type.
-//   object.add           Creates cube-N, with the smallest unused N >= 1, named "Cube N", with an identity
+// color." (Set Color) or "Only scene objects can be parented." (Set Parent and Clear Parent). Set Parent refuses a
+// selection whose every child is non-spatial with "Only scene objects can be parented." too, and a non-spatial parent,
+// given or the primary, with "Only scene objects can be parents.", which it asks before whether the Outliner hides the
+// parent. Delete and Rename act on every type.
+//   object.add            Creates cube-N, with the smallest unused N >= 1, named "Cube N", with an identity
 //                         transform and default_object_color. A "name" parameter overrides the name.
 //   object.delete         Removes the targets with their descendants and, through remove_with_referrers(), every
 //                         object that refers to a removed one, in one change. Disabled with "Select an object to
@@ -90,7 +92,8 @@ public:
 //                         without one ("Set Parent needs a parent." when that is missing or the object itself).
 //                         Without parameters it moves the selected objects other than the primary under the
 //                         primary, in document order, skipping those that already are its descendants. Disabled
-//                         with "Select the children, then the parent last." without a child or a parent, with "An
+//                         with "Select the children, then the parent last." without a child or a parent, with "Only
+//                         scene objects can be parented." when every selected child is non-spatial, with "An
 //                         object cannot become a child of its own descendant." for a cycle, with "The objects
 //                         are already under the parent." when the run would change nothing, with "An object
 //                         cannot go under a parent that the Outliner hides." when ModuleContext::types hides the
@@ -98,7 +101,8 @@ public:
 //                         levels." (document_max_depth) when a moved object or one of its descendants would land
 //                         deeper than the cap.
 //   object.clear_parent   Moves each spatial target that has a parent to the end of the roots. Disabled with "Select
-//                         an object that has a parent." when none has one.
+//                         an object that has a parent." when none has one, and with "Only scene objects can be
+//                         parented." for a non-spatial "object".
 //   object.set_color      Parameters "object" and "color" (DocumentColor). Colors every target in one change.
 //                         Disabled with "A color must hold finite numbers." for a channel that is NaN or an infinity
 //                         and with "Select an object." without a spatial target. The registry refuses a run without a

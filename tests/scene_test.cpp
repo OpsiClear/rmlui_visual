@@ -1030,12 +1030,11 @@ void spatial_operators_skip_or_refuse_other_types() {
     item.item = "cube-1";
     check(bool(f.operators.poll(set_transform_operator, {{"transform", Transform{}}}, item)),
         "Set Transform refused a spatial context item");
-    // The registry refuses a poll without the required color, so the poll passes one, and the action's status, which
-    // polls without parameters, needs a prompt.
+    // The registry refuses a poll without the required color, so the poll passes one. The action's status polls
+    // without parameters through the remembered answer and shows its refusal; only an enabled status needs a prompt.
     f.selection.select("sequence-1");
     check(f.operators.poll(set_color_operator, {{"color", DocumentColor{1, 0, 0, 1}}}).reason == "Select an object.",
         "a lone sequence");
-    f.operators.set_prompt([](std::string_view, const ActionContext&) {});
     check(f.actions.status(set_color_operator).disabled_reason == "Select an object.", "a lone sequence's status");
     check(f.actions.invoke(select_all_action) && f.selection.objects() == Objects({"cube-1", "sequence-1"}),
         "Select All did not select the shown sequence");
@@ -1045,8 +1044,8 @@ void spatial_operators_skip_or_refuse_other_types() {
     check(bool(f.operators.run(delete_object_operator)) && !f.document.contains("sequence-1"), "Delete");
 }
 
-// Set Parent's selection runs skip non-spatial children and refuse a non-spatial primary, and Clear Parent skips
-// non-spatial members.
+// Set Parent's selection runs skip non-spatial children, refuse a selection whose every child is non-spatial and refuse
+// a non-spatial primary, and Clear Parent skips non-spatial members and refuses a non-spatial "object".
 void parenting_skips_or_refuses_other_types() {
     ObjectTypes types;
     types.add("sequence", {"Sequence", true, false});
@@ -1059,8 +1058,11 @@ void parenting_skips_or_refuses_other_types() {
     check(f.operators.run(set_parent_operator, {{"object", std::string("cube-1")}}).reason ==
         "Only scene objects can be parents.", "Set Parent with an object took a non-spatial primary");
     f.selection.replace({"sequence-1", "cube-2"}, "cube-2");
-    check(f.actions.status(set_parent_operator).disabled_reason == "Select the children, then the parent last.",
+    check(f.actions.status(set_parent_operator).disabled_reason == "Only scene objects can be parented.",
         "Set Parent took a non-spatial child");
+    f.selection.select("cube-2");
+    check(f.actions.status(set_parent_operator).disabled_reason == "Select the children, then the parent last.",
+        "Set Parent without children did not ask for them");
     f.selection.replace({"sequence-1", "cube-1", "cube-2"}, "cube-2");
     check(f.actions.invoke(set_parent_operator) && f.document.parent("cube-1") == "cube-2" &&
         f.document.parent("sequence-1").empty(), "Set Parent did not move only the spatial child");
@@ -1070,6 +1072,25 @@ void parenting_skips_or_refuses_other_types() {
     f.selection.select("sequence-2");
     check(f.actions.status(clear_parent_operator).disabled_reason == "Select an object that has a parent.",
         "Clear Parent took a non-spatial member");
+    const auto named = f.operators.run(clear_parent_operator, {{"object", std::string("sequence-2")}});
+    check(!named && named.reason == "Only scene objects can be parented." &&
+        f.document.parent("sequence-2") == "cube-2", "Clear Parent took a non-spatial object by name");
+}
+
+// The timeline registers its tracks hidden and non-spatial. A track is refused as a parent for being non-spatial,
+// before its hiddenness is asked; a spatial parent under a hidden track is refused for being hidden.
+void set_parent_refuses_a_non_spatial_parent_before_a_hidden_one() {
+    ObjectTypes types;
+    types.add("track", {"Track", false, false});
+    Fixture f(true, nullptr, true, &types);
+    f.add(1);
+    f.document.apply(Change().create("seq-1", "sequence").create_child("seq-1", "track-1", "track")
+        .create_child("track-1", "cube-2", cube_object_type));
+    check(f.parent("cube-1", "track-1").reason == "Only scene objects can be parents.",
+        "a hidden non-spatial track was not refused as a non-spatial parent");
+    check(f.parent("cube-1", "cube-2").reason == "An object cannot go under a parent that the Outliner hides.",
+        "a spatial parent under a hidden track was not refused as hidden");
+    check(f.document.parent("cube-1").empty() && !f.undo.can_undo(), "a refused Set Parent changed the document");
 }
 
 // A document may already hold a scene object under a non-spatial one. The carry rule counts spatial members only, so
@@ -1124,7 +1145,7 @@ void remembered_polls_follow_the_spatial_types() {
     f.selection.replace({"sequence-2", "cube-1"});
     check(status(set_parent_operator).enabled, "Set Parent refused a spatial sequence");
     types.add("sequence", {"Sequence", true, false});
-    check(status(set_parent_operator).disabled_reason == "Select the children, then the parent last.",
+    check(status(set_parent_operator).disabled_reason == "Only scene objects can be parented.",
         "Set Parent's remembered poll missed the registry");
     ActionContext item;
     item.item = "sequence-2";
@@ -1186,6 +1207,8 @@ int main() {
         {"set_parent_reads_a_registry_lent_after_attach", set_parent_reads_a_registry_lent_after_attach},
         {"spatial_operators_skip_or_refuse_other_types", spatial_operators_skip_or_refuse_other_types},
         {"parenting_skips_or_refuses_other_types", parenting_skips_or_refuses_other_types},
+        {"set_parent_refuses_a_non_spatial_parent_before_a_hidden_one",
+            set_parent_refuses_a_non_spatial_parent_before_a_hidden_one},
         {"a_non_spatial_ancestor_carries_nothing", a_non_spatial_ancestor_carries_nothing},
         {"remembered_polls_follow_the_spatial_types", remembered_polls_follow_the_spatial_types},
     });

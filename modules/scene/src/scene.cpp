@@ -234,8 +234,8 @@ bool hidden(const Document& document, const ObjectTypes* types, std::string_view
 // Without parameters the selected objects other than the primary go under the primary, except those that already
 // are its descendants and those whose ancestor moves too. An "object" parameter moves that object, and a "parent"
 // parameter names the parent. A parent that the Outliner hides is refused, because its new children would leave the
-// Outliner with it. A non-spatial object is refused as the "object" or the parent and skipped among the selected
-// children.
+// Outliner with it. A non-spatial object is refused as the "object" or the parent, before the parent's hiddenness, and
+// skipped among the selected children, so a selection of non-spatial children alone is refused for them.
 Parenting parenting(const Document& document, const OperatorParams& params, const Selection& selection,
         const ObjectTypes* types) {
     Parenting plan;
@@ -263,14 +263,20 @@ Parenting parenting(const Document& document, const OperatorParams& params, cons
         return plan;
     }
     std::vector<std::string> chosen;
+    // Whether a selected child was left out for being non-spatial.
+    bool skipped = false;
     if (object) chosen.push_back(*object);
     else {
-        for (const auto& id : selection.objects())
-            if (id != plan.parent && document.contains(id) && spatial(document, types, id)) chosen.push_back(id);
+        for (const auto& id : selection.objects()) {
+            if (id == plan.parent || !document.contains(id)) continue;
+            if (spatial(document, types, id)) chosen.push_back(id);
+            else skipped = true;
+        }
     }
     const auto children = in_document_order(document, chosen);
     if (!document.contains(plan.parent) || children.empty()) {
-        plan.refusal = set_parent_reason;
+        plan.refusal = skipped && children.empty() && document.contains(plan.parent) ? not_parentable_reason :
+            set_parent_reason;
         return plan;
     }
     if (hidden(document, types, plan.parent)) {
@@ -530,6 +536,8 @@ void SceneModule::attach(ModuleContext& context) {
             [&context, text, memo = std::make_shared<PollMemo>()](const Document& document,
                     const OperatorParams& params, const ActionContext& run) {
                 if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
+                if (names_a_non_spatial_object(document, params, context.types))
+                    return disabled(text(not_parentable_reason));
                 return finds_none(*memo, parented, document, params, run, context.selection, context.types) ?
                     disabled(text(clear_parent_reason)) : ActionStatus();
             });

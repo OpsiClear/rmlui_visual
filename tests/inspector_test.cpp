@@ -610,10 +610,12 @@ void driven_routing_covers_the_spatial_objects() {
 }
 
 // Properties refreshes after every time change while the time plays, so a refresh costs what the selected objects
-// hold, not the document: one selected cube among n and among 8n objects, constant against linear.
+// hold, not the document: one selected cube among n and among 8n objects, constant against linear. The fields read the
+// registry, in which the scene registers cubes, as the pane's do.
 void fields_cost_what_the_selection_holds() {
     struct Setup {
-        Fixture f;
+        ObjectTypes types;
+        Fixture f{&types};
         std::int64_t time = 0;
         explicit Setup(int n) {
             Change change;
@@ -629,7 +631,7 @@ void fields_cost_what_the_selection_holds() {
             const auto start = std::chrono::steady_clock::now();
             for (int i = 0; i < refreshes; ++i) {
                 f.view.set_time(Time{++time});
-                check(property_fields(f.view, f.selection).size() == 5, "the form lost a field");
+                check(property_fields(f.view, f.selection, nullptr, &types).size() == 5, "the form lost a field");
             }
             return Seconds(std::chrono::steady_clock::now() - start);
         }
