@@ -33,6 +33,7 @@
 #include <exception>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -53,9 +54,54 @@ void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-void draw(Studio& studio, int width = check_width, int height = check_height, int framebuffer_scale = 1) {
+void draw_once(Studio& studio, int width = check_width, int height = check_height, int framebuffer_scale = 1) {
     check(studio.draw_frame(width, height, width * framebuffer_scale, height * framebuffer_scale),
         "The studio drew no frame");
+}
+
+// Whether the loop would wait for input alone: no frame is needed and no RmlUi context asks for an update.
+bool idles(const Studio& studio) { return !studio.frame_needed() && std::isinf(studio.idle_timeout()); }
+
+// The pixels of the last frame.
+std::vector<std::uint8_t> frame_image(Studio& studio) {
+    const auto& frame = studio.gpu.frame();
+    return studio.gpu.read_pixels(frame.texture, 0, 0, frame.width, frame.height);
+}
+
+// When the loop would wait for input alone, the last frame must already show everything, so one more frame at the
+// same size changes no pixel. A studio that does not idle is left alone: a focused field blinks its caret and a
+// transition moves, and the loop draws again for them anyway.
+void idle_frame_is_stable(Studio& studio) {
+    if (!idles(studio)) return;
+    const auto before = frame_image(studio);
+    const int width = studio.frame.width, height = studio.frame.height;
+    draw_once(studio, width, height, studio.gpu.frame().width / width);
+    const auto after = frame_image(studio);
+    if (after == before) return;
+    std::size_t first = 0;
+    while (first < after.size() && first < before.size() && after[first] == before[first]) ++first;
+    const auto pixel = first / 4, row_width = static_cast<std::size_t>(studio.gpu.frame().width);
+    throw std::runtime_error("An idle frame was stale: the next frame differs first at (" +
+        std::to_string(pixel % row_width) + ", " + std::to_string(pixel / row_width) + ")");
+}
+
+// Draws a frame, and when the studio then idles, checks that the frame was not stale.
+void draw(Studio& studio, int width = check_width, int height = check_height, int framebuffer_scale = 1) {
+    draw_once(studio, width, height, framebuffer_scale);
+    idle_frame_is_stable(studio);
+}
+
+// Checks that the studio idles after a step, and that its last frame was not stale.
+void expect_idle(Studio& studio, const char* failure) {
+    check(idles(studio), failure);
+    idle_frame_is_stable(studio);
+}
+
+// Draws the frames that a step still asks for, at most two, as when a Quick Pick closes or a tick publishes context
+// keys after the frame recorded what it shows, and then checks that the studio idles.
+void expect_settles(Studio& studio, const char* failure) {
+    for (int frames = 0; frames < 2 && studio.frame_needed(); ++frames) draw(studio);
+    expect_idle(studio, failure);
 }
 
 // A primary-button click through the workbench: down on one frame and up on the next, with Ctrl or Shift held when
@@ -433,6 +479,7 @@ void check_menus(Studio& studio, GLFWwindow* window) {
     workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
     draw(studio);
     check(!workbench.quick_pick_open() && !studio.menu, "Menus: Escape did not close the Edit menu");
+    expect_settles(studio, "Menus: the studio did not idle after the menu bar's menus closed");
 }
 
 // The opaque color of a content pane's pixel well inside the pane that holds an element, away from its text.
@@ -659,10 +706,19 @@ void check_viewport_selection(Studio& studio, const Vec3& first_at, const Vec3& 
     // Click select. A click on cube-1's pixel selects it, and the frame that follows tints it. The Outliner's anchor
     // moves to cube-1, so a Shift+click on cube-2's row ranges from cube-1.
     click_row(studio, outliner_bounds(studio, "cube-2"));
+    // The frame after the click shows the new selection in the Outliner's rows, although it highlights them after its
+    // last placement, and the loop then waits on that frame.
+    const auto outliner = studio.workbench.collection_bounds(outliner_view);
+    const auto rows_before = frame_pixels(studio, outliner);
     view_click(surface, composited(studio, first));
     check(selection.objects == Objects{"cube-1"} && selection.primary == "cube-1",
         "Click select: a click on cube-1's pixel did not select cube-1");
-    draw(studio);
+    draw_once(studio);
+    const auto rows_after = frame_pixels(studio, outliner);
+    check(idles(studio) && rows_after != rows_before, "Click select: the frame after the click did not idle");
+    draw_once(studio);
+    check(frame_pixels(studio, outliner) == rows_after,
+        "Click select: the Outliner's rows showed the viewport click's selection only in a later frame");
     check(tinted(read(studio, view->texture(), first)) && !tinted(read(studio, view->texture(), second)),
         "Click select: the frame after the click does not tint cube-1 alone");
     click_row(studio, outliner_bounds(studio, "cube-2"), false, true);
@@ -677,6 +733,9 @@ void check_viewport_selection(Studio& studio, const Vec3& first_at, const Vec3& 
     // Box select. B arms a box, and the drag shows the marquee in the focus border's color instead of orbiting.
     const auto camera = view->camera();
     view_key(surface, Rml::Input::KI_B);
+    draw(studio);
+    check(surface.IsClassSet("box-select"), "Box select: B did not arm a box");
+    expect_settles(studio, "Box select: the studio did not idle with a box armed");
     const auto from = composited(studio, {std::min(first[0], second[0]) - 12, std::min(first[1], second[1]) - 12});
     const auto to = composited(studio, {std::max(first[0], second[0]) + 12, std::max(first[1], second[1]) + 12});
     Rml::Dictionary parameters;
@@ -994,6 +1053,7 @@ void check_editor_tab(Studio& studio, GLFWwindow* window) {
     check(controller.editor_menu_open() && workbench.quick_pick_bounds("split-right").height > 0 &&
         workbench.quick_pick_bounds(add_object_operator).height == 0,
         "Editor tab: the tab menu did not survive a frame, or the palette was placed over it");
+    expect_settles(studio, "Editor tab: the studio did not idle with the tab menu open");
     choose(studio, "split-right");
     draw(studio);
     const auto views = studio.viewport.views();
@@ -1008,6 +1068,7 @@ void check_editor_tab(Studio& studio, GLFWwindow* window) {
         "Editor tab: the two tabs and their views are not side by side");
     check(shows_object_at(studio, *first, cube) && shows_object_at(studio, copy, cube),
         "Editor tab: the two views do not both show the cube");
+    expect_settles(studio, "Editor tab: the studio did not idle with two split views");
 
     // A drag in the right view orbits its camera alone and leaves the left view's pixels unchanged.
     const auto camera = first->camera();
@@ -1076,6 +1137,7 @@ void check_editor_tab(Studio& studio, GLFWwindow* window) {
         controller.editors().active_groups().size() == 1 && editor_tab(studio, "viewport.2").empty() &&
         first->texture_width() == std::lround(studio.view_bounds.width) && shows_object_at(studio, *first, cube),
         "Editor tab: closing the copy did not restore one view at full width");
+    expect_settles(studio, "Editor tab: the studio did not idle after the tab menu closed the copy");
 
     // Closing the last Viewport tab empties the editor area, and Viewport in the View menu opens it again.
     context_click(studio, workbench.bounds(editor_tab(studio, viewport_view)));
@@ -1183,6 +1245,7 @@ void check_failures(Studio& studio, std::vector<std::string>& logged) {
     check(shows_alert(studio, "The second commit failed." + made) &&
         shown_alert().find("The second commit failed.") != std::string::npos && !studio.frame_needed(),
         "Failures: the second of two failed commits did not show as the alert");
+    expect_idle(studio, "Failures: the studio did not idle once the alerts settled");
     expect_logged(logged, std::vector<std::string>{"A command failed: The first commit failed",
         "A command failed: The second commit failed"}, "Failures: the two failed commits were not both logged");
 
@@ -1208,6 +1271,7 @@ void check_failures(Studio& studio, std::vector<std::string>& logged) {
     expect_logged(logged, failed, "Failures: the Ctrl+drag's exception was not logged");
     check(std::find(logged.begin(), logged.end(), failed) == logged.end(),
         "Failures: the ended Ctrl+drag failed again on a later move");
+    expect_settles(studio, "Failures: the studio did not idle with the Ctrl+drag's alert");
 
     // The Outliner's Add Cube, which its empty state offers.
     check(actions.invoke(select_all_action) && actions.invoke(delete_object_operator) && document.objects().empty(),
@@ -1259,10 +1323,8 @@ void check_failures(Studio& studio, std::vector<std::string>& logged) {
         "Failures: the alert did not show the reason's $( as text after the one warning icon");
     studio.alert.clear();
     draw(studio);
+    expect_settles(studio, "Failures: the studio did not idle after the alert was dismissed");
 }
-
-// Whether the loop would wait for input alone: no frame is needed and no RmlUi context asks for an update.
-bool idles(const Studio& studio) { return !studio.frame_needed() && std::isinf(studio.idle_timeout()); }
 
 // Whether the loop would wait at most until the next caret blink, which RmlUi toggles every 0.7 s.
 bool waits_for_blink(const Studio& studio) {
@@ -1292,11 +1354,29 @@ Callback installed(GLFWwindow* window, Callback (*set)(GLFWwindow*, Callback)) {
 // loop wait only until its caret blinks.
 void check_idle(Studio& studio, GLFWwindow* window) {
     auto& actions = studio.actions;
+    // The loop's wait: a needed frame and a delay of 0 draw at once, a positive delay is the wait, and a NaN or
+    // negative delay draws at once only once in a row and then waits for input alone.
+    const double inf = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
+    check(loop_wait(true, inf, false) == 0 && loop_wait(true, .5, true) == 0, "Loop wait: a needed frame waited");
+    check(loop_wait(false, 0, false) == 0 && loop_wait(false, 0, true) == 0, "Loop wait: a delay of 0 waited");
+    check(loop_wait(false, 1e-9, false) == 1e-9 && loop_wait(false, .7, true) == .7,
+        "Loop wait: a positive delay was not the wait");
+    check(std::isinf(loop_wait(false, inf, false)), "Loop wait: an infinite delay did not wait for input alone");
+    check(loop_wait(false, nan, false) == 0 && std::isinf(loop_wait(false, nan, true)),
+        "Loop wait: a NaN delay did not draw once and then wait for input alone");
+    check(loop_wait(false, -1, false) == 0 && std::isinf(loop_wait(false, -1, true)),
+        "Loop wait: a negative delay did not draw once and then wait for input alone");
     for (int frames = 0; frames < 3; ++frames) draw(studio);
     check(idles(studio), "Idle: three frames without input left a frame to draw or an update to wait for");
+    check(studio.next_step(true, false).step == LoopStep::Wait && studio.next_step(false, true).step == LoopStep::Wait,
+        "Loop: an idle studio or an empty size did not wait for events");
+    const auto retry = studio.next_step(false, false);
+    check(retry.step == LoopStep::WaitTimeout && retry.timeout > 0 && retry.timeout < 1,
+        "Loop: a frame the surface could not take was not retried shortly");
 
     check(actions.invoke(add_object_operator), "Edit wakes: Add Cube did not run");
-    check(studio.frame_needed() && studio.idle_timeout() == 0, "Edit wakes: the edit did not ask for a frame");
+    check(studio.frame_needed() && studio.idle_timeout() == 0 && studio.next_step(true, false).step == LoopStep::Poll,
+        "Edit wakes: the edit did not ask for a frame");
     draw(studio);
     check(idles(studio), "Edit wakes: the frame after the edit left another frame to draw");
 
@@ -1315,7 +1395,9 @@ void check_idle(Studio& studio, GLFWwindow* window) {
     const auto framebuffer = installed(window, glfwSetFramebufferSizeCallback);
     const auto scale = installed(window, glfwSetWindowContentScaleCallback);
     const auto focus = installed(window, glfwSetWindowFocusCallback);
-    check(refresh && size && framebuffer && scale && focus, "Window events: the studio installed no window callbacks");
+    const auto close = installed(window, glfwSetWindowCloseCallback);
+    check(refresh && size && framebuffer && scale && focus && close,
+        "Window events: the studio installed no window callbacks");
     glfwPollEvents();
     draw(studio);
     check(idles(studio), "Window events: the frame after the polled events left another frame to draw");
@@ -1336,8 +1418,15 @@ void check_idle(Studio& studio, GLFWwindow* window) {
         [&] { framebuffer(window, check_width, check_height); });
     wakes("Window events: a content scale change did not ask for one frame", [&] { scale(window, 1, 1); });
     wakes("Window events: a focus change did not ask for one frame", [&] { focus(window, GLFW_TRUE); });
+    // A close request wakes the loop, which then closes instead of waiting. GLFW sets the flag before the callback.
+    close(window);
+    glfwSetWindowShouldClose(window, GLFW_TRUE);
+    check(studio.frame_needed() && studio.next_step(true, false).step == LoopStep::Close &&
+        studio.next_step(false, true).step == LoopStep::Close, "Window events: a close request did not end the loop");
+    glfwSetWindowShouldClose(window, GLFW_FALSE);
     glfwPollEvents();
     draw(studio);
+    check(idles(studio), "Window events: the frames after the window events did not idle");
 
     // A focused Properties field and the open Command Palette blink their carets.
     studio.selection.select("cube-1");
@@ -1346,22 +1435,29 @@ void check_idle(Studio& studio, GLFWwindow* window) {
     check(name && name->Focus(), "Caret: the name field did not take focus");
     draw(studio);
     check(waits_for_blink(studio), "Caret: a focused Properties field did not wait for its caret blink");
+    const auto blink = studio.next_step(true, false);
+    check(blink.step == LoopStep::WaitTimeout && blink.timeout == studio.idle_timeout(),
+        "Caret: the loop does not wait for the caret's blink");
     name->Blur();
     draw(studio);
     check(idles(studio), "Caret: leaving the field left an update to wait for");
     check(studio.shortcut(GLFW_KEY_P, GLFW_PRESS, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT), "Caret: no Command Palette");
-    // The frame that shows the palette publishes the context keys of an open Quick Pick after placing the side bars,
-    // so it asks for one more frame.
-    settles_in_two_frames(studio, "Caret: the frame that opened the palette did not ask for one more frame");
+    // The frame that shows the palette publishes the context keys of an open Quick Pick before the studio records what
+    // it shows, so it needs no second frame.
+    draw(studio);
     check(waits_for_blink(studio), "Caret: the Command Palette's field did not wait for its caret blink");
     studio.workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    // The frame that takes the dismissed palette's result closes it after its placements, so it asks for one more.
     draw(studio);
-    check(!studio.workbench.quick_pick_open() && idles(studio), "Caret: the closed palette left an update to wait for");
+    check(!studio.workbench.quick_pick_open() && studio.frame_needed(),
+        "Caret: closing the palette did not ask for the frame that shows the workbench without it");
+    draw(studio);
+    check(idles(studio), "Caret: the closed palette left an update to wait for");
 
     // The document is empty again for the steps that follow.
     check(actions.invoke("edit.undo") && studio.document.objects().empty(), "Idle: undo did not remove cube-1");
-    // The undo empties the selection, and the frame's tick publishes the new selection count after placing the side
-    // bars, so it asks for one more frame.
+    // The undo empties the selection, and the frame's tick publishes the new selection count after the frame recorded
+    // what it shows, so it asks for one more frame.
     settles_in_two_frames(studio, "Idle: the frame after the undo did not ask for one more frame");
     check(idles(studio), "Idle: the frames after the undo left another frame to draw");
 }
@@ -1626,6 +1722,24 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     check(!studio.frame_requested && studio.keys.get(selection_count_key) == ContextValue{2.0} &&
         actions.status(clear_selection_action).enabled,
         "Multi-select: the scene's tick did not publish a count of 2 or asked for another frame");
+    // A document change with both selected rebuilds the Outliner's rows, and the frame that shows it highlights both
+    // rows in its own pixels, so the loop can wait on it.
+    const auto outliner_rows = workbench.collection_bounds(outliner_view);
+    check(bool(studio.operators.run(rename_object_operator,
+        {{"object", std::string("cube-2")}, {"name", std::string("Cube Two")}})),
+        "Multi-select: cube-2 was not renamed");
+    draw_once(studio);
+    const auto settled = frame_pixels(studio, outliner_rows);
+    check(selected_rows() == std::vector<std::string>{"Box, cube", "Cube Two, cube"} && idles(studio),
+        "Multi-select: the renamed rows do not both show as selected, or the frame did not idle");
+    draw_once(studio);
+    check(frame_pixels(studio, outliner_rows) == settled,
+        "Multi-select: the Outliner's rows after a document change showed the selection only in a later frame");
+    check(bool(studio.operators.run(rename_object_operator,
+        {{"object", std::string("cube-2")}, {"name", std::string("Cube 2")}})),
+        "Multi-select: cube-2 did not get its name back");
+    draw(studio);
+    expect_idle(studio, "Multi-select: the studio did not idle with both cubes selected");
     check(actions.invoke(clear_selection_action) && studio.selection.empty(),
         "Multi-select: Clear Selection did not clear the selection");
     draw(studio);

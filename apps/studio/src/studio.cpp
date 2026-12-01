@@ -113,6 +113,7 @@ struct WindowWake {
     GLFWframebuffersizefun framebuffer = nullptr;
     GLFWwindowcontentscalefun scale = nullptr;
     GLFWwindowfocusfun focus = nullptr;
+    GLFWwindowclosefun close = nullptr;
 };
 
 std::unordered_map<GLFWwindow*, WindowWake>& window_wakes() {
@@ -142,6 +143,8 @@ void install_window_wakes(Studio& studio) {
     wake.framebuffer = glfwSetFramebufferSizeCallback(window, wake_on<&WindowWake::framebuffer, int, int>);
     wake.scale = glfwSetWindowContentScaleCallback(window, wake_on<&WindowWake::scale, float, float>);
     wake.focus = glfwSetWindowFocusCallback(window, wake_on<&WindowWake::focus, int>);
+    // A close request that Windows sends as a message does not end a wait by itself.
+    wake.close = glfwSetWindowCloseCallback(window, wake_on<&WindowWake::close>);
 }
 
 void remove_window_wakes(Studio& studio) {
@@ -153,6 +156,7 @@ void remove_window_wakes(Studio& studio) {
     glfwSetFramebufferSizeCallback(studio.window, wake.framebuffer);
     glfwSetWindowContentScaleCallback(studio.window, wake.scale);
     glfwSetWindowFocusCallback(studio.window, wake.focus);
+    glfwSetWindowCloseCallback(studio.window, wake.close);
     window_wakes().erase(found);
 }
 
@@ -163,6 +167,7 @@ StudioShown shown_now(const Studio& studio) {
     shown.undo_state = studio.undo.state();
     shown.keys = studio.keys.revision();
     shown.reports = studio.reports;
+    shown.quick_pick = studio.workbench.quick_pick_open() ? studio.workbench.quick_pick_session() : 0;
     shown.selection = studio.selection;
     shown.alert = studio.alert;
     shown.layout = studio.layout.serialize();
@@ -175,9 +180,12 @@ StudioShown shown_now(const Studio& studio) {
 
 bool same(const StudioShown& a, const StudioShown& b) {
     return a.revision == b.revision && a.undo_state == b.undo_state && a.keys == b.keys && a.reports == b.reports &&
-        a.selection == b.selection && a.alert == b.alert && a.layout == b.layout &&
+        a.quick_pick == b.quick_pick && a.selection == b.selection && a.alert == b.alert && a.layout == b.layout &&
         a.pending_focus == b.pending_focus && a.light == b.light && a.scale == b.scale && a.contrast == b.contrast;
 }
+
+// Seconds before a frame that the window surface could not take is tried again.
+constexpr double redraw_retry = .05;
 
 // Seconds until the workbench's or the content's RmlUi context needs an update, counted from its last update.
 double update_delay(const Studio& studio) {
@@ -486,8 +494,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     jobs.drain();
     if (width <= 0 || height <= 0 || framebuffer_width <= 0 || framebuffer_height <= 0) return false;
     if (!gpu.begin_frame(framebuffer_width, framebuffer_height)) return false;
-    // The parts placed before the dispatch show this, and frame_needed() asks for another frame when it changes.
-    shown = shown_now(*this);
+    delay_was_invalid = !(update_delay(*this) >= 0);
     frame.width = width;
     frame.height = height;
     frame.framebuffer_scale = static_cast<float>(framebuffer_width) / static_cast<float>(width);
@@ -525,6 +532,9 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
 
     // A change of the undo state, such as a later edit or an undo, outdates the alert.
     if (!alert.empty() && undo.state() != alert_state) alert.clear();
+    // The parts placed before the dispatch show this, and frame_needed() asks for another frame when it changes. It is
+    // taken after present() synced the context keys and after the outdated alert went, which this frame shows.
+    shown = shown_now(*this);
     workbench.place_status_bar(geometry.status_bar, status_bar(undo, alert));
 
     run_commands(*this);
@@ -546,6 +556,8 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         controller.place_editors(workbench, view_bounds);
     } else {
         for (auto* view : viewport.views()) view->hide();
+        // The controller closes the tab menu it holds in the next dispatch, which learns that no editors were placed.
+        frame_requested = frame_requested || controller.editor_menu_open();
     }
     const auto views = viewport.views();
     render_requested = render_requested && std::any_of(views.begin(), views.end(),
@@ -564,11 +576,27 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     return true;
 }
 
-bool Studio::frame_needed() const {
-    return frame_requested || woken || !same(shown, shown_now(*this)) || update_delay(*this) <= 0;
+double loop_wait(bool frame_needed, double delay, bool delay_was_invalid) {
+    if (frame_needed) return 0;
+    if (std::isnan(delay) || delay < 0) return delay_was_invalid ? std::numeric_limits<double>::infinity() : 0;
+    return delay;
 }
 
-double Studio::idle_timeout() const { return frame_needed() ? 0 : update_delay(*this); }
+bool Studio::frame_needed() const { return idle_timeout() == 0; }
+
+double Studio::idle_timeout() const {
+    const bool changed = frame_requested || woken || !same(shown, shown_now(*this));
+    return loop_wait(changed, update_delay(*this), delay_was_invalid);
+}
+
+LoopDecision Studio::next_step(bool drawn, bool empty) const {
+    if (glfwWindowShouldClose(window)) return {LoopStep::Close};
+    if (!drawn) return empty ? LoopDecision{LoopStep::Wait} : LoopDecision{LoopStep::WaitTimeout, redraw_retry};
+    const double wait = idle_timeout();
+    if (wait <= 0) return {LoopStep::Poll};
+    if (std::isinf(wait)) return {LoopStep::Wait};
+    return {LoopStep::WaitTimeout, wait};
+}
 
 bool Studio::shortcut(int key, int action, int mods) {
     constexpr int modifiers = GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER;

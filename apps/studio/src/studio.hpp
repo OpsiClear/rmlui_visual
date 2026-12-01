@@ -44,11 +44,29 @@ struct StudioOptions {
 // or between frames, needs another frame.
 struct StudioShown {
     std::uint64_t revision = 0, undo_state = 0, keys = 0, reports = 0;
+    // The open Quick Pick's session, or 0 while none is open. Opening or closing it changes the context keys and the
+    // workbench's focus, which the next frame's placements show.
+    std::uint64_t quick_pick = 0;
     Selection selection;
     std::string alert, layout, pending_focus;
     bool light = false;
     float scale = 1;
     std::optional<ContrastColors> contrast;
+};
+
+// The loop's wait after a frame, in seconds: 0 draws the next frame at once, and infinity waits for input alone. A
+// needed frame and a delay of 0 draw at once, and a positive delay is the wait. A delay that is NaN or negative is no
+// valid wait, so it draws at once only when the last frame did not already start with one, and otherwise waits for
+// input alone. A broken delay never spins and never reaches GLFW as a timeout.
+double loop_wait(bool frame_needed, double delay, bool delay_was_invalid);
+
+// What run_studio() does after a frame.
+enum class LoopStep { Close, Poll, Wait, WaitTimeout };
+
+struct LoopDecision {
+    LoopStep step = LoopStep::Wait;
+    // Seconds for WaitTimeout.
+    double timeout = 0;
 };
 
 // The studio's host state. ~Studio() releases the input router, restores the window callbacks it replaced, detaches the
@@ -57,8 +75,9 @@ struct StudioShown {
 struct Studio {
     GLFWwindow* window;
     // Whether something outside the frames asks for one: the job system's wake callback sets it from a worker thread
-    // when a completion is ready, and the window's refresh, size, framebuffer size, content scale and focus callbacks
-    // set it. draw_frame() clears it. Declared before jobs, whose callback may set it until the JobSystem is gone.
+    // when a completion is ready, and the window's refresh, size, framebuffer size, content scale, focus and close
+    // callbacks set it. draw_frame() clears it. Declared before jobs, whose callback may set it until the JobSystem is
+    // gone.
     std::atomic<bool> woken{false};
     // Work off the UI thread. Declared before the modules; draw_frame() drains its completions first. Its wake
     // callback posts an empty GLFW event, so GLFW stays initialized until the studio is destroyed.
@@ -114,6 +133,8 @@ struct Studio {
     bool present_editors = true;
     // What the last drawn frame showed in the parts it placed before its dispatch.
     StudioShown shown;
+    // Whether the RmlUi update delay was NaN or negative when the last frame started.
+    bool delay_was_invalid = false;
 
     // Throws GpuUnavailable without a Vulkan adapter. The font's bytes outlive the studio.
     Studio(GLFWwindow* window, const std::vector<unsigned char>& font, StudioOptions options = {});
@@ -127,10 +148,14 @@ struct Studio {
     // Whether the next frame must be drawn without waiting: a module asked for one, a job completion is ready, a window
     // event or a change since the last frame placed its parts needs one, or RmlUi needs an update now.
     bool frame_needed() const;
-    // Seconds the loop may wait for input before drawing; infinity waits for input alone. It is 0 when frame_needed(),
-    // and otherwise the time until the workbench's or the content's RmlUi context needs an update, as for a caret
-    // blink or a transition, counted from the last frame's updates.
+    // Seconds the loop may wait for input before drawing; infinity waits for input alone. It is loop_wait() of whether
+    // something changed and of the time until the workbench's or the content's RmlUi context needs an update, as for
+    // a caret blink or a transition, counted from the last frame's updates.
     double idle_timeout() const;
+    // What the loop does after a frame that drew or did not, and whose size was empty or not: close once the window
+    // should close, wait for events after an empty size, retry shortly after a frame the surface could not take, and
+    // otherwise poll, wait or wait with a timeout as idle_timeout() says.
+    LoopDecision next_step(bool drawn, bool empty) const;
     // The GlfwInputOptions::key handler. Ctrl+Z runs edit.undo, Ctrl+Shift+Z runs edit.redo and Ctrl+Shift+P opens the
     // Command Palette. Undo and redo run through the prompt's guard, so an exception shows as the alert. Returns true
     // for those keys.

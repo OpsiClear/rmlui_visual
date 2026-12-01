@@ -5,7 +5,6 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
-#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -19,8 +18,6 @@ namespace {
 using namespace rmlui_visual;
 
 constexpr int window_width = 1280, window_height = 800;
-// Seconds before a frame that the window surface could not take is tried again.
-constexpr double redraw_retry = .05;
 
 // Draws a frame, then polls for events when another frame is needed, and otherwise waits for input, a job completion
 // or a window event, or until RmlUi's next update for a caret blink or a transition. A minimized window has no
@@ -34,16 +31,12 @@ int run_studio(GLFWwindow* window, const std::vector<unsigned char>& font) {
         const bool empty = width <= 0 || height <= 0 || framebuffer_width <= 0 || framebuffer_height <= 0;
         const bool drawn = studio.draw_frame(width, height, framebuffer_width, framebuffer_height);
         // Exit asks the window to close from inside the frame, which waiting would delay until the next event.
-        if (glfwWindowShouldClose(window)) break;
-        if (!drawn) {
-            if (empty) glfwWaitEvents();
-            else glfwWaitEventsTimeout(redraw_retry);
-        } else if (studio.frame_needed()) {
-            glfwPollEvents();
-        } else if (const double timeout = studio.idle_timeout(); std::isinf(timeout)) {
-            glfwWaitEvents();
-        } else {
-            glfwWaitEventsTimeout(timeout);
+        const auto next = studio.next_step(drawn, empty);
+        switch (next.step) {
+        case LoopStep::Close: return 0;
+        case LoopStep::Poll: glfwPollEvents(); break;
+        case LoopStep::Wait: glfwWaitEvents(); break;
+        case LoopStep::WaitTimeout: glfwWaitEventsTimeout(next.timeout); break;
         }
     }
     return 0;

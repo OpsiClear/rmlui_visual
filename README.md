@@ -874,16 +874,19 @@ Properties commit shows its reason as an alert in the status bar until a
 click dismisses it or the undo state changes.
 
 The studio draws frames only when something changed. After each frame,
-`frame_needed()` says whether to draw the next one at once: a module's tick
-asked for one, a job completion is ready, a window event arrived, or the
-document, undo state, selection, alert, layout, context keys, theme or a
-pending focus request changed since the frame placed its side bars and status
-bar. Otherwise the loop waits for events for `idle_timeout()` seconds, the
-time until the workbench's or the content's RmlUi context needs an update,
-which is infinite when nothing animates. A text caret keeps blinking and
-transitions finish. Input wakes the loop by itself. The `JobSystem` wake
-callback and the window's refresh, size, framebuffer size, content scale and
-focus callbacks post an empty event.
+`next_step()` tells the loop to close, poll, wait for events or wait with a
+timeout. `frame_needed()` says whether to draw the next frame at once: a
+module's tick asked for one, a job completion is ready, a window event
+arrived, or the document, undo state, selection, alert, layout, context keys,
+open Quick Pick, theme or a pending focus request changed since the frame
+placed its side bars and status bar. Otherwise the loop waits for events for
+`idle_timeout()` seconds, the time until the workbench's or the content's
+RmlUi context needs an update, which is infinite when nothing animates. A text
+caret keeps blinking and transitions finish. `loop_wait()` turns a NaN or
+negative delay into one immediate frame and then a wait for input, so it never
+spins. Input wakes the loop by itself. The `JobSystem` wake callback and the
+window's refresh, size, framebuffer size, content scale, focus and close
+callbacks post an empty event.
 
 ```sh
 build-dawn/Release/rmlui_visual_studio examples/notes/resources/IBMPlexSans-Regular.ttf
