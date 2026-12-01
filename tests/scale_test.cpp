@@ -26,11 +26,11 @@ Trial timed(std::function<void()> setup, std::function<void()> run) {
     };
 }
 
-// The fastest of three runs of large over the fastest of three of small, with the runs interleaved so a busy moment
-// of the machine slows both. Cases are sized so the small run takes at least 2 ms in Release.
-double ratio(const Trial& small, const Trial& large) {
+// The fastest of the given number of runs of large over the fastest of as many of small, with the runs interleaved so
+// a busy moment of the machine slows both. Cases are sized so the small run takes at least 2 ms in Release.
+double ratio(const Trial& small, const Trial& large, int runs = 3) {
     double best_small = 1e9, best_large = 1e9;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < runs; ++i) {
         best_small = std::min(best_small, small());
         best_large = std::min(best_large, large());
     }
@@ -76,10 +76,11 @@ struct Fixture {
     ~Fixture() { scene.detach(context); }
 };
 
-// Four times the size may cost at most eight times as long: linear work takes about 4, quadratic about 16. A trial
-// keeps what it prepares alive, so both sizes exist while their runs interleave.
-void linear(const char* what, const std::function<Trial(int)>& prepare, int size = 20000) {
-    check(ratio(prepare(size), prepare(4 * size)) < 8, what);
+// Eight times the size may cost at most 24 times as long, in the best of five runs: linear work takes about 8, or 10
+// to 14 as the larger size outgrows the caches, and quadratic work about 64. A trial keeps what it prepares alive, so
+// both sizes exist while their runs interleave.
+void linear(const char* what, const std::function<Trial(int)>& prepare, int size = 10000) {
+    check(ratio(prepare(size), prepare(8 * size), 5) < 24, what);
 }
 
 // Eight times the size may cost at most three times as long: constant work takes about 1, linear about 8.
@@ -97,12 +98,12 @@ int main() {
             linear("Select All is not linear", [](int n) {
                 auto f = std::make_shared<Fixture>(n);
                 return timed([] {}, [f] {
-                    for (int i = 0; i < 128; ++i) {
+                    for (int i = 0; i < 256; ++i) {
                         f->selection.clear();
                         f->actions.invoke(select_all_action);
                     }
                 });
-            }, 500);
+            }, 250);
         }},
         {"select_all_of_shown_objects_is_linear", [] {
             // Half the objects are hidden children of the other half.
