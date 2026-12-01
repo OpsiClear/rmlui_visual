@@ -561,8 +561,9 @@ void replace_document(Studio& studio, Document&& next, const std::filesystem::pa
 }
 
 // Commits the draft of a focused field in the content, such as a Properties field, as leaving the field does, so a
-// save holds what the field shows. Returns false, with the reason shown as the alert, when the draft was refused. A
-// refusal that was queued before and not shown yet aborts the save too.
+// save holds what the field shows, and New, Open and Exit count a typed draft as an unsaved change. Returns false, with
+// the reason shown as the alert, when the draft was refused. A refusal that was queued before and not shown yet aborts
+// the command too.
 bool commit_focused_field(Studio& studio) {
     auto* focused = studio.content ? studio.content->GetFocusElement() : nullptr;
     if (!dynamic_cast<Rml::ElementFormControl*>(focused)) return true;
@@ -664,6 +665,7 @@ void ask_unsaved(Studio& studio, Then proceed, Then again, Then ended = {}) {
 void new_document(Studio& studio) { replace_document(studio, Document(), {}); }
 
 void request_new(Studio& studio) {
+    if (!commit_focused_field(studio)) return;
     if (!studio.undo.modified()) return new_document(studio);
     ask_unsaved(studio, [&studio] { new_document(studio); }, [&studio] { request_new(studio); });
 }
@@ -673,6 +675,7 @@ void start_open(Studio& studio, const std::filesystem::path& file) {
 }
 
 void request_open(Studio& studio, const std::filesystem::path& file) {
+    if (!commit_focused_field(studio)) return;
     if (!studio.undo.modified()) return start_open(studio, file);
     ask_unsaved(studio, [&studio, file] { start_open(studio, file); }, [&studio, file] { request_open(studio, file); });
 }
@@ -686,15 +689,17 @@ void ask_open(Studio& studio) {
     });
 }
 
-// Exit and a request to close the window. An unmodified document closes at once. Unsaved changes ask Save, Don't Save
-// or Cancel, once while the question is open: Save closes after the save succeeded, Don't Save closes, and Cancel or
-// Escape keeps the window open. A request made while a file job runs waits for the job's completion.
+// Exit and a request to close the window. A focused field's draft commits first, and a refused one keeps the window
+// open with its reason. An unmodified document then closes at once. Unsaved changes ask Save, Don't Save or Cancel,
+// once while the question is open: Save closes after the save succeeded, Don't Save closes, and Cancel or Escape keeps
+// the window open. A request made while a file job runs waits for the job's completion.
 void request_exit(Studio& studio) {
     if (studio.exit_question) return;
     if (file_busy(studio)) {
         studio.close_pending = true;
         return;
     }
+    if (!commit_focused_field(studio)) return;
     if (!studio.undo.modified()) return glfwSetWindowShouldClose(studio.window, GLFW_TRUE);
     studio.exit_question = true;
     ask_unsaved(studio, [&studio] { glfwSetWindowShouldClose(studio.window, GLFW_TRUE); },

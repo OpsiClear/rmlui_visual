@@ -1776,6 +1776,29 @@ void check_exit(Studio& studio, GLFWwindow* window, const std::filesystem::path&
     keep_open();
     studio.alert.clear();
     draw(studio);
+
+    // Exit commits a focused field's draft before it tests for unsaved changes, so a draft typed on a clean document
+    // asks instead of being lost. A refused draft keeps the window open and says why.
+    check(studio.document.contains("cube-1"), "Exit: cube-1 is missing");
+    studio.selection.select("cube-1");
+    draw(studio);
+    auto* location = field(studio, "inspector-location-x");
+    check(location && location->Focus() && !undo.modified(), "Exit: Location X did not take focus");
+    location->SetValue("9");
+    check(actions.invoke("studio.exit") && !closing() && studio.prompt.active() &&
+        transform_of(studio, "cube-1").translation.x == 9, "Exit: Exit did not commit the draft and ask");
+    draw(studio);
+    choose(studio, "Cancel");
+    check(!closing() && undo.modified() && actions.invoke("edit.undo") && !undo.modified(),
+        "Exit: Cancel closed, or the committed draft did not undo");
+    draw(studio);
+    location = field(studio, "inspector-location-x");
+    check(location && location->Focus(), "Exit: Location X did not take focus again");
+    location->SetValue("abc");
+    check(actions.invoke("studio.exit") && !closing() && !studio.prompt.active() &&
+        studio.alert == "Enter a finite number.", "Exit: a refused draft closed or did not say why");
+    studio.alert.clear();
+    draw(studio);
 }
 
 // Loads that land while the user works. A load applies when the undo state did not change while the file loaded, and
@@ -2285,6 +2308,35 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
         "Draft: a refused draft did not abort the save with its reason");
     studio.alert.clear();
     draw(studio);
+
+    // Open commits a focused field's draft before it tests for unsaved changes, so a draft typed on a clean document
+    // asks Save, Don't Save or Cancel instead of being lost. A refused draft aborts the Open with its reason.
+    {
+        WorkingDirectory working(dir);
+        location = field(studio, "inspector-location-x");
+        check(location && location->Focus() && !undo.modified(), "Draft: Location X did not take focus before Open");
+        location->SetValue("8");
+        ask_with(studio, GLFW_KEY_O, ctrl, "Draft: Ctrl+O with a draft did not ask for a path");
+        answer(studio, U"draft.rvis-project");
+        check(studio.prompt.active() && studio.prompt.prompt().placeholder == "Save changes to draft?" &&
+            transform_of(studio, "cube-1").translation.x == 8 && studio.file_operation == FileOperation::None,
+            "Draft: Open did not commit the draft and ask about the unsaved change");
+        choose(studio, "Don't Save");
+        finish_file_job(studio, "Draft: the Open after Don't Save did not complete");
+        check(transform_of(studio, "cube-1").translation.x == 7 && !undo.modified(),
+            "Draft: Don't Save did not open the file");
+        studio.selection.select("cube-1");
+        draw(studio);
+        location = field(studio, "inspector-location-x");
+        check(location && location->Focus(), "Draft: Location X did not take focus before the refused Open");
+        location->SetValue("abc");
+        ask_with(studio, GLFW_KEY_O, ctrl, "Draft: Ctrl+O with a refused draft did not ask for a path");
+        answer(studio, U"draft.rvis-project");
+        check(!studio.prompt.active() && studio.file_operation == FileOperation::None &&
+            studio.alert == "Enter a finite number.", "Draft: a refused draft did not abort the Open with its reason");
+        studio.alert.clear();
+        draw(studio);
+    }
 
     check_exit(studio, window, dir);
     check_loads(studio, logged, saved, saved_text);
