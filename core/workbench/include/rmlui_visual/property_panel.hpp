@@ -79,7 +79,8 @@ struct PropertyValidation {
 // before key states. The button holds only the key glyph, which Workbench::theme_stylesheet() styles and centers; the
 // button has no size, color or tab index until the host's sheet gives it them. A click reaches the host's listeners
 // like any other control's event, and one on the glyph targets the button. The button of a disabled field carries
-// disabled="disabled", and the host ignores its clicks.
+// disabled="disabled", and the host ignores its clicks. The "-key" suffix is reserved: a field ID must not end in
+// "-key", so that "<field id>-<suffix>-key" never names another field's button.
 std::string property_panel_markup(const std::vector<PropertyField>& fields);
 std::string property_field_markup(const PropertyField& field);
 
@@ -98,7 +99,8 @@ std::string time_draft(std::int64_t flicks, PropertyFrameRate rate);
 // is std::int64_t flicks: the first flick at or after the exact time of that many frames (the ceiling of the exact
 // product, before zero too). A frame holds the times from its start up to the next frame's start, so a typed whole
 // frame lands in that frame at every rate whose frame lasts at least a flick, and on exactly its start at a rate with
-// whole flicks per frame. A number that is not finite, or whose flicks leave int64, is refused.
+// whole flicks per frame. A number that is not finite, or whose flicks leave int64, is refused, and so is a draft
+// longer than 100 characters, unread.
 PropertyValidation validate_property(const PropertyField& field, std::string_view draft);
 
 }

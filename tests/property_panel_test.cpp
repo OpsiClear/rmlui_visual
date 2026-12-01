@@ -220,6 +220,17 @@ int main() {
                 }
             }
         }},
+        {"long_time_drafts_are_refused_by_length", [] {
+            // An exact decimal costs time quadratic in its digits, so a draft longer than 100 characters is refused
+            // before it is read.
+            const auto field = time_field({24, 1});
+            const auto digits = [](std::size_t length) { return "1." + std::string(length - 2, '1'); };
+            check(bool(validate_property(field, digits(100))), "a draft of 100 characters was refused");
+            check(validate_property(field, digits(101)).error == "Enter a finite number",
+                "a draft of 101 characters was accepted");
+            check(validate_property(field, digits(100'000)).error == "Enter a finite number",
+                "a pasted draft of 100,000 characters was accepted");
+        }},
         {"frames_round_trip_without_drift", [] {
             // At 24000/1001 a frame is 29,429,400 flicks: a frame's draft is its number, and the number converts
             // back to the frame's time exactly, up to the frames near time_limit (2^52 flicks).
