@@ -1807,6 +1807,16 @@ void verify_lists_and_breadcrumbs(GLFWwindow* window, const std::vector<unsigned
     check(visible_icon(pinned_close, "close"), "A hovered pinned tab's close slot does not show its $(close) icon");
     workbench.input({-1, -1});
     workbench.update(frame, states);
+    // Keyboard focus shows the close icon too, since Enter closes the tab.
+    check(visible_icon(pinned_close, "push_pin"),
+        "A pinned tab's close slot kept its $(close) icon after the pointer left");
+    check(workbench.focus_control(view_mount_control_id("glyph-tabs", view_header_id(ViewHeaderAction::EditorClose,
+        "doc-1"))), "The pinned tab's close slot did not take keyboard focus");
+    workbench.update(frame, states);
+    check(visible_icon(pinned_close, "close"),
+        "A keyboard-focused pinned tab's close slot does not show its $(close) icon");
+    workbench.clear_focus();
+    workbench.update(frame, states);
     OverlayWidgetSpec notice;
     notice.id = "glyph-notice";
     notice.title = "Notice";

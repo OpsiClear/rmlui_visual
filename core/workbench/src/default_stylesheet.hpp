@@ -125,14 +125,16 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
     padding: 0; border: var(--border-width) transparent; border-right: var(--border-width) var(--vscode-tab-border);
     border-bottom-color: var(--vscode-editorGroupHeader-tabsBorder); border-radius: 0;
     color: transparent; text-align: center; background-color: var(--vscode-tab-inactiveBackground); }
-/* A dirty or pinned tab shows its close slot at rest. A pinned tab's slot shows the pin until the pointer is over it,
-   then the close icon, because the slot closes the tab. */
+/* A dirty or pinned tab shows its close slot at rest. A pinned tab's slot shows the pin until the pointer is over it or
+   it has keyboard focus, then the close icon, because the slot closes the tab. */
 .workbench-view-header button.view-close.dirty, .workbench-view-header button.view-close.pinned {
     color: var(--vscode-tab-inactiveForeground); }
 .workbench-view-header button.view-close .pin-slot, .workbench-view-header button.view-close.pinned .close-slot,
-.workbench-view-header button.view-close.pinned:hover .pin-slot { display: none; }
+.workbench-view-header button.view-close.pinned:hover .pin-slot,
+.keyboard-navigation .workbench-view-header button.view-close.pinned:focus .pin-slot { display: none; }
 .workbench-view-header button.view-close.pinned .pin-slot,
-.workbench-view-header button.view-close.pinned:hover .close-slot { display: block; }
+.workbench-view-header button.view-close.pinned:hover .close-slot,
+.keyboard-navigation .workbench-view-header button.view-close.pinned:focus .close-slot { display: block; }
 .workbench-view-header button.view-close:hover { background-color: var(--vscode-tab-hoverBackground);
     color: var(--vscode-tab-hoverForeground); }
 .workbench-view-header button.view-close.active-tab { background-color: var(--vscode-tab-activeBackground);

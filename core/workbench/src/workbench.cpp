@@ -778,6 +778,8 @@ struct ActionBarMount {
         place(root, box, frame.framebuffer_scale);
         if (!visible) root->SetProperty("display", "none");
         commands.clear();
+        // Styled before the next hover pass orders it, as HeaderMount::attach explains.
+        document.UpdateDocument();
     }
 
     void rebuild(std::string_view mount, bool blocked) {
