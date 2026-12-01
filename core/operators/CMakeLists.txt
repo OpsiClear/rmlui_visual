@@ -10,3 +10,6 @@ target_include_directories(rmlui_visual_operators PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_link_libraries(rmlui_visual_operators PUBLIC rmlui_visual::model)
+if(MSVC)
+  target_compile_options(rmlui_visual_operators PRIVATE /utf-8)
+endif()

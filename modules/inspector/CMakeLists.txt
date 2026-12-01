@@ -10,3 +10,6 @@ target_include_directories(rmlui_visual_inspector PUBLIC
 target_include_directories(rmlui_visual_inspector PRIVATE src)
 target_link_libraries(rmlui_visual_inspector PUBLIC rmlui_visual::module rmlui_visual::scene)
 target_link_libraries(rmlui_visual_inspector PRIVATE RmlUi::Core)
+if(MSVC)
+  target_compile_options(rmlui_visual_inspector PRIVATE /utf-8)
+endif()

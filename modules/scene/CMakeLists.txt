@@ -5,3 +5,6 @@ target_compile_features(rmlui_visual_scene PUBLIC cxx_std_17)
 target_include_directories(rmlui_visual_scene PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
 target_link_libraries(rmlui_visual_scene PUBLIC rmlui_visual::module)
+if(MSVC)
+  target_compile_options(rmlui_visual_scene PRIVATE /utf-8)
+endif()
