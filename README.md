@@ -1416,7 +1416,8 @@ outlives every attached module:
   returns the context's view, or else `fallback`, created over the document on
   first use, which the module keeps as a member and resets on detach. The host
   may change the pointer between frames, and modules read it each time they
-  need it.
+  need it. Lend a view of the context's document: `evaluated_view()` throws
+  `std::logic_error` for a view of another one.
 
 The module functions that show values read them through a view:
 `property_fields()`, `commit_property()`, `object_world_matrix()`,

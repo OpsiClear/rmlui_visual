@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -50,14 +51,19 @@ struct ModuleContext {
     // frames. Null lists and selects every object.
     ObjectTypes* types = nullptr;
     // Values as shown at the host's time. Null: each module reads through a pass-through view of its own. The host may
-    // change the pointer between frames, and modules read it each time they need it.
+    // change the pointer between frames, and modules read it each time they need it. A lent view reads document,
+    // because modules read both together: evaluated_view() throws std::logic_error for a view of another document.
     EvaluatedView* evaluated = nullptr;
 };
 
 // The context's view, or else fallback, created over context.document on first use. A module keeps fallback as a
-// member and resets it on detach.
+// member and resets it on detach. Throws std::logic_error when the lent view reads another document.
 inline const EvaluatedView& evaluated_view(const ModuleContext& context, std::unique_ptr<EvaluatedView>& fallback) {
-    if (context.evaluated) return *context.evaluated;
+    if (context.evaluated) {
+        if (&context.evaluated->document() != &context.document)
+            throw std::logic_error("The evaluated view reads another document");
+        return *context.evaluated;
+    }
     if (!fallback) fallback = std::make_unique<EvaluatedView>(context.document);
     return *fallback;
 }
