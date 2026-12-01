@@ -10,7 +10,8 @@ set(sheets
   core/workbench/src/status_bar_view.hpp
   core/workbench/src/title_bar_stylesheet.hpp
   core/workbench/src/quick_pick_view.cpp
-  core/workbench/src/contrast_stylesheet.hpp)
+  core/workbench/src/contrast_stylesheet.hpp
+  apps/studio/src/studio_stylesheet.hpp)
 set(hex "[0-9a-fA-F]")
 set(patterns
   "#${hex}${hex}${hex}(${hex}(${hex}(${hex}(${hex}(${hex})?)?)?)?)?([^0-9a-zA-Z_-]|$)"

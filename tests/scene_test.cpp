@@ -102,6 +102,28 @@ void one_gesture_is_one_undo_step() {
     check(f.undo.undo() && f.transform("cube-1") == Transform{}, "gesture 2 did not undo");
 }
 
+void set_transform_needs_a_transform() {
+    Fixture f;
+    f.operators.run(add_object_operator);
+    ActionContext item;
+    item.item = "cube-1";
+    const auto status = f.actions.status(set_transform_operator, item);
+    check(!status.enabled && status.disabled_reason == "Set Transform needs a transform.",
+        "set_transform is enabled without a transform");
+    check(!f.operators.run(set_transform_operator, {{"object", std::string("cube-1")}}),
+        "set_transform ran without a transform");
+    check(!f.undo.can_redo() && f.undo.undo_label() == "Add Cube", "set_transform without a transform changed undo");
+}
+
+void an_unchanged_transform_keeps_the_redo_step() {
+    Fixture f;
+    f.operators.run(add_object_operator);
+    f.move("cube-1", 2);
+    check(f.undo.undo() && f.undo.can_redo(), "undo left nothing to redo");
+    check(f.move("cube-1", 0) && f.undo.can_redo() && f.undo.undo_label() == "Add Cube",
+        "an unchanged transform added an undo step");
+}
+
 void rename_trims_and_ignores_empty_names() {
     Fixture f;
     f.operators.run(add_object_operator);
@@ -111,6 +133,16 @@ void rename_trims_and_ignores_empty_names() {
     f.operators.run(rename_object_operator, {{"object", std::string("cube-1")}, {"name", std::string("   ")}});
     check(f.name("cube-1") == "Box", "empty name changed the object");
     check(f.undo.undo() && f.name("cube-1") == "Cube 1", "undo did not restore the name");
+}
+
+void an_unchanged_name_keeps_the_redo_step() {
+    Fixture f;
+    f.operators.run(add_object_operator);
+    f.operators.run(rename_object_operator, {{"object", std::string("cube-1")}, {"name", std::string("Box")}});
+    check(f.undo.undo() && f.undo.can_redo(), "undo left nothing to redo");
+    const OperatorParams same{{"object", std::string("cube-1")}, {"name", std::string(" Cube 1 ")}};
+    check(f.operators.run(rename_object_operator, same) && f.undo.can_redo() && f.undo.undo_label() == "Add Cube",
+        "an unchanged name added an undo step");
 }
 
 void deleting_the_selection_clears_it() {
@@ -142,7 +174,10 @@ int main() {
         {"delete_without_a_target_is_disabled", delete_without_a_target_is_disabled},
         {"delete_is_disabled_without_a_target_among_objects", delete_is_disabled_without_a_target_among_objects},
         {"one_gesture_is_one_undo_step", one_gesture_is_one_undo_step},
+        {"set_transform_needs_a_transform", set_transform_needs_a_transform},
+        {"an_unchanged_transform_keeps_the_redo_step", an_unchanged_transform_keeps_the_redo_step},
         {"rename_trims_and_ignores_empty_names", rename_trims_and_ignores_empty_names},
+        {"an_unchanged_name_keeps_the_redo_step", an_unchanged_name_keeps_the_redo_step},
         {"deleting_the_selection_clears_it", deleting_the_selection_clears_it},
         {"detach_removes_the_operators", detach_removes_the_operators},
     });

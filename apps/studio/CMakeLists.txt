@@ -1,0 +1,12 @@
+add_executable(rmlui_visual_studio
+  src/main.cpp
+  src/studio.cpp
+  src/studio_check.cpp)
+# Beside the example, so that build-dawn/Release/rmlui_visual_studio runs from the repository root.
+set_target_properties(rmlui_visual_studio PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+target_compile_features(rmlui_visual_studio PRIVATE cxx_std_17)
+target_link_libraries(rmlui_visual_studio PRIVATE rmlui_visual::viewport rmlui_visual::inspector rmlui_visual::scene
+  rmlui_visual::gpu_dawn glfw RmlUi::Core)
+if(MSVC)
+  target_compile_options(rmlui_visual_studio PRIVATE /utf-8)
+endif()

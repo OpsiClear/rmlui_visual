@@ -1,0 +1,382 @@
+#include <rmlui_visual/test_scene_renderer.hpp>
+#include <rmlui_visual/gpu_device.hpp>
+#include <rmlui_visual/scene.hpp>
+
+#include <webgpu/webgpu_cpp.h>
+
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <variant>
+#include <vector>
+
+namespace rmlui_visual {
+namespace {
+
+// One cube's uniforms, padded to the 256-byte alignment of dynamic uniform buffer offsets. WGSL pads each column
+// of a mat3x3f to four floats.
+struct alignas(256) CubeUniforms {
+    float clip[16];
+    float normal[12];
+    float color[4];
+};
+
+// The WGSL Cube struct: a mat4x4f, a mat3x3f and a vec4f.
+constexpr std::uint64_t uniform_binding_size = 128;
+// Cubes per frame that the first uniform buffer holds. The buffer doubles whenever a frame needs more.
+constexpr std::size_t initial_uniform_slots = 64;
+constexpr double pi = 3.14159265358979323846;
+// Below this determinant the model's upper 3x3 counts as singular.
+constexpr double singular_determinant = 1e-12;
+// The clear color matches the dark --color-bg, (31, 31, 31).
+constexpr double background = 31.0 / 255;
+constexpr std::array<float, 4> base_color{0.78f, 0.78f, 0.78f, 1};
+constexpr std::array<float, 4> selected_color{0x72 / 255.f, 0xa4 / 255.f, 0xdc / 255.f, 1};
+
+// Draws a cube with its clip-space transform, and shades it with a fixed light in world space.
+constexpr char cube_shader[] = R"wgsl(
+struct Cube {
+    clip: mat4x4f,
+    normal: mat3x3f,
+    color: vec4f,
+}
+
+struct Varyings {
+    @builtin(position) position: vec4f,
+    @location(0) normal: vec3f,
+}
+
+@group(0) @binding(0) var<uniform> cube: Cube;
+
+@vertex
+fn vertex_main(@location(0) position: vec3f, @location(1) normal: vec3f) -> Varyings {
+    var result: Varyings;
+    result.position = cube.clip * vec4f(position, 1.0);
+    result.normal = cube.normal * normal;
+    return result;
+}
+
+@fragment
+fn fragment_main(input: Varyings) -> @location(0) vec4f {
+    let light = normalize(vec3f(0.3, 0.8, 0.5));
+    let shade = 0.35 + 0.65 * max(0.0, dot(normalize(input.normal), light));
+    return vec4f(cube.color.rgb * shade, 1.0);
+}
+)wgsl";
+
+struct Vertex {
+    float position[3], normal[3];
+};
+
+using Matrix3 = std::array<std::array<double, 3>, 3>;
+
+struct Mesh {
+    std::vector<Vertex> vertices;
+    std::vector<std::uint16_t> indices;
+};
+
+// Four vertices per face, carrying the face's normal. Each face winds counter-clockwise seen from outside, because
+// its tangent x bitangent is its normal.
+Mesh unit_cube() {
+    struct Face {
+        Vec3 normal, tangent, bitangent;
+    };
+    const Face faces[] = {
+        {{1, 0, 0}, {0, 0, -1}, {0, 1, 0}}, {{-1, 0, 0}, {0, 0, 1}, {0, 1, 0}},
+        {{0, 1, 0}, {1, 0, 0}, {0, 0, -1}}, {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}},
+        {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}}, {{0, 0, -1}, {-1, 0, 0}, {0, 1, 0}},
+    };
+    const double corners[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+    Mesh mesh;
+    for (const auto& [n, t, b] : faces) {
+        const auto base = static_cast<std::uint16_t>(mesh.vertices.size());
+        for (const auto& corner : corners) {
+            const auto at = [&corner](double normal, double tangent, double bitangent) {
+                return static_cast<float>((normal + corner[0] * tangent + corner[1] * bitangent) / 2);
+            };
+            mesh.vertices.push_back({{at(n.x, t.x, b.x), at(n.y, t.y, b.y), at(n.z, t.z, b.z)},
+                {static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)}});
+        }
+        for (const int index : {0, 1, 2, 0, 2, 3})
+            mesh.indices.push_back(static_cast<std::uint16_t>(base + index));
+    }
+    return mesh;
+}
+
+double radians(double degrees) { return degrees * pi / 180; }
+
+// Rotates about X, then Y, then Z: Rz * Ry * Rx.
+Matrix3 rotation(const Vec3& degrees) {
+    const double cx = std::cos(radians(degrees.x)), sx = std::sin(radians(degrees.x));
+    const double cy = std::cos(radians(degrees.y)), sy = std::sin(radians(degrees.y));
+    const double cz = std::cos(radians(degrees.z)), sz = std::sin(radians(degrees.z));
+    return {{{cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx},
+        {sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx},
+        {-sy, cy * sx, cy * cx}}};
+}
+
+// The cofactor matrix. Divided by the determinant, it is the inverse transpose.
+Matrix3 cofactors(const Matrix3& m) {
+    Matrix3 result;
+    for (int row = 0; row < 3; ++row) {
+        for (int column = 0; column < 3; ++column) {
+            const int r0 = (row + 1) % 3, r1 = (row + 2) % 3, c0 = (column + 1) % 3, c1 = (column + 2) % 3;
+            result[row][column] = m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0];
+        }
+    }
+    return result;
+}
+
+// One cube's uniforms, and whether its transform mirrors it, which reverses its winding on screen.
+struct CubeDraw {
+    CubeUniforms uniforms{};
+    bool mirrored = false;
+};
+
+CubeDraw cube_draw(const std::array<float, 16>& view_projection, const Transform& transform,
+        const std::array<float, 4>& color) {
+    const auto turn = rotation(transform.rotation_degrees);
+    const double scale[3] = {transform.scale.x, transform.scale.y, transform.scale.z};
+    const double translation[3] = {transform.translation.x, transform.translation.y, transform.translation.z};
+    Matrix3 linear;
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 3; ++column) linear[row][column] = turn[row][column] * scale[column];
+    const auto cofactor = cofactors(linear);
+    const double determinant =
+        linear[0][0] * cofactor[0][0] + linear[0][1] * cofactor[0][1] + linear[0][2] * cofactor[0][2];
+    // A singular matrix has no inverse transpose, so its normals fall back to the rotation alone.
+    auto normal = turn;
+    if (std::abs(determinant) >= singular_determinant) {
+        for (int row = 0; row < 3; ++row)
+            for (int column = 0; column < 3; ++column) normal[row][column] = cofactor[row][column] / determinant;
+    }
+
+    CubeDraw draw;
+    draw.mirrored = determinant < 0;
+    auto& uniforms = draw.uniforms;
+    // Column-major view-projection times the model matrix, whose last column holds the translation.
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) {
+            double sum = column == 3 ? view_projection[12 + row] : 0;
+            for (int k = 0; k < 3; ++k)
+                sum += view_projection[k * 4 + row] * (column == 3 ? translation[k] : linear[k][column]);
+            uniforms.clip[column * 4 + row] = static_cast<float>(sum);
+        }
+    }
+    for (int column = 0; column < 3; ++column) {
+        for (int row = 0; row < 3; ++row)
+            uniforms.normal[column * 4 + row] = static_cast<float>(normal[row][column]);
+    }
+    for (int channel = 0; channel < 4; ++channel) uniforms.color[channel] = color[channel];
+    return draw;
+}
+
+wgpu::Buffer upload(const wgpu::Device& device, const wgpu::Queue& queue, wgpu::BufferUsage usage,
+        const void* data, std::size_t size) {
+    wgpu::BufferDescriptor descriptor;
+    descriptor.usage = usage | wgpu::BufferUsage::CopyDst;
+    descriptor.size = size;
+    auto buffer = device.CreateBuffer(&descriptor);
+    queue.WriteBuffer(buffer, 0, data, size);
+    return buffer;
+}
+
+// The pipelines differ only in their front face. Cubes wind counter-clockwise seen from outside, and a mirroring
+// transform reverses that on screen, so mirrored cubes keep their outer faces with clockwise front faces.
+struct Pipelines {
+    wgpu::RenderPipeline unmirrored, mirrored;
+};
+
+Pipelines create_pipelines(const wgpu::Device& device, const wgpu::BindGroupLayout& group) {
+    wgpu::ShaderSourceWGSL source;
+    source.code = cube_shader;
+    wgpu::ShaderModuleDescriptor module_descriptor;
+    module_descriptor.nextInChain = &source;
+    const auto module = device.CreateShaderModule(&module_descriptor);
+    wgpu::PipelineLayoutDescriptor layout_descriptor;
+    layout_descriptor.bindGroupLayoutCount = 1;
+    layout_descriptor.bindGroupLayouts = &group;
+
+    wgpu::VertexAttribute attributes[2];
+    attributes[0].format = wgpu::VertexFormat::Float32x3;
+    attributes[0].offset = offsetof(Vertex, position);
+    attributes[0].shaderLocation = 0;
+    attributes[1].format = wgpu::VertexFormat::Float32x3;
+    attributes[1].offset = offsetof(Vertex, normal);
+    attributes[1].shaderLocation = 1;
+    wgpu::VertexBufferLayout vertices;
+    vertices.stepMode = wgpu::VertexStepMode::Vertex;
+    vertices.arrayStride = sizeof(Vertex);
+    vertices.attributeCount = 2;
+    vertices.attributes = attributes;
+
+    wgpu::ColorTargetState target;
+    target.format = wgpu::TextureFormat::RGBA8Unorm;
+    wgpu::FragmentState fragment;
+    fragment.module = module;
+    fragment.entryPoint = "fragment_main";
+    fragment.targetCount = 1;
+    fragment.targets = &target;
+    wgpu::DepthStencilState depth;
+    depth.format = wgpu::TextureFormat::Depth24Plus;
+    depth.depthWriteEnabled = wgpu::OptionalBool::True;
+    depth.depthCompare = wgpu::CompareFunction::Less;
+
+    wgpu::RenderPipelineDescriptor descriptor;
+    descriptor.layout = device.CreatePipelineLayout(&layout_descriptor);
+    descriptor.vertex.module = module;
+    descriptor.vertex.entryPoint = "vertex_main";
+    descriptor.vertex.bufferCount = 1;
+    descriptor.vertex.buffers = &vertices;
+    descriptor.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
+    descriptor.primitive.cullMode = wgpu::CullMode::Back;
+    descriptor.depthStencil = &depth;
+    descriptor.fragment = &fragment;
+    const auto create = [&](const char* label, wgpu::FrontFace front_face) {
+        descriptor.label = label;
+        descriptor.primitive.frontFace = front_face;
+        return device.CreateRenderPipeline(&descriptor);
+    };
+    return {create("TestSceneRenderer cubes", wgpu::FrontFace::CCW),
+        create("TestSceneRenderer mirrored cubes", wgpu::FrontFace::CW)};
+}
+
+}
+
+struct TestSceneRenderer::Impl {
+    wgpu::Device device;
+    wgpu::Queue queue;
+    const Document& document;
+    const Selection& selection;
+    wgpu::BindGroupLayout layout;
+    Pipelines pipelines;
+    wgpu::Buffer vertices, indices;
+    std::uint32_t index_count = 0;
+    wgpu::Buffer uniform_buffer;
+    wgpu::BindGroup uniform_group;
+    std::size_t uniform_slots = 0;
+    // The current frame's cubes, in document order.
+    std::vector<CubeUniforms> uniforms;
+    std::vector<bool> mirrored;
+    // Recreated whenever the target's size changes.
+    wgpu::Texture depth;
+    wgpu::TextureView depth_view;
+
+    Impl(GpuDevice& gpu, const Document& scene, const Selection& selected)
+        : device(gpu.device()), queue(gpu.queue()), document(scene), selection(selected) {
+        wgpu::BindGroupLayoutEntry entry;
+        entry.binding = 0;
+        entry.visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
+        entry.buffer.type = wgpu::BufferBindingType::Uniform;
+        entry.buffer.hasDynamicOffset = true;
+        entry.buffer.minBindingSize = uniform_binding_size;
+        wgpu::BindGroupLayoutDescriptor descriptor;
+        descriptor.entryCount = 1;
+        descriptor.entries = &entry;
+        layout = device.CreateBindGroupLayout(&descriptor);
+        pipelines = create_pipelines(device, layout);
+        const auto cube = unit_cube();
+        vertices = upload(device, queue, wgpu::BufferUsage::Vertex, cube.vertices.data(),
+            cube.vertices.size() * sizeof(Vertex));
+        indices = upload(device, queue, wgpu::BufferUsage::Index, cube.indices.data(),
+            cube.indices.size() * sizeof(std::uint16_t));
+        index_count = static_cast<std::uint32_t>(cube.indices.size());
+        create_uniform_buffer(initial_uniform_slots);
+    }
+
+    void create_uniform_buffer(std::size_t slots) {
+        wgpu::BufferDescriptor descriptor;
+        descriptor.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
+        descriptor.size = slots * sizeof(CubeUniforms);
+        uniform_buffer = device.CreateBuffer(&descriptor);
+        uniform_slots = slots;
+        wgpu::BindGroupEntry entry;
+        entry.binding = 0;
+        entry.buffer = uniform_buffer;
+        entry.size = uniform_binding_size;
+        wgpu::BindGroupDescriptor group;
+        group.layout = layout;
+        group.entryCount = 1;
+        group.entries = &entry;
+        uniform_group = device.CreateBindGroup(&group);
+    }
+
+    void prepare_depth(int width, int height) {
+        const auto w = static_cast<std::uint32_t>(width), h = static_cast<std::uint32_t>(height);
+        if (depth && depth.GetWidth() == w && depth.GetHeight() == h) return;
+        wgpu::TextureDescriptor descriptor;
+        descriptor.usage = wgpu::TextureUsage::RenderAttachment;
+        descriptor.size = {w, h, 1};
+        descriptor.format = wgpu::TextureFormat::Depth24Plus;
+        if (depth) depth.Destroy();
+        depth = device.CreateTexture(&descriptor);
+        depth_view = depth.CreateView();
+    }
+
+    // Collects every cube in document order.
+    void collect(const ViewportCamera& camera, double aspect) {
+        uniforms.clear();
+        mirrored.clear();
+        const auto view_projection = camera.view_projection(aspect);
+        for (const auto& id : document.objects()) {
+            if (document.type(id) != cube_object_type) continue;
+            const auto* value = document.get(id, object_transform_property);
+            const auto* transform = value ? std::get_if<Transform>(value) : nullptr;
+            const auto cube = cube_draw(view_projection, transform ? *transform : Transform{},
+                id == selection.object ? selected_color : base_color);
+            uniforms.push_back(cube.uniforms);
+            mirrored.push_back(cube.mirrored);
+        }
+        if (uniforms.size() > uniform_slots) {
+            auto slots = uniform_slots;
+            while (slots < uniforms.size()) slots *= 2;
+            create_uniform_buffer(slots);
+        }
+        if (!uniforms.empty())
+            queue.WriteBuffer(uniform_buffer, 0, uniforms.data(), uniforms.size() * sizeof(CubeUniforms));
+    }
+};
+
+TestSceneRenderer::TestSceneRenderer(GpuDevice& gpu, const Document& document, const Selection& selection)
+    : impl_(std::make_unique<Impl>(gpu, document, selection)) {}
+
+TestSceneRenderer::~TestSceneRenderer() = default;
+
+void TestSceneRenderer::render(WGPUTexture target, const ViewportCamera& camera, int width, int height) {
+    auto& impl = *impl_;
+    if (!target || width <= 0 || height <= 0) return;
+    impl.prepare_depth(width, height);
+    impl.collect(camera, static_cast<double>(width) / height);
+
+    wgpu::RenderPassColorAttachment color;
+    color.view = wgpu::Texture(target).CreateView();
+    color.loadOp = wgpu::LoadOp::Clear;
+    color.storeOp = wgpu::StoreOp::Store;
+    color.clearValue = {background, background, background, 1};
+    wgpu::RenderPassDepthStencilAttachment depth;
+    depth.view = impl.depth_view;
+    depth.depthLoadOp = wgpu::LoadOp::Clear;
+    depth.depthStoreOp = wgpu::StoreOp::Discard;
+    depth.depthClearValue = 1;
+    wgpu::RenderPassDescriptor descriptor;
+    descriptor.colorAttachmentCount = 1;
+    descriptor.colorAttachments = &color;
+    descriptor.depthStencilAttachment = &depth;
+
+    const auto encoder = impl.device.CreateCommandEncoder();
+    const auto pass = encoder.BeginRenderPass(&descriptor);
+    pass.SetVertexBuffer(0, impl.vertices);
+    pass.SetIndexBuffer(impl.indices, wgpu::IndexFormat::Uint16);
+    for (std::size_t cube = 0; cube < impl.uniforms.size(); ++cube) {
+        const auto offset = static_cast<std::uint32_t>(cube * sizeof(CubeUniforms));
+        pass.SetPipeline(impl.mirrored[cube] ? impl.pipelines.mirrored : impl.pipelines.unmirrored);
+        pass.SetBindGroup(0, impl.uniform_group, 1, &offset);
+        pass.DrawIndexed(impl.index_count);
+    }
+    pass.End();
+    const auto commands = encoder.Finish();
+    impl.queue.Submit(1, &commands);
+}
+
+}

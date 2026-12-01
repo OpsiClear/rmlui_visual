@@ -1,5 +1,5 @@
 #include "collection_view.hpp"
-#include "design_tokens.hpp"
+#include <rmlui_visual/design_tokens.hpp>
 #include "icon_markup.hpp"
 #include "rml_document.hpp"
 

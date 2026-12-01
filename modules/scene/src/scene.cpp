@@ -64,13 +64,29 @@ ActionStatus object_status(const Document& document, const OperatorParams& param
     return target_status(document, params, context, "Select an object.");
 }
 
+const Transform* transform_of(const OperatorParams& params) {
+    const auto found = params.find("transform");
+    return found == params.end() ? nullptr : std::get_if<Transform>(&found->second);
+}
+
+// A palette or menu has no transform to pass, so only a run with one is enabled.
+ActionStatus transform_status(const Document& document, const OperatorParams& params, const ActionContext& context) {
+    if (transform_of(params)) return object_status(document, params, context);
+    ActionStatus status;
+    status.enabled = false;
+    status.disabled_reason = "Set Transform needs a transform.";
+    return status;
+}
+
+// An unchanged value gives an empty change, which adds no undo step and keeps the redo steps.
 Change set_transform(const Document& document, const OperatorParams& params, const ActionContext& context) {
     Change change;
     const auto object = target_of(params, context);
-    const auto found = params.find("transform");
-    if (found == params.end() || !std::holds_alternative<Transform>(found->second))
-        throw std::invalid_argument("object.set_transform needs a transform parameter");
-    if (document.contains(object)) change.set(object, object_transform_property, found->second);
+    const auto* transform = transform_of(params);
+    if (!transform || !document.contains(object)) return change;
+    const auto* stored = document.get(object, object_transform_property);
+    const auto* current = stored ? std::get_if<Transform>(stored) : nullptr;
+    if (!current || *current != *transform) change.set(object, object_transform_property, *transform);
     return change;
 }
 
@@ -90,7 +106,9 @@ Change rename_object(const Document& document, const OperatorParams& params, con
     const auto* given = std::get_if<std::string>(&found->second);
     if (!given) return change;
     const auto name = trimmed(*given);
-    if (!name.empty()) change.set(object, object_name_property, name);
+    const auto* stored = document.get(object, object_name_property);
+    const auto* current = stored ? std::get_if<std::string>(stored) : nullptr;
+    if (!name.empty() && (!current || *current != name)) change.set(object, object_name_property, name);
     return change;
 }
 
@@ -104,7 +122,7 @@ void SceneModule::attach(ModuleContext& context) {
     operators.add({add_object_operator, "Add Cube", category, "", "", {{"palette", 1, 0}}}, add_cube);
     operators.add({delete_object_operator, "Delete Object", category, "", "", {{"palette", 1, 1}}}, delete_object,
         delete_status);
-    operators.add({set_transform_operator, "Set Transform", category}, set_transform, object_status,
+    operators.add({set_transform_operator, "Set Transform", category}, set_transform, transform_status,
         set_transform_merge_key);
     operators.add({rename_object_operator, "Rename Object", category}, rename_object, object_status);
     subscription_ = context.document.subscribe([&context](const DocumentChange&) {

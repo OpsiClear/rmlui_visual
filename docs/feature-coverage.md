@@ -18,14 +18,14 @@ foundations, named gaps), **Planned** (designed, not built), **Not started**
 | R1 | Stay a library that applications build on, not the application itself | Done | Five `core/` targets; installed components `model`, `extensions`, `jobs`, `workbench`; README "Embed in an application" | Install `operators` once its API settles |
 | R2 | A workbench as clean as VS Code | Partial | Activity bar, sidebars, Panel, editor groups, Quick Pick, command center, status bar, settings and keybinding editors (see inventory below) | Built-in icon set; public theming guide; a recorded visual comparison with VS Code |
 | R3 | Principled layout, spacing, sizing and color | Done | Token table in `core/workbench/src/design_tokens.cpp`; 4dp grid, 22/28/48dp sizes, 16/20/24dp icons, color roles with one accent; CTest `design_tokens_literals`; `design_metric()` for C++ geometry | Follow-ups: contrast token block and light/dark recolouring lack behavioural tests |
-| R4 | Project organized and abstracted ahead of time, with enforced boundaries | Partial | `core/{model,operators,jobs,extensions,workbench}` with private `src/`; CTest boundary checks reject undeclared includes and unmapped directories | The `modules/` and `apps/` layers arrive with the GPU slice |
+| R4 | Project organized and abstracted ahead of time, with enforced boundaries | Done | `core/{model,operators,jobs,extensions,workbench,gpu_dawn,module}`, `modules/{scene,inspector,viewport}` and `apps/studio`, each with private `src/`; the `boundaries` CTest rejects undeclared includes and unmapped directories in `core/` and `modules/`, RmlUi, GLFW and Dawn includes where they do not belong, and quoted includes that leave an app's `src/` | — |
 | R5 | A written code style standard | Done | `CLAUDE.md` "Code style" and "Design tokens" | — |
-| R6 | Blender-level power without Blender's confusion | Partial | `core/operators`: addressable `Document`, undoable operators with grouping and drag merging, operators registered in `ActionRegistry` so palette, menus and shortcuts share them (16 test cases) | No UI uses operators yet; no "adjust last operation" panel; no written UX rules for discoverability and consistency |
+| R6 | Blender-level power without Blender's confusion | Partial | `core/operators`: addressable `Document`, undoable operators with grouping and drag merging, operators registered in `ActionRegistry` so palette, menus and shortcuts share them (17 test cases); the studio runs the `scene` operators from the Outliner, Properties, viewport Ctrl+drag, toolbar, Command Palette, status bar and Ctrl+Z / Ctrl+Shift+Z | No "adjust last operation" panel; no written UX rules for discoverability and consistency |
 | R7 | Background work that never blocks the UI | Done | `core/jobs`: worker pool, progress, cancellation, completions only in `drain()` (8 test cases); Notes Outline Checks use it | — |
-| R8 | Modular UI components like DaVinci Resolve and ComfyUI | Partial | View containers, drag placement, stacked views, portable layouts, extension packages v1–v6 with native providers | `Module` contract (planned); workspace pages; node graph editor |
+| R8 | Modular UI components like DaVinci Resolve and ComfyUI | Partial | View containers, drag placement, stacked views, portable layouts, extension packages v1–v6 with native providers; the `Module` contract with the linked `scene`, `inspector` and `viewport` modules | Workspace pages; node graph editor |
 | R9 | Built-in video editing | Not started | Primitives only: `TextureViewport`, `TimelineAxis`, `TimelineScrubber` in `media_widgets.hpp` | Media decoding, playback, timeline model and operators, timeline view, export |
-| R10 | 3D rendering with `vispy_vulkan` (Dawn), used from C++ | Not started | Seam designed in the spec (`ViewportRenderer`) | GPU slice; four changes in `vispy_vulkan` (see roadmap phase 2) |
-| R11 | One application-owned GPU device, with OpenGL kept for existing hosts | Planned | Spec goal 1; the OpenGL coupling is one `RenderInterface_GL3` in the workbench constructor | Everything in roadmap phase 1 |
+| R10 | 3D rendering with `vispy_vulkan` (Dawn), used from C++ | Partial | `ViewportRenderer` seam; `TestSceneRenderer` draws the document's cubes on the shared Dawn device into a `ViewportView` that the workbench composites without a copy | Four changes in `vispy_vulkan` and a renderer on its scene layer (see roadmap phase 2) |
+| R11 | One application-owned GPU device, with OpenGL kept for existing hosts | Done | `RenderBackend` seam; the two-argument constructor keeps OpenGL with identical output; opt-in `core/gpu_dawn` (`GpuDevice`, `DawnBackend`); the studio draws the workbench and its viewport on one device | Follow-ups: RmlUi layers, filters and shaders on Dawn; Dawn off Windows |
 | R12 | A chat agent like Copilot in VS Code | Not started | Prerequisites exist: operators (undoable agent actions) and jobs (streaming) | Design, chat panel, provider abstraction, agent tools |
 | R13 | C++ core with optional embedded Python | Partial | The core is C++17 and has no Python dependency | Optional scripting module |
 | R14 | Existing downstream host keeps configuring and building; coordinated changes, no shims | Partial | Library side done: same target names and include paths; README notes the per-target build-tree includes | The host's matching change is on a local branch and still needs a GUI and tests build |
@@ -52,21 +52,21 @@ What a host gets today, compared with VS Code. The README documents each item.
 | Icons | Optional host icon provider with retained meshes; single-letter glyph fallback | No built-in icon set |
 | Accessibility | Windows UI Automation for buttons, tabs, collections and Quick Pick | No macOS or Linux accessibility |
 | Localization | Host `Translate` callbacks; localized labels throughout | No bundled translations |
-| Platforms | OpenGL 3.3 path documented for Windows, Linux and macOS (4.1 core) | Dawn path will be Windows-first (its SDK export is Windows/MSVC only) |
-| Quality gates | 8 CTest tests (token literals, five boundary checks, operators, jobs) plus example and Notes `--check` and the installed-SDK build | No CI; Windows is the only platform exercised recently |
+| Platforms | OpenGL 3.3 path documented for Windows, Linux and macOS (4.1 core); opt-in Dawn path on Windows | Dawn off Windows (its SDK export is Windows/MSVC x64 only) |
+| Quality gates | 11 CTest tests (token literals, eight boundary checks, operators, jobs) plus example and Notes `--check` and the installed-SDK build; the Dawn build adds `gpu_dawn`, `module`, `scene`, `inspector`, `viewport` and `studio` | No CI; Windows is the only platform exercised recently |
 
 ## Architecture spec coverage
 
 | Spec item | Status | Notes |
 |---|---|---|
-| Goal 1: GPU ownership (`RenderBackend`, `gpu_dawn`, Dawn RmlUi renderer with stencil clip masks) | Planned | Phase 1 |
+| Goal 1: GPU ownership (`RenderBackend`, `gpu_dawn`, Dawn RmlUi renderer with stencil clip masks) | Done | `core/gpu_dawn`; RmlUi layers, filters and shaders are unsupported (plan rulings R12 and R13) |
 | Goal 2: data, operators and undo | Done | `core/operators` |
 | Goal 3: jobs | Done | `core/jobs`; installed component |
-| Goal 4: enforced module boundaries | Done for `core/` | Extends to `modules/` in phase 1 |
-| Goal 5: vertical slice (`viewport`, `inspector`, `studio`) | Planned | Phase 1 |
-| `Module` contract, derived from two real consumers | Planned | Phase 1: viewport and inspector |
-| Headless tests and boundary test | Done | 8 CTest tests |
-| Studio `--check` with pixel readback (skips without Vulkan) | Planned | Phase 1 |
+| Goal 4: enforced module boundaries | Done | `core/`, `modules/` and `apps/` |
+| Goal 5: vertical slice (`viewport`, `inspector`, `studio`) | Done | `modules/{scene,inspector,viewport}`, `apps/studio` |
+| `Module` contract, derived from two real consumers | Done | `core/module`; `scene`, `inspector` and `viewport` use it |
+| Headless tests and boundary test | Done | 11 CTest tests; the Dawn build adds the headless `module`, `scene` and `inspector` |
+| Studio `--check` with pixel readback (skips without Vulkan) | Done | CTest `studio`; exits 77 without Vulkan |
 | `vispy_vulkan` changes (linkable runtime, external device, render to texture, C++ scene layer) | Not started | Phase 2, in that repository |
 
 ## Roadmap

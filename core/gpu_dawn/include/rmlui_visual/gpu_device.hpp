@@ -20,7 +20,8 @@ public:
 };
 
 struct GpuDeviceOptions {
-    // Frames go to this window's surface. Without a window they go to an offscreen texture.
+    // Frames go to this window's surface. Create the window with GLFW_CLIENT_API set to GLFW_NO_API, because Dawn
+    // owns its surface. Without a window frames go to an offscreen texture.
     GLFWwindow* window = nullptr;
     bool vsync = true;
 };

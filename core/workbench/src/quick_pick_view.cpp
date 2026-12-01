@@ -1,9 +1,9 @@
 #include "quick_pick_view.hpp"
+#include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/icon_names.hpp>
 #include <rmlui_visual/search_text.hpp>
 #include "contrast_stylesheet.hpp"
 #include "default_stylesheet.hpp"
-#include "design_tokens.hpp"
 #include "icon_markup.hpp"
 #include "rml_document.hpp"
 

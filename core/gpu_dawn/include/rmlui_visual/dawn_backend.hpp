@@ -36,9 +36,9 @@ public:
     // False, so the workbench writes its shadow tokens as none.
     bool supports_layers() const override;
 
-    // Wraps a texture created on the same device as an RmlUi texture handle, without copying. The texture needs
-    // TextureBinding usage and an RGBA8Unorm or BGRA8Unorm format. Throws std::invalid_argument for a null texture
-    // or one that lacks either. Release the handle before the texture.
+    // Wraps a plain 2D, single-sample texture created on the same device as an RmlUi texture handle, without
+    // copying. The texture needs TextureBinding usage and an RGBA8Unorm or BGRA8Unorm format. Throws
+    // std::invalid_argument for a null texture or one that lacks either. Release the handle before the texture.
     std::uintptr_t register_texture(WGPUTexture texture);
     // Returns false for a handle that register_texture() did not return or that was already released.
     bool release_texture(std::uintptr_t handle);

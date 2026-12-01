@@ -1,0 +1,412 @@
+#include <rmlui_visual/dawn_backend.hpp>
+#include <rmlui_visual/gpu_device.hpp>
+#include <rmlui_visual/scene.hpp>
+#include <rmlui_visual/test_scene_renderer.hpp>
+#include <rmlui_visual/viewport.hpp>
+
+#include "check.hpp"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Core.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Input.h>
+#include <RmlUi/Core/SystemInterface.h>
+#include <webgpu/webgpu.h>
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <exception>
+#include <iostream>
+#include <string>
+#include <variant>
+#include <vector>
+
+using namespace rmlui_visual;
+
+namespace {
+
+using Pixel = std::array<int, 4>;
+using Position = std::array<int, 2>;
+
+constexpr int target_width = 160, target_height = 120;
+
+GpuDevice& gpu() {
+    static GpuDevice device;
+    return device;
+}
+
+// Fails with the first device error since the last call.
+void check_no_device_errors() {
+    const auto errors = gpu().take_errors();
+    if (!errors.empty()) throw std::runtime_error("Device error: " + errors.front());
+}
+
+Pixel read(WGPUTexture texture, const Position& position) {
+    const auto pixels = gpu().read_pixels(texture, position[0], position[1], 1, 1);
+    return {pixels[0], pixels[1], pixels[2], pixels[3]};
+}
+
+// Whether every color channel is within the tolerance.
+bool near(const Pixel& pixel, int r, int g, int b, int tolerance) {
+    return std::abs(pixel[0] - r) <= tolerance && std::abs(pixel[1] - g) <= tolerance &&
+        std::abs(pixel[2] - b) <= tolerance;
+}
+
+// The opaque clear color, (31, 31, 31).
+bool background(const Pixel& pixel) { return near(pixel, 31, 31, 31, 1) && pixel[3] == 255; }
+
+// A pixel that differs from the clear color by more than 8 in some channel shows an object.
+bool shows_object(const Pixel& pixel) { return !near(pixel, 31, 31, 31, 8); }
+
+// Whether the pixel shows an unselected cube's +Z face seen face on: 255 * 0.78 * (0.35 + 0.65 * n.l), with
+// n.l = 0.5 / |(0.3, 0.8, 0.5)|, which is 135. A cube culled the wrong way shows the far face's inside there, which
+// faces away from the light, at about 70.
+bool shows_lit_front_face(const Pixel& pixel) {
+    const auto lit = static_cast<int>(std::lround(255 * 0.78 * (0.35 + 0.65 * 0.5 / std::sqrt(0.98))));
+    return near(pixel, lit, lit, lit, 2);
+}
+
+// Looks at the origin straight down -Z, so the centre pixel shows a cube's +Z face.
+ViewportCamera face_on() {
+    ViewportCamera camera;
+    camera.yaw_degrees = 0;
+    camera.pitch_degrees = 0;
+    return camera;
+}
+
+// The host state the viewport module reads, with cube-1 at the origin.
+struct Fixture {
+    Document document;
+    UndoStack undo{document};
+    ActionRegistry actions;
+    OperatorRegistry operators{document, undo, actions};
+    ContextKeyService keys;
+    ViewLayout layout{{}};
+    WorkbenchController views{layout, actions, keys};
+    Selection selection;
+    ModuleContext context{operators, document, selection, views, layout};
+    SceneModule scene;
+
+    Fixture() {
+        scene.attach(context);
+        check(operators.run(add_object_operator) && document.contains("cube-1"), "cube-1 was not added");
+    }
+    ~Fixture() { scene.detach(context); }
+
+    bool move(std::string_view object, const Vec3& translation) {
+        Transform moved;
+        moved.translation = translation;
+        return operators.run(set_transform_operator, {{"object", std::string(object)}, {"transform", moved}});
+    }
+    Transform transform(std::string_view object) const {
+        return std::get<Transform>(*document.get(object, object_transform_property));
+    }
+};
+
+// A target with the size and usage that ViewportRenderer documents.
+struct Target {
+    WGPUTexture texture = nullptr;
+
+    Target() {
+        WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
+        descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding |
+            WGPUTextureUsage_CopySrc;
+        descriptor.dimension = WGPUTextureDimension_2D;
+        descriptor.size = {target_width, target_height, 1};
+        descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+        texture = wgpuDeviceCreateTexture(gpu().device(), &descriptor);
+    }
+    ~Target() { wgpuTextureRelease(texture); }
+    Target(const Target&) = delete;
+    Target& operator=(const Target&) = delete;
+
+    Pixel at(const Position& position) const { return read(texture, position); }
+};
+
+// RmlUi on a DawnBackend without a workbench, with one host document whose positioned #host element fills the
+// context. It records RmlUi's log messages, and shuts RmlUi down before its backend goes.
+struct HostContent final : Rml::SystemInterface {
+    static constexpr int width = 320, height = 240;
+    DawnBackend backend{gpu()};
+    std::vector<std::string> messages;
+    Rml::Context* context = nullptr;
+    Rml::Element* host = nullptr;
+
+    HostContent() {
+        Rml::SetSystemInterface(this);
+        Rml::SetRenderInterface(&backend.render_interface());
+        try {
+            check(Rml::Initialise(), "RmlUi did not initialise");
+            context = Rml::CreateContext("viewport_test", {width, height});
+            check(context, "The content context was not created");
+            auto* document = context->LoadDocumentFromMemory("<rml><head><style>"
+                "body { display: block; width: 100%; height: 100%; }"
+                "#host { display: block; position: relative; width: 100%; height: 100%; }"
+                "</style></head><body><div id=\"host\"/></body></rml>");
+            check(document, "The host document did not load");
+            document->Show();
+            host = document->GetElementById("host");
+        } catch (...) {
+            shut_down();
+            throw;
+        }
+    }
+    ~HostContent() override { shut_down(); }
+    HostContent(const HostContent&) = delete;
+    HostContent& operator=(const HostContent&) = delete;
+
+    void shut_down() {
+        Rml::Shutdown();
+        Rml::SetRenderInterface(nullptr);
+        Rml::SetSystemInterface(nullptr);
+    }
+
+    bool LogMessage(Rml::Log::Type, const Rml::String& message) override {
+        messages.push_back(message);
+        return true;
+    }
+
+    // Draws one offscreen frame, which stays readable in gpu().frame().
+    void render() {
+        context->Update();
+        check(gpu().begin_frame(width, height), "No offscreen frame");
+        backend.begin_frame(width, height);
+        context->Render();
+        backend.end_frame();
+        gpu().end_frame();
+    }
+};
+
+void dispatch(Rml::Element& element, const char* type, const Rml::Dictionary& parameters) {
+    element.DispatchEvent(type, parameters);
+}
+
+// A drag with the primary button from one content pixel to another, in two moves, while the modifier is held.
+void drag(Rml::Element& element, const Position& from, const Position& to, const char* modifier = nullptr) {
+    Rml::Dictionary parameters;
+    if (modifier) parameters[modifier] = 1;
+    parameters["mouse_x"] = from[0];
+    parameters["mouse_y"] = from[1];
+    dispatch(element, "dragstart", parameters);
+    parameters["mouse_x"] = (from[0] + to[0]) / 2;
+    parameters["mouse_y"] = (from[1] + to[1]) / 2;
+    dispatch(element, "drag", parameters);
+    parameters["mouse_x"] = to[0];
+    parameters["mouse_y"] = to[1];
+    dispatch(element, "drag", parameters);
+    dispatch(element, "dragend", parameters);
+}
+
+// An event with one parameter.
+void dispatch(Rml::Element& element, const char* type, const char* name, const Rml::Variant& value) {
+    Rml::Dictionary parameters;
+    parameters[name] = value;
+    dispatch(element, type, parameters);
+}
+
+void press(Rml::Element& element, Rml::Input::KeyIdentifier key) {
+    dispatch(element, "keydown", "key_identifier", Rml::Variant(static_cast<int>(key)));
+}
+
+// The point in normalized device coordinates: x right, y up and depth from 0 at the near plane to 1 at the far one.
+std::array<double, 3> ndc(const ViewportCamera& camera, const Vec3& point, double aspect) {
+    const auto m = camera.view_projection(aspect);
+    double clip[4];
+    for (int row = 0; row < 4; ++row)
+        clip[row] = m[row] * point.x + m[4 + row] * point.y + m[8 + row] * point.z + m[12 + row];
+    return {clip[0] / clip[3], clip[1] / clip[3], clip[2] / clip[3]};
+}
+
+// The pixel of the target, counted from its top-left corner, where the point projects.
+Position project(const ViewportCamera& camera, const Vec3& point) {
+    const auto position = ndc(camera, point, double(target_width) / target_height);
+    return {static_cast<int>(std::floor((position[0] + 1) / 2 * target_width)),
+        static_cast<int>(std::floor((1 - position[1]) / 2 * target_height))};
+}
+
+}
+
+int main() {
+    try {
+        gpu();
+    } catch (const GpuUnavailable& error) {
+        std::cout << "viewport_test: skipped: " << error.what() << '\n';
+        return 77;
+    } catch (const std::exception& error) {
+        std::cerr << "viewport_test: " << error.what() << '\n';
+        return 1;
+    }
+    return run_cases("viewport_test.cpp", {
+        {"camera_centers_its_target", [] {
+            ViewportCamera camera;
+            camera.yaw_degrees = 0;
+            camera.pitch_degrees = 0;
+            camera.distance = 5;
+            check(camera.eye() == Vec3{0, 0, 5}, "The eye is not 5 units along +Z");
+            const auto target = ndc(camera, {0, 0, 0}, 4.0 / 3);
+            check(std::abs(target[0]) < 1e-5 && std::abs(target[1]) < 1e-5, "The target does not project to (0, 0)");
+            check(target[2] > 0 && target[2] < 1, "The target's depth is outside [0, 1]");
+            check(ndc(camera, {1, 0, 0}, 4.0 / 3)[0] > 0, "(1, 0, 0) does not project to x > 0");
+            check(ndc(camera, {0, 1, 0}, 4.0 / 3)[1] > 0, "(0, 1, 0) does not project to y > 0");
+            // The near plane maps to depth 0 and the far plane to depth 1.
+            check(std::abs(ndc(camera, {0, 0, 4.9}, 1)[2]) < 1e-4, "The near plane is not at depth 0");
+            check(std::abs(ndc(camera, {0, 0, -995}, 1)[2] - 1) < 1e-4, "The far plane is not at depth 1");
+        }},
+        {"camera_clamps_pitch_and_zoom", [] {
+            ViewportCamera camera;
+            camera.orbit(0, 200);
+            check(camera.pitch_degrees == 89, "orbit(0, 200) did not clamp the pitch to 89");
+            camera.orbit(10, -400);
+            check(camera.pitch_degrees == -89 && camera.yaw_degrees == 40, "orbit did not clamp the pitch to -89");
+            camera.zoom(-1000);
+            check(camera.distance == 500, "zoom(-1000) did not clamp the distance to 500");
+            camera.zoom(1000);
+            check(camera.distance == 0.5, "zoom(1000) did not clamp the distance to 0.5");
+            camera.distance = 8;
+            camera.zoom(1);
+            check(std::abs(camera.distance - 7.2) < 1e-12, "zoom(1) did not multiply the distance by 0.9");
+        }},
+        {"test_scene_draws_cubes_where_they_project", [] {
+            Fixture f;
+            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            Target target;
+            ViewportCamera camera;
+            renderer.render(target.texture, camera, target_width, target_height);
+            check(shows_object(target.at(project(camera, {0, 0, 0}))), "cube-1's projected centre is background");
+            check(background(target.at({2, 2})), "Pixel (2, 2) is not the background color");
+            const auto front = face_on();
+            renderer.render(target.texture, front, target_width, target_height);
+            check(shows_lit_front_face(target.at(project(front, {0, 0, 0}))),
+                "The +Z face is not lit as color * (0.35 + 0.65 * max(0, n.l))");
+            check_no_device_errors();
+        }},
+        {"mirrored_cube_keeps_its_outer_faces", [] {
+            // Scale -1 on X mirrors cube-1, which reverses its winding on screen. Mirroring is a valid transform.
+            Fixture f;
+            Transform mirrored;
+            mirrored.scale = {-1, 1, 1};
+            check(f.operators.run(set_transform_operator,
+                {{"object", std::string("cube-1")}, {"transform", mirrored}}), "object.set_transform did not run");
+            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            Target target;
+            const auto front = face_on();
+            renderer.render(target.texture, front, target_width, target_height);
+            check(shows_lit_front_face(target.at(project(front, {0, 0, 0}))), "The mirrored cube is drawn inside out");
+            check_no_device_errors();
+        }},
+        {"moving_a_cube_moves_its_pixels", [] {
+            Fixture f;
+            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            Target target;
+            ViewportCamera camera;
+            const auto old_centre = project(camera, {0, 0, 0});
+            check(f.move("cube-1", {2, 0, 0}), "object.set_transform did not run");
+            renderer.render(target.texture, camera, target_width, target_height);
+            check(background(target.at(old_centre)), "The old centre pixel is not background");
+            check(shows_object(target.at(project(camera, {2, 0, 0}))), "The new projected centre is background");
+            check_no_device_errors();
+        }},
+        {"selection_tints_the_cube", [] {
+            Fixture f;
+            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            Target target;
+            ViewportCamera camera;
+            const auto centre = project(camera, {0, 0, 0});
+            f.selection.object = "cube-1";
+            renderer.render(target.texture, camera, target_width, target_height);
+            const auto tinted = target.at(centre);
+            check(tinted[2] > tinted[0] + 30, "The selected cube is not tinted");
+            f.selection.object.clear();
+            renderer.render(target.texture, camera, target_width, target_height);
+            const auto plain = target.at(centre);
+            check(plain[0] == plain[1] && plain[1] == plain[2], "The unselected cube is not grey");
+            check_no_device_errors();
+        }},
+        {"module_without_gpu_contributes_nothing", [] {
+            Fixture f;
+            ViewportModule viewport;
+            check(viewport.id() == "viewport", "The module ID is not viewport");
+            viewport.attach(f.context);
+            check(!viewport.view(), "A module attached without a GPU has a view");
+            viewport.detach(f.context);
+            check(!viewport.view(), "A detached module has a view");
+            // A device without a renderer or content is not enough either.
+            f.context.gpu = &gpu();
+            viewport.attach(f.context);
+            check(!viewport.view(), "A module attached without a renderer or content has a view");
+            viewport.detach(f.context);
+        }},
+        {"view_composites_its_texture_and_maps_input", [] {
+            Fixture f;
+            HostContent content;
+            f.context.content = content.host;
+            f.context.gpu = &gpu();
+            f.context.renderer = &content.backend;
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto* view = viewport.view();
+            check(view && view->element() && !view->texture(), "The view is missing, or has a texture before place()");
+            view->place({40, 20, target_width, target_height}, 1);
+            check(view->texture_width() == target_width && view->texture_height() == target_height,
+                "place() did not size the texture to the bounds");
+            content.render();
+            const auto centre = project(view->camera(), {0, 0, 0});
+            const auto texel = read(view->texture(), centre);
+            check(shows_object(texel) && read(gpu().frame().texture, {40 + centre[0], 20 + centre[1]}) == texel,
+                "The frame does not show the view's texture texel for pixel at its bounds");
+
+            // Ctrl+drag moves the selected cube with the pointer, one undo step per drag.
+            auto& element = *view->element();
+            f.selection.object = "cube-1";
+            f.undo.clear();
+            const Position dropped{centre[0] + 40, centre[1] - 30};
+            drag(element, centre, dropped, "ctrl_key");
+            const auto moved = f.transform("cube-1");
+            const auto followed = project(view->camera(), moved.translation);
+            check(std::abs(followed[0] - dropped[0]) <= 1 && std::abs(followed[1] - dropped[1]) <= 1,
+                "The dragged cube did not follow the pointer");
+            check(f.undo.undo_label() == "Set Transform", "Ctrl+drag did not run object.set_transform");
+            drag(element, centre, dropped, "ctrl_key");
+            check(f.undo.undo() && f.transform("cube-1") == moved, "The second drag merged with the first");
+            check(f.undo.undo() && f.transform("cube-1") == Transform{} && !f.undo.can_undo(),
+                "The first drag was not one undo step");
+            f.selection.object.clear();
+            drag(element, centre, dropped, "ctrl_key");
+            check(f.transform("cube-1") == Transform{} && !f.undo.can_undo(), "Ctrl+drag without a selection ran");
+
+            // Camera input is view state: it changes the camera and never the document.
+            auto& camera = view->camera();
+            drag(element, {100, 100}, {110, 100});
+            check(std::abs(camera.yaw_degrees - 26) < 1e-9 && camera.pitch_degrees == 25,
+                "Dragging 10 pixels right did not orbit by -4 degrees of yaw");
+            drag(element, {100, 100}, {100, 110}, "shift_key");
+            check(camera.target.y > 0 && camera.yaw_degrees == 26 && camera.distance == 8,
+                "Shift+dragging down did not pan the target up");
+            dispatch(element, "mousescroll", "wheel_delta_y", Rml::Variant(-1.f));
+            check(std::abs(camera.distance - 7.2) < 1e-12, "Scrolling up did not zoom in by one step");
+            press(element, Rml::Input::KI_LEFT);
+            press(element, Rml::Input::KI_UP);
+            check(std::abs(camera.yaw_degrees - 11) < 1e-9 && camera.pitch_degrees == 40,
+                "The arrow keys did not orbit by 15 degrees");
+            dispatch(element, "textinput", "text", Rml::Variant(Rml::String("-")));
+            check(std::abs(camera.distance - 8) < 1e-12, "- did not zoom out by one step");
+            check(!f.undo.can_undo() && f.transform("cube-1") == Transform{}, "Camera input changed the document");
+
+            // The texture follows the framebuffer size of the bounds.
+            view->place({40, 20, 100.4f, 50.2f}, 2);
+            check(view->texture_width() == 201 && view->texture_height() == 100,
+                "The texture is not round(bounds x framebuffer scale)");
+            content.render();
+            viewport.detach(f.context);
+            check(!viewport.view(), "The detached module kept its view");
+            content.render();
+            check(read(gpu().frame().texture, {40 + centre[0], 20 + centre[1]}) == Pixel{0, 0, 0, 255},
+                "The view still draws after detach");
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+    });
+}
