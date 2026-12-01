@@ -813,7 +813,8 @@ message with `.properties-empty`. The studio's sheet in
 `apps/studio/src/studio_stylesheet.hpp` styles them with tokens only: a pane
 paints `sideBar.background`, a field `input.background` with an
 `input.border` that turns `focusBorder` under focus. The viewport's marquee
-has a `focusBorder` outline over `toolbar.hoverBackground`.
+has a `focusBorder` outline over `editor.inactiveSelectionBackground`, which
+VS Code requires to be translucent.
 
 ### Studio
 
