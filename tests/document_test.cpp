@@ -358,5 +358,37 @@ int main() {
             source.apply(change);
             check(calls == 1, "the source lost its listener");
         }},
+        {"colors_round_trip_as_values_and_text", [] {
+            Document document;
+            Change change;
+            change.create("c", "cube", {{"color", DocumentColor{1, 0.5, 0, 1}}});
+            document.apply(change);
+            check(std::get<DocumentColor>(*document.get("c", "color")) == DocumentColor{1, 0.5, 0, 1}, "stored color");
+            check(format_color(DocumentColor{1, 0, 0, 1}) == "#FF0000FF", "format");
+            check(parse_color("#ff000080") && parse_color("#FF0000")->a == 1, "parse");
+            check(!parse_color("red") && !parse_color("#FF00") && !parse_color("#GG0000"), "bad text parsed");
+        }},
+        {"color_text_rounds_and_an_equal_color_is_a_no_op", [] {
+            const auto parsed = parse_color("#1a2B3c80");
+            const DocumentColor expected{26 / 255.0, 43 / 255.0, 60 / 255.0, 128 / 255.0};
+            check(parsed && *parsed == expected, "parsed channels");
+            check(format_color(*parsed) == "#1A2B3C80", "format is not upper case or not exact");
+            check(format_color(DocumentColor{0.5, 0.499, 1.5, -1}) == "#807FFF00", "rounding or clamping");
+            check(!parse_color("") && !parse_color("FF0000") && !parse_color("#FF0000F") &&
+                !parse_color("#FF0000FF0") && !parse_color(" #FF0000"), "malformed text parsed");
+            check(DocumentColor{1, 0, 0, 1} != DocumentColor{1, 0, 0, 0.5}, "alpha ignored by equality");
+            check(DocumentColor{} == DocumentColor{0, 0, 0, 1}, "default is not opaque black");
+            Document document;
+            Change create;
+            create.create("c", "cube", {{"color", DocumentColor{1, 0, 0, 1}}});
+            document.apply(create);
+            const auto revision = document.revision();
+            Change same;
+            same.set("c", "color", DocumentColor{1, 0, 0, 1});
+            check(document.apply(same).empty() && document.revision() == revision, "an equal color changed");
+            Change other;
+            other.set("c", "color", DocumentColor{1, 0, 0, 0.5});
+            check(!document.apply(other).empty() && document.revision() == revision + 1, "a new alpha was a no-op");
+        }},
     });
 }

@@ -1,12 +1,58 @@
 #include <rmlui_visual/document.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
 namespace rmlui_visual {
+
+namespace {
+
+int hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+int channel_byte(double value) {
+    if (!(value > 0)) return 0;
+    if (value >= 1) return 255;
+    return static_cast<int>(std::lround(value * 255));
+}
+
+}
+
+bool DocumentColor::operator==(const DocumentColor& other) const {
+    return r == other.r && g == other.g && b == other.b && a == other.a;
+}
+
+bool DocumentColor::operator!=(const DocumentColor& other) const { return !(*this == other); }
+
+std::optional<DocumentColor> parse_color(std::string_view text) {
+    if ((text.size() != 7 && text.size() != 9) || text[0] != '#') return std::nullopt;
+    double channels[4] = {0, 0, 0, 1};
+    for (std::size_t i = 0; i * 2 + 1 < text.size(); ++i) {
+        const int high = hex_digit(text[i * 2 + 1]), low = hex_digit(text[i * 2 + 2]);
+        if (high < 0 || low < 0) return std::nullopt;
+        channels[i] = (high * 16 + low) / 255.0;
+    }
+    return DocumentColor{channels[0], channels[1], channels[2], channels[3]};
+}
+
+std::string format_color(const DocumentColor& color) {
+    static constexpr char digits[] = "0123456789ABCDEF";
+    std::string text = "#";
+    for (const double channel : {color.r, color.g, color.b, color.a}) {
+        const int byte = channel_byte(channel);
+        text += digits[byte / 16];
+        text += digits[byte % 16];
+    }
+    return text;
+}
 
 Change& Change::create(std::string id, std::string type, Properties properties, std::size_t position) {
     return create_child({}, std::move(id), std::move(type), std::move(properties), position);

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -25,8 +26,21 @@ struct Transform {
     bool operator!=(const Transform& other) const { return !(*this == other); }
 };
 
-using DocumentValue = std::variant<bool, std::int64_t, double, std::string, Vec3, Transform>;
+// Straight-alpha RGBA, each channel from 0 to 1.
+struct DocumentColor {
+    double r = 0, g = 0, b = 0, a = 1;
+    bool operator==(const DocumentColor& other) const;
+    bool operator!=(const DocumentColor& other) const;
+};
+
+using DocumentValue = std::variant<bool, std::int64_t, double, std::string, Vec3, Transform, DocumentColor>;
 using Properties = std::map<std::string, DocumentValue, std::less<>>;
+
+// "#RRGGBB" or "#RRGGBBAA", either case. Returns nothing for any other text.
+std::optional<DocumentColor> parse_color(std::string_view text);
+// "#RRGGBBAA" in upper case, each channel rounded to the nearest of 256 steps. A channel outside 0 to 1 is
+// clamped, and NaN writes as 0.
+std::string format_color(const DocumentColor& color);
 
 // One touched object: the properties set or unset on it, in first-touch order, and what happened to it. A
 // created or removed object lists every property it came or went with. One change can remove and re-create an
