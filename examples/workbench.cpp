@@ -3390,6 +3390,18 @@ void verify(Workbench& workbench, std::vector<ControlState> states) {
         "High-contrast Quick Pick lost the checked contribution after a Unicode filter");
     frame.contrast.reset();
 
+    // Update delay: a focused text field blinks its caret, and an idle workbench needs no update.
+    workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
+    workbench.place_quick_pick({{"resume", "Resume", "Docs", ""}}, {0, 0, 900, 600});
+    check(workbench.quick_pick_caret().has_value(), "The Quick Pick search field is not focused");
+    check(std::isfinite(workbench.next_update_delay()), "A focused Quick Pick field asks for no caret blink update");
+    workbench.close_quick_pick();
+    for (int drawn = 0; drawn < 2; ++drawn) {
+        workbench.update(frame, states);
+        workbench.render(900, 600);
+    }
+    check(std::isinf(workbench.next_update_delay()), "An idle workbench still asks for an update");
+
     states[3].enabled = false;
     workbench.update(frame, states);
     check(!workbench.focus_control("toggle-details"), "Disabled control cannot acquire keyboard focus");

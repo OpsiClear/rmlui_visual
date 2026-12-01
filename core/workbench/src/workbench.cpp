@@ -3708,6 +3708,12 @@ const std::string& Workbench::theme_stylesheet() const { return impl_->theme_she
 const std::string& Workbench::error() const { return impl_->error; }
 unsigned Workbench::generation() const { return impl_->generation; }
 
+double Workbench::next_update_delay() const {
+    // The Quick Pick has its own context, which holds the search field's caret.
+    const double delay = impl_->context->GetNextUpdateDelay();
+    return quick_pick_open() ? std::min(delay, impl_->quick_pick->next_update_delay()) : delay;
+}
+
 void Workbench::render(int width, int height) {
     auto& p = *impl_;
     p.sync_list_focus();

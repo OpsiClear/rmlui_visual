@@ -93,6 +93,14 @@ public:
 
     std::size_t drain();   // runs ready completions on the calling thread; returns the count
 
+    // Runs on a worker thread each time a completion becomes ready for drain(). Set it before the first submit.
+    // It must be thread-safe and quick, such as glfwPostEmptyEvent.
+    // It runs with no JobSystem lock held, after the completion is queued and before the job's wait() returns.
+    // Replacing or clearing it while jobs run is safe, but a worker that already queued its completion may still
+    // call the previous callback once. A job that finishes after the destructor has begun does not call it, and
+    // the destructor returns only after every call in progress has returned. An exception from it terminates.
+    void set_wake(std::function<void()> wake);
+
 private:
     void enqueue(std::shared_ptr<detail::JobState> state, std::function<void()> run, std::function<void()> complete);
 

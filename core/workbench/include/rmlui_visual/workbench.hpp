@@ -360,6 +360,10 @@ public:
     bool reload();
     const std::string& error() const;
     unsigned generation() const;
+    // Seconds until the workbench's RmlUi context needs another update, for animations and caret blink.
+    // Infinity when it needs none. An open Quick Pick counts too. The value is the one computed by the last
+    // update(), place_*() or input call, so call it after the frame's updates.
+    double next_update_delay() const;
     void render(int framebuffer_width, int framebuffer_height);
     // Clear and render a host context and the workbench with the same renderer.
     // Reserve transparent host regions for the workbench chrome. When the

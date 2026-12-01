@@ -2,6 +2,7 @@
 
 #include <rmlui_visual/jobs.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <future>
@@ -10,6 +11,7 @@
 #include <optional>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 using namespace rmlui_visual;
 
@@ -170,6 +172,38 @@ void destroying_the_system_releases_waiters() {
     check(!ran && !completed, "a job pending at destruction ran or completed");
 }
 
+void wake_runs_once_per_ready_completion() {
+    JobSystem jobs{2};
+    std::atomic<int> wakes{0};
+    jobs.set_wake([&] { ++wakes; });
+    std::vector<JobHandle> handles;
+    for (int index = 0; index < 3; ++index)
+        handles.push_back(jobs.submit<int>([index](JobProgress&) { return index; }, [](JobResult<int>) {}));
+    for (const auto& handle : handles) handle.wait();
+    check(wakes == 3, "wake did not run once per ready completion before drain");
+    check(jobs.drain() == 3, "drain did not deliver three completions");
+    check(wakes == 3, "drain called wake");
+}
+
+void no_wake_after_destruction() {
+    Latch started;
+    auto wakes = std::make_shared<std::atomic<int>>(0);
+    bool ran = false;
+    {
+        JobSystem jobs{1};
+        jobs.set_wake([wakes] { ++*wakes; });
+        jobs.submit<int>([&](JobProgress& progress) {
+            started.release();
+            while (!progress.cancelled()) std::this_thread::yield();
+            return 0;
+        }, [](JobResult<int>) {});
+        started.wait();
+        jobs.submit<int>([&](JobProgress&) { ran = true; return 1; }, [](JobResult<int>) {});
+    }
+    check(wakes.use_count() == 1, "the destroyed system still holds its wake callback");
+    check(*wakes == 0 && !ran, "a job cancelled or pending at destruction woke the host");
+}
+
 }
 
 int main() {
@@ -182,5 +216,7 @@ int main() {
         {"completion_can_submit", completion_can_submit},
         {"destructor_cancels_and_joins", destructor_cancels_and_joins},
         {"destroying_the_system_releases_waiters", destroying_the_system_releases_waiters},
+        {"wake_runs_once_per_ready_completion", wake_runs_once_per_ready_completion},
+        {"no_wake_after_destruction", no_wake_after_destruction},
     });
 }
