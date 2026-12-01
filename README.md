@@ -746,8 +746,11 @@ the contract:
   such as the row a context menu opened on, acts alone. A run that names a
   missing object or parent is refused with "The object does not exist." or
   "The parent does not exist.", and a Set Parent that would change nothing
-  is disabled. Transform commits from one drag merge into one undo step. A
-  transform or name equal to the stored one adds no undo step. With the
+  is disabled. A transform or color that holds NaN or an infinity is refused
+  with "A transform must hold finite numbers." or "A color must hold finite
+  numbers.", because a project file cannot hold it. Transform commits from
+  one drag merge into one undo step. A transform or name equal to the stored
+  one adds no undo step. With the
   action registry it adds Select All (`selection.all`) and Clear Selection
   (`selection.clear`) to the palette, and with the context keys its tick
   publishes the selection's size as `scene.selectionCount`, which then
@@ -766,17 +769,30 @@ the contract:
   show it in the same frame. The inspector's tick asks for another frame
   after a row collapses or expands. Properties needs the content element. A
   field commits on Enter or when it loses focus, and only after the user
-  edits it. A focused field without an edit follows undo and redo.
+  edits it. A focused field without an edit follows undo and redo. A
+  selection made elsewhere, such as a click in the viewport, moves the anchor
+  to the selection's primary.
 - `ViewportModule` shows the document's cubes in a `ViewportView`, drawn on
   the shared device by a `TestSceneRenderer` at their world matrices. It
-  needs the device, the backend and the content element. Place its `view()`
-  in the editor area every frame. Dragging orbits the camera, Shift+drag pans
-  and the wheel zooms. Once a click has given the view keyboard focus, the
-  arrow keys orbit and the keys `+` and `-` zoom. Ctrl+drag moves the
-  selected objects with the pointer as one undo step, whatever their
-  parents' rotation and scale. It skips an object whose ancestor is also
-  selected, which moves with it, and one whose parent is scaled to nothing.
-  Camera input is view state and is never undoable. The view clears to
+  needs the device, the backend and the content element. Tick the module,
+  then place its `view()` in the editor area every frame. `place()` renders
+  only when the view never rendered, its size or camera changed, or it was
+  invalidated, and otherwise the frame shows the last texture. The module
+  invalidates the view when the document's revision, the selection or the
+  clear color changes, and its tick returns `needs_render()`, which the
+  `place()` that follows answers. A click selects the cube under the
+  pointer, Ctrl+click toggles it and Shift+click adds it, and a click on
+  empty space clears the selection. `B` arms a box for the next drag, which
+  shows a `div.viewport-marquee` child and selects the cubes whose origins
+  it covers, or adds them with Shift. Escape disarms it. Style the marquee
+  in the content document's sheet. Dragging orbits the camera, Shift+drag
+  pans and the wheel zooms. Once a click has given the view keyboard focus,
+  the arrow keys orbit and the keys `+` and `-` zoom. Ctrl+drag moves the
+  selected objects with the pointer as one undo step, whatever their depth
+  and their parents' rotation and scale. It skips an object whose ancestor
+  is also selected, which moves with it, and one whose parent is scaled to
+  nothing. A `Document::replace()` during the drag ends it. Camera input is
+  view state and is never undoable. The view clears to
   (31, 31, 31) unless the host passes another opaque color to
   `set_clear_color()`. The studio passes `theme_color("editor.background")`
   and passes it again after a theme change.
@@ -796,7 +812,8 @@ rules for `.property`, `.property label` and `.property input`, and its empty
 message with `.properties-empty`. The studio's sheet in
 `apps/studio/src/studio_stylesheet.hpp` styles them with tokens only: a pane
 paints `sideBar.background`, a field `input.background` with an
-`input.border` that turns `focusBorder` under focus.
+`input.border` that turns `focusBorder` under focus. The viewport's marquee
+has a `focusBorder` outline over `toolbar.hoverBackground`.
 
 ### Studio
 
@@ -818,7 +835,9 @@ build-dawn/Release/rmlui_visual_studio examples/notes/resources/IBMPlexSans-Regu
 Add `--check` after the font to run its scenario in a hidden window with
 offscreen frames. CTest runs it as `studio`. It adds, selects, drags, renames
 and deletes a cube through the studio's controls, reads back viewport and
-frame pixels, and checks each undo step. It then opens the menus, collapses
+frame pixels, and checks each undo step. It selects cubes with clicks and a
+box in the viewport and checks that frames without input do not render the
+viewport again. It then opens the menus, collapses
 the menu bar in a narrow frame and switches to the light theme, and reads its
 expected colors from `theme_color()`.
 

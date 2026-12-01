@@ -2,6 +2,8 @@
 #include <rmlui_visual/gpu_device.hpp>
 #include <rmlui_visual/scene.hpp>
 
+#include "viewport_math.hpp"
+
 #include <webgpu/webgpu_cpp.h>
 
 #include <algorithm>
@@ -10,6 +12,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -37,6 +41,8 @@ constexpr std::array<float, 4> base_color{static_cast<float>(default_object_colo
     static_cast<float>(default_object_color.g), static_cast<float>(default_object_color.b),
     static_cast<float>(default_object_color.a)};
 constexpr std::array<float, 4> selected_color{0x72 / 255.f, 0xa4 / 255.f, 0xdc / 255.f, 1};
+
+constexpr double pi = 3.14159265358979323846;
 
 // Draws a cube with its clip-space transform, and shades it with a fixed light in world space.
 constexpr char cube_shader[] = R"wgsl(
@@ -191,6 +197,24 @@ CubeDraw cube_draw(const std::array<float, 16>& view_projection, const Matrix4& 
     return draw;
 }
 
+// The ray's parameter where it enters and leaves the unit cube, in the cube's local space, or nothing when it misses.
+std::optional<std::array<double, 2>> unit_cube_span(const Vec3& origin, const Vec3& direction) {
+    double enter = -std::numeric_limits<double>::infinity(), leave = std::numeric_limits<double>::infinity();
+    for (const auto& [from, along] : {std::array<double, 2>{origin.x, direction.x}, {origin.y, direction.y},
+             {origin.z, direction.z}}) {
+        if (along == 0) {
+            if (std::abs(from) > 0.5) return {};
+            continue;
+        }
+        double near_side = (-0.5 - from) / along, far_side = (0.5 - from) / along;
+        if (near_side > far_side) std::swap(near_side, far_side);
+        enter = std::max(enter, near_side);
+        leave = std::min(leave, far_side);
+    }
+    if (!(enter <= leave)) return {};
+    return std::array<double, 2>{enter, leave};
+}
+
 wgpu::Buffer upload(const wgpu::Device& device, const wgpu::Queue& queue, wgpu::BufferUsage usage,
         const void* data, std::size_t size) {
     wgpu::BufferDescriptor descriptor;
@@ -282,6 +306,7 @@ struct TestSceneRenderer::Impl {
     // Recreated whenever the target's size changes.
     wgpu::Texture depth;
     wgpu::TextureView depth_view;
+    std::uint64_t frames = 0;
 
     Impl(GpuDevice& gpu, const Document& scene, const Selection& selected, const std::array<double, 4>& clear)
         : device(gpu.device()), queue(gpu.queue()), document(scene), selection(selected), clear_color(clear) {
@@ -400,6 +425,67 @@ void TestSceneRenderer::render(WGPUTexture target, const ViewportCamera& camera,
     pass.End();
     const auto commands = encoder.Finish();
     impl.queue.Submit(1, &commands);
+    ++impl.frames;
+}
+
+std::uint64_t TestSceneRenderer::render_count() const { return impl_->frames; }
+
+std::optional<std::string> TestSceneRenderer::pick(const ViewportCamera& camera, int width, int height, float x,
+        float y) const {
+    if (width <= 0 || height <= 0) return {};
+    const auto& document = impl_->document;
+    // The ray through the pixel's centre. Along this direction the ray's parameter is the depth in front of the eye,
+    // which the near and far planes clip as view_projection() does.
+    const auto [right, up, back] = camera_axes(camera);
+    const double half = std::tan(camera.fov_y_degrees * pi / 360);
+    const double across = (2 * (std::floor(x) + 0.5) / width - 1) * half * width / height;
+    const double upward = (1 - 2 * (std::floor(y) + 0.5) / height) * half;
+    const Vec3 direction{right.x * across + up.x * upward - back.x, right.y * across + up.y * upward - back.y,
+        right.z * across + up.z * upward - back.z};
+    const auto eye = camera.eye();
+    std::optional<std::string> nearest;
+    double nearest_depth = viewport_far_plane;
+    for (const auto& id : document.objects()) {
+        if (document.type(id) != cube_object_type) continue;
+        const auto world = object_world_matrix(document, id);
+        const auto inverse = inverse_linear(world);
+        if (!inverse) continue;
+        const auto& m = *inverse;
+        const auto local = [&m](const Vec3& v) {
+            return Vec3{m[0] * v.x + m[1] * v.y + m[2] * v.z, m[3] * v.x + m[4] * v.y + m[5] * v.z,
+                m[6] * v.x + m[7] * v.y + m[8] * v.z};
+        };
+        const auto span = unit_cube_span(local({eye.x - world[12], eye.y - world[13], eye.z - world[14]}),
+            local(direction));
+        // Back faces are culled, so a cube shows where the ray enters it, and only when that is past the near plane.
+        // At equal depth the cube drawn first stays, as the depth test keeps it.
+        if (!span || (*span)[0] < viewport_near_plane || !((*span)[0] < nearest_depth)) continue;
+        nearest_depth = (*span)[0];
+        nearest = id;
+    }
+    return nearest;
+}
+
+std::vector<std::string> TestSceneRenderer::pick_rect(const ViewportCamera& camera, int width, int height,
+        const Rect& rect) const {
+    std::vector<std::string> picked;
+    if (width <= 0 || height <= 0) return picked;
+    const auto& document = impl_->document;
+    const auto view_projection = camera.view_projection(static_cast<double>(width) / height);
+    for (const auto& id : document.objects()) {
+        if (document.type(id) != cube_object_type) continue;
+        const auto world = object_world_matrix(document, id);
+        double clip[4];
+        for (int row = 0; row < 4; ++row) {
+            clip[row] = view_projection[row] * world[12] + view_projection[4 + row] * world[13] +
+                view_projection[8 + row] * world[14] + view_projection[12 + row];
+        }
+        // w is the depth in front of the eye.
+        if (!(clip[3] >= viewport_near_plane && clip[3] <= viewport_far_plane)) continue;
+        const double px = (clip[0] / clip[3] + 1) / 2 * width, py = (1 - clip[1] / clip[3]) / 2 * height;
+        if (px >= rect.x && px < rect.x + rect.width && py >= rect.y && py < rect.y + rect.height) picked.push_back(id);
+    }
+    return picked;
 }
 
 }

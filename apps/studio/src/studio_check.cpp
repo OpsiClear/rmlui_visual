@@ -6,6 +6,7 @@
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/status_bar.hpp>
+#include <rmlui_visual/test_scene_renderer.hpp>
 #include <rmlui_visual/viewport.hpp>
 #include <rmlui_visual/workbench.hpp>
 
@@ -15,6 +16,7 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -610,6 +612,104 @@ void check_hierarchy(Studio& studio) {
         "Hierarchy: cube-2 is not drawn where the pointer dropped it");
 }
 
+// A press and release of the primary button on the view element at a frame pixel, as RmlUi sends them.
+void view_click(Rml::Element& element, const Position& at) {
+    Rml::Dictionary parameters;
+    parameters["button"] = 0;
+    parameters["mouse_x"] = at[0];
+    parameters["mouse_y"] = at[1];
+    element.DispatchEvent("mousedown", parameters);
+    element.DispatchEvent("mouseup", parameters);
+}
+
+void view_key(Rml::Element& element, Rml::Input::KeyIdentifier key) {
+    Rml::Dictionary parameters;
+    parameters["key_identifier"] = static_cast<int>(key);
+    element.DispatchEvent("keydown", parameters);
+}
+
+// Click select, Box select and Render on change. cube-1 and cube-2 show at the given world positions, and nothing is
+// selected.
+void check_viewport_selection(Studio& studio, const Vec3& first_at, const Vec3& second_at) {
+    using Objects = std::vector<std::string>;
+    auto& selection = studio.selection;
+    auto* view = studio.viewport.view();
+    auto& surface = *view->element();
+    draw(studio);
+    const auto first = project(*view, first_at), second = project(*view, second_at);
+    const Position empty{8, 8};
+    check(inside(*view, first) && inside(*view, second) && shows_object(studio, read(studio, view->texture(), first)) &&
+        shows_object(studio, read(studio, view->texture(), second)) &&
+        background(studio, read(studio, view->texture(), empty)), "Click select: the cubes are not where expected");
+
+    // Click select. A click on cube-1's pixel selects it, and the frame that follows tints it. The Outliner's anchor
+    // moves to cube-1, so a Shift+click on cube-2's row ranges from cube-1.
+    click_row(studio, outliner_bounds(studio, "cube-2"));
+    view_click(surface, composited(studio, first));
+    check(selection.objects == Objects{"cube-1"} && selection.primary == "cube-1",
+        "Click select: a click on cube-1's pixel did not select cube-1");
+    draw(studio);
+    check(tinted(read(studio, view->texture(), first)) && !tinted(read(studio, view->texture(), second)),
+        "Click select: the frame after the click does not tint cube-1 alone");
+    click_row(studio, outliner_bounds(studio, "cube-2"), false, true);
+    check(selection.objects == Objects{"cube-1", "cube-2"} && selection.primary == "cube-2",
+        "Click select: a Shift+click in the Outliner did not range from the cube clicked in the viewport");
+    view_click(surface, composited(studio, empty));
+    check(selection.empty(), "Click select: a click on empty space did not clear the selection");
+    draw(studio);
+    check(!tinted(read(studio, view->texture(), first)) && !tinted(read(studio, view->texture(), second)),
+        "Click select: the frame after the click on empty space still tints a cube");
+
+    // Box select. B arms a box, and the drag shows the marquee in the focus border's color instead of orbiting.
+    const auto camera = view->camera();
+    view_key(surface, Rml::Input::KI_B);
+    const auto from = composited(studio, {std::min(first[0], second[0]) - 12, std::min(first[1], second[1]) - 12});
+    const auto to = composited(studio, {std::max(first[0], second[0]) + 12, std::max(first[1], second[1]) + 12});
+    Rml::Dictionary parameters;
+    parameters["mouse_x"] = from[0];
+    parameters["mouse_y"] = from[1];
+    surface.DispatchEvent("dragstart", parameters);
+    parameters["mouse_x"] = to[0];
+    parameters["mouse_y"] = to[1];
+    surface.DispatchEvent("drag", parameters);
+    draw(studio);
+    Rml::ElementList marquees;
+    surface.GetElementsByClassName(marquees, "viewport-marquee");
+    check(marquees.size() == 1 && marquees.front()->IsVisible(true), "Box select: the drag shows no marquee");
+    auto& marquee = *marquees.front();
+    const auto border = marquee.GetProperty<Rml::Colourb>("border-left-color");
+    check(shows({border.red, border.green, border.blue, 255}, theme_color(studio, "focusBorder")) &&
+        marquee.GetAbsoluteLeft() == from[0] && marquee.GetAbsoluteTop() == from[1] &&
+        marquee.GetOffsetWidth() == to[0] - from[0] + 1, "Box select: the marquee is not the focus border's box");
+    surface.DispatchEvent("dragend", parameters);
+    check(selection.objects == Objects{"cube-1", "cube-2"} && selection.primary == "cube-2",
+        "Box select: a box over both cubes did not select both");
+    draw(studio);
+    check(!marquee.IsVisible(true) && view->camera() == camera, "Box select: the box left its marquee or orbited");
+    check(tinted(read(studio, view->texture(), first)) && tinted(read(studio, view->texture(), second)),
+        "Box select: the frame after the box does not tint both cubes");
+
+    // Render on change. Frames without input draw the viewport's last texture without rendering it again, and a
+    // change renders in the frame that follows it.
+    auto& renderer = *studio.viewport.renderer();
+    draw(studio);
+    const auto rendered = renderer.render_count();
+    draw(studio);
+    draw(studio);
+    check(renderer.render_count() == rendered && !studio.frame_requested,
+        "Render on change: two frames with no input rendered the viewport again");
+    check(studio.actions.invoke(clear_selection_action), "Render on change: Clear Selection did not run");
+    draw(studio);
+    check(renderer.render_count() == rendered + 1 && !tinted(read(studio, view->texture(), first)),
+        "Render on change: the frame after a selection change did not render it");
+    view_key(surface, Rml::Input::KI_LEFT);
+    draw(studio);
+    draw(studio);
+    check(renderer.render_count() == rendered + 2, "Render on change: an orbit did not render exactly once");
+    view_key(surface, Rml::Input::KI_RIGHT);
+    draw(studio);
+}
+
 void run_steps(Studio& studio, GLFWwindow* window) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
@@ -888,6 +988,7 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     check(grey(read(studio, view->texture(), first_cube)) && grey(read(studio, view->texture(), second_cube)),
         "Color: undo did not draw both cubes in the default color again");
 
+    check_viewport_selection(studio, twice.translation, beside.translation);
     check_title_bar(studio);
     check_menus(studio, window);
     check_theme(studio);

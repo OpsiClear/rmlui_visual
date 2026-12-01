@@ -72,7 +72,8 @@ struct Studio {
     // The attached modules in the order of attachment. Only these are ticked.
     std::vector<Module*> attached;
     std::unique_ptr<GlfwInput> input;
-    // Whether a module's tick in the last frame asked for another frame.
+    // Whether a module's tick in the last frame asked for another frame that the frame did not provide. The viewport's
+    // request to render is provided by the frame, which places the view after the ticks.
     bool frame_requested = false;
 
     // Throws GpuUnavailable without a Vulkan adapter. The font's bytes outlive the studio.

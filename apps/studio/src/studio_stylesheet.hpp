@@ -4,7 +4,8 @@ namespace rmlui_visual {
 
 // The content document's sheet, which follows Workbench::theme_stylesheet(). It reads only the metric tokens and the
 // --vscode-* colors that sheet defines. Module panes are the direct children of #studio-panes. The viewport's pane
-// fills the editor area, and the Properties pane, in a side bar, holds the workbench's property_panel_markup().
+// fills the editor area, and the Properties pane, in a side bar, holds the workbench's property_panel_markup(). The
+// viewport's box selection marquee has the focus border's outline over a translucent fill.
 inline constexpr char studio_stylesheet[] = R"rcss(
 body { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; font-size: var(--font-body);
     color: var(--vscode-foreground); background-color: var(--vscode-editor-background); }
@@ -23,6 +24,8 @@ body { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0
 .property-controls { display: flex; flex-direction: row; align-items: center; }
 .property-controls input { flex: 1; min-width: 0; }
 .property-vector input + input { margin-left: var(--space-1); }
+.viewport-marquee { border: var(--border-width) var(--vscode-focusBorder);
+    background-color: var(--vscode-toolbar-hoverBackground); }
 .property-swatch { display: block; flex: none; box-sizing: border-box; width: var(--size-icon-s);
     height: var(--size-icon-s); margin-right: var(--space-2); border: var(--border-width) var(--vscode-input-border);
     border-radius: var(--radius-s); }

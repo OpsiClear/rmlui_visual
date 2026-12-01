@@ -295,7 +295,6 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     const auto& editor = geometry.editor;
     const auto toolbar = workbench.place_toolbar(editor.x, editor.y, editor.width);
     view_bounds = {editor.x, editor.y + toolbar, editor.width, std::max(0.f, editor.height - toolbar)};
-    if (auto* view = viewport.view()) view->place(view_bounds, frame.framebuffer_scale);
 
     workbench.place_status_bar(geometry.status_bar, status_bar(undo));
 
@@ -304,7 +303,19 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     frame_requested = false;
     // A copy, so a tick that attaches or detaches a module does not invalidate the loop.
     const auto ticked = attached;
-    for (Module* module : ticked) frame_requested = module->tick(context) || frame_requested;
+    bool render_requested = false;
+    for (Module* module : ticked) {
+        const bool requested = module->tick(context);
+        if (module == &viewport) render_requested = requested;
+        else frame_requested = requested || frame_requested;
+    }
+    // The viewport renders after the input and the ticks, so the frame shows what they changed. That render is
+    // what the viewport's tick asked for, so it needs no further frame.
+    if (auto* view = viewport.view()) {
+        view->place(view_bounds, frame.framebuffer_scale);
+        render_requested = render_requested && view->needs_render();
+    }
+    frame_requested = frame_requested || render_requested;
     // The Outliner highlights the selection that this frame's input and ticks left, in the frame that changed it.
     workbench.select_collection_rows(selection.primary,
         [this](std::string_view id) { return selection.contains(id); }, outliner_view);
