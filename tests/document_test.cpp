@@ -9,6 +9,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -683,32 +684,32 @@ int main() {
             check(document.children("p") == before, "positions not restored");
         }},
         {"removing_a_tenth_of_many_siblings_is_linear", [] {
+            // n against 4n: linear costs about 4 times as much, quadratic about 16. Each run starts from a copy of
+            // the prebuilt document, because undoing a large removal costs more than the removal.
             const auto cost = [](int n) {
-                Document document;
+                Document prebuilt;
                 Change make, remove;
                 for (int i = 0; i < n; ++i) make.create("r" + std::to_string(i), "cube");
                 for (int i = 0; i < n; i += 10) remove.remove("r" + std::to_string(i));
-                document.apply(make);
-                Change inverse;
-                return fastest([&] { if (!inverse.empty()) document.apply(inverse); },
-                    [&] { inverse = document.apply(remove); });
+                prebuilt.apply(make);
+                std::optional<Document> document;
+                return fastest([&] { document.emplace(prebuilt); }, [&] { document->apply(remove); });
             };
-            check(cost(40000) / cost(20000) < 3, "removing siblings is quadratic");
+            check(cost(80000) / cost(20000) < 8, "removing siblings is quadratic");
         }},
         {"removing_a_tenth_of_many_children_is_linear", [] {
             // As above, under one parent, whose list validation also replays.
             const auto cost = [](int n) {
-                Document document;
+                Document prebuilt;
                 Change make, remove;
                 make.create("p", "group");
                 for (int i = 0; i < n; ++i) make.create_child("p", "r" + std::to_string(i), "cube");
                 for (int i = 0; i < n; i += 10) remove.remove("r" + std::to_string(i));
-                document.apply(make);
-                Change inverse;
-                return fastest([&] { if (!inverse.empty()) document.apply(inverse); },
-                    [&] { inverse = document.apply(remove); });
+                prebuilt.apply(make);
+                std::optional<Document> document;
+                return fastest([&] { document.emplace(prebuilt); }, [&] { document->apply(remove); });
             };
-            check(cost(40000) / cost(20000) < 3, "removing children is quadratic");
+            check(cost(80000) / cost(20000) < 8, "removing children is quadratic");
         }},
         {"batched_and_one_at_a_time_removal_agree", [] {
             // Random changes, half of them removals only, applied in one apply and one edit per apply. The states
@@ -779,12 +780,13 @@ int main() {
         {"equal_ref_and_time_sets_are_no_ops", [] {
             Document document;
             Change make;
-            make.create("a", "x", {{"at", Time{3}}, {"to", Ref{"a"}}});
+            make.create("a", "x", {{"at", Time{3}}, {"to", Ref{"a"}}}).create("b", "x");
             document.apply(make);
             const auto revision = document.revision();
             Change same;
             same.set("a", "at", Time{3}).set("a", "to", Ref{"a"});
-            check(document.apply(same).empty() && document.revision() == revision, "an equal set changed the document");
+            check(document.apply(same).empty() && document.revision() == revision,
+                "an equal set changed the document");
             Change other;
             other.set("a", "at", Time{4}).set("a", "to", Ref{"b"});
             const auto inverse = document.apply(other);
@@ -795,7 +797,8 @@ int main() {
             check(!(DocumentValue(Ref{"a"}) == DocumentValue(std::string("a"))), "a Ref equals a string");
         }},
         {"times_compare_and_add", [] {
-            check(Time{2} + Time{3} == Time{5} && Time{2} - Time{3} == Time{-1} && Time{4} * 3 == Time{12}, "arithmetic");
+            check(Time{2} + Time{3} == Time{5} && Time{2} - Time{3} == Time{-1} && Time{4} * 3 == Time{12},
+                "arithmetic");
             check(Time{1} < Time{2} && Time{2} <= Time{2} && Time{3} > Time{2} && Time{2} >= Time{2} &&
                 Time{1} != Time{2} && !(Time{2} < Time{2}), "comparison");
             check(flicks_per_second == 705'600'000 && time_limit == std::int64_t(1) << 52, "constants");
@@ -854,6 +857,10 @@ int main() {
             check(message_of(document, change) == "Unknown parent ID: missing", "the bad move was not refused");
             check(exact_state(document) == before && document.revision() == revision && notified == 0,
                 "a refused change touched the document");
+        }},
+        {"removing_children_then_their_parent_and_its_ancestor_agrees", [] {
+            agrees_with_one_edit_per_apply(family(),
+                {Change().remove("c1"), Change().remove("c4"), Change().remove("p"), Change().remove("a")});
         }},
     });
 }

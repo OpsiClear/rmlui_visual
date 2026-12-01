@@ -1308,6 +1308,24 @@ int main() {
             check(std::get<Time>(*f.document.get("cube", "at")) == Time{5}, "time not stored");
             check(std::get<Ref>(*f.document.get("cube", "target")) == Ref{"cube"}, "reference not stored");
             check(!is_promptable(ParameterType::Time) && !is_promptable(ParameterType::Ref), "promptable");
+            const auto described = f.operators.describe("check.at");
+            check(described && described->parameters.size() == 2 &&
+                described->parameters[0].type == ParameterType::Time &&
+                described->parameters[1].type == ParameterType::Ref, "describe() lost the Time or Ref type");
+            f.operators.add(OperatorDefinition({"check.to", "To", "Check"}, "Sets a target.",
+                    {{"target", "The target.", ParameterType::Ref, true}}),
+                [](const Document&, const OperatorParams& params, const ActionContext&) {
+                    return Change().set("cube", "target", params.at("target"));
+                });
+            int asked = 0;
+            f.operators.set_prompt([&](std::string_view, const ActionContext&) { ++asked; });
+            const auto at = f.actions.status("check.at"), to = f.actions.status("check.to");
+            check(!at.enabled && at.disabled_reason == "The parameter at is required.",
+                "a required Time did not disable the action with its reason");
+            check(!to.enabled && to.disabled_reason == "The parameter target is required.",
+                "a required Ref did not disable the action with its reason");
+            check(!f.actions.invoke("check.at") && !f.actions.invoke("check.to") && asked == 0,
+                "a required Time or Ref prompted");
         }},
     });
 }
