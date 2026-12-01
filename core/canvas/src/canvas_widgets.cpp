@@ -67,6 +67,7 @@ std::vector<const CanvasItem*> CanvasScene::widget_items(const ContentRect& rect
 void Canvas::Impl::update_widgets() {
     if (!element) return;
     check_visibility();
+    sync_focus();
     for (auto failed = failed_widgets.begin(); failed != failed_widgets.end();) {
         if (scene.layer_items(failed->first) == failed->second) ++failed;
         else failed = failed_widgets.erase(failed);

@@ -234,6 +234,10 @@ public:
     std::vector<std::string> hit_rect(const CanvasPlacement& placement, const PixelBox& framebuffer) const;
     // The item's pixels in the framebuffer.
     PixelBox item_box(const CanvasPlacement& placement, const CanvasItem& item) const;
+    // The items with an accessible name whose pixels meet the placement's clip with some area, in drawing order, with
+    // those pixels clipped to it.
+    std::vector<std::pair<const CanvasItem*, PixelBox>> accessible_items(const CanvasPlacement& placement) const;
+    bool selected(std::string_view id) const;
     // The widget items whose content bounds meet the rectangle, in drawing order.
     std::vector<const CanvasItem*> widget_items(const ContentRect& rect) const;
     const NeighbourOrder& neighbour_order() const;

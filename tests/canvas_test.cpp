@@ -1686,11 +1686,11 @@ void click(CanvasHarness& h, int button = 0, int modifiers = 0) {
 
 using Type = CanvasEventType;
 
-// The queued events without Move, for the cases about presses, wheels and keys.
+// The queued events without Move and Focus, for the cases about presses, wheels and keys.
 Events presses(Canvas& canvas) {
     auto events = canvas.take_events();
     events.erase(std::remove_if(events.begin(), events.end(), [](const CanvasEvent& event) {
-        return event.type == Type::Move;
+        return event.type == Type::Move || event.type == Type::Focus;
     }), events.end());
     return events;
 }
@@ -2302,7 +2302,7 @@ void moves_report_hover_and_leave() {
         check(events.size() == 1 && events[0].item == expected && expected == (x < 50 ? "a" : ""),
             "a Move did not report the item the hit test finds");
     }
-    // Pressing stops the Moves; Drag covers the press.
+    // Pressing stops the Moves; Drag covers the press, which focuses the canvas first.
     move_to(h, 80, 20);
     canvas.take_events();
     h.context().ProcessMouseButtonDown(0, 0);
@@ -2310,7 +2310,7 @@ void moves_report_hover_and_leave() {
     move_to(h, 100, 30);
     h.context().ProcessMouseButtonUp(0, 0);
     events = canvas.take_events();
-    check((types(events) == std::vector<Type>{Type::Down, Type::Drag, Type::Drag, Type::Up}),
+    check((types(events) == std::vector<Type>{Type::Focus, Type::Down, Type::Drag, Type::Drag, Type::Up}),
         "a press reported Moves");
     move_to(h, 400, 300);
     move_to(h, 420, 320);
@@ -2578,6 +2578,272 @@ void mouse_down_on_a_widget_is_not_a_canvas_press() {
     check(h.log.empty(), "RmlUi logged a message");
 }
 
+
+const AccessibleControl* find_control(const AccessibilityFrame& frame, std::string_view id) {
+    for (const auto& control : frame.controls)
+        if (control.id == id) return &control;
+    return nullptr;
+}
+
+bool same_rect(const Rect& a, const Rect& b) {
+    return close(a.x, b.x) && close(a.y, b.y) && close(a.width, b.width) && close(a.height, b.height);
+}
+
+// View dp bounds as the frame takes them: framebuffer pixels clipped to the canvas's content box, divided by the
+// framebuffer scale.
+Rect logical_bounds(const Canvas& canvas, const Rect& view, float framebuffer_scale) {
+    auto* element = canvas.element();
+    const auto offset = element->GetAbsoluteOffset(Rml::BoxArea::Content);
+    const auto size = element->GetBox().GetSize(Rml::BoxArea::Content);
+    const double ratio = element->GetContext()->GetDensityIndependentPixelRatio();
+    const double left = std::max<double>(offset.x + view.x * ratio, offset.x);
+    const double top = std::max<double>(offset.y + view.y * ratio, offset.y);
+    const double right = std::min<double>(offset.x + (view.x + view.width) * ratio, offset.x + size.x);
+    const double bottom = std::min<double>(offset.y + (view.y + view.height) * ratio, offset.y + size.y);
+    return {static_cast<float>(left / framebuffer_scale), static_cast<float>(top / framebuffer_scale),
+        static_cast<float>((right - left) / framebuffer_scale), static_cast<float>((bottom - top) / framebuffer_scale)};
+}
+
+// 50 items in a row, 20 of them visible and 15 of those named; the canvas sits at (20, 10) px at a dp ratio of 2,
+// published at a framebuffer scale of 1.25, so each conversion shows.
+void visible_named_items_are_published() {
+    CanvasHarness h(2, 640, 400);
+    fill_body(h);
+    Canvas canvas(h.body(), "c");
+    auto& element = *canvas.element();
+    element.SetProperty("margin-left", "20px");
+    element.SetProperty("margin-top", "10px");
+    element.SetProperty("width", "296px");
+    element.SetProperty("height", "200px");
+    std::vector<CanvasItem> items;
+    for (int k = 0; k < 50; ++k) {
+        const double x = 7.5 * (k - 15);
+        auto item = rect("i" + std::to_string(k), x, 10, x + 6, 30, "charts.blue");
+        if (k < 15 || k >= 20) item.accessible_name = "Item " + std::to_string(k);
+        items.push_back(std::move(item));
+    }
+    canvas.set_layer("a", 0, layer_of(std::move(items)));
+    canvas.set_selection({"i21", "i40"});
+    h.frame();
+    h.frame();
+    constexpr float scale = 1.25f;
+    AccessibilityFrame frame;
+    frame.controls.emplace_back("host/pane", "", "Pane", AccessibleRole::Group, Rect{0, 0, 100, 100});
+    canvas.describe_accessibility(frame, "host/pane", scale);
+    check(frame.controls.size() == 17, "the frame did not gain the list and the 15 visible named items");
+    const auto& list = frame.controls[1];
+    check(list.id == "host/canvas/c" && list.parent == "host/pane" && list.role == AccessibleRole::List &&
+        list.multiple && !list.focusable, "the list is not a multiple-selection List under the parent");
+    check(same_rect(list.bounds, {20 / scale, 10 / scale, 296 / scale, 200 / scale}),
+        "the list's bounds are not the canvas's content box in logical pixels");
+    const std::string prefix = "host/canvas/c/item/";
+    std::set<int> published;
+    for (std::size_t k = 2; k < frame.controls.size(); ++k) {
+        const auto& control = frame.controls[k];
+        check(control.id.compare(0, prefix.size(), prefix) == 0 && control.parent == list.id &&
+            control.role == AccessibleRole::ListItem && control.enabled && control.focusable && control.invokable,
+            "an item is not a focusable, invokable ListItem of the list");
+        const auto id = control.id.substr(prefix.size());
+        const int index = std::stoi(id.substr(1));
+        check(index >= 20 && index < 35 && control.name == "Item " + std::to_string(index),
+            "an item out of view or without an accessible name was published");
+        check(control.selected == std::optional<bool>(id == "i21"), "selected does not follow set_selection");
+        check(same_rect(control.bounds, logical_bounds(canvas, *canvas.item_bounds(id), scale)),
+            "an item's bounds are not its item_bounds() in logical pixels, clipped");
+        check(published.empty() || index == *published.rbegin() + 1, "the items are not in drawing order");
+        published.insert(index);
+    }
+    check(published.size() == 15, "an item was published twice");
+    // i34 draws from 142.5 to 148.5 dp, past the canvas's right edge at 148.
+    const auto* cut = find_control(frame, prefix + "i34");
+    check(cut && close(cut->bounds.x + cut->bounds.width, (20 + 296) / scale) &&
+        close(canvas.item_bounds("i34")->width, 6), "the item at the edge was not clipped to the canvas");
+    check(frame.focused.empty(), "frame.focused was set without focus");
+    AccessibilityFrame invalid;
+    canvas.describe_accessibility(invalid, "", 0);
+    canvas.describe_accessibility(invalid, "", std::numeric_limits<float>::infinity());
+    check(invalid.controls.empty(), "a framebuffer scale that is not positive and finite described the canvas");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// Publishing a layer of 20,000 named items costs the items near the canvas, not the layer.
+void publishing_costs_the_visible_items() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto items = *grid_layer("g", 200, 100);
+    for (auto& item : items) item.accessible_name = "Cell " + item.id;
+    canvas.set_layer("a", 0, layer_of(std::move(items)));
+    h.frame();
+    h.frame();
+    canvas_index_visits = 0;
+    AccessibilityFrame frame;
+    canvas.describe_accessibility(frame, "", 1);
+    // 20 columns start before x = 640 and 13 rows before y = 400.
+    check(frame.controls.size() == 1 + 20 * 13, "the visible cells were not published");
+    check(canvas_index_visits <= 2 * 20 * 13, "publishing visited more than the items near the canvas");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+void focus_is_published_while_the_canvas_has_it() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    std::vector<CanvasItem> items;
+    for (const auto& [id, x] : {std::pair<std::string, double>{"a", 100}, {"b", 200}, {"c", 300}, {"far", 5000}}) {
+        auto item = marker(id, x, 100, 10);
+        item.accessible_name = "Key " + id;
+        items.push_back(std::move(item));
+    }
+    canvas.set_layer("a", 0, layer_of(std::move(items)));
+    h.frame();
+    h.frame();
+    const auto focused = [&] {
+        AccessibilityFrame frame;
+        canvas.describe_accessibility(frame, "", 1);
+        return frame.focused;
+    };
+    check(focused().empty(), "frame.focused was set without focus");
+    check(canvas.focus_item("b") && focused().empty(), "item focus was published without the element's focus");
+    canvas.element()->Focus();
+    check(focused() == "host/canvas/c/item/b", "the focused item was not published while the canvas has focus");
+    canvas.focus_item("far");
+    check(focused() == "host/canvas/c", "focus on an item out of view did not stay on the list");
+    canvas.focus_item("b");
+    canvas.element()->Blur();
+    check(focused().empty(), "frame.focused was set after Blur()");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+AccessibilityRequest request(AccessibleAction action, std::string id) { return {action, std::move(id), {}}; }
+
+void requests_map_to_events() {
+    CanvasHarness h(1, 640, 400);
+    fill_body(h);
+    auto* pane = h.body().AppendChild(h.body().GetOwnerDocument()->CreateElement("div"));
+    pane->SetProperty("display", "block");
+    Canvas canvas(*pane, "c");
+    Canvas other(h.body(), "d");
+    for (auto* each : {&canvas, &other}) {
+        each->element()->SetProperty("width", "400px");
+        each->element()->SetProperty("height", "150px");
+    }
+    std::vector<CanvasItem> items;
+    for (const auto& [id, x] : {std::pair<std::string, double>{"a", 100}, {"b", 200}, {"c", 300}, {"x", 50}}) {
+        auto item = marker(id, x, 100, 10);
+        if (id != "x") item.accessible_name = "Key " + id;
+        items.push_back(std::move(item));
+    }
+    canvas.set_layer("a", 0, layer_of(items));
+    other.set_layer("a", 0, layer_of({items[1]}));
+    h.frame();
+    h.frame();
+    canvas.take_events();
+    using Action = AccessibleAction;
+    check(canvas.handle_accessibility(request(Action::Invoke, "host/canvas/c/item/b")), "Invoke on b was refused");
+    auto events = canvas.take_events();
+    check(events.size() == 1 && events[0].type == Type::Activate && events[0].item == "b" &&
+        same_point(events[0].content, {200, 100}) && same_point(events[0].view, {200, 100}),
+        "Invoke on b did not give Activate on b");
+    check(canvas.focused_item().empty(), "Invoke moved item focus");
+    check(canvas.handle_accessibility(request(Action::Focus, "host/canvas/c/item/c")), "Focus on c was refused");
+    events = canvas.take_events();
+    check(canvas.focused_item() == "c" && h.context().GetFocusElement() == canvas.element(),
+        "Focus on c did not move item focus and keyboard focus");
+    check(events.size() == 1 && events[0].type == Type::Focus && events[0].item == "c" && !events[0].left &&
+        same_point(events[0].content, {300, 100}), "Focus on c did not give one Focus event on c");
+    for (const auto& [action, id] : {std::pair<Action, std::string>{Action::Select, "a"}, {Action::AddSelection, "b"},
+             {Action::RemoveSelection, "c"}}) {
+        check(canvas.handle_accessibility(request(action, "host/canvas/c/item/" + id)) && canvas.focused_item() == id,
+            "a selection request did not move item focus");
+        events = canvas.take_events();
+        check(events.size() == 1 && events[0].type == Type::Focus && events[0].item == id,
+            "a selection request did not give one Focus event");
+    }
+    const auto unchanged = [&](const AccessibilityRequest& r) {
+        return !canvas.handle_accessibility(r) && canvas.focused_item() == "c" && canvas.take_events().empty();
+    };
+    check(unchanged(request(Action::Focus, "host/other/x")), "a request for another control was handled");
+    check(unchanged(request(Action::Focus, "host/canvas/c")), "a request for the list was handled");
+    check(unchanged(request(Action::Focus, "host/canvas/c/item/x")), "an item without a name took focus");
+    check(unchanged(request(Action::Focus, "host/canvas/c/item/missing")), "an unknown item took focus");
+    check(unchanged(request(Action::Expand, "host/canvas/c/item/a")), "Expand was handled");
+    check(unchanged(request(Action::Invoke, "host/canvas/d/item/b")), "the other canvas's item was handled");
+    check(other.handle_accessibility(request(Action::Invoke, "host/canvas/d/item/b")) &&
+        other.take_events().size() == 1 && canvas.take_events().empty(), "the other canvas did not handle its item");
+    AccessibilityFrame frame;
+    canvas.describe_accessibility(frame, "", 1);
+    other.describe_accessibility(frame, "", 1);
+    std::set<std::string> ids;
+    for (const auto& control : frame.controls) ids.insert(control.id);
+    check(frame.controls.size() == 6 && ids.size() == 6, "two canvases published one ID twice");
+    canvas.set_layer("a", 0, layer_of({items[0], items[2]}));
+    check(unchanged(request(Action::Invoke, "host/canvas/c/item/b")) &&
+        unchanged(request(Action::Focus, "host/canvas/c/item/b")), "a request for a removed item was handled");
+    canvas.element()->SetProperty("visibility", "hidden");
+    h.frame();
+    canvas.take_events();
+    AccessibilityFrame hidden;
+    canvas.describe_accessibility(hidden, "", 1);
+    check(hidden.controls.empty() && !canvas.handle_accessibility(request(Action::Invoke, "host/canvas/c/item/a")),
+        "a hidden canvas was described or handled a request");
+    canvas.element()->RemoveProperty("visibility");
+    h.body().RemoveChild(pane);
+    h.frame();
+    AccessibilityFrame detached;
+    canvas.describe_accessibility(detached, "", 1);
+    check(!canvas.attached() && detached.controls.empty() &&
+        !canvas.handle_accessibility(request(Action::Focus, "host/canvas/c/item/a")) && canvas.take_events().empty(),
+        "a detached canvas was described or handled a request");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// The element gaining or losing keyboard focus queues Focus, wherever focus comes from or goes; the host's own
+// focus_item() and keys do not.
+void focus_events_follow_the_element() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto a = marker("a", 100, 100, 10), b = marker("b", 200, 100, 10);
+    a.accessible_name = "Key a";
+    b.accessible_name = "Key b";
+    canvas.set_layer("a", 0, layer_of({a, b, widget_item("w", 300, 50, 400, 80)}));
+    InputBuilder builder;
+    canvas.set_widget_builder(builder.callback());
+    h.frame();
+    h.frame();
+    auto* input = canvas.element()->GetChild(0)->GetChild(0);
+    canvas.take_events();
+    check(canvas.focus_item("a") && canvas.take_events().empty(), "focus_item() queued an event");
+    canvas.element()->Focus();
+    auto events = canvas.take_events();
+    check(events.size() == 1 && events[0].type == Type::Focus && !events[0].left && events[0].item == "a" &&
+        same_point(events[0].content, {100, 100}), "gaining focus did not give one Focus on the focused item");
+    canvas.focus_item("b");
+    h.context().ProcessKeyDown(Rml::Input::KI_RIGHT, 0);
+    events = canvas.take_events();
+    check(events.size() == 1 && events[0].type == Type::Key, "focus_item() or a key queued Focus");
+    input->Focus();
+    events = canvas.take_events();
+    check(events.size() == 1 && events[0].type == Type::Focus && events[0].left && events[0].item == "b",
+        "focus moving into a widget did not give one Focus with left");
+    canvas.element()->Focus();
+    events = canvas.take_events();
+    check(events.size() == 1 && events[0].type == Type::Focus && !events[0].left,
+        "focus moving from a widget to the canvas did not give one Focus");
+    canvas.element()->Blur();
+    events = canvas.take_events();
+    check(events.size() == 1 && events[0].type == Type::Focus && events[0].left, "Blur() did not give Focus with left");
+    move_to(h, 100, 200);
+    click(h);
+    events = canvas.take_events();
+    events.erase(std::remove_if(events.begin(), events.end(), [](const CanvasEvent& event) {
+        return event.type == Type::Move;
+    }), events.end());
+    check((types(events) == std::vector<Type>{Type::Focus, Type::Down, Type::Up, Type::Click}) && !events[0].left,
+        "a press on the canvas did not give Focus before Down");
+    check(h.log.empty(), "RmlUi logged a message");
+}
 }
 
 int main() {
@@ -2656,5 +2922,10 @@ int main() {
         {"widget_follows_its_item_while_panning", widget_follows_its_item_while_panning},
         {"focused_widget_survives_culling", focused_widget_survives_culling},
         {"mouse_down_on_a_widget_is_not_a_canvas_press", mouse_down_on_a_widget_is_not_a_canvas_press},
+        {"visible_named_items_are_published", visible_named_items_are_published},
+        {"publishing_costs_the_visible_items", publishing_costs_the_visible_items},
+        {"focus_is_published_while_the_canvas_has_it", focus_is_published_while_the_canvas_has_it},
+        {"requests_map_to_events", requests_map_to_events},
+        {"focus_events_follow_the_element", focus_events_follow_the_element},
     });
 }

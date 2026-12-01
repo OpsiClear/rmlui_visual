@@ -84,6 +84,8 @@ struct Canvas::Impl {
     bool hovering = false, pending_leave = false;
     // Where the pointer left, and the last view point the canvas saw it at, where a hide leaves.
     CanvasPoint leave_point, last_pointer;
+    // Whether the element is the context's focus element, as last reported with a Focus event.
+    bool element_focused = false;
 
     void render();
     // The element was destroyed: drop what belongs to it.
@@ -98,6 +100,12 @@ struct Canvas::Impl {
     // While the canvas or an ancestor is hidden: ends the press and reports the leave.
     void check_visibility();
     const CanvasItem* focused_target() const;
+    // An event at the item's centre, or at 0 without an item.
+    CanvasEvent item_event(CanvasEventType type, const CanvasItem* item) const;
+    // Reports a change of the element's keyboard focus with a Focus event.
+    void set_element_focused(bool focused);
+    // Reports a change of the element's keyboard focus since the last check.
+    void sync_focus();
 
     // canvas_widgets.cpp
     // Adds, removes and places the widget containers for this frame's view, before the context's layout.

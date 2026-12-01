@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <tuple>
 #include <utility>
 
@@ -122,6 +123,35 @@ std::vector<std::string> CanvasScene::hit_rect(const CanvasPlacement& placement,
         }
     }
     return out;
+}
+
+std::vector<std::pair<const CanvasItem*, PixelBox>> CanvasScene::accessible_items(
+        const CanvasPlacement& placement) const {
+    const auto& clip = placement.clip;
+    const PixelBox rect{static_cast<double>(clip.Left()), static_cast<double>(clip.Top()),
+        static_cast<double>(clip.Right()), static_cast<double>(clip.Bottom())};
+    std::vector<std::pair<const CanvasItem*, PixelBox>> out;
+    if (!(rect.left < rect.right) || !(rect.top < rect.bottom)) return out;
+    std::vector<std::size_t> found;
+    for (const auto* layer : drawing_order()) {
+        const double grow = layer->extent_dp * placement.ratio + canvas_fixed_extent_px;
+        layer->index.query({(rect.left - placement.base_x - grow) / placement.sx,
+            (rect.top - placement.base_y - grow) / placement.sy, (rect.right - placement.base_x + grow) / placement.sx,
+            (rect.bottom - placement.base_y + grow) / placement.sy}, found);
+        for (const auto k : found) {
+            const auto& item = (*layer->items)[k];
+            if (item.accessible_name.empty()) continue;
+            const auto box = item_box(placement, item);
+            const PixelBox clipped{std::max(box.left, rect.left), std::max(box.top, rect.top),
+                std::min(box.right, rect.right), std::min(box.bottom, rect.bottom)};
+            if (clipped.left < clipped.right && clipped.top < clipped.bottom) out.emplace_back(&item, clipped);
+        }
+    }
+    return out;
+}
+
+bool CanvasScene::selected(std::string_view id) const {
+    return std::binary_search(selection_.begin(), selection_.end(), id, std::less<>());
 }
 
 const NeighbourOrder& CanvasScene::neighbour_order() const {
@@ -409,21 +439,43 @@ const CanvasItem* Canvas::Impl::focused_target() const {
     return item && !item->accessible_name.empty() ? item : nullptr;
 }
 
+CanvasEvent Canvas::Impl::item_event(CanvasEventType type, const CanvasItem* item) const {
+    CanvasEvent out;
+    out.type = type;
+    if (!item) return out;
+    const auto& bounds = *scene.content_bounds(item->id);
+    out.content = {(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2};
+    out.view = view.to_view(out.content);
+    out.item = item->id;
+    return out;
+}
+
 void Canvas::Impl::key(Rml::Event& event) {
     const auto* item = focused_target();
-    CanvasEvent out;
-    out.key = canvas_key(event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN));
-    out.type = out.key == CanvasKey::Enter && item ? CanvasEventType::Activate : CanvasEventType::Key;
+    const auto key = canvas_key(event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN));
+    auto out = item_event(key == CanvasKey::Enter && item ? CanvasEventType::Activate : CanvasEventType::Key, item);
+    out.key = key;
     out.shift = held(event, "shift_key");
     out.ctrl = held(event, "ctrl_key");
     out.alt = held(event, "alt_key");
-    if (item) {
-        const auto& bounds = *scene.content_bounds(item->id);
-        out.content = {(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2};
-        out.view = view.to_view(out.content);
-        out.item = item->id;
-    }
     events.push_back(std::move(out));
+}
+
+void Canvas::Impl::set_element_focused(bool focused) {
+    if (!element || focused == element_focused) return;
+    element_focused = focused;
+    auto out = item_event(CanvasEventType::Focus, focused_target());
+    out.left = !focused;
+    events.push_back(std::move(out));
+}
+
+// The canvas compares the context's focus element before it queues an event and when the host takes them, so a Focus
+// event keeps its place among the others. Listening to focus would not do: RmlUi sends it only to the elements that
+// enter the focus chain, so focus moving from a widget on the canvas to the canvas sends the canvas nothing.
+void Canvas::Impl::sync_focus() {
+    if (!element) return;
+    auto* context = element->GetContext();
+    set_element_focused(context && context->GetFocusElement() == element);
 }
 
 void Canvas::Impl::process(Rml::Event& event) {
@@ -431,6 +483,8 @@ void Canvas::Impl::process(Rml::Event& event) {
     // A widget's own events bubble through the canvas and stay the widget's, except that a release anywhere ends the
     // canvas's press.
     const bool own = event.GetTargetElement() == element;
+    // While RmlUi sends blur, the context still names the canvas as the focus element.
+    if (event.GetId() != Rml::EventId::Blur) sync_focus();
     switch (event.GetId()) {
     case Rml::EventId::Mousedown:
         if (own) begin_press(event);
@@ -454,7 +508,9 @@ void Canvas::Impl::process(Rml::Event& event) {
         if (own) key(event);
         break;
     case Rml::EventId::Blur:
-        if (own) cancel_press();
+        if (!own) break;
+        cancel_press();
+        set_element_focused(false);
         break;
     case Rml::EventId::Dblclick:
         if (own) double_click(event);
@@ -499,7 +555,10 @@ std::optional<Rect> Canvas::item_bounds(std::string_view id) const {
         static_cast<float>(b.y - a.y)};
 }
 
-std::vector<CanvasEvent> Canvas::take_events() { return std::exchange(impl_->events, {}); }
+std::vector<CanvasEvent> Canvas::take_events() {
+    impl_->sync_focus();
+    return std::exchange(impl_->events, {});
+}
 
 std::string_view Canvas::focused_item() const {
     const auto* item = impl_->focused_target();

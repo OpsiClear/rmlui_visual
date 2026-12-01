@@ -63,7 +63,7 @@ void Canvas::Impl::detach() {
     press = {};
     widgets.clear();
     failed_widgets.clear();
-    hovering = pending_leave = false;
+    hovering = pending_leave = element_focused = false;
 }
 
 Canvas::Canvas(Rml::Element& parent, std::string id) : impl_(std::make_unique<Impl>()) {
@@ -120,5 +120,64 @@ bool Canvas::remove_layer(std::string_view layer) {
 void Canvas::set_selection(std::vector<std::string> ids) { impl_->scene.set_selection(std::move(ids)); }
 
 const CanvasStats& Canvas::stats() const { return impl_->stats; }
+
+void Canvas::describe_accessibility(AccessibilityFrame& frame, std::string_view parent, float framebuffer_scale) const {
+    const auto& p = *impl_;
+    const auto at = p.placement();
+    if (!at || !(framebuffer_scale > 0) || !std::isfinite(framebuffer_scale)) return;
+    const auto& clip = at->clip;
+    if (clip.Width() <= 0 || clip.Height() <= 0) return;
+    const double scale = framebuffer_scale;
+    const auto logical = [scale](const PixelBox& box) {
+        return Rect{static_cast<float>(box.left / scale), static_cast<float>(box.top / scale),
+            static_cast<float>((box.right - box.left) / scale), static_cast<float>((box.bottom - box.top) / scale)};
+    };
+    const auto list = "host/canvas/" + p.id;
+    frame.controls.emplace_back(list, std::string(parent), std::string(), AccessibleRole::List,
+        logical({static_cast<double>(clip.Left()), static_cast<double>(clip.Top()), static_cast<double>(clip.Right()),
+            static_cast<double>(clip.Bottom())})).multiple = true;
+    auto* context = p.element->GetContext();
+    const bool focus = context && context->GetFocusElement() == p.element;
+    if (focus) frame.focused = list;
+    const auto* focused = p.focused_target();
+    for (const auto& [item, box] : p.scene.accessible_items(*at)) {
+        auto& control = frame.controls.emplace_back(list + "/item/" + item->id, list, item->accessible_name,
+            AccessibleRole::ListItem, logical(box));
+        control.focusable = control.invokable = true;
+        control.selected = p.scene.selected(item->id);
+        if (focus && item == focused) frame.focused = control.id;
+    }
+}
+
+bool Canvas::handle_accessibility(const AccessibilityRequest& request) {
+    auto& p = *impl_;
+    const auto prefix = "host/canvas/" + p.id + "/item/";
+    const std::string_view id = request.id;
+    if (id.substr(0, prefix.size()) != prefix || !p.placement()) return false;
+    const auto* item = p.scene.find(id.substr(prefix.size()));
+    if (!item || item->accessible_name.empty()) return false;
+    switch (request.action) {
+    case AccessibleAction::Invoke:
+        p.events.push_back(p.item_event(CanvasEventType::Activate, item));
+        return true;
+    case AccessibleAction::Focus:
+    case AccessibleAction::Select:
+    case AccessibleAction::AddSelection:
+    case AccessibleAction::RemoveSelection:
+        // A focus change still unreported is reported first, with the item it had.
+        p.sync_focus();
+        p.focused = item->id;
+        // Gaining keyboard focus reports Focus with the new item; with focus already there, or refused, it is reported
+        // here.
+        if (!p.element_focused) {
+            p.element->Focus(true);
+            p.sync_focus();
+            if (p.element_focused) return true;
+        }
+        p.events.push_back(p.item_event(CanvasEventType::Focus, item));
+        return true;
+    default: return false;
+    }
+}
 
 }

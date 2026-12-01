@@ -120,7 +120,7 @@ struct CanvasEvent {
     // Drag, Up and Click: the view point of the Down.
     CanvasPoint start;
     // Down and Move: the topmost item under the pointer; Drag, Up and Click repeat the Down's; Key, Focus and
-    // Activate: the focused item.
+    // Activate: the focused item, except that an accessibility Invoke activates the item it names.
     std::string item;
     int button = 0;
     // Wheel: RmlUi's wheel deltas in lines, positive y scrolling down.
@@ -132,7 +132,7 @@ struct CanvasEvent {
     bool cancelled = false;
     // Click: 1, or 2 for the second click of a double click on the same item.
     int clicks = 0;
-    // Move: the pointer left the canvas; the item is empty.
+    // Move: the pointer left the canvas; the item is empty. Focus: keyboard focus left the canvas element.
     bool left = false;
 };
 
@@ -212,11 +212,15 @@ public:
     // A wheel over the canvas gives Wheel and does not scroll anything; the canvas never changes its view. Keys reach
     // the canvas while its element has keyboard focus: Enter on a focused item gives Activate, and every other key
     // gives Key.
+    // Focus reports that the canvas element gained keyboard focus, or lost it with left set, from anywhere, a widget
+    // on the canvas included (a press gains it before its Down), and that an accessibility request moved item focus
+    // (see handle_accessibility()). Neither focus_item() nor a key queues Focus: item focus moves only when the host
+    // moves it, so the host already knows.
     std::vector<CanvasEvent> take_events();
     // Empty when no item is focused or the focused item is gone. Item focus is state the host sets and the canvas does
     // not draw: the host draws its own highlight at item_bounds(), in the theme's focusBorder color.
     std::string_view focused_item() const;
-    // Moves keyboard focus to an item with an accessible name; false for any other ID.
+    // Moves keyboard focus to an item with an accessible name; false for any other ID. It queues no Focus event.
     bool focus_item(std::string_view id);
     // The accessible item next to `from` in a direction (Left, Right, Up, Down, Home, End); nothing at the ends or
     // for another key. An item's place is its points' bounds in content space, a Marker's grown by half its size at the
@@ -240,6 +244,26 @@ public:
     // replaced or the builder changes. Containers follow the content box as of the last layout, so a frame that
     // resizes or moves the canvas places them where it was, and the next frame corrects them.
     void set_widget_builder(std::function<void(const CanvasItem& item, Rml::Element& container)> builder);
+
+    // Publishes the canvas in the host's AccessibilityFrame, which the host passes to
+    // Workbench::publish_accessibility(): the list "host/canvas/<id>" (AccessibleRole::List, multiple) under parent,
+    // with the visible content box as bounds, then one ListItem per item with an accessible name whose drawn pixels
+    // meet the visible content box, in drawing order: "host/canvas/<id>/item/<item id>", named with accessible_name as
+    // given, selected as set_selection() says, focusable and invokable, with the drawn pixels clipped to the visible
+    // content box as bounds. Bounds are in the frame's logical pixels: framebuffer pixels divided by
+    // framebuffer_scale, the Frame's. An item out of view is not published, the focused one included; the cost follows
+    // the items near the visible content box, not the layers. While the canvas element has keyboard focus,
+    // frame.focused names the focused item, or the list when the focused item is not published or there is none.
+    // A detached or hidden canvas, one without layout, and a framebuffer_scale that is not positive and finite
+    // describe nothing. Item IDs are unique within a canvas (set_layer() refuses a duplicate across layers), so a
+    // canvas never publishes an ID twice; canvases published in one frame need distinct IDs without "/item/" in them.
+    void describe_accessibility(AccessibilityFrame& frame, std::string_view parent, float framebuffer_scale) const;
+    // Handles a request from Workbench::take_accessibility_requests() for one of this canvas's item controls, against
+    // the current items. Focus, Select, AddSelection and RemoveSelection move item focus to the item and keyboard focus
+    // to the canvas element, and queue one Focus event; the host owns selection and reads the Focus event. Invoke
+    // queues Activate for the item and moves no focus. False, with nothing changed, for another action, the list, any
+    // other control, an item that is gone or has no accessible name, and a detached or hidden canvas.
+    bool handle_accessibility(const AccessibilityRequest& request);
 };
 
 }
