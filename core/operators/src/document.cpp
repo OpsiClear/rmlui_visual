@@ -7,6 +7,7 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -22,6 +23,8 @@ int hex_digit(char c) {
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
 }
+
+bool holds_ref(const DocumentValue* value) { return value && std::holds_alternative<Ref>(*value); }
 
 int channel_byte(double value) {
     if (!(value > 0)) return 0;
@@ -351,8 +354,8 @@ void Document::validate(const Change& change) const {
                 const auto earlier = written->find(id);
                 hides = earlier != written->end() && earlier->second.count(property);
             }
-            const auto* stored = get(id, property);
-            if (!hides && !(stored && std::holds_alternative<Ref>(*stored))) return;
+            // An empty index means no stored Ref, so the lookup is skipped.
+            if (!hides && (referrers_.empty() || !holds_ref(get(id, property)))) return;
         }
         if (!written) written.emplace();
         (*written)[id][property] = ref ? std::optional<std::string>(ref->id) : std::nullopt;
@@ -448,7 +451,9 @@ void Document::validate(const Change& change) const {
             for (const auto& [property, target] : properties)
                 if (target && !exists_at_end(*target)) throw dangling(object, property);
         }
-    // A removed target leaves no stored Ref behind: each referrer is gone, created anew or rewritten.
+    // A removed target leaves no stored Ref behind: each referrer is gone, created anew or rewritten. The refusal
+    // names the smallest dangling referrer, so it does not depend on the order of the index.
+    const Referrer* first = nullptr;
     for (const auto& id : removed_targets) {
         if (exists_at_end(id)) continue;
         for (const auto& referrer : referrers_.find(id)->second) {
@@ -459,9 +464,11 @@ void Document::validate(const Change& change) const {
                 const auto found = written->find(referrer.object);
                 if (found != written->end() && found->second.count(referrer.property)) continue;
             }
-            throw dangling(referrer.object, referrer.property);
+            if (!first || std::tie(referrer.object, referrer.property) < std::tie(first->object, first->property))
+                first = &referrer;
         }
     }
+    if (first) throw dangling(first->object, first->property);
 }
 
 std::vector<std::string>& Document::siblings(const std::string& parent) {

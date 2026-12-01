@@ -318,6 +318,61 @@ Document family() {
     return document;
 }
 
+// A forest of count objects o0, o1, ..., some of whose "to" and "on" properties refer to one of them.
+Document random_reference_forest(std::mt19937& random, int count) {
+    Document document;
+    Change make;
+    for (int i = 0; i < count; ++i) {
+        Properties properties;
+        if (random() % 2) properties.emplace("to", Ref{numbered(int(random() % count))});
+        if (random() % 4 == 0) properties.emplace("on", Ref{numbered(int(random() % count))});
+        if (random() % 3 == 0) properties.emplace("size", double(i));
+        if (i == 0 || random() % 4 == 0) make.create(numbered(i), "group", properties);
+        else make.create_child(numbered(int(random() % i)), numbered(i), "cube", properties);
+    }
+    document.apply(make);
+    return document;
+}
+
+// Every ID a random reference change can name, the empty one included.
+std::vector<std::string> reference_ids(int count) {
+    std::vector<std::string> ids{"", "x0", "x1", "x2", numbered(count)};
+    for (int i = 0; i < count; ++i) ids.push_back(numbered(i));
+    return ids;
+}
+
+// One to six random edits of a random reference forest, which may be refused or leave a dangling reference.
+Change random_reference_change(std::mt19937& random, int count) {
+    const auto existing = [&] { return numbered(int(random() % count)); };
+    const auto fresh = [&] { return "x" + std::to_string(random() % 3); };
+    const auto target = [&]() -> DocumentValue {
+        const auto pick = random() % 16;
+        if (pick == 0) return Ref{""};
+        if (pick < 4) return Ref{fresh()};
+        return Ref{numbered(int(random() % (count + 1)))};
+    };
+    Change change;
+    const int edits = 1 + int(random() % 6);
+    for (int e = 0; e < edits; ++e) {
+        const std::string property = random() % 3 ? "to" : "on";
+        const auto parent = [&] { return random() % 3 ? std::string() : existing(); };
+        switch (random() % 7) {
+        case 0: case 1: change.remove(random() % 6 ? existing() : fresh()); break;
+        case 2: {
+            Properties properties;
+            if (random() % 2) properties.emplace("to", target());
+            change.create_child(parent(), random() % 6 ? fresh() : existing(), "cube", properties);
+            break;
+        }
+        case 3: change.set(existing(), property, target()); break;
+        case 4: change.set(existing(), property, 1.0); break;
+        case 5: change.unset(existing(), property); break;
+        default: change.move(existing(), parent()); break;
+        }
+    }
+    return change;
+}
+
 }
 
 int main() {
@@ -1139,48 +1194,10 @@ int main() {
             int accepted = 0, dangling = 0;
             for (int round = 0; round < 600; ++round) {
                 const int count = 8 + round % 24;
-                const auto existing = [&] { return numbered(int(random() % count)); };
-                const auto fresh = [&] { return "x" + std::to_string(random() % 3); };
-                const auto target = [&]() -> DocumentValue {
-                    const auto pick = random() % 16;
-                    if (pick == 0) return Ref{""};
-                    if (pick < 4) return Ref{fresh()};
-                    return Ref{numbered(int(random() % (count + 1)))};
-                };
-                Document original;
-                Change make;
-                for (int i = 0; i < count; ++i) {
-                    Properties properties;
-                    if (random() % 2) properties.emplace("to", Ref{numbered(int(random() % count))});
-                    if (random() % 4 == 0) properties.emplace("on", Ref{numbered(int(random() % count))});
-                    if (random() % 3 == 0) properties.emplace("size", double(i));
-                    if (i == 0 || random() % 4 == 0) make.create(numbered(i), "group", properties);
-                    else make.create_child(numbered(int(random() % i)), numbered(i), "cube", properties);
-                }
-                original.apply(make);
-                std::vector<std::string> ids{"", "x0", "x1", "x2", numbered(count)};
-                for (int i = 0; i < count; ++i) ids.push_back(numbered(i));
+                const auto original = random_reference_forest(random, count);
+                const auto ids = reference_ids(count);
                 check(index_is_whole(original, ids), "the index after a random make");
-
-                Change change;
-                const int edits = 1 + int(random() % 6);
-                for (int e = 0; e < edits; ++e) {
-                    const std::string property = random() % 3 ? "to" : "on";
-                    const auto parent = [&] { return random() % 3 ? std::string() : existing(); };
-                    switch (random() % 7) {
-                    case 0: case 1: change.remove(random() % 6 ? existing() : fresh()); break;
-                    case 2: {
-                        Properties properties;
-                        if (random() % 2) properties.emplace("to", target());
-                        change.create_child(parent(), random() % 6 ? fresh() : existing(), "cube", properties);
-                        break;
-                    }
-                    case 3: change.set(existing(), property, target()); break;
-                    case 4: change.set(existing(), property, 1.0); break;
-                    case 5: change.unset(existing(), property); break;
-                    default: change.move(existing(), parent()); break;
-                    }
-                }
+                const auto change = random_reference_change(random, count);
 
                 auto model = plain_copy(original);
                 std::string predicted;
@@ -1234,6 +1251,123 @@ int main() {
                 check(exact_state(document) == after && index_is_whole(document, ids), "a random redo");
             }
             check(accepted > 100 && dangling > 100, "too few rounds accepted or refused a dangling reference");
+        }},
+        {"references_stay_whole_through_random_undo_steps", [] {
+            // Two or three random valid changes committed as separate steps, merged by one key or in one group,
+            // then undone, redone and undone again; each undo and redo reaches the state its step started from.
+            std::mt19937 random(1);
+            int separate = 0, merged = 0, grouped = 0;
+            for (int round = 0; round < 300; ++round) {
+                const int count = 8 + round % 24;
+                Document document(random_reference_forest(random, count));
+                const auto ids = reference_ids(count);
+                UndoStack undo(document);
+                const int mode = round % 3;
+                std::vector<ExactState> checkpoints{exact_state(document)};
+                if (mode == 2) undo.begin_group("Group");
+                const int commits = 2 + int(random() % 2);
+                for (int k = 0; k < commits; ++k) {
+                    std::optional<Change> valid;
+                    for (int attempt = 0; attempt < 1000 && !valid; ++attempt) {
+                        auto change = random_reference_change(random, count);
+                        Document probe(document);
+                        try {
+                            probe.apply(change);
+                            valid = std::move(change);
+                        } catch (const std::invalid_argument&) {
+                        }
+                    }
+                    check(valid.has_value(), ("round " + std::to_string(round) + " found no valid change").c_str());
+                    const auto state = undo.state();
+                    undo.commit("Edit", *valid, mode == 1 ? "drag" : "");
+                    check(index_is_whole(document, ids), "the index after a commit");
+                    if (undo.state() == state) continue;
+                    if (mode == 0 || checkpoints.size() == 1) checkpoints.push_back(exact_state(document));
+                    else checkpoints.back() = exact_state(document);
+                }
+                if (mode == 2) undo.end_group();
+                (mode == 0 ? separate : mode == 1 ? merged : grouped) += checkpoints.size() > 1;
+                const auto steps = checkpoints.size() - 1;
+                for (int pass = 0; pass < 3; ++pass) {
+                    const bool undoing = pass != 1;
+                    for (std::size_t i = 0; i < steps; ++i) {
+                        const auto reached = undoing ? steps - 1 - i : i + 1;
+                        check(undoing ? undo.undo() : undo.redo(), "a step is missing");
+                        check(exact_state(document) == checkpoints[reached] && index_is_whole(document, ids),
+                            ("round " + std::to_string(round) + " pass " + std::to_string(pass) + " step " +
+                                std::to_string(i) + " is not exact").c_str());
+                    }
+                    check(undoing ? !undo.can_undo() : !undo.can_redo(), "an extra step");
+                }
+            }
+            check(separate > 50 && merged > 50 && grouped > 50, "too few rounds changed the document");
+        }},
+        {"a_refusal_names_the_smallest_dangling_referrer", [] {
+            // Whatever order the referrers were created in, and after undo and redo rebuild the index.
+            Document document;
+            UndoStack undo(document);
+            undo.commit("Target", Change().create("t", "x"));
+            undo.commit("First", Change().create("r1", "x", {{"to", Ref{"t"}}}));
+            undo.commit("Second", Change().create("r0", "x", {{"to", Ref{"t"}}}));
+            for (int cycle = 0; cycle < 4; ++cycle) {
+                check(message_of(document, Change().remove("t")) == "Dangling reference: r0.to",
+                    ("cycle " + std::to_string(cycle)).c_str());
+                for (int i = 0; i < 1 + cycle % 2; ++i) check(undo.undo(), "undo");
+                for (int i = 0; i < 1 + cycle % 2; ++i) check(undo.redo(), "redo");
+            }
+            Document many;
+            Change make;
+            make.create("t", "x").create("u", "x");
+            for (int i = 63; i > 0; --i)
+                make.create("r" + std::to_string(i), "x", {{i % 2 ? "b" : "a", Ref{i % 3 ? "t" : "u"}}});
+            make.create("r0", "y", {{"z", Ref{"t"}}, {"b", Ref{"u"}}});
+            many.apply(make);
+            check(message_of(many, Change().remove("t")) == "Dangling reference: r0.z", "one target");
+            check(message_of(many, Change().remove("u").remove("t")) == "Dangling reference: r0.b", "two targets");
+            check(message_of(many, Change().remove("t").remove("u")) == "Dangling reference: r0.b",
+                "two targets in the other order");
+            check(message_of(many, Change().remove("r0").remove("t")) == "Dangling reference: r1.b",
+                "the smallest remaining referrer");
+        }},
+        {"group_commits_are_each_consistent_and_undo_whole", [] {
+            // Each commit in a group is applied by itself and must leave no dangling reference, so the channel
+            // goes before its target. Undo and redo apply the whole group at once and are never refused.
+            Document document;
+            UndoStack undo(document);
+            undo.commit("Make", Change().create("cube", "cube").create("other", "cube")
+                .create("chan", "channel", {{"target", Ref{"cube"}}}));
+            const auto made = exact_state(document);
+            undo.begin_group("Delete");
+            const auto refusal = [&] {
+                try {
+                    undo.commit("Delete Cube", Change().remove("cube"));
+                } catch (const std::invalid_argument& error) {
+                    return std::string(error.what());
+                }
+                return std::string();
+            }();
+            undo.end_group();
+            check(refusal == "Dangling reference: chan.target" && exact_state(document) == made &&
+                undo.undo_label() == "Make", "a group removed a referenced cube before its channel");
+            undo.begin_group("Delete");
+            undo.commit("Delete Channel", Change().remove("chan"));
+            undo.commit("Delete Cube", Change().remove("cube"));
+            undo.end_group();
+            const auto deleted = exact_state(document);
+            undo.begin_group("Retarget");
+            undo.commit("Add", Change().create("a", "x"));
+            undo.commit("Aim", Change().set("other", "to", Ref{"a"}));
+            undo.commit("Aim", Change().set("other", "to", Ref{"other"}));
+            undo.commit("Remove", Change().remove("a"));
+            undo.end_group();
+            const auto retargeted = exact_state(document);
+            for (int cycle = 0; cycle < 2; ++cycle) {
+                check(undo.undo() && exact_state(document) == deleted && index_is_whole(document, {"a"}), "undo 1");
+                check(undo.undo() && exact_state(document) == made && index_is_whole(document), "undo 2");
+                check(undo.redo() && exact_state(document) == deleted && index_is_whole(document), "redo 1");
+                check(undo.redo() && exact_state(document) == retargeted && index_is_whole(document, {"a"}),
+                    "redo 2");
+            }
         }},
         {"removing_a_hub_with_its_referrers_is_linear", [] {
             // One change removes n referrers of a hub, then the hub: n against 4n, where linear costs about 4 times
