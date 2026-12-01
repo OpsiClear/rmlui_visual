@@ -50,8 +50,13 @@ std::optional<Time> frame_time(std::int64_t frame, FrameRate rate);
 // The fractional frame at a time, for any int64 time and any rate with positive parts; NaN for another rate. A time on
 // a frame gives that frame exactly. The floor is the frame that holds the time, also before zero (one flick before
 // zero is in frame -1), for frames within 2^53 of zero: where the nearest double would reach the next frame, the
-// result is the largest double below it.
+// result is the largest double below it. Converting the result to an integer is the caller's risk: frame_floor is the
+// integer query.
 double frame_at(Time time, FrameRate rate);
+// The frame that holds the time, floor(time * numerator / (denominator * flicks_per_second)) in exact integers, so
+// one flick before zero is frame -1. It holds for any int64 time and for inexact rates too. Nothing for a rate whose
+// parts are not both positive, or for a frame outside int64.
+std::optional<std::int64_t> frame_floor(Time time, FrameRate rate);
 
 // The components a value can animate: "" for a double; x, y, z for a Vec3; translation.x .. scale.z for a
 // Transform; r, g, b, a for a DocumentColor. Empty for any other type.

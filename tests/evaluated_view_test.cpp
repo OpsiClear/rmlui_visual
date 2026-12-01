@@ -379,9 +379,9 @@ int main() {
             };
             view.add_provider(std::move(retarget));
             check(std::get<Ref>(*view.get("a", "r")) == Ref{"b"} && !view.driver("a", "r"), "a Ref override");
-            check(std::get<Ref>(*view.get("d", "r")) == Ref{"c"} && !view.driver("d", "r")
-                    && view.state("d", "r") == PropertyState::Stored && view.take_errors().empty(),
-                "a Ref override naming a missing object");
+            check(std::get<Ref>(*view.get("d", "r")) == Ref{"c"} && !view.driver("d", "r") &&
+                    view.state("d", "r") == PropertyState::Stored && view.take_errors().empty(),
+                    "a Ref override naming a missing object");
         }},
         {"a_steady_evaluation_allocates_nothing", [] {
             // IDs longer than any small-string buffer, so a copied ID would allocate.

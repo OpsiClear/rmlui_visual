@@ -18,7 +18,7 @@ Wide multiply(std::uint64_t a, std::uint64_t b) {
     const auto low_low = a_low * b_low, high_low = a_high * b_low, low_high = a_low * b_high;
     const auto middle = (low_low >> 32) + (high_low & 0xffffffffu) + (low_high & 0xffffffffu);
     return {a_high * b_high + (high_low >> 32) + (low_high >> 32) + (middle >> 32),
-        (middle << 32) | (low_low & 0xffffffffu)};
+            (middle << 32) | (low_low & 0xffffffffu)};
 }
 
 // Long division, one bit at a time: the remainder stays below the divisor, so it fits 64 bits with one carry.
@@ -43,6 +43,26 @@ double to_double(Wide value) {
     return double(value.high) * 18446744073709551616.0 + double(value.low);
 }
 
+// |time| * numerator / (flicks_per_second * denominator) in exact integers: the frames are
+// whole + (rest + partial / denominator) / flicks_per_second, counted away from zero.
+struct FramePosition {
+    bool negative = false;
+    Wide whole;
+    std::uint64_t rest = 0, partial = 0;
+};
+
+// The rate's parts must be positive.
+FramePosition frame_position(Time time, FrameRate rate) {
+    FramePosition position;
+    position.negative = time.flicks < 0;
+    const auto flicks = std::uint64_t(time.flicks);
+    const auto magnitude = position.negative ? std::uint64_t(0) - flicks : flicks;
+    const auto scaled = divide(multiply(magnitude, std::uint64_t(rate.numerator)), std::uint64_t(rate.denominator),
+            position.partial);
+    position.whole = divide(scaled, std::uint64_t(flicks_per_second), position.rest);
+    return position;
+}
+
 struct VectorAxis {
     const char* name;
     double Vec3::*axis;
@@ -56,7 +76,7 @@ struct TransformPart {
 };
 
 constexpr TransformPart transform_parts[] = {{"translation", &Transform::translation},
-    {"rotation_degrees", &Transform::rotation_degrees}, {"scale", &Transform::scale}};
+        {"rotation_degrees", &Transform::rotation_degrees}, {"scale", &Transform::scale}};
 
 struct ColorChannel {
     const char* name;
@@ -64,7 +84,7 @@ struct ColorChannel {
 };
 
 constexpr ColorChannel color_channels[] = {{"r", &DocumentColor::r}, {"g", &DocumentColor::g},
-    {"b", &DocumentColor::b}, {"a", &DocumentColor::a}};
+        {"b", &DocumentColor::b}, {"a", &DocumentColor::a}};
 
 // Const when the value is, so reading and writing share one table.
 template <typename Value>
@@ -116,14 +136,8 @@ std::optional<Time> frame_time(std::int64_t frame, FrameRate rate) {
 
 double frame_at(Time time, FrameRate rate) {
     if (rate.numerator <= 0 || rate.denominator <= 0) return std::numeric_limits<double>::quiet_NaN();
-    // frames = |flicks| * numerator / (flicks_per_second * denominator), split into a whole part and a remainder in
-    // integers, so a time on a frame gives that frame exactly.
-    const bool negative = time.flicks < 0;
-    const auto magnitude = negative ? std::uint64_t(0) - std::uint64_t(time.flicks) : std::uint64_t(time.flicks);
-    std::uint64_t partial = 0, rest = 0;
-    const auto scaled = divide(multiply(magnitude, std::uint64_t(rate.numerator)), std::uint64_t(rate.denominator),
-        partial);
-    const auto whole = divide(scaled, std::uint64_t(flicks_per_second), rest);
+    // Split into a whole part and a remainder in integers, so a time on a frame gives that frame exactly.
+    const auto [negative, whole, rest, partial] = frame_position(time, rate);
     const auto fraction = (double(rest) + double(partial) / double(rate.denominator)) / double(flicks_per_second);
     const auto base = to_double(whole);
     const bool between = rest != 0 || partial != 0;
@@ -138,6 +152,23 @@ double frame_at(Time time, FrameRate rate) {
     if (between && representable && value >= -base)
         value = std::nextafter(-base, -std::numeric_limits<double>::infinity());
     return value;
+}
+
+std::optional<std::int64_t> frame_floor(Time time, FrameRate rate) {
+    if (rate.numerator <= 0 || rate.denominator <= 0) return {};
+    const auto position = frame_position(time, rate);
+    constexpr auto largest = std::uint64_t(std::numeric_limits<std::int64_t>::max());
+    if (position.whole.high != 0) return {};
+    const auto whole = position.whole.low;
+    if (!position.negative) {
+        if (whole > largest) return {};
+        return std::int64_t(whole);
+    }
+    // Before zero a time inside a frame lies one frame further out than the whole part.
+    const bool between = position.rest != 0 || position.partial != 0;
+    if (whole > largest + (between ? 0 : 1)) return {};
+    const auto frames = whole + (between ? 1 : 0);
+    return frames > largest ? std::numeric_limits<std::int64_t>::min() : -std::int64_t(frames);
 }
 
 std::vector<std::string> components(const DocumentValue& value) {
