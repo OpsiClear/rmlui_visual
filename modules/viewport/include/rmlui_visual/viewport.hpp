@@ -85,16 +85,26 @@ public:
 inline constexpr std::array<double, 4> test_scene_clear_color{31.0 / 255, 31.0 / 255, 31.0 / 255, 1};
 
 // Shows the document in a ViewportView drawn by a TestSceneRenderer. Ctrl+drag moves every selected object
-// through object.set_transform, one undo step per drag. It needs ModuleContext::gpu, ::renderer and
-// ::content; without them it contributes nothing. The host places view() in its editor area.
+// through object.set_transform, one undo step per drag, so that each follows the pointer in world space: the offset
+// goes into the parent's space first. A selected object whose ancestor is selected moves with that ancestor, and an
+// object whose parent's matrix is singular stays put. It needs ModuleContext::gpu, ::renderer and ::content;
+// without them it contributes nothing. The host places view() in its editor area.
 class ViewportModule final : public Module {
+    // An object a drag moves: its transform when the drag began, and the inverse of its parent's world linear part,
+    // row-major, which turns a world offset into one relative to the parent.
+    struct DragStart {
+        std::string object;
+        Transform transform;
+        std::array<double, 9> to_parent{};
+    };
+
     ModuleContext* context_ = nullptr;
     std::unique_ptr<TestSceneRenderer> renderer_;
     std::unique_ptr<ViewportView> view_;
-    // The view's gesture in progress, and the objects it moves with each one's transform when it began. Each
-    // gesture gets a serial that stays unique while the module lives, so a drag never merges with an older one.
+    // The view's gesture in progress, and the objects it moves. Each gesture gets a serial that stays unique while
+    // the module lives, so a drag never merges with an older one.
     std::int64_t view_gesture_ = 0, gesture_ = 0, next_gesture_ = 1;
-    std::vector<std::pair<std::string, Transform>> starts_;
+    std::vector<DragStart> starts_;
     std::array<double, 4> clear_color_ = test_scene_clear_color;
 
     void drag_object(const Vec3& offset, std::int64_t gesture, bool finished);

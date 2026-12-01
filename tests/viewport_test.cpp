@@ -364,7 +364,69 @@ int main() {
             renderer.render(target.texture, camera, target_width, target_height);
             check(shows_object(target.at(project(camera, {0, 2, 0}))), "cube-2 did not turn with its parent");
             check(background(target.at(project(camera, {2, 0, 0}))), "cube-2 ignored its parent's rotation");
+            // Scaled by 2 at (-2, 0, 0), cube-1 spans -3 to -1, and cube-2 at local 1.5 sits at 1 and spans 0 to 2.
+            Transform grown;
+            grown.translation = {-2, 0, 0};
+            grown.scale = {2, 2, 2};
+            Transform child;
+            child.translation = {1.5, 0, 0};
+            check(bool(f.operators.run(set_transform_operator,
+                {{"object", std::string("cube-1")}, {"transform", grown}})) && bool(f.operators.run(
+                set_transform_operator, {{"object", std::string("cube-2")}, {"transform", child}})),
+                "the scaled transforms were not set");
+            const auto front = face_on();
+            renderer.render(target.texture, front, target_width, target_height);
+            check(shows_object(target.at(project(front, {1, 0, 0}))) &&
+                shows_object(target.at(project(front, {1.8, 0, 0}))), "cube-2 did not grow with its parent");
+            check(background(target.at(project(front, {-0.5, 0, 0}))), "cube-2 ignored its parent's scale");
             check_no_device_errors();
+        }},
+        {"ctrl_drag_follows_the_pointer_under_a_turned_or_scaled_parent", [] {
+            // cube-2 sits at cube-1's origin, so its world position starts at the camera's target.
+            Fixture f;
+            check(f.operators.run(add_object_operator) && f.operators.run(set_parent_operator,
+                {{"object", std::string("cube-2")}, {"parent", std::string("cube-1")}}), "cube-2 was not parented");
+            HostContent content;
+            f.context.content = content.host;
+            f.context.gpu = &gpu();
+            f.context.renderer = &content.backend;
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto* view = viewport.view();
+            check(view && view->element(), "The view is missing");
+            view->place({0, 0, target_width, target_height}, 1);
+            content.render();
+            const auto centre = project(view->camera(), {0, 0, 0});
+            const Position dropped{centre[0] + 30, centre[1] - 20};
+            const auto world = [&] {
+                const auto m = object_world_matrix(f.document, "cube-2");
+                return Vec3{m[12], m[13], m[14]};
+            };
+            f.selection.select("cube-2");
+            Transform turned, grown, flat;
+            turned.rotation_degrees = {0, 0, 90};
+            grown.scale = {2, 2, 2};
+            flat.scale = {0, 0, 0};
+            for (const auto& parent : {turned, grown}) {
+                check(bool(f.operators.run(set_transform_operator,
+                    {{"object", std::string("cube-1")}, {"transform", parent}})), "cube-1 was not transformed");
+                f.undo.clear();
+                drag(*view->element(), centre, dropped, "ctrl_key");
+                const auto followed = project(view->camera(), world());
+                check(std::abs(followed[0] - dropped[0]) <= 1 && std::abs(followed[1] - dropped[1]) <= 1,
+                    "cube-2 did not follow the pointer under a turned or scaled parent");
+                check(f.undo.undo() && !f.undo.can_undo() && f.transform("cube-2") == Transform{},
+                    "the drag under a turned or scaled parent was not one undo step");
+            }
+            // A parent scaled to nothing has no inverse, so its child stays put instead of moving to NaN.
+            check(bool(f.operators.run(set_transform_operator,
+                {{"object", std::string("cube-1")}, {"transform", flat}})), "cube-1 was not flattened");
+            f.undo.clear();
+            drag(*view->element(), centre, dropped, "ctrl_key");
+            check(f.transform("cube-2") == Transform{} && !f.undo.can_undo(), "a child of a flat parent moved");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
         }},
         {"ctrl_drag_skips_a_selected_child", [] {
             // Transforms are local to the parent, so moving a child whose parent moves too would move it twice.

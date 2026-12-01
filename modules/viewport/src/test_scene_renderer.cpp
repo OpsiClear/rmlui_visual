@@ -9,8 +9,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -29,7 +29,6 @@ struct alignas(256) CubeUniforms {
 constexpr std::uint64_t uniform_binding_size = 128;
 // Cubes per frame that the first uniform buffer holds. The buffer doubles whenever a frame needs more.
 constexpr std::size_t initial_uniform_slots = 64;
-constexpr double pi = 3.14159265358979323846;
 // Below this determinant the model's upper 3x3 counts as singular.
 constexpr double singular_determinant = 1e-12;
 constexpr std::array<float, 4> base_color{0.78f, 0.78f, 0.78f, 1};
@@ -105,16 +104,25 @@ Mesh unit_cube() {
     return mesh;
 }
 
-double radians(double degrees) { return degrees * pi / 180; }
+// The upper 3x3 of a column-major matrix, indexed [row][column].
+Matrix3 linear_part(const Matrix4& matrix) {
+    Matrix3 linear;
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 3; ++column) linear[row][column] = matrix[column * 4 + row];
+    return linear;
+}
 
-// Rotates about X, then Y, then Z: Rz * Ry * Rx.
-Matrix3 rotation(const Vec3& degrees) {
-    const double cx = std::cos(radians(degrees.x)), sx = std::sin(radians(degrees.x));
-    const double cy = std::cos(radians(degrees.y)), sy = std::sin(radians(degrees.y));
-    const double cz = std::cos(radians(degrees.z)), sz = std::sin(radians(degrees.z));
-    return {{{cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx},
-        {sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx},
-        {-sy, cy * sx, cy * cx}}};
+// The world rotation alone: every level's rotation without its scale and translation.
+Matrix3 world_rotation(const Document& document, std::string_view object) {
+    Matrix4 turn = identity_matrix;
+    for (std::string at(object); !at.empty(); at = std::string(document.parent(at))) {
+        const auto* value = document.get(at, object_transform_property);
+        Transform rotation;
+        if (const auto* transform = value ? std::get_if<Transform>(value) : nullptr)
+            rotation.rotation_degrees = transform->rotation_degrees;
+        turn = matrix_product(transform_matrix(rotation), turn);
+    }
+    return linear_part(turn);
 }
 
 // The cofactor matrix. Divided by the determinant, it is the inverse transpose.
@@ -135,66 +143,30 @@ struct CubeDraw {
     bool mirrored = false;
 };
 
-// An object's model matrix: the linear part, the translation, and the rotations alone for singular normals.
-struct Affine {
-    Matrix3 linear, turn;
-    std::array<double, 3> translation{};
-};
-
-Matrix3 product(const Matrix3& a, const Matrix3& b) {
-    Matrix3 result{};
-    for (int row = 0; row < 3; ++row)
-        for (int column = 0; column < 3; ++column)
-            for (int k = 0; k < 3; ++k) result[row][column] += a[row][k] * b[k][column];
-    return result;
-}
-
-Affine local_matrix(const Transform& transform) {
-    Affine local;
-    local.turn = rotation(transform.rotation_degrees);
-    const double scale[3] = {transform.scale.x, transform.scale.y, transform.scale.z};
-    for (int row = 0; row < 3; ++row)
-        for (int column = 0; column < 3; ++column) local.linear[row][column] = local.turn[row][column] * scale[column];
-    local.translation = {transform.translation.x, transform.translation.y, transform.translation.z};
-    return local;
-}
-
-// The child's world matrix, the parent's world matrix times the child's local one.
-Affine compose(const Affine& parent, const Affine& child) {
-    Affine world;
-    world.linear = product(parent.linear, child.linear);
-    world.turn = product(parent.turn, child.turn);
-    for (int row = 0; row < 3; ++row) {
-        world.translation[row] = parent.translation[row];
-        for (int k = 0; k < 3; ++k) world.translation[row] += parent.linear[row][k] * child.translation[k];
-    }
-    return world;
-}
-
-CubeDraw cube_draw(const std::array<float, 16>& view_projection, const Affine& model,
-        const std::array<float, 4>& color) {
-    const auto& turn = model.turn;
-    const auto& linear = model.linear;
-    const auto& translation = model.translation;
+// The rotation is asked for only when the model's linear part is singular.
+CubeDraw cube_draw(const std::array<float, 16>& view_projection, const Matrix4& model,
+        const std::function<Matrix3()>& rotation, const std::array<float, 4>& color) {
+    const auto linear = linear_part(model);
     const auto cofactor = cofactors(linear);
     const double determinant =
         linear[0][0] * cofactor[0][0] + linear[0][1] * cofactor[0][1] + linear[0][2] * cofactor[0][2];
     // A singular matrix has no inverse transpose, so its normals fall back to the rotation alone.
-    auto normal = turn;
+    Matrix3 normal;
     if (std::abs(determinant) >= singular_determinant) {
         for (int row = 0; row < 3; ++row)
             for (int column = 0; column < 3; ++column) normal[row][column] = cofactor[row][column] / determinant;
+    } else {
+        normal = rotation();
     }
 
     CubeDraw draw;
     draw.mirrored = determinant < 0;
     auto& uniforms = draw.uniforms;
-    // Column-major view-projection times the model matrix, whose last column holds the translation.
+    // Column-major view-projection times the column-major model matrix.
     for (int column = 0; column < 4; ++column) {
         for (int row = 0; row < 4; ++row) {
-            double sum = column == 3 ? view_projection[12 + row] : 0;
-            for (int k = 0; k < 3; ++k)
-                sum += view_projection[k * 4 + row] * (column == 3 ? translation[k] : linear[k][column]);
+            double sum = 0;
+            for (int k = 0; k < 4; ++k) sum += view_projection[k * 4 + row] * model[column * 4 + k];
             uniforms.clip[column * 4 + row] = static_cast<float>(sum);
         }
     }
@@ -349,22 +321,15 @@ struct TestSceneRenderer::Impl {
         depth_view = depth.CreateView();
     }
 
-    // Collects every cube in document order. Transforms are relative to the parent, and the pre-order reaches a
-    // parent before its children, so each world matrix composes the parent's.
+    // Collects every cube in document order, each with its world matrix, which composes its ancestors' transforms.
     void collect(const ViewportCamera& camera, double aspect) {
         uniforms.clear();
         mirrored.clear();
         const auto view_projection = camera.view_projection(aspect);
-        std::map<std::string, Affine, std::less<>> worlds;
         for (const auto& id : document.objects()) {
-            const auto* value = document.get(id, object_transform_property);
-            const auto* transform = value ? std::get_if<Transform>(value) : nullptr;
-            auto model = local_matrix(transform ? *transform : Transform{});
-            const auto parent = document.parent(id);
-            if (!parent.empty()) model = compose(worlds.find(parent)->second, model);
-            const auto& world = worlds.emplace(id, model).first->second;
             if (document.type(id) != cube_object_type) continue;
-            const auto cube = cube_draw(view_projection, world, selection.contains(id) ? selected_color : base_color);
+            const auto cube = cube_draw(view_projection, object_world_matrix(document, id),
+                [&] { return world_rotation(document, id); }, selection.contains(id) ? selected_color : base_color);
             uniforms.push_back(cube.uniforms);
             mirrored.push_back(cube.mirrored);
         }

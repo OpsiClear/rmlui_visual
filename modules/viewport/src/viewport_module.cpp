@@ -3,7 +3,10 @@
 #include <rmlui_visual/test_scene_renderer.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <variant>
@@ -12,6 +15,25 @@ namespace rmlui_visual {
 namespace {
 
 constexpr auto view_id = "viewport";
+// Below this determinant a parent's linear part counts as singular, as in the renderer.
+constexpr double singular_determinant = 1e-12;
+
+// The inverse of the column-major matrix's upper 3x3, row-major, or nothing when it is singular.
+std::optional<std::array<double, 9>> inverse_linear(const Matrix4& matrix) {
+    const auto at = [&](int row, int column) { return matrix[column * 4 + row]; };
+    std::array<double, 9> inverse{};
+    // The adjugate is the transposed cofactor matrix.
+    for (int row = 0; row < 3; ++row) {
+        for (int column = 0; column < 3; ++column) {
+            const int r0 = (column + 1) % 3, r1 = (column + 2) % 3, c0 = (row + 1) % 3, c1 = (row + 2) % 3;
+            inverse[row * 3 + column] = at(r0, c0) * at(r1, c1) - at(r0, c1) * at(r1, c0);
+        }
+    }
+    const double determinant = at(0, 0) * inverse[0] + at(0, 1) * inverse[3] + at(0, 2) * inverse[6];
+    if (!(std::abs(determinant) >= singular_determinant)) return {};
+    for (auto& value : inverse) value /= determinant;
+    return inverse;
+}
 
 }
 
@@ -69,25 +91,29 @@ void ViewportModule::drag_object(const Vec3& offset, std::int64_t gesture, bool 
                         [&](const std::string& other) { return document.is_ancestor(other, object); }))
                     continue;
                 const auto* value = document.get(object, object_transform_property);
-                if (const auto* transform = value ? std::get_if<Transform>(value) : nullptr)
-                    starts_.emplace_back(object, *transform);
+                const auto* transform = value ? std::get_if<Transform>(value) : nullptr;
+                const auto to_parent = inverse_linear(parent_world_matrix(document, object));
+                if (transform && to_parent) starts_.push_back({object, *transform, *to_parent});
             }
         }
     }
     // An object that disappears leaves the drag, so a new object that reuses its ID stays put.
     starts_.erase(std::remove_if(starts_.begin(), starts_.end(),
-        [&](const auto& start) { return !document.contains(start.first); }), starts_.end());
+        [&](const DragStart& start) { return !document.contains(start.object); }), starts_.end());
     // Every commit of one drag shares the merge key, so the drag is one undo step however many objects it moves.
-    for (const auto& [object, start] : starts_) {
-        auto moved = start;
-        moved.translation = {moved.translation.x + offset.x, moved.translation.y + offset.y,
-            moved.translation.z + offset.z};
-        const auto* current = document.get(object, object_transform_property);
+    for (const auto& start : starts_) {
+        const auto& m = start.to_parent;
+        auto moved = start.transform;
+        auto& at = moved.translation;
+        at = {at.x + m[0] * offset.x + m[1] * offset.y + m[2] * offset.z,
+            at.y + m[3] * offset.x + m[4] * offset.y + m[5] * offset.z,
+            at.z + m[6] * offset.x + m[7] * offset.y + m[8] * offset.z};
+        const auto* current = document.get(start.object, object_transform_property);
         const auto* now = current ? std::get_if<Transform>(current) : nullptr;
         // An unchanged transform would only add an empty undo step.
         if (!now || *now != moved)
             context_->operators.run(set_transform_operator,
-                {{"object", object}, {"transform", moved}, {"gesture", gesture_}});
+                {{"object", start.object}, {"transform", moved}, {"gesture", gesture_}});
     }
     if (finished) {
         view_gesture_ = 0;
