@@ -521,8 +521,9 @@ int main() {
             check(firsts.size() == 17 && seconds.size() == 17, "a change did not advance a revision");
             std::sort(firsts.begin(), firsts.end());
             std::sort(seconds.begin(), seconds.end());
-            const bool shared = std::any_of(firsts.begin(), firsts.end(),
-                    [&](std::uint64_t revision) { return std::binary_search(seconds.begin(), seconds.end(), revision); });
+            const bool shared = std::any_of(firsts.begin(), firsts.end(), [&](std::uint64_t revision) {
+                return std::binary_search(seconds.begin(), seconds.end(), revision);
+            });
             check(!shared && std::adjacent_find(firsts.begin(), firsts.end()) == firsts.end(),
                     "two views reported the same revision, or one repeated its own");
         }},
