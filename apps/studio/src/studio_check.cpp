@@ -3,6 +3,7 @@
 #include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/gpu_device.hpp>
 #include <rmlui_visual/inspector.hpp>
+#include <rmlui_visual/jobs.hpp>
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/status_bar.hpp>
@@ -24,11 +25,13 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -466,6 +469,7 @@ void check_theme(Studio& studio) {
     expect("Theme: the Properties pane or its field does not paint the dark theme's colors");
     const auto dark = theme_color(studio, "sideBar.background");
     studio.frame.light = true;
+    check(studio.frame_needed(), "Theme: a theme change did not ask for a frame");
     draw(studio);
     check(theme_color(studio, "sideBar.background") != dark, "Theme: the light theme has the dark side bar color");
     expect("Theme: the Properties pane or its field did not follow the light theme");
@@ -560,7 +564,8 @@ void check_hierarchy(Studio& studio) {
     const auto disclosure = workbench.bounds(collection_disclosure_id(outliner_view, "cube-1", outliner_view));
     check(disclosure.width > 0 && disclosure.height > 0, "Hierarchy: cube-1's row has no disclosure");
     click(studio, disclosure);
-    check(studio.frame_requested, "Hierarchy: the collapsed Outliner did not ask for a frame to show it");
+    check(studio.frame_requested && studio.frame_needed(),
+        "Hierarchy: the collapsed Outliner did not ask for a frame to show it");
     draw(studio);
     check(!outliner_row("Cube 2, cube") && outliner_row("Cube 1, cube")->GetAttribute<Rml::String>(
         "aria-expanded", "") == "false", "Hierarchy: collapsing cube-1 did not hide cube-2's row");
@@ -764,11 +769,19 @@ std::string shown_text(Rml::Element& element) {
     return out;
 }
 
-// Consumes the one entry of the check's RmlUi log that a step provoked on purpose, and fails without it.
+// Consumes the entries of the check's RmlUi log that a step provoked on purpose, and fails without one of them or
+// with another entry, so a step that logs twice cannot hide a later step that logs nothing.
+void expect_logged(std::vector<std::string>& logged, const std::vector<std::string>& messages, const char* failure) {
+    for (const auto& message : messages) {
+        const auto found = std::find(logged.begin(), logged.end(), message);
+        check(found != logged.end(), failure);
+        logged.erase(found);
+    }
+    check(logged.empty(), failure);
+}
+
 void expect_logged(std::vector<std::string>& logged, const std::string& message, const char* failure) {
-    const auto found = std::find(logged.begin(), logged.end(), message);
-    check(found != logged.end(), failure);
-    logged.erase(found);
+    expect_logged(logged, std::vector<std::string>{message}, failure);
 }
 
 // Opens the Command Palette with Ctrl+Shift+P and runs the command whose title is typed, as Enter does.
@@ -1143,6 +1156,36 @@ void check_failures(Studio& studio, std::vector<std::string>& logged) {
     expect_logged(logged, "A command failed: An exception that is not a std::exception",
         "Failures: the Properties pane's exception was not logged");
 
+    // Two failed commits before a frame both reach the log, and the alert shows each in turn.
+    int failures = 0;
+    token = document.subscribe([&failures](const DocumentChange&) {
+        throw std::runtime_error(++failures == 1 ? "The first commit failed" : "The second commit failed");
+    });
+    auto* location_x = field(studio, "inspector-location-x");
+    location = field(studio, "inspector-location-y");
+    check(location_x && location, "Failures: the Properties pane has no Location X or Y field");
+    press_enter(*location_x, "1.5");
+    press_enter(*location, "1.75");
+    document.unsubscribe(token);
+    // Each frame takes one refusal after placing the status bar, which shows it in the frame after.
+    const auto shown_alert = [&] {
+        auto* item = workbench_document().GetElementById(status_control_id("studio.alert"));
+        return item ? shown_text(*item) : std::string();
+    };
+    draw(studio);
+    check(failures == 2 && studio.alert == "The first commit failed." + made && studio.frame_needed(),
+        "Failures: the first of two failed commits was not taken, or did not ask for a frame");
+    draw(studio);
+    check(shown_alert().find("The first commit failed.") != std::string::npos &&
+        studio.alert == "The second commit failed." + made && studio.frame_needed(),
+        "Failures: the first of two failed commits did not show as the alert, or the second did not follow");
+    draw(studio);
+    check(shows_alert(studio, "The second commit failed." + made) &&
+        shown_alert().find("The second commit failed.") != std::string::npos && !studio.frame_needed(),
+        "Failures: the second of two failed commits did not show as the alert");
+    expect_logged(logged, std::vector<std::string>{"A command failed: The first commit failed",
+        "A command failed: The second commit failed"}, "Failures: the two failed commits were not both logged");
+
     // A Ctrl+drag commits inside RmlUi's event dispatch. The failed commit ends the drag, which alerts once.
     auto* view = studio.viewport.view();
     const auto start = transform_of(studio, object).translation;
@@ -1156,8 +1199,9 @@ void check_failures(Studio& studio, std::vector<std::string>& logged) {
         check(false, "Failures: a listener's exception left the viewport's event dispatch");
     }
     document.unsubscribe(token);
-    // The frame after the drag takes the refusal, and the next one shows it.
+    // The frame after the drag takes the refusal after placing the status bar, so it asks for the frame that shows it.
     draw(studio);
+    check(studio.frame_needed(), "Failures: the alert of a Ctrl+drag did not ask for the frame that shows it");
     draw(studio);
     check(transform_of(studio, object).translation != start && shows_alert(studio, listener + "." + made),
         "Failures: a listener that threw during a Ctrl+drag did not show as the alert");
@@ -1217,12 +1261,119 @@ void check_failures(Studio& studio, std::vector<std::string>& logged) {
     draw(studio);
 }
 
+// Whether the loop would wait for input alone: no frame is needed and no RmlUi context asks for an update.
+bool idles(const Studio& studio) { return !studio.frame_needed() && std::isinf(studio.idle_timeout()); }
+
+// Whether the loop would wait at most until the next caret blink, which RmlUi toggles every 0.7 s.
+bool waits_for_blink(const Studio& studio) {
+    const auto timeout = studio.idle_timeout();
+    return !studio.frame_needed() && 0 < timeout && timeout <= .7;
+}
+
+// Draws a frame that publishes context keys and so asks for a second frame, which asks for none.
+void settles_in_two_frames(Studio& studio, const char* failure) {
+    const auto keys = studio.keys.revision();
+    draw(studio);
+    check(studio.frame_needed() && studio.keys.revision() != keys, failure);
+    draw(studio);
+    check(!studio.frame_needed(), failure);
+}
+
+// The window callback that GLFW holds.
+template <class Callback>
+Callback installed(GLFWwindow* window, Callback (*set)(GLFWwindow*, Callback)) {
+    const auto callback = set(window, nullptr);
+    set(window, callback);
+    return callback;
+}
+
+// 0. Idle. Frames without input leave nothing to draw, so the loop waits for input alone. An edit, a job completion
+// and a window event each ask for one frame, which leaves nothing to draw again, and a focused text field makes the
+// loop wait only until its caret blinks.
+void check_idle(Studio& studio, GLFWwindow* window) {
+    auto& actions = studio.actions;
+    for (int frames = 0; frames < 3; ++frames) draw(studio);
+    check(idles(studio), "Idle: three frames without input left a frame to draw or an update to wait for");
+
+    check(actions.invoke(add_object_operator), "Edit wakes: Add Cube did not run");
+    check(studio.frame_needed() && studio.idle_timeout() == 0, "Edit wakes: the edit did not ask for a frame");
+    draw(studio);
+    check(idles(studio), "Edit wakes: the frame after the edit left another frame to draw");
+
+    bool completed = false;
+    auto job = studio.jobs.submit<int>([](JobProgress&) { return 7; },
+        [&completed](JobResult<int> result) { completed = result.value == 7; });
+    job.wait();
+    check(studio.frame_needed() && !completed, "Job wakes: a ready completion did not ask for a frame, or ran early");
+    draw(studio);
+    check(completed && idles(studio), "Job wakes: the next frame did not drain the completion and settle");
+
+    // The studio's window callbacks ask for a frame and post an empty event, so a loop that waits for events returns
+    // at once. The wait is bounded, and the event queue is empty before the callback runs.
+    const auto refresh = installed(window, glfwSetWindowRefreshCallback);
+    const auto size = installed(window, glfwSetWindowSizeCallback);
+    const auto framebuffer = installed(window, glfwSetFramebufferSizeCallback);
+    const auto scale = installed(window, glfwSetWindowContentScaleCallback);
+    const auto focus = installed(window, glfwSetWindowFocusCallback);
+    check(refresh && size && framebuffer && scale && focus, "Window events: the studio installed no window callbacks");
+    glfwPollEvents();
+    draw(studio);
+    check(idles(studio), "Window events: the frame after the polled events left another frame to draw");
+    refresh(window);
+    const auto waited = std::chrono::steady_clock::now();
+    glfwWaitEventsTimeout(5);
+    check(std::chrono::steady_clock::now() - waited < std::chrono::seconds(2),
+        "Window events: a refresh did not wake a loop that waits for events");
+    const auto wakes = [&](const char* failure, const std::function<void()>& event) {
+        event();
+        check(studio.frame_needed(), failure);
+        draw(studio);
+        check(idles(studio), failure);
+    };
+    wakes("Window events: a refresh did not ask for one frame", [&] { refresh(window); });
+    wakes("Window events: a resize did not ask for one frame", [&] { size(window, check_width, check_height); });
+    wakes("Window events: a framebuffer resize did not ask for one frame",
+        [&] { framebuffer(window, check_width, check_height); });
+    wakes("Window events: a content scale change did not ask for one frame", [&] { scale(window, 1, 1); });
+    wakes("Window events: a focus change did not ask for one frame", [&] { focus(window, GLFW_TRUE); });
+    glfwPollEvents();
+    draw(studio);
+
+    // A focused Properties field and the open Command Palette blink their carets.
+    studio.selection.select("cube-1");
+    draw(studio);
+    auto* name = field(studio, "inspector-name");
+    check(name && name->Focus(), "Caret: the name field did not take focus");
+    draw(studio);
+    check(waits_for_blink(studio), "Caret: a focused Properties field did not wait for its caret blink");
+    name->Blur();
+    draw(studio);
+    check(idles(studio), "Caret: leaving the field left an update to wait for");
+    check(studio.shortcut(GLFW_KEY_P, GLFW_PRESS, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT), "Caret: no Command Palette");
+    // The frame that shows the palette publishes the context keys of an open Quick Pick after placing the side bars,
+    // so it asks for one more frame.
+    settles_in_two_frames(studio, "Caret: the frame that opened the palette did not ask for one more frame");
+    check(waits_for_blink(studio), "Caret: the Command Palette's field did not wait for its caret blink");
+    studio.workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio);
+    check(!studio.workbench.quick_pick_open() && idles(studio), "Caret: the closed palette left an update to wait for");
+
+    // The document is empty again for the steps that follow.
+    check(actions.invoke("edit.undo") && studio.document.objects().empty(), "Idle: undo did not remove cube-1");
+    // The undo empties the selection, and the frame's tick publishes the new selection count after placing the side
+    // bars, so it asks for one more frame.
+    settles_in_two_frames(studio, "Idle: the frame after the undo did not ask for one more frame");
+    check(idles(studio), "Idle: the frames after the undo left another frame to draw");
+}
+
 void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& logged) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
     const auto& document = studio.document;
     const auto& undo = studio.undo;
     constexpr int ctrl = GLFW_MOD_CONTROL, ctrl_shift = GLFW_MOD_CONTROL | GLFW_MOD_SHIFT;
+
+    check_idle(studio, window);
 
     // 1. Empty. The empty Outliner's Add Cube action runs object.add, which is then undone.
     draw(studio);
@@ -1243,6 +1394,9 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     click(studio, outliner.x + 20, outliner.y + 12);
     check(studio.selection.objects == std::vector<std::string>{"cube-1"} && studio.selection.primary == "cube-1",
         "Add and select: clicking the first Outliner row did not select cube-1");
+    // The click's frame placed the Properties pane before its dispatch changed the selection, so it asks for the
+    // frame that rebuilds the pane.
+    check(studio.frame_needed(), "Add and select: the selection change did not ask for the frame that shows it");
     draw(studio);
     check(visible_field(studio, "inspector-name", "Cube 1"),
         "Add and select: the Properties pane did not rebuild for cube-1");

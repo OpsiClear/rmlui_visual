@@ -19,10 +19,13 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 namespace rmlui_visual {
@@ -102,9 +105,92 @@ void follow_theme(Studio& studio) {
     studio.theme_sheet = sheet;
 }
 
-// The input router goes first, then the modules in reverse order of attachment, then the content context.
+// The window callbacks of a studio, and the callbacks they replaced, which they call after their own.
+struct WindowWake {
+    Studio* studio = nullptr;
+    GLFWwindowrefreshfun refresh = nullptr;
+    GLFWwindowsizefun size = nullptr;
+    GLFWframebuffersizefun framebuffer = nullptr;
+    GLFWwindowcontentscalefun scale = nullptr;
+    GLFWwindowfocusfun focus = nullptr;
+};
+
+std::unordered_map<GLFWwindow*, WindowWake>& window_wakes() {
+    static std::unordered_map<GLFWwindow*, WindowWake> wakes;
+    return wakes;
+}
+
+// A window event asks for a frame and posts an empty event, so a loop that waits for events returns and draws it even
+// when GLFW reports the event from inside the wait.
+template <auto Previous, class... Args>
+void wake_on(GLFWwindow* window, Args... args) {
+    const auto found = window_wakes().find(window);
+    if (found == window_wakes().end()) return;
+    found->second.studio->woken = true;
+    glfwPostEmptyEvent();
+    if (const auto previous = found->second.*Previous) previous(window, args...);
+}
+
+// Installed before the input router, which calls the focus callback it replaces.
+void install_window_wakes(Studio& studio) {
+    auto* window = studio.window;
+    if (!window_wakes().emplace(window, WindowWake{&studio}).second)
+        throw std::logic_error("This GLFW window already has a studio");
+    auto& wake = window_wakes().at(window);
+    wake.refresh = glfwSetWindowRefreshCallback(window, wake_on<&WindowWake::refresh>);
+    wake.size = glfwSetWindowSizeCallback(window, wake_on<&WindowWake::size, int, int>);
+    wake.framebuffer = glfwSetFramebufferSizeCallback(window, wake_on<&WindowWake::framebuffer, int, int>);
+    wake.scale = glfwSetWindowContentScaleCallback(window, wake_on<&WindowWake::scale, float, float>);
+    wake.focus = glfwSetWindowFocusCallback(window, wake_on<&WindowWake::focus, int>);
+}
+
+void remove_window_wakes(Studio& studio) {
+    const auto found = window_wakes().find(studio.window);
+    if (found == window_wakes().end() || found->second.studio != &studio) return;
+    const auto& wake = found->second;
+    glfwSetWindowRefreshCallback(studio.window, wake.refresh);
+    glfwSetWindowSizeCallback(studio.window, wake.size);
+    glfwSetFramebufferSizeCallback(studio.window, wake.framebuffer);
+    glfwSetWindowContentScaleCallback(studio.window, wake.scale);
+    glfwSetWindowFocusCallback(studio.window, wake.focus);
+    window_wakes().erase(found);
+}
+
+// What the parts placed before a frame's dispatch would show now.
+StudioShown shown_now(const Studio& studio) {
+    StudioShown shown;
+    shown.revision = studio.document.revision();
+    shown.undo_state = studio.undo.state();
+    shown.keys = studio.keys.revision();
+    shown.reports = studio.reports;
+    shown.selection = studio.selection;
+    shown.alert = studio.alert;
+    shown.layout = studio.layout.serialize();
+    shown.pending_focus = studio.controller.pending_focus();
+    shown.light = studio.frame.light;
+    shown.scale = studio.frame.scale;
+    shown.contrast = studio.frame.contrast;
+    return shown;
+}
+
+bool same(const StudioShown& a, const StudioShown& b) {
+    return a.revision == b.revision && a.undo_state == b.undo_state && a.keys == b.keys && a.reports == b.reports &&
+        a.selection == b.selection && a.alert == b.alert && a.layout == b.layout &&
+        a.pending_focus == b.pending_focus && a.light == b.light && a.scale == b.scale && a.contrast == b.contrast;
+}
+
+// Seconds until the workbench's or the content's RmlUi context needs an update, counted from its last update.
+double update_delay(const Studio& studio) {
+    const double content = studio.content ? studio.content->GetNextUpdateDelay() :
+        std::numeric_limits<double>::infinity();
+    return std::min(studio.workbench.next_update_delay(), content);
+}
+
+// The input router goes first, then the window callbacks, then the modules in reverse order of attachment, then the
+// content context.
 void shut_down(Studio& studio) {
     studio.input.reset();
+    remove_window_wakes(studio);
     studio.operators.set_prompt({});
     while (!studio.attached.empty()) studio.detach(*studio.attached.back());
     studio.context.content = nullptr;
@@ -185,6 +271,7 @@ void report(Studio& studio, const OperatorResult& result) {
     if (!result.error.empty()) Rml::Log::Message(Rml::Log::LT_ERROR, "A command failed: %s", result.error.c_str());
     studio.alert = result.reason;
     studio.alert_state = studio.undo.state();
+    ++studio.reports;
 }
 
 // Runs an action from a shortcut, the toolbar or the status bar through the prompt's guard, so an exception from it or
@@ -310,8 +397,9 @@ void open_menu(Studio& studio, const MenuBarRequest& request) {
 }
 
 // Runs what the frame's input asked for, after run_commands() has run the toolbar's and the title bar's commands and
-// the controller has dispatched the views. The status bar's undo, the refusals of the inspector and the viewport, and
-// palette and menu runs, which go through the prompt's invoke(), become the alert. The menu bar's request is taken
+// the controller has dispatched the views. The status bar's undo, the refusals of the inspector and the viewport, one
+// of each per frame so that each shows in turn, and palette and menu runs, which go through the prompt's invoke(),
+// become the alert. The menu bar's request is taken
 // before the open Quick Pick's result, so the result closes a menu before the menu that replaces it opens. A result of
 // the prompt's question answers it, and the next question opens in its place.
 void dispatch(Studio& studio) {
@@ -359,6 +447,10 @@ void dispatch(Studio& studio) {
 Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, StudioOptions options)
     : window(window), gpu(GpuDeviceOptions{options.offscreen ? nullptr : window}),
       workbench(window, workbench_options(font, std::move(options.log)), dawn_backend(gpu, backend)) {
+    jobs.set_wake([this] {
+        woken = true;
+        glfwPostEmptyEvent();
+    });
     layout.set_activity_bar_position(ActivityBarPosition::Hidden);
     // Actions' when and enablement clauses, such as Clear Selection's, read the studio's context keys.
     actions.use_context_keys(&keys);
@@ -372,6 +464,7 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
         if (!body) throw std::runtime_error("The studio content document did not load");
         body->Show();
         context.content = body->GetElementById("studio-panes");
+        install_window_wakes(*this);
         attach(scene);
         attach(inspector);
         attach(viewport);
@@ -389,8 +482,12 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
 Studio::~Studio() { shut_down(*this); }
 
 bool Studio::draw_frame(int width, int height, int framebuffer_width, int framebuffer_height) {
+    woken = false;
+    jobs.drain();
     if (width <= 0 || height <= 0 || framebuffer_width <= 0 || framebuffer_height <= 0) return false;
     if (!gpu.begin_frame(framebuffer_width, framebuffer_height)) return false;
+    // The parts placed before the dispatch show this, and frame_needed() asks for another frame when it changes.
+    shown = shown_now(*this);
     frame.width = width;
     frame.height = height;
     frame.framebuffer_scale = static_cast<float>(framebuffer_width) / static_cast<float>(width);
@@ -466,6 +563,12 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     gpu.end_frame();
     return true;
 }
+
+bool Studio::frame_needed() const {
+    return frame_requested || woken || !same(shown, shown_now(*this)) || update_delay(*this) <= 0;
+}
+
+double Studio::idle_timeout() const { return frame_needed() ? 0 : update_delay(*this); }
 
 bool Studio::shortcut(int key, int action, int mods) {
     constexpr int modifiers = GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER;

@@ -800,8 +800,12 @@ the contract:
   selection made elsewhere, such as a click in the viewport, moves the anchor
   to the selection's primary. `commit_property()` returns an
   `OperatorResult` whose reason says in a full sentence why a commit was
-  refused, such as "Enter a finite number." or the operator's reason. Take the
-  pane's last refusal with `InspectorModule::take_refusal()` and show it.
+  refused, such as "Enter a finite number." or the operator's reason.
+  `InspectorModule::take_refusal()` gives the refusals of Properties commits
+  and of the Outliner's Add Cube one per call, in the order they happened.
+  Show each reason and log each error. A commit that applies drops the
+  earlier refusals without an error. `ViewportModule::take_refusal()` gives
+  the refusals of Ctrl+drag commits and failed copies the same way.
 - `ViewportModule` shows the document's cubes in a `ViewportView`, drawn on
   the shared device by a `TestSceneRenderer` at their world matrices. It
   needs the device, the backend and the content element. Tick the module,
@@ -866,6 +870,18 @@ the color in the Quick Pick. A refused palette or menu run, prompt or
 Properties commit shows its reason as an alert in the status bar until a
 click dismisses it or the undo state changes.
 
+The studio draws frames only when something changed. After each frame,
+`frame_needed()` says whether to draw the next one at once: a module's tick
+asked for one, a job completion is ready, a window event arrived, or the
+document, undo state, selection, alert, layout, context keys, theme or a
+pending focus request changed since the frame placed its side bars and status
+bar. Otherwise the loop waits for events for `idle_timeout()` seconds, the
+time until the workbench's or the content's RmlUi context needs an update,
+which is infinite when nothing animates. A text caret keeps blinking and
+transitions finish. Input wakes the loop by itself. The `JobSystem` wake
+callback and the window's refresh, size, framebuffer size, content scale and
+focus callbacks post an empty event.
+
 ```sh
 build-dawn/Release/rmlui_visual_studio examples/notes/resources/IBMPlexSans-Regular.ttf
 ```
@@ -875,7 +891,9 @@ offscreen frames. CTest runs it as `studio`. It adds, selects, drags, renames
 and deletes a cube through the studio's controls, reads back viewport and
 frame pixels, and checks each undo step. It selects cubes with clicks and a
 box in the viewport and checks that frames without input do not render the
-viewport again. It then opens the menus, collapses
+viewport again. It checks that frames without input leave nothing to draw,
+and that an edit, a job completion, a window event, a module's request, an
+alert and a theme change each ask for a frame. It then opens the menus, collapses
 the menu bar in a narrow frame and switches to the light theme, and reads its
 expected colors from `theme_color()`. Last, it renames and colors a cube
 through the palette's prompts, cancels a prompt with Escape, and checks the
