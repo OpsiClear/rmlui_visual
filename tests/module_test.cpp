@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -577,6 +578,91 @@ int main() {
                 "index after removal");
             selection.add("a");
             check(selection.objects() == std::vector<std::string>{"c", "d", "a"} && selection.contains("c"), "re-add");
+        }},
+        {"removals_reindex_the_tail", [] {
+            Selection selection;
+            selection.replace({"a", "b", "c", "d"});
+            selection.toggle("b");
+            selection.toggle("d");
+            selection.toggle("c");
+            check(selection.objects() == std::vector<std::string>{"a"} && selection.primary() == "a" &&
+                selection.contains("a") && !selection.contains("b") && !selection.contains("c") &&
+                !selection.contains("d"), "the removals did not leave exactly a");
+        }},
+        {"no_op_changes_keep_the_revision", [] {
+            Document document;
+            Change change;
+            change.create("a", "cube").create("b", "cube");
+            document.apply(change);
+            Selection selection;
+            selection.clear();
+            check(selection.revision() == 0, "clear on an empty selection advanced the revision");
+            selection.select("a");
+            auto revision = selection.revision();
+            selection.select("a");
+            check(selection.revision() == revision, "select of the sole member advanced the revision");
+            selection.replace({"a", "b"});
+            revision = selection.revision();
+            selection.replace({"a", "b"}, "b");
+            check(selection.revision() == revision, "replace to the same state advanced the revision");
+            selection.add_all({"a", "b"});
+            selection.add_all({"b"}, "b");
+            check(selection.revision() == revision, "add_all to the same state advanced the revision");
+            check(!selection.prune(document) && selection.revision() == revision,
+                "a prune that removed nothing advanced the revision");
+        }},
+        {"changes_advance_the_revision", [] {
+            Document document;
+            Change change;
+            change.create("a", "cube").create("b", "cube");
+            document.apply(change);
+            Selection selection;
+            const auto advances = [&](auto&& mutate, const char* failure) {
+                const auto revision = selection.revision();
+                mutate();
+                check(selection.revision() != revision, failure);
+            };
+            advances([&] { selection.select("a"); }, "select did not advance the revision");
+            advances([&] { selection.replace({"a", "b", "c"}); }, "replace did not advance the revision");
+            advances([&] { selection.add_all({"a"}); }, "add_all did not advance the revision");
+            advances([&] { selection.replace({"a", "b", "c"}, "a"); }, "a new primary did not advance the revision");
+            advances([&] { check(selection.prune(document), "prune removed nothing"); },
+                "prune did not advance the revision");
+            advances([&] { selection.clear(); }, "clear did not advance the revision");
+        }},
+        {"prune_of_a_middle_id_keeps_the_order", [] {
+            Document document;
+            Change change;
+            change.create("a", "cube").create("b", "cube").create("c", "cube");
+            document.apply(change);
+            Selection selection;
+            selection.replace({"a", "b", "c"});
+            Change remove;
+            remove.remove("b");
+            document.apply(remove);
+            check(selection.prune(document) && selection.objects() == std::vector<std::string>{"a", "c"} &&
+                selection.primary() == "c" && selection.contains("a") && selection.contains("c") &&
+                !selection.contains("b"), "the prune did not keep a and c in order");
+        }},
+        {"a_moved_from_selection_is_empty", [] {
+            Selection selection;
+            selection.replace({"a", "b"});
+            const auto revision = selection.revision();
+            Selection moved(std::move(selection));
+            check(moved.objects() == std::vector<std::string>{"a", "b"} && moved.primary() == "b" &&
+                moved.revision() == revision && moved.contains("a"), "the move did not carry the state");
+            check(selection.empty() && selection.primary().empty() && selection.revision() == 0 &&
+                !selection.contains("a") && selection == Selection(), "the moved-from selection is not empty");
+            Selection assigned;
+            assigned.select("x");
+            assigned = std::move(moved);
+            check(assigned.objects() == std::vector<std::string>{"a", "b"} && assigned.revision() == revision &&
+                !assigned.contains("x") && assigned.contains("b"), "the move assignment did not carry the state");
+            check(moved.empty() && moved.primary().empty() && moved.revision() == 0 && !moved.contains("a"),
+                "the moved-from selection is not empty after a move assignment");
+            moved.add("z");
+            check(moved.objects() == std::vector<std::string>{"z"} && moved.contains("z") && moved.revision() != 0,
+                "a moved-from selection did not take a new member");
         }},
         {"invoke_reports_a_throwing_poll", invoke_reports_a_throwing_poll},
     });

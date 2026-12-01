@@ -6,7 +6,6 @@
 #include <rmlui_visual/refusal_queue.hpp>
 
 #include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -71,10 +70,11 @@ class InspectorModule final : public Module {
     // disappeared or lost its last child.
     CollectionTree tree_{outliner_view};
     std::shared_ptr<const CollectionSnapshot> outliner_;
-    // The Outliner's Shift range anchor, view state that is dropped when its object disappears, and the revision of
-    // the selection the Outliner's last click left. A selection with another revision was changed elsewhere.
+    // The Outliner's Shift range anchor, view state that is dropped when its object disappears, and the selection
+    // the Outliner's last click left, pruned as the selection is. A selection that differs from it was made
+    // elsewhere.
     std::string anchor_;
-    std::uint64_t outliner_selection_revision_ = 0;
+    Selection outliner_selection_;
     // Set when a disclosure changed the Outliner, which the next frame shows.
     bool outliner_changed_ = false;
     // The Outliner's refused or failed Add Cube runs, until each is taken.

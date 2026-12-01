@@ -556,6 +556,76 @@ Rect outliner_bounds(Studio& studio, const char* object) {
     return studio.workbench.bounds(collection_control_id(outliner_view, object, outliner_view));
 }
 
+// Empties the document and adds cube-1 to cube-4 with Add Cube.
+void add_four_cubes(Studio& studio, const char* failure) {
+    auto& actions = studio.actions;
+    check(actions.invoke(select_all_action) && actions.invoke(delete_object_operator) &&
+        studio.document.objects().empty(), failure);
+    for (int i = 0; i < 4; ++i) check(actions.invoke(add_object_operator), failure);
+    check(studio.document.objects() == std::vector<std::string>{"cube-1", "cube-2", "cube-3", "cube-4"}, failure);
+    draw(studio);
+}
+
+// Pruned anchor. The scene drops removed objects from the selection, and the Outliner drops them from the selection
+// its last click left, so the pruned selection still counts as the Outliner's and keeps the Shift anchor.
+void check_anchor_after_undo(Studio& studio) {
+    using Objects = std::vector<std::string>;
+    add_four_cubes(studio, "Pruned anchor: the document did not hold cube-1 to cube-4");
+    click_row(studio, outliner_bounds(studio, "cube-1"));
+    click_row(studio, outliner_bounds(studio, "cube-4"), false, true);
+    check(studio.selection.objects() == Objects{"cube-1", "cube-2", "cube-3", "cube-4"},
+        "Pruned anchor: the Shift+click did not select cube-1 to cube-4");
+    check(studio.shortcut(GLFW_KEY_Z, GLFW_PRESS, GLFW_MOD_CONTROL) && !studio.document.contains("cube-4") &&
+        studio.selection.objects() == Objects{"cube-1", "cube-2", "cube-3"},
+        "Pruned anchor: Ctrl+Z did not remove cube-4 from the document and the selection");
+    draw(studio);
+    click_row(studio, outliner_bounds(studio, "cube-2"), false, true);
+    check(studio.selection.objects() == Objects{"cube-1", "cube-2"} && studio.selection.primary() == "cube-2",
+        "Pruned anchor: a Shift+click after an undo did not range from the anchor cube-1");
+}
+
+// A Ctrl+click moves the anchor to the row it deselects, which a Delete of the selection leaves in the document.
+void check_anchor_after_delete(Studio& studio) {
+    using Objects = std::vector<std::string>;
+    add_four_cubes(studio, "Pruned anchor: the document did not hold cube-1 to cube-4 again");
+    click_row(studio, outliner_bounds(studio, "cube-1"));
+    click_row(studio, outliner_bounds(studio, "cube-3"), false, true);
+    click_row(studio, outliner_bounds(studio, "cube-2"), true);
+    check(studio.selection.objects() == Objects{"cube-1", "cube-3"},
+        "Pruned anchor: the Ctrl+click did not leave cube-1 and cube-3 selected");
+    check(studio.actions.invoke(delete_object_operator) && studio.selection.empty() &&
+        studio.document.objects() == Objects{"cube-2", "cube-4"}, "Pruned anchor: Delete did not empty the selection");
+    draw(studio);
+    click_row(studio, outliner_bounds(studio, "cube-4"), false, true);
+    check(studio.selection.objects() == Objects{"cube-2", "cube-4"} && studio.selection.primary() == "cube-4",
+        "Pruned anchor: a Shift+click after a delete did not range from the anchor cube-2");
+}
+
+// Unchanged selection. A selection changed and changed back between frames selects what the form shows, so a focused
+// draft stays in its field uncommitted.
+void check_unchanged_selection_keeps_the_draft(Studio& studio) {
+    add_four_cubes(studio, "Unchanged selection: the document did not hold cube-1 to cube-4");
+    studio.selection.select("cube-1");
+    draw(studio);
+    auto* location = field(studio, "inspector-location-x");
+    check(location && location->Focus(), "Unchanged selection: Location X did not take focus");
+    location->SetValue("5");
+    const auto state = studio.undo.state();
+    const auto before = transform_of(studio, "cube-1");
+    studio.selection.clear();
+    studio.selection.add("cube-1");
+    draw(studio);
+    auto* focused = content_document(studio).GetContext()->GetFocusElement();
+    check(field(studio, "inspector-location-x") == location && focused == location && location->GetValue() == "5",
+        "Unchanged selection: the pane rebuilt the form or dropped the focused draft");
+    check(studio.undo.state() == state && transform_of(studio, "cube-1") == before,
+        "Unchanged selection: the pane committed the draft");
+    location->SetValue(draft_of(studio, "cube-1", "inspector-location-x"));
+    location->Blur();
+    draw(studio);
+    check(studio.undo.state() == state, "Unchanged selection: the blur of the restored text committed it");
+}
+
 // Hierarchy. Set Parent from the palette parents the other selected cube to the primary. The Outliner shows the
 // child indented under its parent, a Ctrl+drag of both moves the parent, which carries the child, and the
 // parent's disclosure collapses its row.
@@ -2861,6 +2931,9 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
         "Anchor: a Shift+click ranged from the anchor of a deleted object whose ID came back");
 
     check_editor_tab(studio, window);
+    check_anchor_after_undo(studio);
+    check_anchor_after_delete(studio);
+    check_unchanged_selection_keeps_the_draft(studio);
     check_hierarchy(studio);
     check_replace(studio);
     check_prompt(studio, logged);

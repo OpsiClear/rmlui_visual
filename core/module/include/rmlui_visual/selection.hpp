@@ -23,7 +23,15 @@ class Selection {
     void reindex(std::size_t from);
 
 public:
+    Selection() = default;
+    Selection(const Selection&) = default;
+    Selection& operator=(const Selection&) = default;
+    // A moved-from selection is empty with revision 0, as a new one is, so equal revisions keep implying equal members.
+    Selection(Selection&& other);
+    Selection& operator=(Selection&& other);
+
     const std::vector<std::string>& objects() const { return order_; }
+    // Any change to the selection invalidates the view.
     std::string_view primary() const { return primary_; }
     std::size_t size() const { return order_.size(); }
     bool empty() const { return order_.empty(); }

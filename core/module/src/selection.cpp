@@ -13,6 +13,26 @@ std::atomic<std::uint64_t> selection_revisions{0};
 
 }
 
+Selection::Selection(Selection&& other)
+        : order_(std::move(other.order_)), position_(std::move(other.position_)), primary_(std::move(other.primary_)),
+        revision_(std::exchange(other.revision_, 0)) {
+    other.order_.clear();
+    other.position_.clear();
+    other.primary_.clear();
+}
+
+Selection& Selection::operator=(Selection&& other) {
+    if (this == &other) return *this;
+    order_ = std::move(other.order_);
+    position_ = std::move(other.position_);
+    primary_ = std::move(other.primary_);
+    revision_ = std::exchange(other.revision_, 0);
+    other.order_.clear();
+    other.position_.clear();
+    other.primary_.clear();
+    return *this;
+}
+
 void Selection::changed() { revision_ = ++selection_revisions; }
 
 void Selection::reindex(std::size_t from) {
