@@ -361,10 +361,12 @@ public:
     const std::string& error() const;
     unsigned generation() const;
     // Seconds until the workbench's RmlUi context needs another update, for animations and caret blink.
-    // Infinity when it needs none. The delay is measured from the last update, made by update(), place_*() or an
-    // input call, not from this call, so read it after the frame's updates. An open Quick Pick counts too, and the
+    // Infinity when it needs none. The delay is measured from the last update, made by update(), place_*(), an input
+    // call or render(), not from this call, so read it after the frame's updates. An open Quick Pick counts too, and the
     // host keeps placing it each frame while it is open. The host's own content contexts are not included.
     double next_update_delay() const;
+    // Updates the workbench context first, so a change made after the frame's placements, such as the row classes that
+    // select_collection_rows() sets, is drawn in this frame. render_quick_pick() does the same for the Quick Pick.
     void render(int framebuffer_width, int framebuffer_height);
     // Clear and render a host context and the workbench with the same renderer.
     // Reserve transparent host regions for the workbench chrome. When the

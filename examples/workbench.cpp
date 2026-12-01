@@ -595,6 +595,32 @@ void verify_color_themes(GLFWwindow* window, const std::vector<unsigned char>& f
         "translucent_colors_blend: a hovered row did not blend list.hoverBackground over sideBar.background");
     workbench.hide_collection("blend");
 
+    // A row class that select_collection_rows() sets after the frame's placements shows in that frame's pixels,
+    // because render() updates the workbench's context first.
+    workbench.input({-1, -1});
+    CollectionSnapshot many{"many", "Many", CollectionState::Ready, {}, {{"a", "Alpha"}, {"b", "Beta"}}};
+    many.multiple = true;
+    const auto draw_many = [&](std::string_view selected) {
+        workbench.update(frame, states);
+        workbench.place_collection(many, {300, 200, 300, 200}, "many");
+        workbench.select_collection_rows(selected, [selected](std::string_view id) { return id == selected; },
+            "many");
+        glViewport(0, 0, frame.width, frame.height);
+        glClear(GL_COLOR_BUFFER_BIT);
+        workbench.render(frame.width, frame.height);
+    };
+    draw_many("a");
+    const auto beta = workbench.bounds(collection_control_id("many", "b", "many"));
+    check(beta.width > 0 && beta.height > 0, "The multi-select collection has no second row");
+    const auto selected_row = over(color("list.inactiveSelectionBackground"), color("sideBar.background"));
+    const float beta_x = beta.x + beta.width - 12, beta_y = beta.y + beta.height * .5f;
+    check(!close_to(read_pixel(frame, beta_x, beta_y), selected_row),
+        "A row that select_collection_rows() left unselected drew the selection background");
+    draw_many("b");
+    check(close_to(read_pixel(frame, beta_x, beta_y), selected_row),
+        "A row that select_collection_rows() selected after the placements did not draw selected in that frame");
+    workbench.hide_collection("many");
+
     // A high-contrast host theme without contrast colors sets the classes and defines every variable the sheets read.
     workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(BuiltinTheme::HighContrastDark)));
     pixel = toolbar_pixel(workbench, frame, states);

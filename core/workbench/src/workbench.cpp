@@ -3717,6 +3717,8 @@ double Workbench::next_update_delay() const {
 void Workbench::render(int width, int height) {
     auto& p = *impl_;
     p.sync_list_focus();
+    // A class or property set after the frame's last update, such as select_collection_rows() sets, is drawn now.
+    p.context->Update();
     p.backend->begin_frame(width, height);
     p.context->Render();
     p.backend->end_frame();
@@ -3725,6 +3727,7 @@ void Workbench::render(int width, int height) {
 void Workbench::render(int width, int height, Rml::Context& content) {
     auto& p = *impl_;
     p.sync_list_focus();
+    p.context->Update();
     p.backend->begin_frame(width, height);
     p.backend->clear();
     if (!p.frame.blocked) content.Render();

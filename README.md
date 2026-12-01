@@ -296,7 +296,10 @@ a single active RmlUi runtime.
 For an app with its own RML documents, create a content context after the
 workbench and remove it before destroying the workbench. Update the content
 context at framebuffer dimensions, leave the workbench regions transparent,
-and call `render(width, height, content)` to draw both contexts. Set
+and call `render(width, height, content)` to draw both contexts. `render()`
+and `render_quick_pick()` update their own contexts first, so a change made
+after the frame's placements, such as `select_collection_rows()`, shows in
+the same frame. Update the content context yourself. Set
 `Frame::blocked` while a host modal is open so the host draws over the
 workbench. Route input to the context that owns the pointer press or keyboard
 focus. The GLFW backend supports the `ew-resize` cursor for host controls.

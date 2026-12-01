@@ -683,7 +683,10 @@ Rect QuickPickView::bounds(std::string_view id, QuickPickPart part) const {
 }
 
 void QuickPickView::render() {
-    if (open_) context_->Render();
+    if (!open_) return;
+    // A change after the last placement is drawn in this frame.
+    context_->Update();
+    context_->Render();
 }
 
 void QuickPickView::describe_accessibility(AccessibilityFrame& frame) const {
