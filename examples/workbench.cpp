@@ -4,6 +4,7 @@
 #include <rmlui_visual/color_theme_loader.hpp>
 #include <rmlui_visual/context_keys.hpp>
 #include <rmlui_visual/editor_groups.hpp>
+#include <rmlui_visual/glfw_input.hpp>
 #include <rmlui_visual/grid.hpp>
 #include <rmlui_visual/icon_names.hpp>
 #include <rmlui_visual/quick_pick.hpp>
@@ -42,7 +43,9 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 using namespace rmlui_visual;
@@ -2326,6 +2329,523 @@ void verify_custom_title_bar(GLFWwindow* window, const std::vector<unsigned char
 }
 #endif
 
+// The example host's menu bar. It opens each request as a Menu Quick Pick that lists the actions on the request's
+// surface, grouped by placement group. The collapsed title lists the top-level menus, and choosing one opens it in
+// place.
+struct MenuBarHost {
+    Workbench& workbench;
+    const ActionRegistry& actions;
+    std::vector<MenuBarMenu> menus;
+    std::optional<MenuBarRequest> request;
+    std::vector<ActionPresentation> presented;
+    std::vector<std::string> groups;
+    std::vector<std::string> invoked;
+
+    bool open(MenuBarRequest next) {
+        presented.clear();
+        groups.clear();
+        if (next.surface != menu_bar_surface) {
+            presented = actions.actions_at(next.surface);
+            for (const auto& action : presented) groups.push_back(std::to_string(action.group));
+        }
+        request.reset();
+        if (!workbench.open_menu_bar_menu(next, {"Menu", "No commands."})) return false;
+        request = std::move(next);
+        return true;
+    }
+
+    std::vector<CommandContribution> items() const {
+        std::vector<CommandContribution> result;
+        if (request && request->surface == menu_bar_surface) {
+            for (const auto& menu : menus) result.push_back({menu.id, menu.title, {}, {}});
+            return result;
+        }
+        for (std::size_t i = 0; i < presented.size(); ++i) {
+            const auto& action = presented[i];
+            result.push_back({action.definition.id, action.definition.title, groups[i], action.definition.shortcut,
+                action.status.enabled, {}, action.status.disabled_reason, {}, 0, action.status.checked});
+        }
+        return result;
+    }
+
+    // Takes the frame's request, then the open menu's result, then opens the next menu and places it. Notes drains
+    // in the same order: the result closes a menu before the menu that replaces it opens.
+    void present(const Rect& limits) {
+        auto next = workbench.take_menu_bar_request();
+        if (auto result = request ? workbench.take_quick_pick_result() : std::nullopt) {
+            const auto chosen = std::find_if(menus.begin(), menus.end(), [&](const auto& menu) {
+                return request->surface == menu_bar_surface && menu.id == result->id;
+            });
+            if (chosen != menus.end()) {
+                if (!next) next = MenuBarRequest{chosen->id, chosen->surface, request->anchor, request->keyboard};
+            } else if (!result->dismissed() && actions.invoke(result->id)) {
+                invoked.push_back(result->id);
+            }
+        }
+        if (next) open(std::move(*next));
+        if (!workbench.quick_pick_open()) request.reset();
+        if (request) workbench.place_view_menu(items(), request->anchor, limits);
+    }
+};
+
+#ifdef _WIN32
+// The menu bar inside the custom title bar: titles are menu items registered as interactive for hit testing, a
+// click, the keyboard and Alt alone open and move between menus, Escape closes a menu and then leaves the bar, and a
+// narrow bar collapses its titles into one that keeps clear of the window controls and the command center.
+void verify_menu_bar(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto* native = glfwGetWin32Window(window);
+    const auto about = [](float a, float b) { return std::abs(a - b) <= .5f; };
+    const auto overlaps = [](const Rect& a, const Rect& b) {
+        return a.width > 0 && b.width > 0 && a.x < b.x + b.width && b.x < a.x + a.width &&
+            a.y < b.y + b.height && b.y < a.y + a.height;
+    };
+    auto options = check_options(font);
+    options.controls.push_back({"toggle-panel", Section::Toolbar, 0, "$(dock_to_bottom)"});
+    options.title_bar = TitleBar::Custom;
+    std::vector<ControlState> states(options.controls.size());
+    states.back() = {"Toggle Panel"};
+    Workbench workbench(window, std::move(options));
+    ActionRegistry actions;
+    const auto action = [&](const char* id, const char* title, const char* surface, int group, int order) {
+        actions.add({id, title, "", "", "", {{surface, group, order}}}, [] {});
+    };
+    action("file.new", "New Text File", "menubar.file", 1, 1);
+    action("file.open", "Open File...", "menubar.file", 1, 2);
+    action("file.exit", "Exit", "menubar.file", 9, 1);
+    action("edit.undo", "Undo", "menubar.edit", 1, 1);
+    action("edit.redo", "Redo", "menubar.edit", 1, 2);
+    action("view.palette", "Command Palette...", "menubar.view", 1, 1);
+
+    Frame frame;
+    glfwGetWindowSize(window, &frame.width, &frame.height);
+    ColorCustomizations colors;
+    colors["menubar.selectionBackground"] = ThemeColor{30, 160, 90, 1};
+    workbench.set_color_customizations(colors);
+    workbench.update(frame, states);
+    TitleBarContent content;
+    content.app_icon = "$(code)";
+    content.labels = {"Search files", "Search", "Show and Run Commands", "Commands"};
+    content.layout_controls = {"toggle-panel"};
+    content.menus = {{"file", "File", "menubar.file"}, {"edit", "Edit", "menubar.edit"},
+        {"view", "View", "menubar.view"}};
+    MenuBarHost host{workbench, actions, content.menus};
+    const auto translate = [](std::string_view text) { return "[" + std::string(text) + "]"; };
+    const float bar = workbench.place_title_bar(content, translate);
+    // The rail and the toolbar go below the bar, where they cannot take its pointer.
+    workbench.place_rail(0, bar, frame.height - bar);
+    workbench.place_toolbar(workbench.rail_width(), bar, frame.width - workbench.rail_width());
+    const Rect limits{8, 8, frame.width - 16.f, frame.height - 16.f};
+
+    // Titles follow the app icon as 22 px menu items in a menu bar, and the frame treats them as client area.
+    auto* document = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
+    const auto file = workbench.bounds(menu_bar_title("file")), edit = workbench.bounds(menu_bar_title("edit"));
+    const auto view = workbench.bounds(menu_bar_title("view"));
+    check(file.width > 0 && edit.width > 0 && view.width > 0, "The menu bar did not place its titles");
+    check(about(file.x, 35 * frame.scale) && file.x + file.width <= edit.x + .5f && edit.x + edit.width <= view.x + .5f,
+        "The menu titles do not follow the app icon in order");
+    check(about(file.height, 22 * frame.scale) && about(file.y + file.height / 2, bar / 2),
+        "A menu title is not 22 px tall and centered in the bar");
+    auto* file_title = document->GetElementById(menu_bar_title("file"));
+    check(file_title && file_title->GetAttribute<Rml::String>("role", "") == "menuitem" &&
+        file_title->GetAttribute<Rml::String>("aria-haspopup", "") == "true" &&
+        file_title->GetParentNode()->GetAttribute<Rml::String>("role", "") == "menubar",
+        "The menu titles are not menu items in a menu bar");
+    check(about(file_title->GetComputedValues().font_size(), 13 * frame.scale) &&
+        about(file_title->GetBox().GetEdge(Rml::BoxArea::Padding, Rml::BoxEdge::Left) +
+            file_title->GetBox().GetEdge(Rml::BoxArea::Border, Rml::BoxEdge::Left), 8 * frame.scale),
+        "A menu title is not 13 px text with 8 px sides");
+    check(about(file_title->GetBox().GetSize(Rml::BoxArea::Content).x,
+        static_cast<float>(Rml::ElementUtilities::GetStringWidth(file_title, "File"))),
+        "A menu title is not as wide as its text");
+    const auto hit = [&](const Rect& box) {
+        POINT point{static_cast<LONG>(box.x + box.width / 2), static_cast<LONG>(box.y + box.height / 2)};
+        ClientToScreen(native, &point);
+        return SendMessageW(native, WM_NCHITTEST, 0, MAKELPARAM(point.x, point.y));
+    };
+    check(hit(file) == HTCLIENT && hit(view) == HTCLIENT, "A menu title is caption to the window frame");
+
+    // Clicking File requests menubar.file anchored at its title; the host lists the surface's actions under it.
+    const auto click = [&](const Rect& box) {
+        Input pointer{box.x + box.width / 2, box.y + box.height / 2};
+        pointer.down = true;
+        workbench.input(pointer);
+        pointer.down = false;
+        pointer.up = true;
+        workbench.input(pointer);
+    };
+    click(file);
+    const auto request = workbench.take_menu_bar_request();
+    check(request && request->menu == "file" && request->surface == "menubar.file" && !request->keyboard &&
+        about(request->anchor.x, file.x) && about(request->anchor.y, file.y) &&
+        about(request->anchor.width, file.width), "Clicking File did not request menubar.file under its title");
+    check(!workbench.take_menu_bar_request(), "One click requested two menus");
+    host.open(*request);
+    host.present(limits);
+    const auto first = workbench.quick_pick_bounds("file.new");
+    check(first.width > 0 && workbench.quick_pick_bounds("file.open").width > 0 &&
+        workbench.quick_pick_bounds("file.exit").width > 0 && workbench.quick_pick_bounds("edit.undo").width == 0,
+        "The File menu does not list the actions on menubar.file");
+    const auto popup = workbench.place_view_menu(host.items(), host.request->anchor, limits);
+    check(about(popup.x, file.x) && about(popup.y, file.y + file.height),
+        "The File menu does not open at its title's left edge, below it");
+    check(file_title->IsClassSet("open"), "The open menu's title is not drawn open");
+    render_frame(workbench, frame);
+    const auto fill = read_pixel(frame, file.x + 2, file.y + file.height / 2);
+    check(close_to(fill, {30, 160, 90}), "The open title does not draw menubar.selectionBackground");
+
+    // Right in the open menu requests Edit by keyboard; the host's Edit menu starts with keyboard selection.
+    QuickPickInput keys;
+    keys.pointer = {file.x + file.width / 2, file.y + file.height / 2};
+    keys.keys = {QuickPickKey::Right};
+    workbench.input_quick_pick(keys);
+    const auto right = workbench.take_menu_bar_request();
+    check(right && right->menu == "edit" && right->surface == "menubar.edit" && right->keyboard &&
+        about(right->anchor.x, edit.x), "Right in the File menu did not request menubar.edit");
+    host.open(*right);
+    host.present(limits);
+    check(workbench.quick_pick_bounds("edit.undo").width > 0 && workbench.quick_pick_bounds("file.new").width == 0,
+        "The Edit menu does not list the actions on menubar.edit");
+    check(!file_title->IsClassSet("open") && document->GetElementById(menu_bar_title("edit"))->IsClassSet("open"),
+        "Moving to Edit left File drawn open");
+    keys.keys.clear();
+    workbench.input_quick_pick(keys);
+    auto* picker = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0)->GetElementById("quick-pick");
+    check(picker && picker->IsClassSet("keyboard"), "A menu opened by keyboard does not start in keyboard mode");
+
+    // Escape closes the menu and returns focus to its title; Escape on the title leaves the bar.
+    keys.keys = {QuickPickKey::Dismiss};
+    workbench.input_quick_pick(keys);
+    host.present(limits);
+    check(!workbench.quick_pick_open() && !host.request, "Escape did not close the Edit menu");
+    check(workbench.menu_bar_focused() && workbench.focused_control() == menu_bar_title("edit") &&
+        !document->GetElementById(menu_bar_title("edit"))->IsClassSet("open"),
+        "Closing a menu with Escape did not return focus to its title");
+    Input key{-1, -1};
+    key.collection_navigation = CollectionNavigation::Right;
+    workbench.input(key);
+    check(workbench.focused_control() == menu_bar_title("view"), "Right did not move to the next title");
+    key.collection_navigation = CollectionNavigation::Right;
+    workbench.input(key);
+    check(workbench.focused_control() == menu_bar_title("file"), "Right on the last title did not wrap to the first");
+    key.collection_navigation = CollectionNavigation::Left;
+    workbench.input(key);
+    check(workbench.focused_control() == menu_bar_title("view"), "Left on the first title did not wrap to the last");
+    key.collection_navigation = CollectionNavigation::Next;
+    workbench.input(key);
+    const auto down = workbench.take_menu_bar_request();
+    check(down && down->menu == "view" && down->keyboard, "Down on a focused title did not request its menu");
+    host.open(*down);
+    host.present(limits);
+    keys.keys = {QuickPickKey::Accept};
+    workbench.input_quick_pick(keys);
+    host.present(limits);
+    check(host.invoked == std::vector<std::string>{"view.palette"} && !workbench.quick_pick_open(),
+        "Enter in the View menu did not invoke its first action");
+    check(!workbench.menu_bar_focused(), "Choosing an action kept the menu bar focused");
+    check(workbench.focus_menu_bar() && workbench.focused_control() == menu_bar_title("file"),
+        "Alt did not focus the first menu title");
+    key = {-1, -1};
+    key.enter = true;
+    workbench.input(key);
+    const auto enter = workbench.take_menu_bar_request();
+    check(enter && enter->menu == "file" && enter->keyboard && !workbench.take_menu_bar_request(),
+        "Enter on a focused title did not request its menu once");
+    key = {-1, -1};
+    key.escape = true;
+    workbench.input(key);
+    check(!workbench.menu_bar_focused() && workbench.focused_control().empty(),
+        "Escape on a title did not leave the bar");
+
+    // With a menu open, the pointer over another title opens that menu.
+    click(file);
+    host.present(limits);
+    keys = {};
+    keys.pointer = {file.x + file.width / 2, file.y + file.height / 2};
+    workbench.input_quick_pick(keys);
+    keys.pointer = {view.x + view.width / 2, view.y + view.height / 2};
+    workbench.input_quick_pick(keys);
+    host.present(limits);
+    check(host.request && host.request->menu == "view" && workbench.quick_pick_bounds("view.palette").width > 0,
+        "The pointer over View did not open the View menu");
+    workbench.close_quick_pick();
+    host.present(limits);
+    workbench.input({-1, -1});
+
+    // Only open_menu_bar_menu() gives a menu the menu bar's behavior. A view menu opened while a request is pending
+    // gets none of it, a request opened a frame late keeps it, and a stale request opens nothing.
+    click(file);
+    const auto pending = workbench.take_menu_bar_request();
+    check(pending && pending->menu == "file", "Clicking File did not request its menu");
+    workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
+    const Rect overflow{600, 100, 20, 20};
+    const auto plain = workbench.place_view_menu({{"a", "Go", "", ""}}, overflow, limits);
+    check(about(plain.x + plain.width, overflow.x + overflow.width) && !file_title->IsClassSet("open"),
+        "A view menu opened beside a menu bar request took the menu bar's placement");
+    keys = {};
+    keys.keys = {QuickPickKey::Right};
+    workbench.input_quick_pick(keys);
+    check(workbench.quick_pick_open() && !workbench.take_menu_bar_request(),
+        "Right in a view menu requested a menu bar menu");
+    workbench.close_quick_pick();
+    workbench.update(frame, states);
+    workbench.place_title_bar(content, translate);
+    check(host.open(*pending) && file_title->IsClassSet("open"), "A request opened a frame late lost its menu");
+    host.present(limits);
+    workbench.input_quick_pick(keys);
+    const auto late = workbench.take_menu_bar_request();
+    check(late && late->menu == "edit", "Right in a menu opened a frame late did not request Edit");
+    workbench.close_quick_pick();
+    host.present(limits);
+    auto stale = *pending;
+    stale.menu = "gone";
+    auto moved = *pending;
+    moved.surface = "menubar.edit";
+    check(!workbench.open_menu_bar_menu(stale, {}) && !workbench.open_menu_bar_menu(moved, {}) &&
+        !workbench.quick_pick_open(), "A stale menu bar request opened a menu");
+    workbench.input({-1, -1});
+
+    // Alt alone through GlfwInput toggles the menu bar; Alt with another key, such as Alt+F4, does not. Leaving the
+    // bar returns focus where Alt found it: a workbench control or a focused content field.
+    {
+        auto* content_context = Rml::CreateContext("menu-bar-content", {frame.width, frame.height});
+        auto* content_document = content_context->LoadDocumentFromMemory("<rml><head><style>"
+            "body { font-family: \"Workbench Sans\"; } input { display: block; width: 100px; height: 20px; }"
+            "</style></head><body><input id=\"field\" type=\"text\" /></body></rml>");
+        check(content_document != nullptr, "The content document did not load");
+        content_document->Show();
+        auto* field = content_document->GetElementById("field");
+        {
+            GlfwInput input(window, workbench, *content_context);
+            auto* callback = glfwSetKeyCallback(window, nullptr);
+            glfwSetKeyCallback(window, callback);
+            const auto alt = [&](int action, int mods) { callback(window, GLFW_KEY_LEFT_ALT, 0, action, mods); };
+            const auto tap = [&](int key) {
+                callback(window, key, 0, GLFW_PRESS, key == GLFW_KEY_LEFT_ALT ? GLFW_MOD_ALT : 0);
+                callback(window, key, 0, GLFW_RELEASE, 0);
+            };
+            alt(GLFW_PRESS, GLFW_MOD_ALT);
+            alt(GLFW_RELEASE, 0);
+            check(workbench.menu_bar_focused(), "Alt alone did not focus the menu bar");
+            alt(GLFW_PRESS, GLFW_MOD_ALT);
+            alt(GLFW_RELEASE, 0);
+            check(!workbench.menu_bar_focused(), "Alt alone did not leave the focused menu bar");
+            alt(GLFW_PRESS, GLFW_MOD_ALT);
+            callback(window, GLFW_KEY_F4, 0, GLFW_PRESS, GLFW_MOD_ALT);
+            callback(window, GLFW_KEY_F4, 0, GLFW_RELEASE, GLFW_MOD_ALT);
+            alt(GLFW_RELEASE, 0);
+            check(!workbench.menu_bar_focused(), "Alt+F4 focused the menu bar");
+
+            check(workbench.focus_control("toggle-details"), "The toolbar control could not take focus");
+            tap(GLFW_KEY_LEFT_ALT);
+            check(workbench.focused_control() == menu_bar_title("file"), "Alt did not move focus to the menu bar");
+            tap(GLFW_KEY_ESCAPE);
+            check(workbench.focused_control() == "toggle-details",
+                "Escape on the menu bar did not return focus to the toolbar control");
+            tap(GLFW_KEY_LEFT_ALT);
+            tap(GLFW_KEY_LEFT_ALT);
+            check(workbench.focused_control() == "toggle-details",
+                "Alt again did not return focus to the toolbar control");
+            workbench.clear_focus();
+            field->Focus();
+            check(content_context->GetFocusElement() == field, "The content field could not take focus");
+            tap(GLFW_KEY_LEFT_ALT);
+            check(workbench.menu_bar_focused() && content_context->GetFocusElement() != field,
+                "Alt did not take focus from the content field");
+            tap(GLFW_KEY_ESCAPE);
+            check(!workbench.menu_bar_focused() && content_context->GetFocusElement() == field,
+                "Escape on the menu bar did not return focus to the content field");
+            // A menu closed without a choice leaves the bar and returns focus too.
+            tap(GLFW_KEY_LEFT_ALT);
+            tap(GLFW_KEY_DOWN);
+            host.present(limits);
+            check(workbench.quick_pick_open(), "Down on the File title did not open its menu");
+            workbench.input_quick_pick({{5, frame.height - 5.f, 0, true}});
+            host.present(limits);
+            tap(GLFW_KEY_LEFT_SHIFT);
+            check(!workbench.quick_pick_open() && !workbench.menu_bar_focused() &&
+                content_context->GetFocusElement() == field,
+                "A menu closed without a choice did not return focus to the content field");
+        }
+        Rml::RemoveContext("menu-bar-content");
+    }
+
+    // The focus Alt found survives a whole menu bar session, whatever order the host drains in: switching menus
+    // keeps it, and only leaving the bar returns it, once.
+    const auto picker_keys = [&](std::vector<QuickPickKey> pressed) {
+        QuickPickInput event;
+        event.pointer = {-1, -1};
+        event.keys = std::move(pressed);
+        workbench.input_quick_pick(event);
+        host.present(limits);
+    };
+    const auto bar_key = [&](CollectionNavigation navigation, bool enter, bool escape) {
+        Input event{-1, -1};
+        event.collection_navigation = navigation;
+        event.enter = enter;
+        event.escape = escape;
+        workbench.input(event);
+        host.present(limits);
+    };
+    const auto switch_session = [&](const char* returned) {
+        check(workbench.focus_menu_bar() && !workbench.take_menu_bar_return(), "Alt did not enter the menu bar");
+        bar_key(CollectionNavigation::Next, false, false);
+        check(host.request && host.request->menu == "file" && !workbench.take_menu_bar_return(),
+            "Down did not open the File menu");
+        picker_keys({QuickPickKey::Right});
+        check(host.request && host.request->menu == "edit" && workbench.quick_pick_open() &&
+            !workbench.take_menu_bar_return() && workbench.focused_control() != returned,
+            "Switching to the Edit menu left the menu bar");
+        picker_keys({QuickPickKey::Dismiss});
+        check(workbench.focused_control() == menu_bar_title("edit") && !workbench.take_menu_bar_return(),
+            "Escape in the Edit menu did not return to its title");
+        bar_key(CollectionNavigation::None, false, true);
+    };
+    check(workbench.focus_control("toggle-details"), "The toolbar control could not take focus");
+    switch_session("toggle-details");
+    check(workbench.focused_control() == "toggle-details" && !workbench.take_menu_bar_return(),
+        "Leaving the bar after switching menus did not return focus to the toolbar control");
+    workbench.clear_focus();
+    switch_session("");
+    check(workbench.focused_control().empty() && workbench.take_menu_bar_return() && !workbench.take_menu_bar_return(),
+        "Leaving the bar after switching menus did not return focus to the host once");
+    // A switch whose menu never opens ends the session after a frame.
+    check(workbench.focus_control("toggle-details") && workbench.focus_menu_bar(), "Alt did not enter the menu bar");
+    bar_key(CollectionNavigation::Next, false, false);
+    QuickPickInput switch_right;
+    switch_right.pointer = {-1, -1};
+    switch_right.keys = {QuickPickKey::Right};
+    workbench.input_quick_pick(switch_right);
+    check(workbench.take_quick_pick_result() && workbench.take_menu_bar_request(), "Right did not request Edit");
+    host.present(limits);
+    workbench.update(frame, states);
+    check(workbench.menu_bar_focused(), "A switch left the bar before its menu could open");
+    workbench.update(frame, states);
+    check(workbench.focused_control() == "toggle-details", "A switch whose menu never opened kept the menu bar");
+    workbench.place_title_bar(content, translate);
+    workbench.input({-1, -1});
+
+    // narrow_title_bar_keeps_controls_clear
+    auto narrow = frame;
+    narrow.width = 360;
+    workbench.update(narrow, states);
+    workbench.place_title_bar(content, translate);
+    const auto more = workbench.bounds(application_menu_id);
+    check(more.width > 0 && workbench.bounds(menu_bar_title("file")).width == 0 &&
+        workbench.bounds(menu_bar_title("view")).width == 0, "The narrow bar did not collapse its titles into one");
+    check(about(more.x, 35 * narrow.scale) && about(more.width, 38 * narrow.scale),
+        "The collapsed title is not 38 px wide after the app icon");
+    auto* more_title = document->GetElementById(application_menu_id);
+    check(more_title->GetAttribute<Rml::String>("role", "") == "menuitem" &&
+        more_title->GetAttribute<Rml::String>("aria-label", "") == "[Application Menu]",
+        "The collapsed title is not a menu item named through Translate");
+    const auto pill = workbench.view_header_bounds(command_center_mount);
+    const auto layout = workbench.bounds(title_bar_control("toggle-panel"));
+    for (const auto* id : {window_minimize_id, window_maximize_id, window_close_id}) {
+        const auto control = workbench.bounds(id);
+        check(control.width > 0 && !overlaps(more, control) && !overlaps(pill, control),
+            "A menu title or the command center overlaps the window controls");
+    }
+    check(!overlaps(more, pill) && !overlaps(pill, layout) && !overlaps(more, layout),
+        "The collapsed title, the command center and the layout control overlap");
+    check(hit(more) == HTCLIENT, "The collapsed title is caption to the window frame");
+    click(more);
+    const auto collapsed = workbench.take_menu_bar_request();
+    check(collapsed && collapsed->menu.empty() && collapsed->surface == menu_bar_surface,
+        "The collapsed title did not request the menubar surface");
+    host.open(*collapsed);
+    host.present(limits);
+    check(workbench.quick_pick_bounds("file").width > 0 && workbench.quick_pick_bounds("view").width > 0,
+        "The collapsed menu does not list the top-level menus");
+    keys = {};
+    keys.keys = {QuickPickKey::Down, QuickPickKey::Accept};
+    workbench.input_quick_pick(keys);
+    host.present(limits);
+    check(workbench.quick_pick_bounds("edit.undo").width > 0, "Choosing Edit in the collapsed menu did not open it");
+    // The chosen menu keeps the menu bar's behavior at the collapsed title.
+    const auto chosen = workbench.place_view_menu(host.items(), host.request->anchor, limits);
+    check(about(chosen.x, more.x) && about(chosen.y, more.y + more.height) && more_title->IsClassSet("open"),
+        "The menu chosen in the collapsed menu lost its place under the collapsed title");
+    keys.keys = {QuickPickKey::Right};
+    workbench.input_quick_pick(keys);
+    const auto next = workbench.take_menu_bar_request();
+    check(next && next->menu == "view" && next->surface == "menubar.view" && about(next->anchor.x, more.x),
+        "Right in a menu chosen in the collapsed menu did not request View");
+    host.open(*next);
+    host.present(limits);
+    check(workbench.quick_pick_bounds("view.palette").width > 0 && more_title->IsClassSet("open"),
+        "The collapsed bar did not open the View menu under its title");
+    keys.keys = {QuickPickKey::Dismiss};
+    workbench.input_quick_pick(keys);
+    host.present(limits);
+    check(!workbench.quick_pick_open() && workbench.focused_control() == application_menu_id,
+        "Escape in a menu chosen in the collapsed menu did not return to the collapsed title");
+    // Enter on the collapsed title carries keyboard mode into the chosen menu.
+    key = {-1, -1};
+    key.enter = true;
+    workbench.input(key);
+    host.present(limits);
+    keys.keys = {QuickPickKey::Down, QuickPickKey::Accept};
+    workbench.input_quick_pick(keys);
+    host.present(limits);
+    check(workbench.quick_pick_bounds("edit.undo").width > 0 && picker->IsClassSet("keyboard"),
+        "A menu chosen by keyboard in the collapsed menu does not start in keyboard mode");
+    workbench.close_quick_pick();
+    host.present(limits);
+    // Choosing a menu in the collapsed menu keeps the focus Alt found until the bar is left.
+    const auto collapsed_session = [&](const char* returned) {
+        check(workbench.focus_menu_bar() && workbench.focused_control() == application_menu_id,
+            "Alt did not focus the collapsed title");
+        bar_key(CollectionNavigation::None, true, false);
+        check(host.request && host.request->menu.empty() && !workbench.take_menu_bar_return(),
+            "Enter did not open the collapsed menu");
+        picker_keys({QuickPickKey::Down, QuickPickKey::Accept});
+        check(host.request && host.request->menu == "edit" && workbench.quick_pick_open() &&
+            !workbench.take_menu_bar_return() && workbench.focused_control() != returned,
+            "Choosing Edit in the collapsed menu left the menu bar");
+        picker_keys({QuickPickKey::Dismiss});
+        check(workbench.focused_control() == application_menu_id && !workbench.take_menu_bar_return(),
+            "Escape in the chosen menu did not return to the collapsed title");
+        bar_key(CollectionNavigation::None, false, true);
+    };
+    check(workbench.focus_control("toggle-details"), "The toolbar control could not take focus");
+    collapsed_session("toggle-details");
+    check(workbench.focused_control() == "toggle-details" && !workbench.take_menu_bar_return(),
+        "Leaving the collapsed bar did not return focus to the toolbar control");
+    workbench.clear_focus();
+    collapsed_session("");
+    check(workbench.focused_control().empty() && workbench.take_menu_bar_return() && !workbench.take_menu_bar_return(),
+        "Leaving the collapsed bar did not return focus to the host once");
+    workbench.input({-1, -1});
+
+    // Menu IDs are checked before anything changes, and a reload keeps the titles.
+    workbench.update(frame, states);
+    workbench.place_title_bar(content, translate);
+    for (const auto& [menus, expected] : std::vector<std::pair<std::vector<MenuBarMenu>, std::string>>{
+            {{{"file", "File", "menubar.file"}, {"file", "Again", "menubar.file"}}, "Duplicate menu bar menu: file"},
+            {{{"bad id", "Bad", "menubar.bad"}}, "Invalid menu bar menu: bad id"}}) {
+        auto rejected_content = content;
+        rejected_content.menus = menus;
+        std::string rejected;
+        try { workbench.place_title_bar(rejected_content, translate); }
+        catch (const std::invalid_argument& error) { rejected = error.what(); }
+        check(rejected == expected, "An invalid menu bar was accepted");
+    }
+    check(workbench.bounds(menu_bar_title("edit")).width > 0, "A rejected menu bar changed the titles");
+    check(workbench.reload(), "The workbench did not reload");
+    workbench.update(frame, states);
+    workbench.place_title_bar(content, translate);
+    check(workbench.bounds(menu_bar_title("view")).width > 0, "A reload lost the menu titles");
+    content.menus.clear();
+    workbench.place_title_bar(content, translate);
+    check(workbench.bounds(menu_bar_title("file")).width == 0 && workbench.bounds(application_menu_id).width == 0,
+        "Removing the menus left titles in the bar");
+    workbench.input({-1, -1});
+    check(!IsWindowVisible(native), "The menu bar check showed the hidden window");
+    check_no_messages();
+    std::puts("Menu bar passed titles, hit testing, click, keyboard, Alt, Escape and the narrow bar");
+}
+#endif
+
 void verify_custom_backend(GLFWwindow* window, const std::vector<unsigned char>& font) {
     std::string rejected;
     try { Workbench(window, check_options(font), nullptr); }
@@ -2747,6 +3267,8 @@ void verify_editor_context(GLFWwindow* window, const std::vector<unsigned char>&
 
 struct Events {
     Input input;
+    std::vector<QuickPickKey> keys;
+    bool alt_alone = false, menu_bar = false;
 };
 
 void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify_only) {
@@ -2774,13 +3296,33 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
         if (action == GLFW_RELEASE) input.up = true;
     });
     glfwSetKeyCallback(window, [](GLFWwindow* w, int key, int, int action, int mods) {
-        if (action != GLFW_PRESS) return;
-        auto& input = static_cast<Events*>(glfwGetWindowUserPointer(w))->input;
+        auto& events = *static_cast<Events*>(glfwGetWindowUserPointer(w));
+        // Alt pressed and released with no other key focuses the menu bar.
+        const bool alt = key == GLFW_KEY_LEFT_ALT || key == GLFW_KEY_RIGHT_ALT;
+        if (action == GLFW_PRESS) events.alt_alone = alt && !(mods & (GLFW_MOD_SHIFT | GLFW_MOD_CONTROL));
+        if (alt && action == GLFW_RELEASE && std::exchange(events.alt_alone, false)) events.menu_bar = true;
+        if (action == GLFW_RELEASE) return;
+        auto& input = events.input;
         input.shift = (mods & GLFW_MOD_SHIFT) != 0;
         input.ctrl = (mods & GLFW_MOD_CONTROL) != 0;
         if (key == GLFW_KEY_TAB) input.tab = true;
         if (key == GLFW_KEY_ENTER) input.enter = true;
         if (key == GLFW_KEY_SPACE) input.space = true;
+        if (key == GLFW_KEY_ESCAPE) input.escape = true;
+        const std::pair<int, std::pair<CollectionNavigation, QuickPickKey>> keys[] = {
+            {GLFW_KEY_UP, {CollectionNavigation::Previous, QuickPickKey::Up}},
+            {GLFW_KEY_DOWN, {CollectionNavigation::Next, QuickPickKey::Down}},
+            {GLFW_KEY_LEFT, {CollectionNavigation::Left, QuickPickKey::Left}},
+            {GLFW_KEY_RIGHT, {CollectionNavigation::Right, QuickPickKey::Right}},
+            {GLFW_KEY_HOME, {CollectionNavigation::First, QuickPickKey::Home}},
+            {GLFW_KEY_END, {CollectionNavigation::Last, QuickPickKey::End}},
+            {GLFW_KEY_ENTER, {CollectionNavigation::None, QuickPickKey::Accept}},
+            {GLFW_KEY_ESCAPE, {CollectionNavigation::None, QuickPickKey::Dismiss}}};
+        for (const auto& [code, meaning] : keys) {
+            if (key != code) continue;
+            if (meaning.first != CollectionNavigation::None) input.collection_navigation = meaning.first;
+            events.keys.push_back(meaning.second);
+        }
     });
 
     auto views = sample_views();
@@ -2790,10 +3332,28 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
         if (views.selected(area) == id) views.set_collapsed(area, true);
         else views.reveal(id);
     };
+    // The menu bar lists actions placed on its menus' surfaces.
+    ActionRegistry actions;
+    actions.add({"example.exit", "Exit", "", "", "", {{"menubar.file", 9, 1}}},
+        [&] { glfwSetWindowShouldClose(window, GLFW_TRUE); });
+    actions.add({"example.explorer", "Explorer", "", "", "", {{"menubar.view", 1, 1}}},
+        [&] { toggle_view("explore"); });
+    actions.add({"example.find", "Find", "", "", "", {{"menubar.view", 1, 2}}}, [&] { toggle_view("find"); });
+    actions.add({"example.details", "Details", "", "", "", {{"menubar.view", 2, 1}}},
+        [&] { toggle_view("details"); }, [&] { return ActionStatus{true, true, views.visible("details")}; });
+    actions.add({"example.inspector", "Inspector", "", "", "", {{"menubar.view", 2, 2}}},
+        [&] { toggle_view("inspect"); }, [&] { return ActionStatus{true, true, views.visible("inspect")}; });
+    actions.add({"example.appearance", "Switch Appearance", "", "", "", {{"menubar.view", 3, 1}}},
+        [&] { light = !light; });
+    actions.add({"example.reset", "Reset Layout", "", "", "", {{"menubar.view", 3, 2}}}, [&] { views.reset(); });
+    MenuBarHost menu_bar{workbench, actions, {{"file", "File", "menubar.file"}, {"view", "View", "menubar.view"}}};
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
         auto input = events.input;
+        const auto keys = std::move(events.keys);
+        const bool focus_menu_bar = std::exchange(events.menu_bar, false);
         events.input = {};
+        events.keys.clear();
         Frame frame;
         int fb_width, fb_height;
         glfwGetWindowSize(window, &frame.width, &frame.height);
@@ -2814,6 +3374,7 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
         TitleBarContent title;
         title.labels = {"Search files", "Search", "Show and Run Commands", "Commands"};
         title.quick_open_enabled = title.palette_enabled = false;
+        title.menus = menu_bar.menus;
         const float bar = workbench.place_title_bar(title);
         workbench.place_rail(0, bar, frame.height - bar);
         const float rail = workbench.rail_width();
@@ -2827,7 +3388,23 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
         glfwGetCursorPos(window, &x, &y);
         input.x = static_cast<float>(x);
         input.y = static_cast<float>(y);
-        workbench.input(input);
+        // An open menu owns the input.
+        if (workbench.quick_pick_open()) {
+            QuickPickInput picker;
+            picker.pointer = input;
+            picker.keys = keys;
+            workbench.input_quick_pick(picker);
+        } else if (focus_menu_bar) {
+            // Alt again leaves the bar as Escape does, which restores the focus Alt found.
+            if (!workbench.menu_bar_focused()) workbench.focus_menu_bar();
+            else {
+                input.escape = true;
+                workbench.input(input);
+            }
+        } else {
+            workbench.input(input);
+        }
+        menu_bar.present({0, 0, static_cast<float>(frame.width), static_cast<float>(frame.height)});
         for (const auto& id : workbench.take_commands()) {
             if (id == "theme") light = !light;
             else if (id == "toggle-details") toggle_view("details");
@@ -2858,6 +3435,7 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
         glDisable(GL_SCISSOR_TEST);
         workbench.publish_accessibility();
         workbench.render(fb_width, fb_height);
+        workbench.render_quick_pick(fb_width, fb_height);
         glfwSwapBuffers(window);
     }
     glfwSetWindowUserPointer(window, nullptr);
@@ -2907,6 +3485,7 @@ int main(int argc, char** argv) {
             verify_icons(window.get(), font);
 #ifdef _WIN32
             verify_custom_title_bar(window.get(), font);
+            verify_menu_bar(window.get(), font);
 #endif
         }
     } catch (const std::exception& e) {

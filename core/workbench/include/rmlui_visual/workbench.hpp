@@ -48,6 +48,16 @@ inline constexpr auto window_minimize_id = "workbench-window-minimize";
 inline constexpr auto window_maximize_id = "workbench-window-maximize";
 inline constexpr auto window_close_id = "workbench-window-close";
 
+// The surface of the collapsed menu bar's request. Its menu lists the top-level menus.
+inline constexpr auto menu_bar_surface = "menubar";
+inline constexpr auto application_menu_id = "workbench-application-menu";
+
+// A top-level menu of the menu bar. The surface names the ActionRegistry surface the host lists in it, such as
+// "menubar.file".
+struct MenuBarMenu {
+    std::string id, title, surface;
+};
+
 struct TitleBarContent {
     std::string app_icon;                 // a glyph or "$(name)"; empty draws nothing
     CommandCenterLabels labels;
@@ -55,10 +65,24 @@ struct TitleBarContent {
     // IDs of registered controls, drawn as 22 px icon buttons with their glyphs, labels and enabled and selected
     // states, and reported by take_commands(). Their visibility in their own section does not apply here.
     std::vector<std::string> layout_controls;
+    // The menu bar's titles, after the app icon. When they leave the command center less than its minimum width,
+    // they collapse into one $(menu) title.
+    std::vector<MenuBarMenu> menus;
+};
+
+// The menu the user opened, in logical coordinates. The anchor is its title. The host opens it with
+// open_menu_bar_menu(), then calls place_view_menu(items, anchor, limits) each frame. The collapsed title's request has
+// an empty menu and the surface menu_bar_surface.
+struct MenuBarRequest {
+    std::string menu, surface;
+    Rect anchor;
+    bool keyboard = false;  // opened by Down, Enter or Space, or by Left or Right from an open menu
 };
 
 // The element ID of a layout control's button in the title bar.
 std::string title_bar_control(std::string_view control);
+// The element ID of a menu's title in the menu bar.
+std::string menu_bar_title(std::string_view menu);
 
 struct Control {
     std::string id;
@@ -90,6 +114,7 @@ struct Input {
     bool context_click = false, context_key = false;
     bool cancel_view_drag = false;
     bool middle_down = false, middle_up = false;
+    bool escape = false;
 };
 
 struct QuickPickInput {
@@ -204,6 +229,22 @@ public:
     // center takes the bar's center, and translate names the window controls.
     float place_title_bar(const TitleBarContent& content,
         const std::function<std::string(std::string_view)>& translate = {});
+    // A click on a menu title, Down, Enter or Space on a focused title, and Left or Right in an open menu request a
+    // menu.
+    std::optional<MenuBarRequest> take_menu_bar_request();
+    // Opens a request's menu as a Menu Quick Pick that belongs to the menu bar: it opens at the left edge of the
+    // shown title, which draws open, starts with keyboard selection for a keyboard request, gives way to the
+    // adjacent menu on Left and Right and to another title's menu under the pointer, and returns focus to the title
+    // on Escape. The request may name any menu of the bar, so the collapsed title can open the menu chosen in it.
+    // Returns false and opens nothing when the bar no longer has the request's menu and surface.
+    bool open_menu_bar_menu(const MenuBarRequest& request, QuickPickPrompt prompt);
+    // Alt alone: focuses the first menu title and remembers the focus to return to when the bar is left by Escape,
+    // Alt again or a closed menu. GlfwInput calls it on the release of an Alt pressed alone.
+    bool focus_menu_bar();
+    bool menu_bar_focused() const;
+    // True once after the bar was left with no workbench control to return to. Restore the host's own focus from
+    // before focus_menu_bar(). GlfwInput restores its content context's focus.
+    bool take_menu_bar_return();
     // Status items carry captured targets. Hosts validate them before dispatch.
     void place_status_bar(const Rect& slot, const StatusBarSnapshot&);
     std::vector<StatusInvocation> take_status_actions();

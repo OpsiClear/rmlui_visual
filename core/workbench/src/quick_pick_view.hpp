@@ -62,14 +62,16 @@ public:
     QuickPickView(const QuickPickView&) = delete;
     QuickPickView& operator=(const QuickPickView&) = delete;
 
-    void open(QuickPickPrompt prompt, std::uint64_t session);
+    // A menu opened by keyboard starts in keyboard mode, with its selection border shown.
+    void open(QuickPickPrompt prompt, std::uint64_t session, bool keyboard = false);
     void update(QuickPickPrompt, const QuickPickHeader&, std::optional<std::string_view> query);
     bool is_open() const { return open_; }
     std::string_view query() const { return query_; }
     void close();
     // A theme sheet or type that differs from the document's replaces it in place.
     Rect present(const Frame&, std::string_view theme_sheet, ColorThemeType theme_type,
-        const std::vector<CommandContribution>& items, const Rect& limits, std::optional<Rect> anchor = {});
+        const std::vector<CommandContribution>& items, const Rect& limits, std::optional<Rect> anchor = {},
+        bool menu_bar = false);
     void input(const QuickPickInput&);
     std::optional<QuickPickResult> take_result();
     Rect bounds(std::string_view id, QuickPickPart part) const;

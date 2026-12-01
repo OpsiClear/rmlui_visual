@@ -2,9 +2,9 @@
 
 namespace rmlui_visual {
 
-// The title bar and the command center pill, which every workbench document takes, a host's own document included.
-// Colors come from the title bar and command center IDs, and the window controls' hover fills from
-// --window-control-hover and --window-close-hover, which the theme sheet writes for the theme type.
+// The title bar, its menu bar and the command center pill, which every workbench document takes, a host's own
+// document included. Colors come from the title bar, menu bar and command center IDs, and the window controls' hover
+// fills from --window-control-hover and --window-close-hover, which the theme sheet writes for the theme type.
 inline constexpr char title_bar_stylesheet[] = R"rcss(
 .workbench-title-bar { position: absolute; left: 0; top: 0; box-sizing: border-box; display: flex;
     align-items: center; height: var(--size-header); overflow: hidden; font-size: var(--font-small);
@@ -32,6 +32,18 @@ inline constexpr char title_bar_stylesheet[] = R"rcss(
 .keyboard-navigation .workbench-title-bar button.title-bar-button:focus { border-color: var(--vscode-focusBorder); }
 .keyboard-navigation .workbench-title-bar button.window-control:focus { border-width: var(--border-width); }
 .workbench-title-bar button.title-bar-button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; }
+/* Menu bar titles: 13 px text in a 22 px button with 8 px sides. Hover, focus and an open menu fill it with the menubar
+   selection colors, and only menubar.selectionBorder outlines it, which is empty outside high contrast. */
+.workbench-title-bar .title-bar-menubar { display: flex; align-items: center; flex-shrink: 0; height: 100%; }
+.workbench-title-bar button.menubar-title { display: block; flex-shrink: 0; width: auto; height: var(--size-control);
+    padding: 0 var(--space-menubar); font-size: var(--font-body); line-height: var(--line-control); white-space: nowrap;
+    text-align: center; border-radius: var(--radius-hover); }
+.workbench-title-bar button.menubar-more { display: flex; width: var(--size-menubar-more); padding: 0; }
+.workbench-title-bar button.menubar-title:hover, .workbench-title-bar button.menubar-title:focus,
+.workbench-title-bar button.menubar-title.open { color: var(--vscode-menubar-selectionForeground);
+    background-color: var(--vscode-menubar-selectionBackground); border-color: var(--vscode-menubar-selectionBorder); }
+.keyboard-navigation .workbench-title-bar button.title-bar-button.menubar-title:focus {
+    border-color: var(--vscode-menubar-selectionBorder); }
 /* The command center is one pill: a search label and a palette button inside one commandCenter.border. */
 .workbench-view-header.command-center { box-sizing: border-box; height: var(--size-control); padding: 0;
     overflow: hidden; font-size: var(--font-small); color: var(--vscode-commandCenter-foreground);

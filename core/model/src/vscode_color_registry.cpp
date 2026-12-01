@@ -154,6 +154,8 @@ ColorRegistry make_registry() {
             transparent(reference("foreground"), 0.2), reference("contrastBorder"), reference("contrastBorder")});
     registry.add("menubar.selectionBackground", {reference("toolbar.hoverBackground"),
             reference("toolbar.hoverBackground"), no_color(), no_color()});
+    registry.add("menubar.selectionBorder", {no_color(), no_color(), reference("contrastActiveBorder"),
+            reference("contrastActiveBorder")});
     registry.add("menubar.selectionForeground", same(reference("titleBar.activeForeground")));
     registry.add("notificationCenterHeader.background", {lighten(reference("notifications.background"), 0.3),
             darken(reference("notifications.background"), 0.05), reference("notifications.background"),
