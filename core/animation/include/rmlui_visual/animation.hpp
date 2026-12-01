@@ -158,4 +158,43 @@ public:
 // provider: its ID is fixed, so a second add_provider() of one throws.
 EvaluationProvider animation_provider(std::shared_ptr<AnimationIndex> index);
 
+// A change for an operator to return, or the full-sentence reason it would refuse.
+struct AnimationEdit {
+    Change change;
+    std::string refusal;
+};
+struct KeyRequest {
+    std::string object, property;
+    std::vector<std::string> components;   // empty: every component of the property's value
+    DocumentValue value;                    // the whole value to key, as the view shows it
+    Time time;                              // sequence time
+    std::string sequence;                   // empty: the first root sequence, or a new one
+    Interpolation interpolation = Interpolation::Linear;
+};
+// Keys the components at the time. Creates what is missing, in one change: a sequence of 24 fps and 240 frames
+// from 0, an animation track, a clip covering the sequence (or the first clip, extended to cover the time),
+// and a channel per component. A key at the same content time gets the new value.
+// - Every listed component is keyed, whether or not it differs from the value shown; a caller that keys only what
+//   changed compares first. A component listed twice is keyed once.
+// - The key goes where the index lets it win: in the last unmuted animation track of the sequence, in its active
+//   clip at the time, in the last channel of that clip with the same target, property and component. Without an
+//   active clip, the clip that ends last before the time grows to cover it, or else the clip that starts first starts
+//   at the time, with its offset moved so that its keys keep their sequence times. A new clip covers the sequence's
+//   range, or 240 frames at 24 fps from 0 when the sequence has no valid range, and the time.
+// - Every key at that content time that the index reads gets the new value and keeps its interpolation and handles.
+//   A new key has the request's interpolation and no handles.
+// - New objects are named <type>-<N>, with N counted up from the document's size + 1 to the first free ID; a new
+//   sequence, track or clip is also named "Sequence N", "Track N" or "Clip N" with the same N.
+// The change is empty when it refuses, with the first of these reasons that applies:
+// 1. "The object does not exist."
+// 2. "The property cannot be animated." The property is absent, or its stored type has no components.
+// 3. "The component does not fit the property." A listed component is not one of the stored value's, or the value
+//    has another type than the stored one.
+// 4. "A value must be a finite number." A keyed component of the value is not finite.
+// 5. "A time must lie within about 74 days of zero." The time lies beyond time_limit, or the clip that would hold the
+//    key would end, last or hold the key beyond it.
+// 6. "The sequence does not exist." The named sequence is not a root of type "sequence".
+// The change passes Document::apply, and the inverse it returns restores the document exactly.
+AnimationEdit key_property(const Document& document, const KeyRequest& request);
+
 }

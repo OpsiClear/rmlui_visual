@@ -4,8 +4,12 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <map>
+#include <string>
 #include <type_traits>
+#include <utility>
 #include <variant>
+#include <vector>
 
 namespace rmlui_visual {
 namespace {
@@ -184,6 +188,145 @@ double bezier(double t0, double v0, double right_dt, double right_dv, double t1,
     return r * r * r * y0 + 3 * r * r * s * y1 + 3 * r * s * s * y2 + s * s * s * y3;
 }
 
+constexpr const char* name_property = "name";
+constexpr FrameRate default_rate{24, 1};
+constexpr std::int64_t default_frames = 240;
+
+template <typename Value>
+const Value* typed(const Document& document, std::string_view id, std::string_view property) {
+    const auto* value = document.get(id, property);
+    return value ? std::get_if<Value>(value) : nullptr;
+}
+
+template <typename Value>
+Value typed_or(const Document& document, std::string_view id, std::string_view property, Value fallback) {
+    const auto* value = typed<Value>(document, id, property);
+    return value ? *value : fallback;
+}
+
+const char* interpolation_name(Interpolation interpolation) {
+    switch (interpolation) {
+        case Interpolation::Constant: return "constant";
+        case Interpolation::Bezier: return "bezier";
+        case Interpolation::Linear: break;
+    }
+    return "linear";
+}
+
+// A clip's window as the index reads it: start <= t < end, at content time t - start + offset.
+struct Window {
+    Time start, end, offset;
+};
+
+bool valid(const Window& window) {
+    const auto duration = window.end - window.start;
+    return duration.flicks > 0 && within_time_limit(window.start) && within_time_limit(duration) &&
+            within_time_limit(window.offset) && within_time_limit(window.end);
+}
+
+// The window of a clip the index reads, or nothing for one it leaves out.
+std::optional<Window> clip_window(const Document& document, const std::string& id) {
+    const auto* start = typed<Time>(document, id, start_property);
+    const auto* duration = typed<Time>(document, id, duration_property);
+    if (!start || !duration || !within_time_limit(*start) || !within_time_limit(*duration)) return {};
+    const Window window{*start, *start + *duration, typed_or(document, id, offset_property, Time{})};
+    if (!valid(window)) return {};
+    return window;
+}
+
+// IDs of the form <type>-<N>, with N counted up from the document's size + 1 to the first free one, so an insert
+// costs one or two lookups however many objects there are. Each type keeps counting within one change.
+class IdMaker {
+    const Document& document_;
+    std::map<std::string, std::size_t, std::less<>> next_;
+
+public:
+    explicit IdMaker(const Document& document) : document_(document) {}
+    // The ID and its N.
+    std::pair<std::string, std::size_t> make(std::string_view type) {
+        auto found = next_.find(type);
+        if (found == next_.end()) found = next_.emplace(std::string(type), document_.size() + 1).first;
+        for (auto& number = found->second;; ++number) {
+            auto id = std::string(type) + "-" + std::to_string(number);
+            if (!document_.contains(id)) return {std::move(id), number++};
+        }
+    }
+};
+
+// The children of the parent with the type, in sibling order.
+std::vector<std::string> children_of(const Document& document, const std::string& parent, const char* type) {
+    std::vector<std::string> ids;
+    for (const auto& id : document.children(parent))
+        if (document.type(id) == type) ids.push_back(id);
+    return ids;
+}
+
+// The last unmuted animation track of the sequence, whose writes win over the earlier ones, or an empty ID.
+std::string winning_track(const Document& document, const std::string& sequence) {
+    std::string chosen;
+    for (const auto& id : children_of(document, sequence, track_type))
+        if (typed_or(document, id, kind_property, std::string(animation_track_kind)) == animation_track_kind &&
+                !typed_or(document, id, mute_property, false))
+            chosen = id;
+    return chosen;
+}
+
+// The clip of the track that holds the time, as the index picks it, with the window it needs: the active clip as it
+// is; else the clip that ends last before the time, grown to cover it; else the clip that starts first, started at
+// the time. Nothing when the track has no clip the index reads.
+std::optional<std::pair<std::string, Window>> holding_clip(const Document& document, const std::string& track,
+        Time time) {
+    std::optional<std::pair<std::string, Window>> active, before, after;
+    for (const auto& id : children_of(document, track, clip_type)) {
+        const auto window = clip_window(document, id);
+        if (!window) continue;
+        if (window->start <= time && time < window->end)
+            active = {id, *window};
+        else if (window->end <= time && (!before || before->second.end <= window->end))
+            before = {id, *window};
+        else if (time < window->start && (!after || window->start < after->second.start))
+            after = {id, *window};
+    }
+    if (active) return active;
+    if (before) {
+        before->second.end = time + Time{1};
+        return before;
+    }
+    if (after) {
+        auto& window = after->second;
+        window.offset = window.offset - (window.start - time);
+        window.start = time;
+    }
+    return after;
+}
+
+// The last channel of the clip that writes the component, as the index matches it, or an empty ID.
+std::string matching_channel(const Document& document, const std::string& clip, const KeyRequest& request,
+        const std::string& component) {
+    std::string chosen;
+    for (const auto& id : children_of(document, clip, channel_type)) {
+        const auto* target = typed<Ref>(document, id, target_property);
+        const auto* property = typed<std::string>(document, id, channel_property_property);
+        if (target && target->id == request.object && property && *property == request.property &&
+                typed_or(document, id, component_property, std::string()) == component)
+            chosen = id;
+    }
+    return chosen;
+}
+
+// The channel's keys at the time that the index reads, whatever their values: a key with a non-finite handle value is
+// left out.
+std::vector<std::string> keys_at(const Document& document, const std::string& channel, Time time) {
+    std::vector<std::string> ids;
+    for (const auto& id : children_of(document, channel, key_type)) {
+        const auto* key_time = typed<Time>(document, id, time_property);
+        if (key_time && *key_time == time && std::isfinite(typed_or(document, id, left_value_property, 0.0)) &&
+                std::isfinite(typed_or(document, id, right_value_property, 0.0)))
+            ids.push_back(id);
+    }
+    return ids;
+}
+
 }
 
 bool exact(FrameRate rate) {
@@ -294,6 +437,105 @@ bool set_component(DocumentValue& value, std::string_view component, double numb
     if (!field) return false;
     *field = number;
     return true;
+}
+
+AnimationEdit key_property(const Document& document, const KeyRequest& request) {
+    const auto refuse = [](const char* reason) { return AnimationEdit{Change(), reason}; };
+    if (!document.contains(request.object)) return refuse("The object does not exist.");
+    const auto* stored = request.property.empty() ? nullptr : document.get(request.object, request.property);
+    if (!stored || components(*stored).empty()) return refuse("The property cannot be animated.");
+    std::vector<std::string> keyed;
+    for (const auto& component : request.components.empty() ? components(*stored) : request.components)
+        if (std::find(keyed.begin(), keyed.end(), component) == keyed.end()) keyed.push_back(component);
+    if (request.value.index() != stored->index()) return refuse("The component does not fit the property.");
+    for (const auto& component : keyed)
+        if (!component_value(*stored, component)) return refuse("The component does not fit the property.");
+    for (const auto& component : keyed)
+        if (!std::isfinite(*component_value(request.value, component)))
+            return refuse("A value must be a finite number.");
+    const auto time = request.time;
+    const char* beyond = "A time must lie within about 74 days of zero.";
+    if (!within_time_limit(time)) return refuse(beyond);
+    std::string sequence = request.sequence;
+    if (!sequence.empty()) {
+        if (!document.contains(sequence) || document.type(sequence) != sequence_type ||
+                !document.parent(sequence).empty())
+            return refuse("The sequence does not exist.");
+    } else {
+        for (const auto& root : document.roots())
+            if (document.type(root) == sequence_type) {
+                sequence = root;
+                break;
+            }
+    }
+
+    Change change;
+    IdMaker ids(document);
+    const auto create = [&](const std::string& parent, const char* type, Properties properties, const char* name) {
+        auto [id, number] = ids.make(type);
+        if (name) properties.emplace(name_property, std::string(name) + " " + std::to_string(number));
+        if (parent.empty())
+            change.create(id, type, std::move(properties));
+        else
+            change.create_child(parent, id, type, std::move(properties));
+        return id;
+    };
+    const auto default_duration = *frame_time(default_frames, default_rate);
+    std::string track;
+    if (sequence.empty())
+        sequence = create({}, sequence_type, {{frame_rate_numerator_property, default_rate.numerator},
+                {frame_rate_denominator_property, default_rate.denominator}, {start_property, Time{}},
+                {duration_property, default_duration}}, "Sequence");
+    else
+        track = winning_track(document, sequence);
+    std::optional<std::pair<std::string, Window>> held;
+    if (track.empty())
+        track = create(sequence, track_type, {{kind_property, std::string(animation_track_kind)},
+                {mute_property, false}}, "Track");
+    else
+        held = holding_clip(document, track, time);
+    std::string clip;
+    Window window;
+    if (held) {
+        clip = held->first;
+        window = held->second;
+        if (!valid(window)) return refuse(beyond);
+        const auto before = clip_window(document, clip);
+        if (window.start != before->start) change.set(clip, start_property, window.start);
+        if (window.end - window.start != before->end - before->start)
+            change.set(clip, duration_property, window.end - window.start);
+        if (window.offset != before->offset) change.set(clip, offset_property, window.offset);
+    } else {
+        // The sequence's range, when the index could hold a clip of it, and the time.
+        Window range{Time{}, default_duration, Time{}};
+        const auto* start = typed<Time>(document, sequence, start_property);
+        const auto* duration = typed<Time>(document, sequence, duration_property);
+        if (start && duration && within_time_limit(*start) && within_time_limit(*duration) &&
+                valid({*start, *start + *duration, Time{}}))
+            range = {*start, *start + *duration, Time{}};
+        window = {std::min(range.start, time), std::max(range.end, time + Time{1}), Time{}};
+        if (!valid(window)) return refuse(beyond);
+        clip = create(track, clip_type, {{start_property, window.start},
+                {duration_property, window.end - window.start}, {offset_property, Time{}}}, "Clip");
+    }
+    const auto content = time - window.start + window.offset;
+    if (!within_time_limit(content)) return refuse(beyond);
+
+    for (const auto& component : keyed) {
+        const auto value = *component_value(request.value, component);
+        auto channel = held ? matching_channel(document, clip, request, component) : std::string();
+        if (!channel.empty()) {
+            const auto existing = keys_at(document, channel, content);
+            for (const auto& key : existing) change.set(key, value_property, value);
+            if (!existing.empty()) continue;
+        } else {
+            channel = create(clip, channel_type, {{target_property, Ref{request.object}},
+                    {channel_property_property, request.property}, {component_property, component}}, nullptr);
+        }
+        create(channel, key_type, {{time_property, content}, {value_property, value},
+                {interpolation_property, std::string(interpolation_name(request.interpolation))}}, nullptr);
+    }
+    return {std::move(change), {}};
 }
 
 }
