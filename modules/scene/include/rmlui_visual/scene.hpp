@@ -2,6 +2,7 @@
 
 #include <rmlui_visual/module.hpp>
 
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <string_view>
@@ -21,26 +22,48 @@ inline constexpr auto select_all_action = "selection.all";
 inline constexpr auto clear_selection_action = "selection.clear";
 inline constexpr auto selection_count_key = "scene.selectionCount";   // double
 
+// A 4x4 affine matrix in column-major order: element (row, column) is at index column * 4 + row, and elements 12,
+// 13 and 14 hold the translation. It maps column vectors, so a world point is the matrix times a local one.
+using Matrix4 = std::array<double, 16>;
+inline constexpr Matrix4 identity_matrix{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+// The transform's matrix: it scales, then rotates about X, then Y, then Z (Rz * Ry * Rx), then translates.
+Matrix4 transform_matrix(const Transform& transform);
+// The product a * b, which applies b first.
+Matrix4 matrix_product(const Matrix4& a, const Matrix4& b);
+// Transforms are relative to the parent, so an object's world matrix is its parent's world matrix times its own
+// transform's matrix. An object without a transform property counts as the identity, as does an unknown ID.
+Matrix4 object_world_matrix(const Document& document, std::string_view object);
+// The world matrix of the object's parent: the identity for a root or an unknown ID.
+Matrix4 parent_world_matrix(const Document& document, std::string_view object);
+
 // Registers the object operators, each with a declared schema. Transforms are relative to the parent, and moving
 // an object keeps its transform, so it moves with its new parent. An operator finds its object in the "object"
 // parameter. Without one, object.set_transform and object.rename use ActionContext::item, and object.delete and
 // object.clear_parent use the selection, unless the item is outside the selection, which then acts alone.
+// An "object" or "parent" parameter that names a missing object is refused with "The object does not exist." or
+// "The parent does not exist."
+// One rule covers every operator and gesture that acts on several objects: an object whose ancestor is also acted
+// on is carried by that ancestor and left alone. Delete, Set Parent, Clear Parent and the viewport's Ctrl+drag
+// follow it.
 //   object.add            Creates cube-N, with the smallest unused N >= 1, named "Cube N", with an identity
 //                         transform. A "name" parameter overrides the name.
-//   object.delete         Removes each object whose ancestor is not also a target, with its descendants, in one
-//                         change. Disabled with "Select an object to delete." without a target.
+//   object.delete         Removes the targets with their descendants in one change. Disabled with "Select an
+//                         object to delete." without a target.
 //   object.set_transform  Parameters "object", "transform" (Transform) and an optional "gesture" (int64).
 //                         Disabled without a transform. Commits that share a gesture merge into one undo step.
 //   object.rename         Parameters "object" and "name". The name is trimmed; an empty one changes nothing.
-//   object.set_parent     Moves "object" to the end of the children of "parent". Without parameters it moves the
-//                         selected objects other than the primary under the primary, in document order, skipping
-//                         those that already are its descendants. Disabled with "Select the children, then the
-//                         parent last." without a child or a parent, and with "An object cannot become a child of
-//                         its own descendant." for a cycle.
+//   object.set_parent     Moves "object" to the end of the children of "parent", or of the selection's primary
+//                         without one ("Set Parent needs a parent." when that is missing or the object itself).
+//                         Without parameters it moves the selected objects other than the primary under the
+//                         primary, in document order, skipping those that already are its descendants. Disabled
+//                         with "Select the children, then the parent last." without a child or a parent, with "An
+//                         object cannot become a child of its own descendant." for a cycle, and with "The objects
+//                         are already under the parent." when the run would change nothing.
 //   object.clear_parent   Moves each target that has a parent to the end of the roots. Disabled with "Select an
 //                         object that has a parent." when none has one.
-// A transform, name or position equal to the stored one changes nothing, so it adds no undo step and keeps the
-// redo steps. The selection drops the objects that stop existing.
+// A transform or name equal to the stored one changes nothing, so it adds no undo step and keeps the redo steps.
+// The selection drops the objects that stop existing.
 // With ModuleContext::actions it also registers two view-state actions, which add no undo step:
 //   selection.all         Select All: every object in pre-order, with the last as the primary.
 //   selection.clear       Clear Selection, enabled when scene.selectionCount > 0 if ModuleContext::keys is lent.

@@ -16,8 +16,12 @@ using Text = std::function<std::string(std::string_view)>;
 
 constexpr auto delete_reason = "Select an object to delete.";
 constexpr auto set_parent_reason = "Select the children, then the parent last.";
+constexpr auto needs_parent_reason = "Set Parent needs a parent.";
 constexpr auto cycle_reason = "An object cannot become a child of its own descendant.";
+constexpr auto unchanged_reason = "The objects are already under the parent.";
 constexpr auto clear_parent_reason = "Select an object that has a parent.";
+constexpr auto missing_object_reason = "The object does not exist.";
+constexpr auto missing_parent_reason = "The parent does not exist.";
 
 const std::string* string_parameter(const OperatorParams& params, std::string_view name) {
     const auto found = params.find(name);
@@ -27,6 +31,12 @@ const std::string* string_parameter(const OperatorParams& params, std::string_vi
 std::string target_of(const OperatorParams& params, const ActionContext& context) {
     if (const auto* object = string_parameter(params, "object")) return *object;
     return context.item;
+}
+
+// True when the "object" parameter names an object the document lacks.
+bool names_a_missing_object(const Document& document, const OperatorParams& params) {
+    const auto* object = string_parameter(params, "object");
+    return object && !document.contains(*object);
 }
 
 std::string trimmed(std::string_view text) {
@@ -51,6 +61,18 @@ std::vector<std::string> in_document_order(const Document& document, const std::
     return ordered;
 }
 
+// The objects whose ancestors are not among them. A moved or removed object carries its descendants, so they are
+// left out.
+std::vector<std::string> topmost(const Document& document, const std::vector<std::string>& objects) {
+    std::vector<std::string> kept;
+    for (const auto& object : objects) {
+        if (std::none_of(objects.begin(), objects.end(),
+                [&](const std::string& other) { return document.is_ancestor(other, object); }))
+            kept.push_back(object);
+    }
+    return kept;
+}
+
 // The objects a run acts on: the "object" parameter, or else the selection. An item outside the selection acts
 // alone, as a VS Code list acts on an unselected row.
 std::vector<std::string> targets(const Document& document, const OperatorParams& params, const ActionContext& context,
@@ -61,17 +83,9 @@ std::vector<std::string> targets(const Document& document, const OperatorParams&
     return in_document_order(document, selection.objects);
 }
 
-// Removing an object removes its subtree, so a selected descendant of a selected object is left out.
 std::vector<std::string> deletions(const Document& document, const OperatorParams& params,
         const ActionContext& context, const Selection& selection) {
-    const auto chosen = targets(document, params, context, selection);
-    std::vector<std::string> topmost;
-    for (const auto& object : chosen) {
-        if (std::none_of(chosen.begin(), chosen.end(),
-                [&](const std::string& other) { return document.is_ancestor(other, object); }))
-            topmost.push_back(object);
-    }
-    return topmost;
+    return topmost(document, targets(document, params, context, selection));
 }
 
 struct Parenting {
@@ -82,12 +96,25 @@ struct Parenting {
 };
 
 // Without parameters the selected objects other than the primary go under the primary, except those that already
-// are its descendants. An "object" parameter moves that object, and a "parent" parameter names the parent.
+// are its descendants and those whose ancestor moves too. An "object" parameter moves that object, and a "parent"
+// parameter names the parent.
 Parenting parenting(const Document& document, const OperatorParams& params, const Selection& selection) {
     Parenting plan;
     const auto* object = string_parameter(params, "object");
     const auto* parent = string_parameter(params, "parent");
+    if (object && !document.contains(*object)) {
+        plan.refusal = missing_object_reason;
+        return plan;
+    }
+    if (parent && !document.contains(*parent)) {
+        plan.refusal = missing_parent_reason;
+        return plan;
+    }
     plan.parent = parent ? *parent : selection.primary;
+    if (object && !parent && (plan.parent.empty() || plan.parent == *object || !document.contains(plan.parent))) {
+        plan.refusal = needs_parent_reason;
+        return plan;
+    }
     std::vector<std::string> chosen;
     if (object) chosen.push_back(*object);
     else {
@@ -105,6 +132,7 @@ Parenting parenting(const Document& document, const OperatorParams& params, cons
             return plan;
         }
     }
+    std::vector<std::string> moving;
     for (const auto& child : children) {
         if (object) {
             const auto& siblings = document.children(plan.parent);
@@ -112,8 +140,10 @@ Parenting parenting(const Document& document, const OperatorParams& params, cons
         } else if (document.is_ancestor(plan.parent, child)) {
             continue;
         }
-        plan.children.push_back(child);
+        moving.push_back(child);
     }
+    plan.children = topmost(document, moving);
+    if (plan.children.empty()) plan.refusal = unchanged_reason;
     return plan;
 }
 
@@ -122,7 +152,7 @@ std::vector<std::string> parented(const Document& document, const OperatorParams
     auto chosen = targets(document, params, context, selection);
     chosen.erase(std::remove_if(chosen.begin(), chosen.end(),
         [&](const std::string& id) { return document.parent(id).empty(); }), chosen.end());
-    return chosen;
+    return topmost(document, chosen);
 }
 
 Change add_cube(const Document& document, const OperatorParams& params, const ActionContext&) {
@@ -211,42 +241,48 @@ void SceneModule::attach(ModuleContext& context) {
             {parameter("name", "The new cube's name.", ParameterType::String)}, add_cube);
         add({delete_object_operator, text("Delete Object"), category, "", "", {{"palette", 1, 1}}},
             "Deletes objects together with their descendants as one undo step.",
-            {parameter("object", "The object to delete instead of the selected objects.", ParameterType::String)},
+            {parameter("object", "The object to delete; when omitted, the operator deletes the selected objects, or "
+                "the context item alone when that item is not selected.", ParameterType::String)},
             [&selection](const Document& document, const OperatorParams& params, const ActionContext& run) {
                 Change change;
                 for (const auto& object : deletions(document, params, run, selection)) change.remove(object);
                 return change;
             },
             [&selection, text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+                if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
                 return deletions(document, params, run, selection).empty() ? disabled(text(delete_reason))
                                                                            : ActionStatus();
             });
         add({set_transform_operator, text("Set Transform"), category},
             "Sets an object's transform, which is relative to its parent.",
-            {parameter("object", "The object to change instead of the context's item.", ParameterType::String),
+            {parameter("object", "The object to change; when omitted, the operator changes the context item.",
+                ParameterType::String),
                 parameter("transform", "The new transform, relative to the parent.", ParameterType::Transform, true),
                 parameter("gesture", "A drag's number, so the commits that share it merge into one undo step.",
                     ParameterType::Integer)},
             set_transform,
             // A palette or menu has no transform to pass, so only a run with one is enabled.
             [text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+                if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
                 if (!transform_of(params)) return disabled(text("Set Transform needs a transform."));
                 return document.contains(target_of(params, run)) ? ActionStatus() : disabled(text("Select an object."));
             },
             set_transform_merge_key);
         add({rename_object_operator, text("Rename Object"), category},
             "Renames an object with the trimmed name, where an empty name changes nothing.",
-            {parameter("object", "The object to rename instead of the context's item.", ParameterType::String),
+            {parameter("object", "The object to rename; when omitted, the operator renames the context item.",
+                ParameterType::String),
                 parameter("name", "The new name.", ParameterType::String, true)},
             rename_object,
             [text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+                if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
                 return document.contains(target_of(params, run)) ? ActionStatus() : disabled(text("Select an object."));
             });
         add({set_parent_operator, text("Set Parent"), category, "", "", {{"palette", 1, 2}}},
             "Moves objects to the end of a parent's children, keeping their transforms relative to the parent.",
-            {parameter("object", "The object to move instead of the selected objects other than the primary.",
-                ParameterType::String),
-                parameter("parent", "The new parent instead of the selection's primary.", ParameterType::String)},
+            {parameter("object", "The object to move; when omitted, the operator moves the selected objects other "
+                "than the parent, except those whose ancestor moves too.", ParameterType::String),
+                parameter("parent", "The new parent; when omitted, the selection's primary.", ParameterType::String)},
             [&selection](const Document& document, const OperatorParams& params, const ActionContext&) {
                 Change change;
                 const auto plan = parenting(document, params, selection);
@@ -260,13 +296,16 @@ void SceneModule::attach(ModuleContext& context) {
             });
         add({clear_parent_operator, text("Clear Parent"), category, "", "", {{"palette", 1, 3}}},
             "Moves objects to the end of the roots, keeping their transforms.",
-            {parameter("object", "The object to move instead of the selected objects.", ParameterType::String)},
+            {parameter("object", "The object to move; when omitted, the operator moves the selected objects, or the "
+                "context item alone when that item is not selected, except those whose ancestor moves too.",
+                ParameterType::String)},
             [&selection](const Document& document, const OperatorParams& params, const ActionContext& run) {
                 Change change;
                 for (const auto& object : parented(document, params, run, selection)) change.move(object, {});
                 return change;
             },
             [&selection, text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+                if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
                 return parented(document, params, run, selection).empty() ? disabled(text(clear_parent_reason))
                                                                           : ActionStatus();
             });

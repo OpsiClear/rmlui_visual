@@ -1,4 +1,4 @@
-add_library(rmlui_visual_scene STATIC src/scene.cpp)
+add_library(rmlui_visual_scene STATIC src/scene.cpp src/world_matrix.cpp)
 add_library(rmlui_visual::scene ALIAS rmlui_visual_scene)
 set_target_properties(rmlui_visual_scene PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME scene)
 target_compile_features(rmlui_visual_scene PUBLIC cxx_std_17)

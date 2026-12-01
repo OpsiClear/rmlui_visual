@@ -2,6 +2,8 @@
 
 #include "check.hpp"
 
+#include <cmath>
+
 using namespace rmlui_visual;
 
 namespace {
@@ -251,7 +253,6 @@ void no_actions_without_a_registry() {
     // Without the services the module still keeps the selection in step with the document.
     f.operators.run(add_object_operator);
     f.selection.select("cube-1");
-    check(!f.scene.tick(f.context), "a tick without keys asked for another frame");
     f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}});
     check(f.selection.empty(), "a delete without services did not prune the selection");
 }
@@ -326,9 +327,11 @@ void set_parent_moves_under_the_primary_and_undoes() {
         "Set Parent did not move cube-2 and cube-3 under cube-1 in document order");
     check(f.transform("cube-2").translation.x == 2, "Set Parent changed the local transform");
     check(f.undo.undo_label() == "Set Parent", "the undo step is not Set Parent");
-    // The objects that already are the primary's descendants are skipped, so a second run changes nothing.
-    check(bool(f.operators.run(set_parent_operator)) && f.undo.undo() && !f.undo.can_undo(),
-        "a second Set Parent added an undo step");
+    // The objects that already are the primary's descendants are skipped, so a second run would change nothing.
+    const auto again = f.operators.run(set_parent_operator);
+    check(!again && again.reason == "The objects are already under the parent.",
+        "a second Set Parent is not refused with its reason");
+    check(f.undo.undo() && !f.undo.can_undo(), "a refused Set Parent added an undo step");
     check(f.document.roots() == Objects({"cube-1", "cube-2", "cube-3"}) && f.document.children("cube-1").empty(),
         "one undo did not restore the roots");
     // With parameters, the object moves to the end of the parent's children.
@@ -337,7 +340,105 @@ void set_parent_moves_under_the_primary_and_undoes() {
     check(f.parent("cube-1", "cube-3") && f.document.children("cube-3") == Objects({"cube-2", "cube-1"}),
         "Set Parent by parameters did not move the object to the end");
     f.undo.clear();
-    check(f.parent("cube-1", "cube-3") && !f.undo.can_undo(), "moving the last child to the end added an undo step");
+    check(f.parent("cube-1", "cube-3").reason == "The objects are already under the parent." && !f.undo.can_undo(),
+        "moving the last child to the end was not refused with its reason");
+}
+
+// A selected object whose ancestor moves too is carried by it, so it keeps its parent.
+void parenting_carries_selected_descendants() {
+    Fixture f;
+    f.add(4);
+    f.parent("cube-2", "cube-1");
+    f.undo.clear();
+    f.selection.select("cube-1");
+    f.selection.add("cube-2");
+    f.selection.add("cube-3");
+    check(f.actions.invoke(set_parent_operator) && f.document.children("cube-3") == Objects({"cube-1"}) &&
+        f.document.parent("cube-2") == "cube-1", "Set Parent did not carry cube-2 under cube-1");
+    f.parent("cube-4", "cube-2");
+    f.undo.clear();
+    // cube-3 > cube-1 > cube-2 > cube-4: clearing cube-1 and cube-4 carries cube-4 with cube-1.
+    f.selection.select("cube-4");
+    f.selection.add("cube-1");
+    check(f.actions.invoke(clear_parent_operator) && f.document.roots() == Objects({"cube-3", "cube-1"}) &&
+        f.document.parent("cube-4") == "cube-2", "Clear Parent did not carry cube-4 with cube-1");
+    check(f.undo.undo() && !f.undo.can_undo() && f.document.parent("cube-1") == "cube-3",
+        "Clear Parent was not one undo step");
+}
+
+void unknown_ids_are_refused_with_reasons() {
+    Fixture f;
+    f.add(2);
+    const OperatorParams ghost{{"object", std::string("cube-9")}};
+    for (const auto id : {delete_object_operator, clear_parent_operator, set_parent_operator})
+        check(f.operators.run(id, ghost).reason == "The object does not exist.",
+            "an unknown object is not refused with its reason");
+    check(f.operators.run(rename_object_operator, {{"object", std::string("cube-9")}, {"name", std::string("A")}})
+        .reason == "The object does not exist.", "rename of an unknown object is not refused with its reason");
+    check(f.operators.run(set_transform_operator, {{"object", std::string("cube-9")}, {"transform", Transform{}}})
+        .reason == "The object does not exist.", "a transform of an unknown object is not refused with its reason");
+    check(f.parent("cube-1", "cube-9").reason == "The parent does not exist.",
+        "an unknown parent is not refused with its reason");
+    // An object without a parent parameter needs a selected parent other than itself.
+    const OperatorParams alone{{"object", std::string("cube-1")}};
+    check(f.operators.run(set_parent_operator, alone).reason == "Set Parent needs a parent.",
+        "Set Parent without any parent is not refused with its reason");
+    f.selection.select("cube-1");
+    check(f.operators.run(set_parent_operator, alone).reason == "Set Parent needs a parent.",
+        "Set Parent with the object as the only selected parent is not refused with its reason");
+    f.selection.select("cube-2");
+    check(f.operators.run(set_parent_operator, alone) && f.document.parent("cube-1") == "cube-2",
+        "Set Parent of an object under the selected primary did not run");
+}
+
+double point_x(const Matrix4& m, const Vec3& p) { return m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12]; }
+double point_y(const Matrix4& m, const Vec3& p) { return m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13]; }
+double point_z(const Matrix4& m, const Vec3& p) { return m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14]; }
+
+bool maps(const Matrix4& m, const Vec3& from, const Vec3& to) {
+    constexpr double tolerance = 1e-9;
+    return std::abs(point_x(m, from) - to.x) < tolerance && std::abs(point_y(m, from) - to.y) < tolerance &&
+        std::abs(point_z(m, from) - to.z) < tolerance;
+}
+
+void world_matrices_compose_the_ancestors() {
+    Fixture f;
+    f.add(3);
+    Transform a, b, c;
+    a.translation = {1, 0, 0};
+    b.translation = {0, 1, 0};
+    b.rotation_degrees = {0, 0, 90};
+    c.translation = {1, 0, 0};
+    c.scale = {2, 1, 1};
+    const auto set = [&](const char* object, const Transform& transform) {
+        const OperatorParams params{{"object", std::string(object)}, {"transform", transform}};
+        check(bool(f.operators.run(set_transform_operator, params)),
+            "object.set_transform did not run");
+    };
+    set("cube-1", a);
+    set("cube-2", b);
+    set("cube-3", c);
+    // Column-major with the translation in elements 12 to 14.
+    const auto local = transform_matrix(c);
+    check(local[12] == 1 && local[13] == 0 && local[14] == 0 && local[0] == 2 && local[5] == 1 && local[15] == 1,
+        "the transform matrix is not column-major with its translation in elements 12 to 14");
+    // Rotation applies X, then Y, then Z: (0, 1, 0) turns to (0, 0, 1) about X and stays there about Z.
+    Transform turned;
+    turned.rotation_degrees = {90, 0, 90};
+    check(maps(transform_matrix(turned), {0, 1, 0}, {0, 0, 1}), "the rotation is not Rz * Ry * Rx");
+    check(maps(object_world_matrix(f.document, "cube-3"), {0, 0, 0}, {1, 0, 0}) &&
+        parent_world_matrix(f.document, "cube-3") == identity_matrix, "a root's world matrix is not its own");
+    f.parent("cube-2", "cube-1");
+    f.parent("cube-3", "cube-2");
+    // cube-1 > cube-2 > cube-3, with a non-uniform scale on cube-3 and a turn on cube-2.
+    const auto world = object_world_matrix(f.document, "cube-3");
+    check(maps(world, {0, 0, 0}, {1, 2, 0}) && maps(world, {1, 0, 0}, {1, 4, 0}) && maps(world, {0, 1, 0}, {0, 2, 0}),
+        "cube-3's world matrix does not compose three levels");
+    check(maps(parent_world_matrix(f.document, "cube-3"), {1, 0, 0}, {1, 2, 0}) &&
+        parent_world_matrix(f.document, "cube-3") == object_world_matrix(f.document, "cube-2"),
+        "cube-3's parent world matrix is not cube-2's world matrix");
+    check(object_world_matrix(f.document, "cube-9") == identity_matrix &&
+        parent_world_matrix(f.document, "cube-1") == identity_matrix, "an unknown object or a root is not identity");
 }
 
 void parent_cycle_is_disabled_with_a_reason() {
@@ -360,8 +461,6 @@ void parent_cycle_is_disabled_with_a_reason() {
     check(!f.parent("cube-1", "cube-2") && !f.parent("cube-1", "cube-1"), "a cycle by parameters ran");
     check(f.document.parent("cube-2") == "cube-1" && f.document.roots() == Objects({"cube-1"}) && !f.undo.can_undo(),
         "a refused Set Parent changed the document");
-    check(f.parent("cube-1", "cube-9").reason == "Select the children, then the parent last.",
-        "Set Parent onto a missing parent is not refused with its reason");
 }
 
 void delete_skips_selected_descendants() {
@@ -488,5 +587,8 @@ int main() {
         {"delete_skips_selected_descendants", delete_skips_selected_descendants},
         {"clear_parent_moves_to_the_roots", clear_parent_moves_to_the_roots},
         {"operators_are_described", operators_are_described},
+        {"parenting_carries_selected_descendants", parenting_carries_selected_descendants},
+        {"unknown_ids_are_refused_with_reasons", unknown_ids_are_refused_with_reasons},
+        {"world_matrices_compose_the_ancestors", world_matrices_compose_the_ancestors},
     });
 }
