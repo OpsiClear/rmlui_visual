@@ -236,6 +236,101 @@ void color_commit_sets_every_selected_object() {
         "one undo did not restore both colors");
 }
 
+void parent(Fixture& f, std::string object, std::string parent);
+
+DocumentColor stored_color(const Fixture& f, std::string_view object) {
+    return std::get<DocumentColor>(*f.document.get(object, object_color_property));
+}
+
+// The default color (0.78) and #C7C7C7FF (199 / 255) differ as doubles but read the same, so the form shows that
+// text and not Mixed.
+void colors_that_read_the_same_are_not_mixed() {
+    Fixture f;
+    add_two_apart(f);
+    check(bool(f.operators.run(set_color_operator,
+        {{"object", std::string("cube-1")}, {"color", *parse_color("#C7C7C7FF")}})), "recolor failed");
+    check(stored_color(f, "cube-1") != stored_color(f, "cube-2"), "the stored colors do not differ");
+    const auto fields = property_fields(f.document, f.selection);
+    const auto* color = find_field(fields, "inspector-color");
+    check(color && color->draft == "#C7C7C7FF" && color->placeholder.empty(),
+        "colors that read the same show Mixed");
+}
+
+// A member whose operator refuses makes the whole commit do nothing.
+void a_refused_member_changes_nothing() {
+    Fixture f;
+    add_two_apart(f);
+    check(f.operators.remove(set_color_operator), "object.set_color was not registered");
+    f.operators.add({set_color_operator, "Set Color", "Object"},
+        [](const Document&, const OperatorParams& params, const ActionContext&) {
+            Change change;
+            change.set(std::get<std::string>(params.at("object")), object_color_property, params.at("color"));
+            return change;
+        },
+        [](const Document&, const OperatorParams& params, const ActionContext&) {
+            ActionStatus status;
+            status.enabled = std::get<std::string>(params.at("object")) != "cube-2";
+            status.disabled_reason = "The object is locked.";
+            return status;
+        });
+    const auto state = f.undo.state();
+    check(!commit_property(f.operators, f.document, f.selection, "inspector-color", "#FF0000FF"),
+        "a commit with a refusing member succeeded");
+    check(stored_color(f, "cube-1") == default_object_color && stored_color(f, "cube-2") == default_object_color &&
+        f.undo.state() == state, "a commit with a refusing member changed the document or the undo state");
+}
+
+void a_value_shared_with_one_member_changes_the_others() {
+    Fixture f;
+    add_two_apart(f);
+    const auto state = f.undo.state();
+    check(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "1"), "commit failed");
+    check(f.transform("cube-1").translation.x == 1 && f.transform("cube-2").translation == Vec3{1, 0, 4},
+        "x = 1 did not reach cube-2");
+    check(f.undo.undo() && f.undo.state() == state && f.transform("cube-2").translation.x == 2,
+        "the commit was not one undo step");
+}
+
+void a_removed_primary_falls_back_to_the_last_remaining_object() {
+    Fixture f;
+    add_two_apart(f);
+    f.operators.run(add_object_operator);
+    // cube-3 differs from cube-1 in x.
+    f.operators.run(set_transform_operator,
+        {{"object", std::string("cube-3")}, {"transform", Transform{{7, 0, 5}, {30, 0, 0}, {3, 3, 3}}}});
+    f.selection = selected({"cube-1", "cube-3", "cube-2"});
+    const auto stale = f.selection;
+    check(bool(f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}})), "delete failed");
+    const auto fields = property_fields(f.document, stale);
+    check(!fields.empty() && !fields[0].enabled && find_component(fields, "inspector-location", "x")->placeholder ==
+        "Mixed", "the remaining two objects do not show their differing x");
+    check(bool(f.operators.run(delete_object_operator, {{"object", std::string("cube-3")}})), "delete failed");
+    const auto one = property_fields(f.document, stale);
+    check(one[0].enabled && one[0].draft == "Cube 1" && find_component(one, "inspector-location", "x")->draft == "1",
+        "the form does not show cube-1, the last remaining object");
+}
+
+void a_parent_and_its_child_each_get_the_local_value() {
+    Fixture f;
+    add_two_apart(f);
+    parent(f, "cube-2", "cube-1");
+    check(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "5"), "commit failed");
+    check(f.transform("cube-1").translation.x == 5 && f.transform("cube-2").translation.x == 5 &&
+        f.document.parent("cube-2") == "cube-1", "the parent and the child do not both hold the local x = 5");
+    check(object_world_matrix(f.document, "cube-2")[12] == 10, "the child's world x is not its parent's plus its own");
+}
+
+void an_unchanged_color_commit_records_no_step() {
+    Fixture f;
+    add_two_apart(f);
+    check(commit_property(f.operators, f.document, f.selection, "inspector-color", "#FF0000FF"), "commit failed");
+    const auto state = f.undo.state();
+    check(commit_property(f.operators, f.document, f.selection, "inspector-color", "#ff0000"), "a repeat failed");
+    check(f.undo.state() == state, "an unchanged color recorded a step");
+    check(f.undo.undo() && stored_color(f, "cube-1") == default_object_color &&
+        stored_color(f, "cube-2") == default_object_color, "one undo did not restore both default colors");
+}
+
 void translate_reaches_the_new_labels() {
     Fixture f;
     add_two_apart(f);
@@ -452,5 +547,12 @@ int main() {
         {"name_is_disabled_for_several_objects", name_is_disabled_for_several_objects},
         {"color_commit_sets_every_selected_object", color_commit_sets_every_selected_object},
         {"translate_reaches_the_new_labels", translate_reaches_the_new_labels},
+        {"colors_that_read_the_same_are_not_mixed", colors_that_read_the_same_are_not_mixed},
+        {"a_refused_member_changes_nothing", a_refused_member_changes_nothing},
+        {"a_value_shared_with_one_member_changes_the_others", a_value_shared_with_one_member_changes_the_others},
+        {"a_removed_primary_falls_back_to_the_last_remaining_object",
+            a_removed_primary_falls_back_to_the_last_remaining_object},
+        {"a_parent_and_its_child_each_get_the_local_value", a_parent_and_its_child_each_get_the_local_value},
+        {"an_unchanged_color_commit_records_no_step", an_unchanged_color_commit_records_no_step},
     });
 }

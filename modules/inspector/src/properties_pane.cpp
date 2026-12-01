@@ -79,6 +79,12 @@ void InspectorModule::PropertiesPane::place(const Rect& box) {
     dirty_ = false;
 }
 
+void InspectorModule::PropertiesPane::drop_drafts() {
+    dirty_ = true;
+    // rebuild() ignores the blur of the focused control it removes, so its draft commits nothing.
+    if (element_ && built_) rebuild();
+}
+
 std::vector<PropertyField> InspectorModule::PropertiesPane::fields(const Selection& selection) const {
     return property_fields(context_.document, selection, context_.translate);
 }

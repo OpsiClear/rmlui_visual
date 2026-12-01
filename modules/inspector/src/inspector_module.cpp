@@ -49,13 +49,15 @@ void InspectorModule::attach(ModuleContext& context) {
     outliner_selection_ = context.selection;
     outliner_changed_ = false;
     if (context.content) pane_ = std::make_unique<PropertiesPane>(context);
-    subscription_ = context.document.subscribe([this](const DocumentChange&) {
+    subscription_ = context.document.subscribe([this](const DocumentChange& change) {
         const auto& document = context_->document;
         tree_.replace(outliner_rows(document));
         outliner_.reset();
         if (!document.contains(anchor_)) anchor_.clear();
         outliner_selection_.prune(document);
-        if (pane_) pane_->mark_dirty();
+        if (!pane_) return;
+        if (change.replaced) pane_->drop_drafts();
+        else pane_->mark_dirty();
     });
 
     ViewPaneDescriptor outliner;

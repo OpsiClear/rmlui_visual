@@ -16,7 +16,8 @@ namespace rmlui_visual {
 // The Properties form for the selection, mounted under the host's content element. A control commits on Enter or
 // when it loses focus, and only when its text differs from what the pane last showed in it. A commit goes to the
 // selection the form was built for, so a draft never reaches objects selected after it was typed. Controls follow
-// the document, except a focused control while it holds an edit.
+// the document, except a focused control while it holds an edit. A replaced document can reuse the IDs, so the form
+// is built again at once, and its drafts are dropped without a commit.
 class InspectorModule::PropertiesPane final : private Rml::EventListener {
     ModuleContext& context_;
     RmlPanes panes_;
@@ -43,6 +44,8 @@ public:
     void place(const Rect& box);
     void hide();
     void mark_dirty() { dirty_ = true; }
+    // Builds the form again now, dropping every draft without committing it. For a DocumentChange::replaced.
+    void drop_drafts();
     void clear();
 };
 

@@ -24,8 +24,10 @@ std::vector<CollectionRow> outliner_rows(const Document& document);
 std::shared_ptr<const CollectionSnapshot> outliner_snapshot(CollectionTree& tree);
 // The Outliner of the document with every row expanded.
 CollectionSnapshot outliner_snapshot(const Document& document);
-// The form for the selection (Decision 3): name, location, rotation and scale as Vector fields with X, Y and Z,
-// then color. Empty for an empty selection. Differing values show "Mixed"; several objects disable the name.
+// The form for the selection: name, location, rotation and scale as Vector fields with X, Y and Z, then color.
+// Empty for an empty selection. A value that differs across the objects shows an empty draft with the placeholder
+// "Mixed", where colors compare as their #RRGGBBAA text. Several objects disable the name, with the placeholder
+// "Multiple objects".
 // The form covers the selected objects that the document holds, so a stale selection shows the remaining ones, and
 // it shows the primary's values (local to its parent), or the last remaining object's when the primary is gone.
 // An object without a transform shows the identity, and one without a color default_object_color. The labels and
@@ -34,7 +36,7 @@ std::vector<PropertyField> property_fields(const Document& document, const Selec
     const Translate* translate = nullptr);
 // Applies one committed control ("inspector-name", "inspector-location-x", ..., "inspector-color") to every
 // selected object that still exists, as one undo step. Returns false, changing nothing, for an invalid draft,
-// an unknown control or an empty selection.
+// an unknown control, an empty selection or an operator that refuses any of the objects.
 // A vector component sets that component of each object's local transform and keeps its other components, so a
 // selected parent and its selected child each get the value relative to their own parent. A color goes through
 // object.set_color, and the name through object.rename, which only one object enables. A commit equal to the

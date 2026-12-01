@@ -70,14 +70,19 @@ const PropertyField* find_field(const std::vector<PropertyField>& fields, std::s
 }
 
 // Runs the operator once per object, with the parameters that make_params gives it, as one undo step named after
-// the operator. Returns whether every run succeeded.
+// the operator. When the operator refuses any object, it runs on none and the result is false.
 template<typename MakeParams>
 bool run_on_each(OperatorRegistry& operators, std::string_view id, const std::vector<std::string>& objects,
         const MakeParams& make_params) {
+    std::vector<OperatorParams> runs;
+    for (const auto& object : objects) {
+        runs.push_back(make_params(object));
+        if (!operators.poll(id, runs.back())) return false;
+    }
     const auto described = operators.describe(id);
     OperatorGroup group(operators, described ? described->title : std::string(id));
     bool done = true;
-    for (const auto& object : objects) done = bool(operators.run(id, make_params(object))) && done;
+    for (const auto& params : runs) done = bool(operators.run(id, params)) && done;
     return done;
 }
 
@@ -172,10 +177,11 @@ std::vector<PropertyField> property_fields(const Document& document, const Selec
     color.id = color_control;
     color.label = text("Color");
     color.kind = PropertyKind::Color;
-    const auto value = color_of(document, primary);
+    // Colors compare as the text the field shows, so stored values that read the same are not Mixed.
+    const auto value = format_color(color_of(document, primary));
     const bool shared = std::all_of(objects.begin(), objects.end(),
-        [&](const std::string& object) { return color_of(document, object) == value; });
-    if (shared) color.draft = format_color(value);
+        [&](const std::string& object) { return format_color(color_of(document, object)) == value; });
+    if (shared) color.draft = value;
     else color.placeholder = mixed;
     fields.push_back(std::move(color));
     return fields;

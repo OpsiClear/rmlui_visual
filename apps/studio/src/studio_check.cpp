@@ -721,6 +721,37 @@ void check_viewport_selection(Studio& studio, const Vec3& first_at, const Vec3& 
     draw(studio);
 }
 
+// Replace. A draft left in a field when Document::replace() brings in a document that reuses the object's ID is
+// dropped with the old form, never committed to the new document's object. The replace clears the undo history, so
+// this step runs last.
+void check_replace(Studio& studio) {
+    const auto& undo = studio.undo;
+    check(!studio.document.objects().empty(), "Replace: the document has no object");
+    const auto object = studio.document.objects().front();
+    studio.selection.select(object);
+    draw(studio);
+    const auto before = transform_of(studio, object);
+    auto* pending = field(studio, "inspector-location-x");
+    check(pending && pending->Focus(), "Replace: Location X did not take focus");
+    pending->SetValue(before.translation.x == 7 ? "8" : "7");
+    Document reopened(studio.document);
+    studio.document.replace(std::move(reopened));
+    draw(studio);
+    check(studio.selection.objects == std::vector<std::string>{object} && !undo.can_undo(),
+        "Replace: the selection or the undo history did not follow the replaced document");
+    auto* replaced = field(studio, "inspector-location-x");
+    check(replaced != nullptr, "Replace: the pane has no Location X field");
+    Rml::Dictionary enter;
+    enter["value"] = replaced->GetValue();
+    enter["linebreak"] = true;
+    replaced->DispatchEvent("change", enter);
+    replaced->Blur();
+    check(transform_of(studio, object) == before && !undo.can_undo(),
+        "Replace: a draft typed before the replace was committed to the new document's object");
+    check(visible_field(studio, "inspector-location-x", draft_of(studio, object, "inspector-location-x")),
+        "Replace: Location X does not show the new document's value");
+}
+
 void run_steps(Studio& studio, GLFWwindow* window) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
@@ -1057,6 +1088,13 @@ void run_steps(Studio& studio, GLFWwindow* window) {
         "Multi-edit: a draft typed for cube-1 was committed after the selection changed");
     check(visible_field(studio, "inspector-location-x", draft_of(studio, "cube-2", "inspector-location-x")) &&
         visible_field(studio, "inspector-name", "Cube 2"), "Multi-edit: the pane does not show cube-2 alone");
+    // Leaving an unchanged color field commits nothing, so the stored color is not rounded to its text.
+    auto* color = field(studio, "inspector-color");
+    check(color && color->Focus(), "Multi-edit: the color field did not take focus");
+    color->Blur();
+    const auto* stored = studio.document.get("cube-2", object_color_property);
+    check(stored && std::get<DocumentColor>(*stored) == default_object_color && undo.undo_label() == steps_label &&
+        undo.can_redo(), "Multi-edit: leaving the unchanged color field committed it");
     check(actions.invoke(clear_selection_action), "Multi-edit: Clear Selection did not run");
     draw(studio);
 
@@ -1077,6 +1115,7 @@ void run_steps(Studio& studio, GLFWwindow* window) {
         "Anchor: a Shift+click ranged from the anchor of a deleted object whose ID came back");
 
     check_hierarchy(studio);
+    check_replace(studio);
 
     // 13. Errors.
     const auto errors = studio.gpu.take_errors();
