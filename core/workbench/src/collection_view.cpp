@@ -16,6 +16,13 @@ namespace {
 // A deeper row keeps this indent, so a pathological depth cannot grow its markup without bound.
 constexpr std::size_t max_indent_levels = 32;
 
+// A list paints the background of the part it sits in, as VS Code's parts do beneath their lists: the side bar's unless
+// it is in the panel or the editor area.
+void show_area(Rml::Element& root, std::optional<ViewArea> area) {
+    root.SetClass("panel", area == ViewArea::Panel);
+    root.SetClass("editor", area == ViewArea::Editor);
+}
+
 }
 
 void CollectionView::attach(Rml::ElementDocument& document, std::string_view mount, const Frame& frame) {
@@ -26,6 +33,7 @@ void CollectionView::attach(Rml::ElementDocument& document, std::string_view mou
     auto element = document.CreateElement("div");
     element->SetId(id);
     element->SetClass("workbench-collection", true);
+    show_area(*element, area_);
     root_ = document.AppendChild(std::move(element));
     interaction_.reset();
     release_pointer();
@@ -36,6 +44,13 @@ void CollectionView::attach(Rml::ElementDocument& document, std::string_view mou
     // RmlUi orders a new element among its positioned siblings in the next hover pass, before its styles apply, and
     // never reorders it. Styling it now keeps it above the parts placed before it.
     document.UpdateDocument();
+}
+
+bool CollectionView::use_area(std::optional<ViewArea> area) {
+    if (area_ == area) return false;
+    area_ = area;
+    show_area(*root_, area_);
+    return true;
 }
 
 float CollectionView::scroll_rows() const {

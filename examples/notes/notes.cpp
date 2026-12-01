@@ -450,7 +450,7 @@ struct Notes {
         return snapshot;
     }
 
-    void present_outline(Workbench& workbench, const Rect& box) {
+    void present_outline(Workbench& workbench, const Rect& box, ViewArea area) {
         const auto active = std::find_if(notes.begin(), notes.end(), [&](const Note& note) {
             return note.id == active_draft();
         });
@@ -466,7 +466,8 @@ struct Notes {
             outline_rows = rows;
         }
         workbench.place_collection(outline.snapshot(outline_filter, "Outline",
-            "This note has no outline yet.", "No matching headings.", false, active_draft()), box, "notes.outline");
+            "This note has no outline yet.", "No matching headings.", false, active_draft()), box, "notes.outline",
+            area);
     }
 
     Frame appearance(Frame frame) const {
@@ -571,7 +572,7 @@ struct Notes {
                 draft.rows = note->outline;
                 if (!draft.rows.empty()) draft.state = CollectionState::Ready;
             }
-            workbench.place_collection(draft, editor_body, body_mount);
+            workbench.place_collection(draft, editor_body, body_mount, ViewArea::Editor);
         }
         workbench.set_editor_drop_zones(std::move(editor_drops));
         auto region_sashes = geometry.sashes(layout, frame.scale);
@@ -621,14 +622,15 @@ struct Notes {
         workbench.set_view_drop_zones(std::move(drop_zones));
         workbench.set_container_drop_zones(std::move(container_drops));
         std::set<std::string_view> presented_stacks;
-        const auto mount_view = [&](std::string_view view, const Rect& box) {
+        const auto mount_view = [&](std::string_view view, const Rect& box, ViewArea area) {
             if (box.height <= 0) return;
             if (view == checks_view) {
-                workbench.place_collection(outline_check.snapshot(actions.status(check_outlines).enabled), box, view);
-            } else if (view == "notes.outline") present_outline(workbench, box);
+                workbench.place_collection(outline_check.snapshot(actions.status(check_outlines).enabled), box, view,
+                    area);
+            } else if (view == "notes.outline") present_outline(workbench, box, area);
             else if (const auto snapshot = extensions.collection_snapshot(view))
-                workbench.place_collection(snapshot, box, view);
-            else workbench.place_collection(collection(view), box, view);
+                workbench.place_collection(snapshot, box, view, area);
+            else workbench.place_collection(collection(view), box, view, area);
             if (view == "notes.draft") workbench.select_collection_row(active_draft(), view);
         };
         for (std::size_t i = 0; i < destinations.size(); ++i) {
@@ -638,12 +640,16 @@ struct Notes {
             const auto group = layout.selected_container(destination.area);
             if (group == "notes.writing" && layout.stacked(group)) {
                 presented_stacks.insert(group);
-                for (const auto& section : writing.present(workbench, box, frame.scale)) mount_view(section.view, section.body);
+                for (const auto& section : writing.present(workbench, box, frame.scale))
+                    mount_view(section.view, section.body, destination.area);
             } else if (layout.stacked(group) && extensions.has_view(layout.selected(destination.area))) {
                 presented_stacks.insert(group);
                 auto& stack = controller.stack_for(group);
-                for (const auto& section : stack.present(workbench, box, frame.scale)) mount_view(section.view, section.body);
-            } else if (const auto view = destination.header.content_view(); !view.empty()) mount_view(view, box);
+                for (const auto& section : stack.present(workbench, box, frame.scale))
+                    mount_view(section.view, section.body, destination.area);
+            } else if (const auto view = destination.header.content_view(); !view.empty()) {
+                mount_view(view, box, destination.area);
+            }
         }
         controller.hide_unused_stacks(workbench, presented_stacks);
         workbench.finish_collections();

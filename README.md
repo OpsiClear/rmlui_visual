@@ -138,12 +138,12 @@ on the others. Keep utility actions such as Settings at the bottom.
   document to the other group. `workbench_editor_columns()` gives both bodies
   their bounds. Mount each `editor_tab_header()` with a unique name, dispatch
   its close and select commands, and use `take_editor_tab_gestures()` for drag
-  and context actions. A pinned tab shows a `$(push_pin)` icon before its
-  title, a tab's close button is a `$(close)` icon or a dirty tab's dot, and
-  the strip's overflow is `$(more_horiz)`. An editor tab whose glyph is one
-  icon shows it before its title. Hosts retain their document state and can
-  validate a saved group snapshot with `restore()`. Notes demonstrates the same actions
-  on two drafts with matching titles.
+  and context actions. A tab's close button is a `$(close)` icon or a dirty
+  tab's dot. A pinned tab's close button shows a `$(push_pin)` icon until the
+  pointer is over it, then its `$(close)` icon, and it still closes the tab.
+  The strip's overflow is `$(more_horiz)`. Hosts retain their document state
+  and can validate a saved group snapshot with `restore()`. Notes
+  demonstrates the same actions on two drafts with matching titles.
 - Mount `PreferencesEditor` when opening Settings or Keyboard Shortcuts.
   Supply the typed values and shortcut profiles, pass the host's physical
   chord to `record()`, and commit a successful edit through the host's normal
@@ -433,9 +433,12 @@ frame takes that state away. The focused row has a 1 dp `list.focusOutline`
 outline, or `list.focusAndSelectionOutline` when it is selected, and fills
 with `list.focusBackground` when it is not. Rows have no edge marker.
 
-A collection draws no border and no background of its own, as VS Code's
-lists do, so place it over the part it belongs to. Every row is one 22 px
-line. A row's detail follows its title on the same line as a description,
+A collection draws no border. It paints the background of the part it sits
+in, as VS Code's parts do beneath their lists. Pass the view's `ViewArea` to
+`place_collection()`: `Panel` paints `panel.background`, `Editor` paints
+`editor.background`, and the side bars or no area paint `sideBar.background`.
+`WorkbenchController` passes each view's area. Translucent row states blend
+over that background. Every row is one 22 px line. A row's detail follows its title on the same line as a description,
 0.5 em after it at 0.9 em and 70 % opacity. A tree row indents 8 px per
 level, up to 32 levels, and shows a 16 px `$(chevron_right)` or
 `$(expand_more)` twisty. A tree row's `color` swatch sits in a 16 px icon slot

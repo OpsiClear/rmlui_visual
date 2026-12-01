@@ -46,7 +46,6 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
     border-right: 0; border-top-width: var(--border-width); line-height: var(--line-editor-tab);
     border-bottom-color: var(--vscode-editorGroupHeader-tabsBorder); }
 /* Hover changes only inactive tabs: the selected tab's rule comes after it, as VS Code never hovers that tab. */
-.workbench-view-header button.editor-tab .icon { margin-right: var(--space-2); }
 .workbench-view-header button.editor-tab:hover { color: var(--vscode-tab-hoverForeground);
     background-color: var(--vscode-tab-hoverBackground); }
 .workbench-view-header button.editor-tab.selected { color: var(--vscode-tab-activeForeground);
@@ -126,7 +125,14 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
     padding: 0; border: var(--border-width) transparent; border-right: var(--border-width) var(--vscode-tab-border);
     border-bottom-color: var(--vscode-editorGroupHeader-tabsBorder); border-radius: 0;
     color: transparent; text-align: center; background-color: var(--vscode-tab-inactiveBackground); }
-.workbench-view-header button.view-close.dirty { color: var(--vscode-tab-inactiveForeground); }
+/* A dirty or pinned tab shows its close slot at rest. A pinned tab's slot shows the pin until the pointer is over it,
+   then the close icon, because the slot closes the tab. */
+.workbench-view-header button.view-close.dirty, .workbench-view-header button.view-close.pinned {
+    color: var(--vscode-tab-inactiveForeground); }
+.workbench-view-header button.view-close .pin-slot, .workbench-view-header button.view-close.pinned .close-slot,
+.workbench-view-header button.view-close.pinned:hover .pin-slot { display: none; }
+.workbench-view-header button.view-close.pinned .pin-slot,
+.workbench-view-header button.view-close.pinned:hover .close-slot { display: block; }
 .workbench-view-header button.view-close:hover { background-color: var(--vscode-tab-hoverBackground);
     color: var(--vscode-tab-hoverForeground); }
 .workbench-view-header button.view-close.active-tab { background-color: var(--vscode-tab-activeBackground);
@@ -206,9 +212,12 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
 )rcss";
 
 inline constexpr char collection_stylesheet[] = R"rcss(
-/* A list has no border or surface of its own, as VS Code's lists do: it shows the part it sits in. */
+/* A list has no border. It paints the background of the part it sits in, as VS Code's parts do beneath their lists:
+   the side bar's, the panel's or the editor's. */
 .workbench-collection { position: absolute; box-sizing: border-box; overflow-y: auto; color: var(--vscode-foreground);
-    pointer-events: auto; }
+    background-color: var(--vscode-sideBar-background); pointer-events: auto; }
+.workbench-collection.panel { background-color: var(--vscode-panel-background); }
+.workbench-collection.editor { background-color: var(--vscode-editor-background); }
 .workbench-collection .collection-content { display: block; position: relative; pointer-events: none; }
 /* A row is exactly --size-row: one row line plus its borders. */
 .workbench-collection .collection-row { position: absolute; left: 0; width: 100%; box-sizing: border-box; pointer-events: auto;

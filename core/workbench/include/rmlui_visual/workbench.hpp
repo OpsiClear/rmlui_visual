@@ -249,9 +249,12 @@ public:
     void hide_action_bar(std::string_view mount);
     std::vector<std::string> take_action_bar_commands(std::string_view mount);
     // Use a stable mount ID for each independently visible collection.
-    // The owning overload reuses an immutable snapshot until the provider replaces it.
-    void place_collection(const CollectionSnapshot&, const Rect&, std::string_view mount = {});
-    void place_collection(std::shared_ptr<const CollectionSnapshot>, const Rect&, std::string_view mount = {});
+    // The owning overload reuses an immutable snapshot until the provider replaces it. The area picks the background
+    // the list paints, as VS Code's parts do beneath their lists: the side bar's when it is empty.
+    void place_collection(const CollectionSnapshot&, const Rect&, std::string_view mount = {},
+        std::optional<ViewArea> area = {});
+    void place_collection(std::shared_ptr<const CollectionSnapshot>, const Rect&, std::string_view mount = {},
+        std::optional<ViewArea> area = {});
     void hide_collection(std::string_view mount = {});
     // Hides mounts omitted since the last update(). Their state survives hiding.
     void finish_collections();

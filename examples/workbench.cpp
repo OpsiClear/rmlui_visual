@@ -533,7 +533,7 @@ void verify_color_themes(GLFWwindow* window, const std::vector<unsigned char>& f
     workbench.close_quick_pick();
 
     // translucent_colors_blend: Dark 2026's list.hoverBackground is #ffffff14, so a hovered row must blend it over the
-    // part beneath the list, which has no surface of its own, instead of drawing it opaque or dropping it.
+    // list's sideBar.background instead of drawing it opaque or dropping it.
     workbench.update(frame, states);
     const CollectionSnapshot list{"blend", "Blend", CollectionState::Ready, {}, {{"a", "Alpha"}, {"b", "Beta"}}};
     workbench.place_collection(list, {300, 200, 300, 200}, "blend");
@@ -542,12 +542,11 @@ void verify_color_themes(GLFWwindow* window, const std::vector<unsigned char>& f
     const float x = row.x + row.width - 12, y = row.y + row.height * .5f;
     workbench.input({x, y});
     glViewport(0, 0, frame.width, frame.height);
-    glClearColor(.2f, .4f, .6f, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     workbench.render(frame.width, frame.height);
     const auto hover = color("list.hoverBackground");
-    check(hover.a < 1 && close_to(read_pixel(frame, x, y), over(hover, ThemeColor{51, 102, 153, 1})),
-        "translucent_colors_blend: a hovered row did not blend list.hoverBackground over the part beneath it");
+    check(hover.a < 1 && close_to(read_pixel(frame, x, y), over(hover, color("sideBar.background"))),
+        "translucent_colors_blend: a hovered row did not blend list.hoverBackground over sideBar.background");
     workbench.hide_collection("blend");
 
     // A high-contrast host theme without contrast colors sets the classes and defines every variable the sheets read.
@@ -725,7 +724,7 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     const auto row = workbench.bounds(collection_control_id("parts", "a", "parts"));
     expect(row.x + row.width - 12, row.y + row.height * .5f, "list.inactiveSelectionBackground",
         "A selected row of a list without focus does not draw list.inactiveSelectionBackground");
-    check(close_to(read_pixel(frame, 550, 430), {255, 0, 255}), "A collection draws a surface of its own");
+    expect(550, 430, "sideBar.background", "A collection in a side bar does not draw sideBar.background");
     expect(600, 578.5f, "statusBar.border", "The status bar does not draw statusBar.border along its top");
     expect(600, 590, "statusBar.background", "The status bar does not draw statusBar.background");
 
@@ -1246,7 +1245,7 @@ void verify_contrast_outlines(GLFWwindow* window, const std::vector<unsigned cha
     check(close_to(read_pixel(frame, row.x + row.width * .5f, row.y + .5f), outline),
         "A selected row under a high-contrast theme has no contrastActiveBorder outline");
     check(!workbench.theme_color("list.activeSelectionBackground") &&
-        close_to(read_pixel(frame, row.x + row.width - 12, row.y + row.height * .5f), Rgb{255, 0, 255}),
+        close_to(read_pixel(frame, row.x + row.width - 12, row.y + row.height * .5f), rgb(color("sideBar.background"))),
         "A high-contrast selection drew a fill where the theme defines none");
     const auto tab = workbench.bounds(view_mount_control_id("outline-editor",
         view_header_id(ViewHeaderAction::View, "doc-1")));
@@ -1267,7 +1266,7 @@ void verify_contrast_outlines(GLFWwindow* window, const std::vector<unsigned cha
     const auto focused = workbench.bounds(collection_control_id("outline", "b", "outline"));
     const auto focus_edge = read_pixel(frame, focused.x + focused.width * .5f, focused.y + 1.5f);
     check(close_to(focus_edge, rgb(color("list.focusOutline"))) &&
-        close_to(read_pixel(frame, row.x + row.width * .5f, row.y + 1.5f), Rgb{255, 0, 255}),
+        close_to(read_pixel(frame, row.x + row.width * .5f, row.y + 1.5f), rgb(color("sideBar.background"))),
         "A focused row under a high-contrast theme looks like a selected one");
     workbench.clear_focus();
     // A pressed status item keeps its hover fill under high contrast, as in VS Code.
@@ -1405,7 +1404,7 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
     distinct["list.focusAndSelectionOutline"] = std::nullopt;
     workbench.set_color_customizations(distinct);
     draw();
-    check(!workbench.theme_color("list.focusBackground") && close_to(pixel(next_x, next_y), {255, 0, 255}),
+    check(!workbench.theme_color("list.focusBackground") && is(pixel(next_x, next_y), "sideBar.background"),
         "A focused row fills although list.focusBackground is undefined");
     next.collection_navigation = CollectionNavigation::Previous;
     workbench.input(next);
@@ -1722,12 +1721,32 @@ void verify_lists_and_breadcrumbs(GLFWwindow* window, const std::vector<unsigned
     check(std::abs(description->GetComputedValues().font_size() - 11.7f) <= .1f &&
         std::abs(description->GetComputedValues().opacity() - .7f) <= .01f,
         "A row description is not 0.9 em at 70 % opacity");
-    // A list has no border and no surface of its own: it shows what lies beneath it.
+    // A list has no border. It paints the background of the part it sits in, as VS Code's parts do beneath their
+    // lists: the side bar's by default, or the panel's or the editor's when it is placed there.
     const auto& list_values = flat_root->GetComputedValues();
-    check(list_values.border_top_width() == 0 && list_values.border_left_width() == 0 &&
-        list_values.background_color().alpha == 0, "A collection draws a border or a surface of its own");
+    check(list_values.border_top_width() == 0 && list_values.border_left_width() == 0, "A collection draws a border");
+    ColorCustomizations surfaces;
+    surfaces["sideBar.background"] = ThemeColor{20, 120, 40, 1};
+    surfaces["panel.background"] = ThemeColor{120, 30, 60, 1};
+    surfaces["editor.background"] = ThemeColor{40, 60, 140, 1};
+    workbench.set_color_customizations(surfaces);
+    const auto surface = [&](const char* id) { return rgb(*workbench.theme_color(id)); };
     render_frame(workbench, frame);
-    check(close_to(read_pixel(frame, 450, 330), {255, 0, 255}), "A collection covers what lies beneath it");
+    check(close_to(read_pixel(frame, 450, 330), surface("sideBar.background")),
+        "A collection in a side bar does not paint sideBar.background");
+    workbench.place_collection(flat, {300, 200, 300, 150}, "flat", ViewArea::Panel);
+    render_frame(workbench, frame);
+    check(close_to(read_pixel(frame, 450, 330), surface("panel.background")),
+        "A collection in the panel does not paint panel.background");
+    workbench.place_collection(flat, {300, 200, 300, 150}, "flat", ViewArea::Editor);
+    render_frame(workbench, frame);
+    check(close_to(read_pixel(frame, 450, 330), surface("editor.background")),
+        "A collection in the editor area does not paint editor.background");
+    workbench.place_collection(flat, {300, 200, 300, 150}, "flat", ViewArea::SecondarySideBar);
+    render_frame(workbench, frame);
+    check(close_to(read_pixel(frame, 450, 330), surface("sideBar.background")),
+        "A collection moved to a side bar kept another part's background");
+    workbench.set_color_customizations({});
     workbench.hide_collection("flat");
 
     // A tree indents 8 px per level, then shows a 16 px twisty and a 16 px icon slot 6 px before the label.
@@ -1758,11 +1777,36 @@ void verify_lists_and_breadcrumbs(GLFWwindow* window, const std::vector<unsigned
         240, 40, 600, 60, "glyph-tabs", true);
     auto* pinned = document->GetElementById(view_mount_control_id("glyph-tabs",
         view_header_id(ViewHeaderAction::View, "doc-1")));
+    auto* pinned_close = document->GetElementById(view_mount_control_id("glyph-tabs",
+        view_header_id(ViewHeaderAction::EditorClose, "doc-1")));
     auto* close = document->GetElementById(view_mount_control_id("glyph-tabs",
         view_header_id(ViewHeaderAction::EditorClose, "doc-3")));
-    check(pinned && shows_icon(pinned, "push_pin") && pinned->GetInnerRML().find("Main") != std::string::npos,
-        "A pinned editor tab does not show a $(push_pin) icon before its title");
-    check(close && shows_icon(close, "close"), "An editor tab's close button is not a $(close) icon");
+    // The one icon of a control that shows, by name.
+    const auto visible_icon = [&](Rml::Element* element, std::string_view name) {
+        int shown = 0;
+        bool named = false;
+        for (auto* icon : by_class(element, "icon")) {
+            if (!icon->IsVisible(true)) continue;
+            ++shown;
+            auto* text = rmlui_dynamic_cast<Rml::ElementText*>(icon->GetChild(0));
+            named = text && text->GetText() == icon_text(name) && about(width(icon), 16);
+        }
+        return shown == 1 && named;
+    };
+    workbench.update(frame, states);
+    check(pinned && by_class(pinned, "icon").empty() && pinned->GetInnerRML().find("Main") != std::string::npos,
+        "A pinned editor tab shows an icon in its label");
+    check(pinned_close && visible_icon(pinned_close, "push_pin"),
+        "A pinned editor tab's close slot does not show a $(push_pin) icon");
+    check(close && visible_icon(close, "close"), "An editor tab's close button is not a $(close) icon");
+    // Over the slot, the pin gives way to the close icon, because the slot closes the tab.
+    const auto pinned_box = workbench.bounds(view_mount_control_id("glyph-tabs",
+        view_header_id(ViewHeaderAction::EditorClose, "doc-1")));
+    workbench.input({pinned_box.x + pinned_box.width * .5f, pinned_box.y + pinned_box.height * .5f});
+    workbench.update(frame, states);
+    check(visible_icon(pinned_close, "close"), "A hovered pinned tab's close slot does not show its $(close) icon");
+    workbench.input({-1, -1});
+    workbench.update(frame, states);
     OverlayWidgetSpec notice;
     notice.id = "glyph-notice";
     notice.title = "Notice";

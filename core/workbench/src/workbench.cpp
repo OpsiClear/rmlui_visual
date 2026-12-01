@@ -400,16 +400,18 @@ struct HeaderMount {
                 if (idx > 0 && items[idx - 1].editor_tab() == item.editor_close() && items[idx - 1].selected)
                     classes += "active-tab ";
             }
-            if (icon && !item.stack_section() && item.editor_tab().empty()) classes += "has-icon ";
+            if (icon && !item.stack_section()) classes += "has-icon ";
             if (item.pinned) classes += "pinned ";
             if (item.dirty) classes += "dirty ";
             if (!classes.empty()) classes.pop_back();
             std::string label;
-            // A section's icon glyph is its twisty, which precedes the title. An editor tab's icon, such as its pin,
-            // precedes its title too.
+            // A section's icon glyph is its twisty, which precedes the title. A close slot holds both its pin and its
+            // close icon, so pinning a tab only changes its class.
             if (item.stack_section() && icon)
                 label = glyph_markup(item.glyph) + "<span class=\"section-title\">" + escaped(item.title) + "</span>";
-            else if (!item.editor_tab().empty() && icon) label = glyph_markup(item.glyph) + escaped(item.title);
+            else if (!item.editor_close().empty() && icon)
+                label = "<span class=\"pin-slot\">" + glyph_markup("$(push_pin)") +
+                    "</span><span class=\"close-slot\">" + glyph_markup(item.glyph) + "</span>";
             else label = item.glyph.empty() ? escaped(item.title) : glyph_markup(item.glyph);
             if (part_tab(item) && item.editor_tab().empty()) label += "<span class=\"tab-indicator\" />";
             markup += "<button id=\"" + id + "\"" + (classes.empty() ? std::string{} : " class=\"" + classes + "\"") +
@@ -504,16 +506,13 @@ struct HeaderMount {
             const auto& item = items[i];
             const auto& label = item.glyph.empty() ? item.title : item.glyph;
             // Only a glyph that is exactly one token is an icon. A title and other glyphs show literally. A section
-            // shows its twisty icon before its title, and an editor tab its icon before its title.
+            // shows its twisty icon before its title.
             const auto parts = parse_icon_label(item.glyph);
             const bool icon = parts.size() == 1 && !parts.front().icon.empty();
             const bool upper = item.is_title() || item.stack_section() || (part_tab(item) && item.editor_tab().empty());
-            const bool titled = item.stack_section() || !item.editor_tab().empty();
-            std::string text = icon ? (titled ? item.title : std::string{}) : label;
+            std::string text = icon ? (item.stack_section() ? item.title : std::string{}) : label;
             if (upper) text = uppercase(std::move(text));
-            // An editor tab's icon keeps a gap before its title.
-            const float icon_gap = !item.editor_tab().empty() ? design_metric(*root, "--space-2") : 0.f;
-            const float icon_width = icon ? (design_metric(*root, "--size-icon-s") + icon_gap) * scale : 0.f;
+            const float icon_width = icon ? design_metric(*root, "--size-icon-s") * scale : 0.f;
             const float ink = static_cast<float>(Rml::ElementUtilities::GetStringWidth(button, text)) + icon_width;
             const float label_width = ink + decorations + 1;
             // An action's icon button is a control-size square.
@@ -2684,18 +2683,23 @@ bool Workbench::view_header_focused(std::string_view mount) const {
         belongs_to(p.context->GetFocusElement(), at->second.root);
 }
 
-void Workbench::place_collection(const CollectionSnapshot& snapshot, const Rect& box, std::string_view mount) {
+void Workbench::place_collection(const CollectionSnapshot& snapshot, const Rect& box, std::string_view mount,
+        std::optional<ViewArea> area) {
     auto& p = *impl_;
     auto& view = p.collection_mount(mount);
+    const bool restyled = view.use_area(area);
     view.present(snapshot, box, p.frame, p.keyboard_navigation);
+    if (restyled) p.context->Update();
     p.submit_collection_accessibility(view);
 }
 
 void Workbench::place_collection(std::shared_ptr<const CollectionSnapshot> snapshot, const Rect& box,
-        std::string_view mount) {
+        std::string_view mount, std::optional<ViewArea> area) {
     auto& p = *impl_;
     auto& view = p.collection_mount(mount);
+    const bool restyled = view.use_area(area);
     view.present(std::move(snapshot), box, p.frame, p.keyboard_navigation);
+    if (restyled) p.context->Update();
     p.submit_collection_accessibility(view);
 }
 
