@@ -475,12 +475,12 @@ struct Notes {
         if (!workbench.quick_pick_open())
             if (const auto view = focused_view(workbench); !view.empty()) command_center_view = view;
         const Rect viewport{0, 0, static_cast<float>(frame.width), static_cast<float>(frame.height)};
-        WorkbenchInsets insets{35 * frame.scale,
+        TitleBarContent title;
+        title.app_icon = "$(description)";
+        title.labels = {"Find draft", "Search", "Command Palette", "Commands"};
+        WorkbenchInsets insets{workbench.place_title_bar(title),
             sidebar_mode && layout.activity_bar_position() == ActivityBarPosition::Side ? workbench.rail_width() : 0,
             status_height * frame.scale};
-        WorkbenchLayout test_geom(viewport, insets);
-        const auto center = workbench.place_command_center(test_geom.command_bar, {"Find draft", "Search", "Command Palette", "Commands"});
-        if (center.height <= 0) insets.command_height = 0;
 
         workbench.set_activity_position(layout.activity_bar_position(), layout.sidebar_position());
         if (sidebar_mode && layout.activity_bar_position() != ActivityBarPosition::Hidden) {
@@ -1136,15 +1136,21 @@ void verify_toolbar_overflow(Workbench& workbench) {
 void verify_command_center(Workbench& workbench) {
     Notes notes;
     notes.notes.push_back({"other-draft", "Other draft", {}});
-    const Frame wide{820, 600, 2}, narrow{248, 600, 2};
+    // The narrow frame leaves the pill room beside the app icon and, on Windows, the window controls.
+    const Frame wide{820, 600, 2}, narrow{600, 600, 2};
     const auto search = command_center_control(CommandCenterAction::QuickOpen);
     const auto commands = command_center_control(CommandCenterAction::CommandPalette);
     const auto geometry = [&](const Frame& frame) {
+        const auto pill = workbench.view_header_bounds(command_center_mount);
         const auto left = workbench.bounds(search), right = workbench.bounds(commands);
-        check(left.width > 0 && right.width >= 22 * frame.scale && left.x >= 0 &&
-            left.x + left.width <= right.x && right.x + right.width <= frame.width + 1 &&
-            left.y >= 0 && right.y + right.height <= 35 * frame.scale,
-            "The command center controls did not fit on the same top row");
+        const auto controls = workbench.bounds(window_minimize_id);
+        check(pill.width > 0 && std::abs(pill.height - 22 * frame.scale) <= .5f && pill.y >= 0 &&
+            pill.y + pill.height <= 35 * frame.scale, "The command center is not a 22 px pill in the title bar");
+        check(left.width > 0 && std::abs(right.width - 22 * frame.scale) <= .5f && left.x >= pill.x &&
+            left.x + left.width <= right.x + .5f && right.x + right.width <= pill.x + pill.width + .5f,
+            "The command center's search label and palette button are not one pill");
+        check(controls.width <= 0 || pill.x + pill.width <= controls.x,
+            "The command center overlaps the window controls");
     };
     const auto click = [&](const std::string& id) {
         const auto box = workbench.bounds(id);
@@ -2901,6 +2907,7 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
     std::vector<std::string> logged;
     Options options;
     options.controls = {{"notes.new", Section::Toolbar, 0, "+"}};
+    options.title_bar = TitleBar::Custom;
     options.fonts = {{font.data(), font.size(), "Notes Sans"}};
     if (verify_only) options.log = [&logged](std::string_view message) { logged.emplace_back(message); };
     Workbench workbench(window, std::move(options));

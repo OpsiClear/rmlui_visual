@@ -1,0 +1,61 @@
+#pragma once
+
+namespace rmlui_visual {
+
+// The title bar and the command center pill, which every workbench document takes, a host's own document included.
+// Colors come from the title bar and command center IDs, and the window controls' hover fills from
+// --window-control-hover and --window-close-hover, which the theme sheet writes for the theme type.
+inline constexpr char title_bar_stylesheet[] = R"rcss(
+/* The bar stacks beneath every other part, so the command center pill and any part placed over it take the pointer. */
+.workbench-title-bar { position: absolute; left: 0; top: 0; z-index: -1; box-sizing: border-box; display: flex;
+    align-items: center; height: var(--size-header); overflow: hidden; font-size: var(--font-small);
+    color: var(--vscode-titleBar-activeForeground); background-color: var(--vscode-titleBar-activeBackground);
+    border-bottom: var(--border-width) var(--vscode-titleBar-border); pointer-events: auto; }
+.workbench-title-bar .title-bar-app-icon { display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    width: var(--size-header); height: 100%; }
+.workbench-title-bar .title-bar-spacer { display: block; flex: 1; min-width: 0; height: 100%; }
+.workbench-title-bar .title-bar-layout, .workbench-title-bar .title-bar-window { display: flex; align-items: center;
+    flex-shrink: 0; height: 100%; }
+.workbench-title-bar .title-bar-window.hidden { display: none; }
+.workbench-title-bar button.title-bar-button { position: relative; display: flex; align-items: center;
+    justify-content: center; box-sizing: border-box; margin: 0; padding: 0;
+    color: var(--vscode-titleBar-activeForeground); background-color: transparent;
+    border: var(--border-width) transparent; border-radius: 0;
+    cursor: pointer; pointer-events: auto; tab-index: none; }
+.workbench-title-bar button.title-bar-layout-control { width: var(--size-control); height: var(--size-control);
+    border-radius: var(--radius-l); }
+.workbench-title-bar button.title-bar-layout-control:hover {
+    background-color: var(--vscode-toolbar-hoverBackground); }
+.workbench-title-bar button.window-control { width: var(--size-window-control); height: 100%; border-width: 0; }
+.workbench-title-bar button.window-control:hover, .workbench-title-bar button.window-control.hover {
+    background-color: var(--window-control-hover); }
+.workbench-title-bar button.window-close:hover { background-color: var(--window-close-hover); }
+.keyboard-navigation .workbench-title-bar button.title-bar-button:focus { border-color: var(--vscode-focusBorder); }
+.keyboard-navigation .workbench-title-bar button.window-control:focus { border-width: var(--border-width); }
+.workbench-title-bar button.title-bar-button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; }
+/* The command center is one pill: a search label and a palette button inside one commandCenter.border. */
+.workbench-view-header.command-center { box-sizing: border-box; height: var(--size-control); padding: 0;
+    overflow: hidden; font-size: var(--font-small); color: var(--vscode-commandCenter-foreground);
+    background-color: var(--vscode-commandCenter-background);
+    border: var(--border-width) var(--vscode-commandCenter-border); border-radius: var(--radius-l); }
+.workbench-view-header.command-center:hover { color: var(--vscode-commandCenter-activeForeground);
+    background-color: var(--vscode-commandCenter-activeBackground);
+    border-color: var(--vscode-commandCenter-activeBorder); }
+.workbench-view-header.command-center:hover button.view-command { color: var(--vscode-commandCenter-activeForeground); }
+.workbench-view-header.command-center .view-header-row { flex-wrap: nowrap; height: 100%; }
+.workbench-view-header.command-center button.view-command { height: 100%; margin: 0; padding: 0 var(--space-3);
+    line-height: var(--line-body); font-size: var(--font-small); text-align: center;
+    color: var(--vscode-commandCenter-foreground);
+    background-color: transparent; border: var(--border-width) transparent; border-radius: var(--radius-l); }
+.workbench-view-header.command-center button.view-command.has-icon { padding: 0; }
+.workbench-view-header.command-center button.view-command:hover { background-color: transparent; }
+.workbench-view-header.command-center button.view-command.has-icon:hover {
+    background-color: var(--vscode-commandCenter-activeBackground); }
+.workbench-view-header.command-center button.view-command:first-child .icon { font-size: var(--size-icon-search);
+    line-height: var(--size-icon-search); width: var(--size-icon-search); height: var(--size-icon-search);
+    margin-right: var(--space-2); }
+.keyboard-navigation .workbench-view-header.command-center button.view-command:focus {
+    border-color: var(--vscode-focusBorder); }
+)rcss";
+
+}

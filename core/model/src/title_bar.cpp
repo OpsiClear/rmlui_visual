@@ -34,4 +34,9 @@ TitleBarRegion hit_test_title_bar(const TitleBarGeometry& geometry, float x, flo
     return TitleBarRegion::Client;
 }
 
+Rect caption_free_client_area(const Rect& window, bool maximized, float frame) {
+    if (!maximized) return window;
+    return {window.x + frame, window.y + frame, window.width - 2 * frame, window.height - 2 * frame};
+}
+
 }

@@ -12,6 +12,8 @@
 #include "quick_pick_view.hpp"
 #include "rml_document.hpp"
 #include "status_bar_view.hpp"
+#include "title_bar_frame.hpp"
+#include "title_bar_stylesheet.hpp"
 #include "window_accessibility.hpp"
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/ElementUtilities.h>
@@ -35,6 +37,9 @@ namespace {
 
 constexpr float tab_close_room_dp = 42;     // dp: room kept for a tab's close button
 constexpr float toolbar_title_max_dp = 180; // dp: the toolbar title cap
+constexpr float command_center_share = .38f;     // of the window width, as VS Code's 38vw
+constexpr float command_center_max_dp = 600;     // dp: the command center pill cap
+constexpr float command_center_compact_dp = 272; // dp: narrower pills show the compact search label
 
 std::atomic_bool runtime_in_use{false};
 
@@ -52,7 +57,8 @@ constexpr auto command_palette = "command-palette";
 
 void validate_options(const Options& options) {
     std::unordered_set<std::string> ids{"activity", "activity-views", "toolbar", "tooltip", "workspace", "rmlui-view-header",
-        CollectionView::root_id, toolbar_title_id, toolbar_overflow_id};
+        CollectionView::root_id, toolbar_title_id, toolbar_overflow_id, title_bar_id, window_minimize_id,
+        window_maximize_id, window_close_id};
     for (const auto& control : options.controls) {
         if (!valid_id(control.id) || !ids.insert(control.id).second)
             throw std::invalid_argument("Invalid or duplicate workbench control ID: " + control.id);
@@ -122,8 +128,8 @@ std::string default_markup(const Options& options) {
 
 // The workbench's style element. The theme sheet goes first, so a host stylesheet can redefine any of its variables.
 std::string workbench_style(const std::string& theme_sheet, const std::string& css) {
-    return "<style>" + theme_sheet + icon_stylesheet + view_header_stylesheet + collection_stylesheet +
-        status_bar_stylesheet + css + contrast_stylesheet + "</style>";
+    return "<style>" + theme_sheet + icon_stylesheet + title_bar_stylesheet + view_header_stylesheet +
+        collection_stylesheet + status_bar_stylesheet + css + contrast_stylesheet + "</style>";
 }
 
 // The WCAG relative luminance of an opaque 0xRRGGBB color.
@@ -761,10 +767,121 @@ std::vector<Rml::Element*> render_activity(Rml::Element* root, const std::vector
     return buttons;
 }
 
+Rml::Element* child_with_class(Rml::Element* root, const char* name) {
+    Rml::ElementList found;
+    root->GetElementsByClassName(found, name);
+    return found.empty() ? nullptr : found.front();
+}
+
+// The title bar's retained elements. It keeps its content, so a reloaded document gets the same bar.
+struct TitleBarMount {
+    Rml::Element *root = nullptr, *app_icon = nullptr, *layout = nullptr, *window_group = nullptr;
+    Rml::Element *minimize = nullptr, *maximize = nullptr, *close = nullptr;
+    std::vector<Rml::Element*> layout_buttons;
+    std::vector<State> layout_states;
+    std::vector<std::string> layout_ids;
+    std::string app_glyph;
+    std::array<std::string, 3> labels;  // minimize, maximize or restore, close
+    float width = 0;
+    bool visible = false, window_controls = false, maximized = false;
+
+    static std::string window_button(const char* id, const char* part, const char* icon) {
+        return std::string("<button id=\"") + id + "\" class=\"title-bar-button window-control " + part +
+            " has-icon\">" + glyph_markup(icon) + "</button>";
+    }
+
+    static const Control& control(const Options& options, std::string_view id) {
+        return *std::find_if(options.controls.begin(), options.controls.end(),
+            [&](const auto& candidate) { return candidate.id == id; });
+    }
+
+    void attach(Rml::ElementDocument& document, const Options& options, const std::vector<State>& states,
+            float ratio) {
+        for (const char* id : {title_bar_id, window_minimize_id, window_maximize_id, window_close_id})
+            if (document.GetElementById(id))
+                throw std::runtime_error(std::string("Reserved workbench element ID: ") + id);
+        auto element = document.CreateElement("div");
+        element->SetId(title_bar_id);
+        element->SetClass("workbench-title-bar", true);
+        root = document.AppendChild(std::move(element));
+        root->SetInnerRML("<span class=\"title-bar-app-icon\" aria-hidden=\"true\" />"
+            "<span class=\"title-bar-spacer\" /><div class=\"title-bar-layout\" role=\"group\" />"
+            "<div class=\"title-bar-window\">" + window_button(window_minimize_id, "window-minimize", "$(minimize)") +
+            window_button(window_maximize_id, "window-maximize", "$(crop_square)") +
+            window_button(window_close_id, "window-close", "$(close)") + "</div>");
+        app_icon = child_with_class(root, "title-bar-app-icon");
+        layout = child_with_class(root, "title-bar-layout");
+        window_group = child_with_class(root, "title-bar-window");
+        minimize = document.GetElementById(window_minimize_id);
+        maximize = document.GetElementById(window_maximize_id);
+        close = document.GetElementById(window_close_id);
+        show_app_icon();
+        rebuild_layout(options, states);
+        window_group->SetClass("hidden", !window_controls);
+        const bool restore = std::exchange(maximized, false);
+        set_maximized(restore);
+        set_labels(std::exchange(labels, {}));
+        if (width > 0) set_px(root, "width", width * ratio);
+        if (!visible) root->SetProperty("display", "none");
+    }
+
+    void show_app_icon() {
+        app_icon->SetInnerRML(glyph_markup(app_glyph));
+        if (app_glyph.empty()) app_icon->SetProperty("display", "none");
+        else app_icon->RemoveProperty("display");
+    }
+
+    void rebuild_layout(const Options& options, const std::vector<State>& states) {
+        std::string markup;
+        for (const auto& id : layout_ids) {
+            const auto& glyph = control(options, id).glyph;
+            markup += "<button id=\"" + escaped(title_bar_control(id)) +
+                "\" class=\"title-bar-button title-bar-layout-control" + (glyph_is_icon(glyph) ? " has-icon" : "") +
+                "\">" + glyph_markup(glyph) + "</button>";
+        }
+        layout->SetInnerRML(markup);
+        layout_buttons.clear();
+        for (const auto& id : layout_ids) layout_buttons.push_back(layout->GetElementById(title_bar_control(id)));
+        layout_states.assign(layout_ids.size(), {});
+        sync_layout(options, states, true);
+    }
+
+    // Each layout control shows its registered control's label and enabled and selected states.
+    void sync_layout(const Options& options, const std::vector<State>& states, bool force = false) {
+        for (std::size_t i = 0; i < layout_ids.size(); ++i) {
+            const auto index = static_cast<std::size_t>(&control(options, layout_ids[i]) - options.controls.data());
+            const auto& state = states[index];
+            apply_state(layout_buttons[i], layout_states[i], {state.label, state.enabled, state.selected, true}, force);
+            layout_states[i] = {state.label, state.enabled, state.selected, true};
+        }
+    }
+
+    void set_maximized(bool value) {
+        if (maximized == value) return;
+        maximized = value;
+        maximize->SetInnerRML(glyph_markup(value ? "$(filter_none)" : "$(crop_square)"));
+    }
+
+    void set_labels(std::array<std::string, 3> next) {
+        Rml::Element* const buttons[] = {minimize, maximize, close};
+        for (std::size_t i = 0; i < next.size(); ++i) {
+            if (labels[i] == next[i]) continue;
+            buttons[i]->SetAttribute("aria-label", next[i]);
+            buttons[i]->SetAttribute("title", next[i]);
+        }
+        labels = std::move(next);
+    }
+
+    bool owns(const Rml::Element* element) const { return root && belongs_to(element, root); }
+};
+
 }
 
 struct Workbench::Impl final : Rml::EventListener {
     Options options;
+    GLFWwindow* window;
+    std::unique_ptr<TitleBarFrame> title_frame;
+    TitleBarMount title_bar;
     Frame frame;
     WorkbenchSystem system;
     WindowAccessibility accessibility;
@@ -878,7 +995,7 @@ struct Workbench::Impl final : Rml::EventListener {
     }
 
     Impl(GLFWwindow* window, Options configuration)
-        : options(std::move(configuration)), system(window, options.log), accessibility(window),
+        : options(std::move(configuration)), window(window), system(window, options.log), accessibility(window),
           icon_instancer(options.build_icon, frame.icon_revision), states(options.controls.size()) {
         use_theme(frame);
     }
@@ -911,6 +1028,11 @@ struct Workbench::Impl final : Rml::EventListener {
         if (auto* item = status.element(id, true)) return item;
         if (id == toolbar_overflow_id && toolbar_more && toolbar_more->IsVisible(true)) return toolbar_more;
         for (auto* button : activity_buttons) if (button && button->GetId() == id) return button;
+        if (title_bar.visible) {
+            for (auto* button : {title_bar.minimize, title_bar.maximize, title_bar.close})
+                if (button->GetId() == id) return button->IsVisible(true) ? button : nullptr;
+            for (auto* button : title_bar.layout_buttons) if (button->GetId() == id) return button;
+        }
         for (const auto& [mount, header] : headers) {
             if (!header.visible) continue;
             for (auto* button : header.buttons) if (button && button->GetId() == id) return button;
@@ -1220,6 +1342,13 @@ struct Workbench::Impl final : Rml::EventListener {
         if ((type == "mouseout" || type == "blur") && hover == button) hover = nullptr;
     }
 
+    void act_on_window(Rml::Element* button) {
+        if (button == title_bar.minimize) glfwIconifyWindow(window);
+        else if (button == title_bar.maximize && glfwGetWindowAttrib(window, GLFW_MAXIMIZED)) glfwRestoreWindow(window);
+        else if (button == title_bar.maximize) glfwMaximizeWindow(window);
+        else if (button == title_bar.close) glfwSetWindowShouldClose(window, GLFW_TRUE);
+    }
+
     void ProcessEvent(Rml::Event& event) override {
         if (event.GetCurrentElement() != document) return;
         if (auto* item = status.handle(event)) {
@@ -1240,6 +1369,19 @@ struct Workbench::Impl final : Rml::EventListener {
                 return;
             }
             if (target->GetTagName() != "button") continue;
+            if (title_bar.owns(target)) {
+                const auto at = std::find(title_bar.layout_buttons.begin(), title_bar.layout_buttons.end(), target);
+                if (at != title_bar.layout_buttons.end()) {
+                    const auto index = static_cast<std::size_t>(at - title_bar.layout_buttons.begin());
+                    observe_button(event, target, commands, title_bar.layout_ids[index]);
+                    return;
+                }
+                const auto& type = event.GetType();
+                if (type == "click" && target->IsVisible(true)) act_on_window(target);
+                if (type == "mouseover" || type == "focus") hover = target;
+                if ((type == "mouseout" || type == "blur") && hover == target) hover = nullptr;
+                return;
+            }
             if (target == toolbar_more || std::find(buttons.begin(), buttons.end(), target) != buttons.end() ||
                 std::find(activity_buttons.begin(), activity_buttons.end(), target) != activity_buttons.end()) {
                 observe_button(event, target, commands, target->GetId());
@@ -1360,6 +1502,7 @@ void Workbench::start(std::unique_ptr<RenderBackend> backend) {
     auto& p = *impl_;
     if (runtime_in_use.exchange(true)) throw std::logic_error("A workbench already owns the RmlUi runtime");
     p.claimed = true;
+    if (p.options.title_bar == TitleBar::Custom) p.title_frame = std::make_unique<TitleBarFrame>(p.window);
     p.backend = backend ? std::move(backend) : std::make_unique<OpenGlBackend>();
     Rml::SetSystemInterface(&p.system);
     Rml::SetRenderInterface(&p.backend->render_interface());
@@ -1428,6 +1571,8 @@ bool Workbench::reload() {
             throw std::runtime_error("The workbench reserves the rmlui-collection element");
         auto headers = p.headers;
         for (auto& [mount, header] : headers) header.attach(*candidate, mount, p.frame);
+        auto title_bar = p.title_bar;
+        title_bar.attach(*candidate, p.options, p.states, p.frame.framebuffer_scale);
         auto* activity_slot = rail->GetElementById("activity-views");
         if (!activity_slot) {
             Rml::ElementList slots;
@@ -1508,6 +1653,7 @@ bool Workbench::reload() {
         p.buttons = std::move(buttons);
         p.activity_buttons = std::move(activity_buttons);
         p.headers = std::move(headers);
+        p.title_bar = std::move(title_bar);
         p.sashes.clear();
         p.interactive_sashes.clear();
         p.last_sash_active_id.clear();
@@ -1761,22 +1907,98 @@ Rect Workbench::place_command_center(const Rect& slot, const CommandCenterLabels
         throw std::invalid_argument("Invalid command center slot");
     p.top_bar_bottom = std::clamp(slot.y + slot.height, 0.f, static_cast<float>(p.frame.height));
     const auto scale = p.frame.scale;
-    if (slot.width < command_center_min_width * scale || slot.height < 24 * scale) {
+    const float height = design_metric(*p.document, "--size-control") * scale;
+    if (slot.width < command_center_min_width * scale || slot.height < height) {
         hide_view_header(command_center_mount);
         return {};
     }
-    const bool compact = slot.width < 272 * scale;
-    const float width = std::min(slot.width, (compact ? 148.f : 288.f) * scale);
+    const float width = std::min(slot.width, std::max(command_center_min_width * scale,
+        std::min(p.frame.width * command_center_share, command_center_max_dp * scale)));
+    const bool compact = width < command_center_compact_dp * scale;
     const float x = std::clamp((p.frame.width - width) / 2, slot.x, slot.x + (slot.width - width));
-    const float y = slot.y + (slot.height - 24 * scale) / 2;
+    const float y = slot.y + (slot.height - height) / 2;
     std::vector<ViewHeaderItem> items;
     items.reserve(2);
     items.emplace_back(ViewHeaderAction::Command, quick_open, std::string(labels.quick_open), 0, false, quick_open_enabled);
     items.emplace_back(ViewHeaderAction::Command, command_palette, std::string(labels.command_palette), 0, false, palette_enabled);
     if (compact) items.front().glyph = labels.compact_search;
-    items.back().glyph = ">";
+    items.back().glyph = "$(chevron_right)";
     place_view_header(items, x, y, width, slot.y + slot.height - y, command_center_mount);
+    // The search part shows a search icon before its label. A rebuilt header writes the label alone, so the icon goes
+    // back in whenever it is missing.
+    auto* search = p.headers.find(command_center_mount)->second.buttons.front();
+    if (!search->GetNumChildren() || !search->GetChild(0)->IsClassSet("icon")) {
+        const auto label = compact && !labels.compact_search.empty() ? labels.compact_search : labels.quick_open;
+        search->SetInnerRML(label_markup("$(search)") + escaped(label));
+        p.context->Update();
+    }
     return view_header_bounds(command_center_mount);
+}
+
+std::string title_bar_control(std::string_view control) {
+    return std::string(title_bar_id) + "-" + std::string(control);
+}
+
+float Workbench::place_title_bar(const TitleBarContent& content,
+        const std::function<std::string(std::string_view)>& translate) {
+    auto& p = *impl_;
+    auto& bar = p.title_bar;
+    // Unknown icons and controls throw before any state changes.
+    glyph_markup(content.app_icon);
+    for (const auto& id : content.layout_controls)
+        if (!p.find_control(id)) throw std::invalid_argument("Unknown title bar layout control: " + id);
+    const auto text = [&](const char* source) { return translate ? translate(source) : std::string(source); };
+    const bool custom = p.title_frame && p.title_frame->active();
+    const bool maximized = custom && p.title_frame->maximized();
+    if (bar.app_glyph != content.app_icon) {
+        bar.app_glyph = content.app_icon;
+        bar.show_app_icon();
+    }
+    if (bar.layout_ids != content.layout_controls) {
+        if (p.focused && bar.layout && belongs_to(p.context->GetFocusElement(), bar.layout)) clear_focus();
+        if (belongs_to(p.hover, bar.layout)) p.hover = nullptr;
+        bar.layout_ids = content.layout_controls;
+        bar.rebuild_layout(p.options, p.states);
+    } else bar.sync_layout(p.options, p.states);
+    if (bar.window_controls != custom) {
+        bar.window_controls = custom;
+        bar.window_group->SetClass("hidden", !custom);
+    }
+    bar.set_maximized(maximized);
+    bar.set_labels({text("Minimize"), text(maximized ? "Restore" : "Maximize"), text("Close")});
+    bar.maximize->SetClass("hover", custom && p.title_frame->maximize_hovered());
+    if (!bar.visible) {
+        bar.root->RemoveProperty("display");
+        bar.visible = true;
+    }
+    bar.width = static_cast<float>(p.frame.width);
+    set_px(bar.root, "width", bar.width * p.frame.framebuffer_scale);
+    p.context->Update();
+
+    const float height = p.element_bounds(bar.root).height;
+    const auto app = p.element_bounds(bar.app_icon);
+    const float left = app.width > 0 ? app.x + app.width : 0.f;
+    float right = static_cast<float>(p.frame.width);
+    for (auto* group : {bar.layout, bar.window_group}) {
+        const auto box = p.element_bounds(group);
+        if (box.width > 0) right = std::min(right, box.x);
+    }
+    const auto center = place_command_center({left, 0, std::max(0.f, right - left), height}, content.labels,
+        content.quick_open_enabled, content.palette_enabled);
+    if (custom) {
+        // On Windows a GLFW window's coordinates are client pixels, so the bounds serve the frame unchanged.
+        TitleBarGeometry geometry;
+        geometry.bar_height = height;
+        geometry.minimize = p.element_bounds(bar.minimize);
+        geometry.maximize = p.element_bounds(bar.maximize);
+        geometry.close = p.element_bounds(bar.close);
+        if (center.width > 0) geometry.interactive.push_back(center);
+        for (auto* button : bar.layout_buttons) geometry.interactive.push_back(p.element_bounds(button));
+        p.title_frame->set_geometry(std::move(geometry));
+        p.title_frame->set_dark(
+            p.theme_type == ColorThemeType::Dark || p.theme_type == ColorThemeType::HighContrastDark);
+    }
+    return height;
 }
 
 std::vector<CommandCenterAction> Workbench::take_command_center_actions() {
@@ -1816,6 +2038,7 @@ bool Workbench::contains(float x, float y) const {
     }
     if (p.activity_supplied && hit(p.element_bounds(p.activity_element))) return true;
     if (hit(p.button_bounds(p.toolbar_title)) || hit(p.button_bounds(p.toolbar_more))) return true;
+    if (p.title_bar.visible && hit(p.element_bounds(p.title_bar.root))) return true;
     if (hit(p.status.bounds(p.frame.framebuffer_scale))) return true;
     for (const auto& [mount, header] : p.headers)
         if (header.visible && hit(p.element_bounds(header.root))) return true;
@@ -2536,6 +2759,12 @@ void Workbench::publish_accessibility(AccessibilityFrame host) {
     if (p.toolbar_visible && p.toolbar.height > 0) {
         host.controls.emplace_back("toolbar", "", p.toolbar_caption, AccessibleRole::Toolbar, p.toolbar);
         describe(p.toolbar_more, "toolbar");
+    }
+    if (p.title_bar.visible) {
+        host.controls.emplace_back("titlebar", "", "", AccessibleRole::Group, p.element_bounds(p.title_bar.root));
+        for (auto* button : p.title_bar.layout_buttons) describe(button, "titlebar");
+        for (auto* button : {p.title_bar.minimize, p.title_bar.maximize, p.title_bar.close})
+            describe(button, "titlebar");
     }
     for (std::size_t i = 0; i < p.options.controls.size(); ++i) {
         if (!p.visible(i)) continue;

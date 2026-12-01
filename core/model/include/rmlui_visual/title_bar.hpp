@@ -23,4 +23,9 @@ struct TitleBarGeometry {
 
 TitleBarRegion hit_test_title_bar(const TitleBarGeometry& geometry, float x, float y);
 
+// The client rectangle a window without a caption takes from its proposed window rectangle (WM_NCCALCSIZE): all of
+// it, or, when maximized, all of it inset on every side by the resize frame, which a maximized window extends past
+// its monitor.
+Rect caption_free_client_area(const Rect& window, bool maximized, float frame);
+
 }

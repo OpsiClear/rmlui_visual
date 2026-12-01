@@ -21,6 +21,7 @@ add_library(rmlui_visual_workbench STATIC
   src/quick_pick_view.cpp
   src/rml_panes.cpp
   src/status_bar_view.cpp
+  src/title_bar_frame.cpp
   src/view_stack.cpp
   src/widget_manager.cpp
   src/widgets.cpp
@@ -38,7 +39,7 @@ target_include_directories(rmlui_visual_workbench PUBLIC
 target_include_directories(rmlui_visual_workbench PRIVATE src "${icon_generated}" "${rmlui_source}/Backends")
 target_link_libraries(rmlui_visual_workbench PUBLIC rmlui_visual::extensions PRIVATE RmlUi::Core glfw OpenGL::GL)
 if(WIN32)
-  target_link_libraries(rmlui_visual_workbench PRIVATE uiautomationcore oleaut32 comctl32 user32)
+  target_link_libraries(rmlui_visual_workbench PRIVATE uiautomationcore oleaut32 comctl32 dwmapi user32)
 endif()
 if(MSVC)
   target_compile_options(rmlui_visual_workbench PRIVATE /utf-8)

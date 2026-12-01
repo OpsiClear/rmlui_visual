@@ -94,17 +94,6 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
     background-color: var(--vscode-scrollbarSlider-activeBackground); }
 #tooltip { z-index: 1; }
 .keyboard-navigation .workbench-view-header button:focus { border-color: var(--vscode-focusBorder); }
-.workbench-view-header.command-center { overflow: hidden; padding: 0; background-color: transparent; border-width: 0; }
-.workbench-view-header.command-center .view-header-row { flex-wrap: nowrap; }
-.workbench-view-header.command-center button { height: var(--size-row); line-height: var(--line-row); margin: 0;
-    font-size: var(--font-small); border: var(--border-width) var(--vscode-commandCenter-border); border-radius: 0;
-    text-align: center; background-color: var(--vscode-commandCenter-background);
-    color: var(--vscode-commandCenter-foreground); }
-.workbench-view-header.command-center button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
-.workbench-view-header.command-center button:last-child { border-radius: 0 var(--radius) var(--radius) 0;
-    margin-left: 0; border-left-width: 0; }
-.workbench-view-header.command-center button:hover { background-color: var(--vscode-commandCenter-activeBackground); }
-.keyboard-navigation .workbench-view-header.command-center button:focus { border-color: var(--vscode-focusBorder); }
 .workbench-view-drop { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 2;
     border: var(--border-indicator) var(--vscode-focusBorder);
     background-color: var(--vscode-list-activeSelectionBackground); }
