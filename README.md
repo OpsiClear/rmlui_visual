@@ -1738,11 +1738,19 @@ Ctrl+Shift+P open the Command Palette. Ctrl+Z undoes and Ctrl+Shift+Z redoes.
 `palette`. The viewport's tab splits from its context menu or when it is
 dragged to its group's edge. The Viewport action in the View menu and the
 palette opens the viewport's tab again after it was closed, or selects and
-focuses it. Rename Object and Set Color from the palette ask for the name or
-the color in the Quick Pick. A refused palette or menu run, prompt or
-Properties commit shows its reason as an alert in the status bar, a
-`StatusItem` with `alert` set, until a click dismisses it, a run applies or
-the undo state changes.
+focuses it. The interim Canvas Diagnostics action, in the View menu and the
+palette, opens an editor tab with the canvas's diagnostics scene, or selects
+and focuses it (see [Canvas](#canvas)). The studio passes the canvas's
+controls to `publish_accessibility()` and routes their requests to it. When
+the workbench takes keyboard input, through a focused control or the open
+Quick Pick, a content element other than a field loses keyboard focus, so the
+canvas reports the loss, and it gets the focus back when the workbench lets go
+unless the content focused something else meanwhile. A field keeps its focus,
+so a command run meanwhile commits its draft first. Rename Object and Set
+Color from the palette ask for the name or the color in the Quick Pick. A
+refused palette or menu run, prompt or Properties commit shows its reason as
+an alert in the status bar, a `StatusItem` with `alert` set, until a click
+dismisses it, a run applies or the undo state changes.
 
 The File menu and the palette hold New (Ctrl+N), Open (Ctrl+O), Save (Ctrl+S)
 and Save As (Ctrl+Shift+S), and the File menu holds Exit. They are plain
@@ -1797,9 +1805,11 @@ and then a wait for input, so it never spins. Input wakes the loop by itself.
 The `JobSystem` wake callback and the window's refresh, size, framebuffer
 size, content scale, focus and close callbacks post an empty event. A frame
 places the editor groups after dispatching its input and ticking the modules,
-so a viewport renders what that frame changed. While the editor tab's menu
-holds the Quick Pick, the studio neither places the Quick Pick nor takes its
-result.
+so a viewport renders what that frame changed. The Canvas Diagnostics view
+applies its canvas's events before the content's update, so the frame that
+takes them draws them, and an unchanged view asks for no frame. While the
+editor tab's menu holds the Quick Pick, the studio neither places the Quick
+Pick nor takes its result.
 
 ```sh
 build-dawn/Release/rmlui_visual_studio examples/notes/resources/IBMPlexSans-Regular.ttf
@@ -1833,11 +1843,16 @@ parent, the viewport draws the cube where each time puts it and the studio
 idles between times, driven edits and drags are refused while undriven ones
 apply, undo and redo cross the keys, a save writes format 2 and opens again,
 Delete takes the cube's channel in one step, and with two sequences the first
-drives. Last, it runs New, Open, Save, Save As and Exit with
+drives. Then it runs New, Open, Save, Save As and Exit with
 their questions on files in a temporary directory, including a newer, a
 damaged and a dangling-reference file, the version 2 fixture, which opens
 without an alert and saves back to the same bytes, a failed save, a draft
 committed before the command, and loads that land while the user works.
+Last, it opens Canvas Diagnostics from the palette and checks its clip, tick
+and playhead colors, that it idles, a click that selects, Ctrl+wheel about the
+pointer, the published list and items, the arrows and Enter, keyboard focus
+moving to a toolbar control and to the palette and back, routed accessibility
+requests and a theme switch in one frame.
 
 ## View and command contributions
 
@@ -2060,6 +2075,217 @@ neither place the Quick Pick nor take its result. The controller keeps a
 pointer to the workbench while the menu is open, so destroy the controller, or
 stop calling `editor_menu_open()`, before the workbench goes.
 
+## Canvas
+
+`core/canvas` builds `rmlui_visual::canvas`, a static library for drawing
+thousands of simple items in a zoomable plane: rectangles, rounded rectangles,
+polylines, curves, diamond markers and text runs, with hit testing, input
+events, item widgets and accessibility. It is built whenever the workbench is
+and links it, and it is not installed: link `rmlui_visual::canvas` from a
+target in the same build. Its consumers today are interim. The example's
+`--check` and the studio show the diagnostics scene of
+`rmlui_visual/canvas_diagnostics.hpp` (`show_canvas_diagnostics()`,
+`set_diagnostic_playhead()`) in a "Canvas Diagnostics" editor view, and those
+go when a real consumer arrives.
+
+Construct a `Canvas` with a parent element in a document and an ID without a
+`/`. It appends its own element, which is `position: relative` and
+`overflow: hidden`, and the destructor removes it. Size the element with RCSS.
+A canvas whose element RmlUi destroyed is detached: it stays safe to use and
+destroy and draws nothing. The canvas clips its own drawing to its element. A
+CSS transform on the canvas or an ancestor is not supported, and CSS opacity
+does not apply to its drawing.
+
+### Layers and items
+
+`set_layer(name, order, items)` replaces a layer with an immutable
+`CanvasLayer`, a `shared_ptr<const vector<CanvasItem>>`, as collections take
+snapshots. Replace the pointer only when the items change. Layers draw in
+ascending order, then by name, and items in vector order. Item IDs are unique
+across all layers. `set_layer()` throws `std::invalid_argument` for an empty
+name, a null layer, an empty or duplicate item ID, a wrong point count, a
+non-finite point or size, a negative size or an unknown color ID, and keeps
+the previous items. `remove_layer()` drops one. Put fast-changing items, such
+as a playhead or a drag preview, in a small layer of their own.
+
+An item's `points` are in content coordinates: two opposite corners for
+`Rect`, `RoundedRect` and `Text`, two or more points for `Polyline`, start,
+two controls and end for `Bezier`, and the centre for `Marker`. Stroke widths
+(`CanvasStyle::stroke_dp`), `radius_dp` and a marker's `size_dp` are in dp and
+keep their size under zoom. Rects are snapped to whole device pixels and drawn
+with hard edges. Rounded rectangles, markers, polylines and curves get a
+feathered edge one device pixel wide. `set_selection()` names the selected
+items, which draw with `selected_fill` and `selected_stroke`.
+
+### The view
+
+`CanvasView` maps content to view coordinates: content `(x, y)` shows at
+`((x - origin.x) * scale_x, (y - origin.y) * scale_y)` dp from the top-left
+of the content box, so x and y zoom independently. `to_view()` and
+`to_content()` convert points, `zoom_x_at()` and `zoom_y_at()` zoom about a
+view coordinate, and `pan()` moves the content by a view distance. Scales are
+clamped to `canvas_min_scale` (1e-6) and `canvas_max_scale` (1e6), and
+`set_view()` throws `std::invalid_argument` for a non-finite origin or a scale
+outside them. Content coordinates are doubles, so large content coordinates
+keep their precision.
+
+The canvas builds its meshes in 512-pixel tiles (`canvas_tile_px`) per layer,
+for the tiles that meet the visible content box grown by `canvas_cull_margin`
+(64 dp). A change of the origin only moves the built tiles. A change of a
+scale or of the dp ratio rebuilds the visible tiles. A replaced layer rebuilds
+its own tiles, and a selection change the tiles of the items it changed.
+
+### Text
+
+A `Text` item draws one line of UTF-8 in the canvas element's font family, in
+its fill color. Its size is `size_dp`, fixed under zoom, drawn at
+`round(size_dp * ratio)` pixels clamped to 6 to 96. Glyphs come from RmlUi's
+font engine at that pixel size and are never scaled. Each pixel size adds a
+font atlas that RmlUi keeps for the process, so a canvas keeps at most eight
+sizes per dp ratio, and an item that needs a ninth uses the nearest kept size.
+A run starts at its rectangle's left edge, is centred on its height and is
+elided with "…" to its width; a rectangle narrower than the ellipsis draws
+nothing. The font engine draws one glyph per code point without shaping. A
+family without a font face draws no text and logs one warning.
+
+### Theme colors
+
+Item colors are VS Code color IDs, such as `charts.blue`, never values.
+`set_layer()` refuses an ID that `vscode_color_registry()` lacks. Each rendered
+frame the canvas reads the IDs in use from its element's `--vscode-*`
+variables, so a theme change, a customization or a host's own value for a
+variable draws in the frame it takes effect, and rebuilds every tile only when
+a value changed. Start the content document with
+`Workbench::theme_stylesheet()` and replace it after a theme change, as the
+studio does. An ID the theme leaves unset draws nothing. A variable the
+element does not have, or one RmlUi cannot resolve, is read again only after
+the document's style sheets or the canvas element's own properties change, so
+it logs once per sheet. When the theme gives `contrastBorder` a color, as only
+high-contrast themes do, filled rects, rounded rectangles and markers draw a
+1 dp outline in it, and selected ones in `contrastActiveBorder` when that has a
+color.
+
+### Stats
+
+`stats()` returns the last rendered frame's `CanvasStats`: `visible_tiles`,
+`tiles_built`, `items_built`, `vertices_built` and `draws`; `strings_generated`
+and `text_sizes`; `text_size_fallbacks`, the text lookups that took the nearest
+kept size, and `dropped_items`, the items left out at the vertex cap, both
+summed over the drawn tiles; `deferred_tiles`, visible tiles left undrawn
+because a font atlas changed while the frame built them; `colors_resolved`,
+the `--vscode-*` variables the frame read (the IDs in use and the two contrast
+borders); and `widgets`, the widget containers on the canvas. A frame with
+deferred tiles asks its context for another update, so read the content
+context's `GetNextUpdateDelay()` when waiting for events. Tests count work
+through these fields instead of timing it.
+
+One mesh holds at most `canvas_max_mesh_vertices` (1,048,576) vertices, below
+Dawn's buffer limit. A tile that would pass it draws the items that fit, counts
+the rest in `dropped_items` and logs one warning, "Canvas tile exceeds the
+vertex limit: <canvas ID>", per `set_layer()` of that layer.
+
+### Hit testing and events
+
+`hit(view)` returns the topmost hit-testable item at a view point, by layer
+order then item order: inside a rect, rounded rectangle or text rectangle,
+snapped as drawn, or within `canvas_hit_slop` (3 dp) of a marker, polyline or
+curve. `hit_rect(view)` returns every hit-testable item whose bounds meet a
+view rectangle, in drawing order, and `item_bounds(id)` an item's bounds in
+view dp. Points outside the visible content box hit nothing. Set
+`hit_testable` to false for labels and decorations.
+
+The canvas reports input and never acts on it. Drain `take_events()` each
+frame. Each `CanvasEvent` carries view and content points, computed with the
+view as RmlUi dispatched it, the item it captured and the modifiers:
+- `Down` for a press of any button, with the topmost item. The primary
+  button's `Drag` follows once the pointer leaves `canvas_drag_slop` (3 dp),
+  and goes on outside the canvas until the release.
+- `Up` ends every press. `cancelled` is set when the press ended without a
+  release over the live canvas: the canvas lost keyboard focus, was hidden or
+  removed, or RmlUi sent the release elsewhere. Revert what the gesture
+  changed instead of committing it.
+- `Click` follows an `Up` without a drag within the slop, with `clicks` 2 for
+  the second click of a double click on the same item.
+- `Move` reports the item under the pointer while no press is in progress, and
+  `left` set when the pointer leaves the canvas. A change of the view under a
+  still pointer gives no `Move`, so call `hit()` after changing the view.
+- `Wheel` with RmlUi's wheel deltas in lines. It does not scroll the document.
+- `Activate` for Enter on the focused item, and `Key` for every other key the
+  canvas element receives while it has keyboard focus.
+- `Focus` when the canvas element gains keyboard focus, or loses it with
+  `left` set, and when an accessibility request moves item focus.
+
+An event keeps the item ID it captured, so check the ID against your data
+when acting on it.
+
+`rmlui_visual/canvas_navigation.hpp` has the view-changing part of a host's
+input. Keep one `CanvasNavigation` per canvas and pass each event to
+`navigate_canvas()` before your own handling. It zooms the axes that
+`zoom_x` and `zoom_y` allow about the pointer on Ctrl+wheel, by `zoom_step`
+per line, pans by `wheel_step` dp per line on a wheel without Ctrl
+(horizontally with Shift), and pans with a primary drag that starts on empty
+space while `drag_pans` is set. It returns true for the events it consumed: a
+navigation wheel and the `Drag` and `Up` events of its pan. A `Down` is never
+consumed, and an `Up`, cancelled or not, ends the pan where it is. Selection
+and item focus stay yours.
+
+### Keyboard navigation
+
+Items with an `accessible_name` are reachable from the keyboard. The canvas
+never moves item focus on a key by itself, so choose the keys: call
+`neighbour(from, key)` with Left, Right, Up, Down, Home or End to find the
+next item and `focus_item()` to move there. `focused_item()` names the item.
+Item focus queues no `Focus` event, because you moved it. The canvas does not
+draw item focus: draw your own highlight at `item_bounds()` in the theme's
+`focusBorder` color.
+
+### Widgets
+
+Set `CanvasItem::widget` and call `set_widget_builder()` for a real RmlUi
+element over an item, such as a text field. The canvas calls the builder when
+the item becomes visible, with a container div placed over the item's pixels,
+and removes the container when the item leaves the visible area, unless the
+container holds focus, and when the item goes. The canvas places the
+containers during the context's update, so call nothing per frame. They follow
+the content box of the last layout, so a frame that moves or resizes the
+canvas places them one frame late. The builder may not call `set_layer()`,
+`remove_layer()` or `set_widget_builder()`, which then throw
+`std::logic_error`, and may not destroy the canvas. An exception that leaves
+the builder is logged once as an RmlUi error with the item's ID, and the item
+is built again only after its layer is replaced or the builder changes.
+
+### Accessibility
+
+Call `describe_accessibility(frame, parent, framebuffer_scale)` while building
+the `AccessibilityFrame` you pass to `publish_accessibility()`. It appends the
+list `host/canvas/<id>` and one list item per visible item with an accessible
+name, `host/canvas/<id>/item/<item id>`, selected as `set_selection()` says,
+focusable and invokable, with bounds in the frame's logical pixels: framebuffer
+pixels divided by `framebuffer_scale`. While the canvas element has keyboard
+focus, `frame.focused` names the focused item, or the list. Pass the requests
+from `take_accessibility_requests()` whose IDs start with `host/canvas/` to
+`handle_accessibility()`. Focus, Select, AddSelection and RemoveSelection on an
+item move item focus there and keyboard focus to the canvas element and queue
+a `Focus` event; you own the selection, so apply it from that event. Invoke
+queues `Activate`. Focus on the list focuses the canvas element.
+
+RmlUi keeps one focus element per context. A host with a content context
+beside the workbench's blurs the content context's focus when keyboard input
+moves to the workbench, or the canvas keeps reporting focus. The studio does
+this when the workbench takes keyboard input, a focused control or the open
+Quick Pick, and gives the canvas its focus back when the workbench lets go.
+Clear the workbench's focus with `clear_focus()` when a request focuses the
+canvas.
+
+### OpenGL and Dawn
+
+The canvas draws the same picture on both renderers within a stated
+tolerance. RmlUi's OpenGL renderer draws into a 2-sample framebuffer and
+`DawnBackend` into a single-sample one, so the pixels a feathered edge crosses
+differ slightly. Text, snapped rects and every pixel farther than two device
+pixels from a feathered edge draw identically. The `canvas_backends` test
+compares the diagnostics scene on both renderers.
+
 ## Windows accessibility
 
 The workbench exposes its visible controls through Windows UI Automation.
@@ -2071,7 +2297,8 @@ controls supplied in an `AccessibilityFrame`. Use stable `host/` IDs, with
 the current document or view identity when a control can change targets.
 Submit parents before their children and route requests through the existing
 application actions. The open Quick Pick exposes its own dialog, field and
-choices while it owns input.
+choices while it owns input. A canvas publishes its items as host controls
+(see [Canvas](#canvas)).
 
 The Notes example includes a Windows `workbench_notes_accessibility_check`
 target. With the example's Command Palette open, pass its process ID to the

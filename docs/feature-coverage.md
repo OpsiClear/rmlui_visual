@@ -1,7 +1,7 @@
 # Feature coverage and roadmap
 
 Reviewed on 2026-12-01, after the first half of the creative tools timeline
-and animation phase (F1a). This page
+and animation phase (F1a) and its canvas. This page
 traces every requirement set for the project to its current state and orders
 the remaining work. It complements the approved
 [platform architecture design](superpowers/specs/2026-11-29-platform-architecture-design.md),
@@ -10,7 +10,8 @@ and its [deferred follow-ups](superpowers/plans/2026-11-29-platform-foundation-f
 and the [creative tools design](superpowers/specs/2026-12-01-creative-tools-design.md)
 with its completed [F0 plan](superpowers/plans/2026-12-01-creative-tools-f0.md),
 the [F1 design](superpowers/specs/2026-12-02-creative-tools-f1-design.md) and
-its completed [F1a plan](superpowers/plans/2026-12-02-creative-tools-f1a.md).
+its completed [F1a plan](superpowers/plans/2026-12-02-creative-tools-f1a.md) and
+[canvas plan](superpowers/plans/2026-12-02-creative-tools-f1-canvas.md).
 
 Status values: **Done** (implemented and tested), **Partial** (usable
 foundations, named gaps), **Planned** (designed, not built), **Not started**
@@ -20,10 +21,10 @@ foundations, named gaps), **Planned** (designed, not built), **Not started**
 
 | # | Requirement | Status | Evidence | What is missing |
 |---|---|---|---|---|
-| R1 | Stay a library that applications build on, not the application itself | Done | Nine `core/` targets; installed components `model`, `extensions`, `jobs`, `workbench`; README "Embed in an application" | Install `operators`, `project`, `animation` and `module` once their APIs settle |
+| R1 | Stay a library that applications build on, not the application itself | Done | Ten `core/` targets; installed components `model`, `extensions`, `jobs`, `workbench`; README "Embed in an application" | Install `operators`, `project`, `animation` and `module` once their APIs settle |
 | R2 | A workbench as clean as VS Code | Partial | Activity bar, sidebars, Panel, editor groups, Quick Pick, command center, status bar, settings and keybinding editors (see inventory below), drawn with VS Code 1.148.0's color themes, part sizes, title bar, menu bar and icon placement; Material Symbols icons; README "Theming and VS Code parity" | A recorded side-by-side comparison with VS Code (the hand checks of the parity plan's Task D8) |
 | R3 | Principled layout, spacing, sizing and color | Done | Metric tokens in `core/workbench/src/design_tokens.cpp` with VS Code's values (22dp rows and controls, 35dp part titles, 48dp activity bar, 16/24dp icons); every color read from a `--vscode-<id>` variable of VS Code's color registry; CTest `design_tokens_literals` rejects literals and role tokens; `design_metric()` for C++ geometry; theme switches checked in the example and the studio | — |
-| R4 | Project organized and abstracted ahead of time, with enforced boundaries | Done | `core/{model,operators,jobs,project,animation,extensions,workbench,gpu_dawn,module}`, `modules/{scene,inspector,viewport}` and `apps/studio`, each with private `src/`; the `boundaries` CTest rejects undeclared includes and unmapped directories in `core/` and `modules/`, RmlUi, GLFW and Dawn includes where they do not belong, and quoted includes that leave an app's `src/` | — |
+| R4 | Project organized and abstracted ahead of time, with enforced boundaries | Done | `core/{model,operators,jobs,project,animation,extensions,workbench,canvas,gpu_dawn,module}`, `modules/{scene,inspector,viewport}` and `apps/studio`, each with private `src/`; the `boundaries` CTest rejects undeclared includes and unmapped directories in `core/` and `modules/`, RmlUi, GLFW and Dawn includes where they do not belong, and quoted includes that leave an app's `src/` | — |
 | R5 | A written code style standard | Done | `CLAUDE.md` "Code style" and "Design tokens" | — |
 | R6 | Blender-level power without Blender's confusion | Partial | `core/operators`: a hierarchical `Document` with cascade removal, change detail, revision, colors, references with integrity checks and times; undoable operators with grouping, drag merging and a saved marker; declared parameter schemas that `describe()` and `list()` return, and `OperatorResult` with refusal reasons (61 `document` and 56 `operators` test cases); an `EvaluatedView` that shows values at a time, which every module reads through; operators registered in `ActionRegistry` so palette, menus and shortcuts share them, and the palette prompts for missing string, number, choice and color parameters. The studio runs the seven `scene` operators from the Outliner, Properties, viewport Ctrl+drag, toolbar, Command Palette, status bar and Ctrl+Z / Ctrl+Shift+Z, edits several selected objects at once in Properties ("Mixed" values, one undo step), refuses edits of animated values, and shows every refusal as a status bar alert | No "adjust last operation" panel; no written UX rules for discoverability and consistency |
 | R7 | Background work that never blocks the UI | Done | `core/jobs`: worker pool, progress, cancellation, completions only in `drain()`, a wake callback for hosts that wait for events (12 test cases); Notes Outline Checks and the studio's saves and loads use it | — |
@@ -55,10 +56,10 @@ What a host gets today, compared with VS Code. The README documents each item.
 | Extensions | `.rvis.json` packages v1–v7, live providers, native C provider modules, install, update and rollback, package browser | No marketplace |
 | Theming | VS Code color themes: built-in Dark 2026, Light 2026 and both high-contrast themes, VS Code theme files and unpacked theme extensions, color customizations, `theme_color()`, `--vscode-*` variables for host sheets, Windows contrast palettes; README guide and migration notes | No theme picker UI; no product icon themes |
 | Icons | Embedded Material Symbols subset (86 names) through `$(name)` glyphs and labels; `icon_font()` for other toolkits; manifest `activityIcon`; optional host icon provider with retained meshes | A name outside the subset needs `tools/material_symbols/subset.py` |
-| Accessibility | Windows UI Automation for buttons, tabs, collections and Quick Pick | No macOS or Linux accessibility |
+| Accessibility | Windows UI Automation for buttons, tabs, collections and Quick Pick, and canvas items as host controls | No macOS or Linux accessibility |
 | Localization | Host `Translate` callbacks; localized labels throughout | No bundled translations |
 | Platforms | OpenGL 3.3 path documented for Windows, Linux and macOS (4.1 core); opt-in Dawn path on Windows | Dawn off Windows (its SDK export is Windows/MSVC x64 only) |
-| Quality gates | 20 CTest tests (token literals, eight boundary checks, operators, document, evaluated_view, jobs, title_bar, icons, color_theme, theme_loader, extensions_manifest, property_panel, editor_views) plus example and Notes `--check` and the installed-SDK build; the Dawn build adds `gpu_dawn`, `module`, `scene`, `inspector`, `scale`, `project`, `animation`, `viewport` and `studio`, 29 in all; cost cases compare sizes (n against 8n) | No CI; Windows is the only platform exercised recently |
+| Quality gates | 21 CTest tests (token literals, eight boundary checks, operators, document, evaluated_view, jobs, title_bar, icons, color_theme, theme_loader, extensions_manifest, property_panel, editor_views, canvas) plus example and Notes `--check` and the installed-SDK build; the Dawn build adds `gpu_dawn`, `module`, `scene`, `inspector`, `scale`, `project`, `animation`, `viewport`, `studio` and `canvas_backends`, 31 in all; cost cases compare sizes (n against 8n) | No CI; Windows is the only platform exercised recently |
 
 ## Architecture spec coverage
 
@@ -70,7 +71,7 @@ What a host gets today, compared with VS Code. The README documents each item.
 | Goal 4: enforced module boundaries | Done | `core/`, `modules/` and `apps/` |
 | Goal 5: vertical slice (`viewport`, `inspector`, `studio`) | Done | `modules/{scene,inspector,viewport}`, `apps/studio` |
 | `Module` contract, derived from two real consumers | Done | `core/module`; `scene`, `inspector` and `viewport` use it |
-| Headless tests and boundary test | Done | 20 CTest tests; the Dawn build adds the headless `module`, `scene`, `inspector`, `scale`, `project` and `animation` |
+| Headless tests and boundary test | Done | 21 CTest tests; the Dawn build adds the headless `module`, `scene`, `inspector`, `scale`, `project` and `animation` |
 | Studio `--check` with pixel readback (skips without Vulkan) | Done | CTest `studio`; exits 77 without Vulkan |
 | `vispy_vulkan` changes (linkable runtime, external device, render to texture, C++ scene layer) | Not started | Phase 2, in that repository |
 
@@ -125,6 +126,34 @@ studio steps are named by their failure-message prefix in
 | `key_property()` | Done | `animation`: `key_property_refuses_in_order_with_an_empty_change`, `key_property_keys_the_channel_that_drives_the_value`, `key_property_grows_a_clip_to_the_sequence_end_or_the_next_clip`, `key_property_keys_beside_overlapping_clips`, `key_property_round_trips_and_undoes_at_random` | The other change builders, with their operators (F1b) |
 | The studio drives its view from the document's animation | Partial | The interim `StudioAnimation`; studio "Animation" keys a cube with a check-only operator and checks the Outliner, the viewport, refusals, undo, save and open | A timeline module with transport and key commands replaces the interim wiring (F1b) |
 
+## Creative tools F1 canvas coverage
+
+What the canvas of the timeline and animation phase delivered, as the
+[F1 design](superpowers/specs/2026-12-02-creative-tools-f1-design.md) and the
+[canvas plan](superpowers/plans/2026-12-02-creative-tools-f1-canvas.md) set it
+out. The README section "Canvas" documents each item. Test names are cases of
+the CTest test named first; example and studio steps are named by their
+failure-message prefix in `examples/workbench.cpp` and
+`apps/studio/src/studio_check.cpp`.
+
+| Canvas item | Status | Evidence | Left for later |
+|---|---|---|---|
+| `core/canvas`, built with the workbench and not installed, with its boundary entry | Done | `boundaries`; the example and the studio link it | Installing it once its API settles |
+| `CanvasView`: content in doubles, independent x and y scales, `to_view()`, `to_content()`, zoom about a point, pan | Done | `canvas`: `view_round_trips`, `zoom_keeps_the_anchor_and_y`, `zoom_y_keeps_the_anchor_and_x`, `zoom_clamps_to_the_minimum`, `pan_moves_the_content_with_the_drag`, `zoom_ignores_invalid_input`, `invalid_views_are_refused` | — |
+| Layers of immutable items, retained 512 px tiles, culling, snapped and feathered edges, self-clipping | Done | `canvas`: `bad_layers_are_refused`, `layers_draw_by_order_then_name`, `pan_translates_retained_tiles`, `culling_builds_only_visible_items`, `items_cross_tile_edges_without_seams`, `drawing_stays_inside_the_canvas`, `feathered_edges_have_coverage_levels`, `draws_far_from_the_origin`, `selection_rebuilds_its_tiles` | — |
+| The vertex cap and its one warning | Done | `canvas`: `dense_tile_stops_at_the_vertex_cap`, `dense_text_stops_at_the_vertex_cap`; `canvas_backends`: `dense_layers_on_dawn` | — |
+| Text: font-engine glyphs at their pixel size, at most eight sizes, elision | Done | `canvas`: `text_draws_in_the_document_font`, `text_is_generated_at_its_pixel_size`, `long_text_is_elided`, `text_sizes_stay_bounded`, `fractional_pan_moves_text_by_whole_pixels`, `new_glyphs_refresh_built_tiles`, `elision_keeps_code_points_and_marks`, `text_without_a_font_face_draws_nothing`, `zooming_creates_no_text_sizes` | Zoom-scaled text (F2) |
+| Theme colors as color IDs, read each frame; high-contrast outlines; dp ratio changes | Done | `canvas`: `rect_pixels_take_the_theme_color`, `theme_change_reaches_offscreen_tiles`, `high_contrast_outlines_items`, `selection_uses_selected_colors`, `dp_change_matches_a_fresh_canvas`, `theme_swaps_rebuild_only_for_used_colors`, `broken_variables_log_once_per_sheet`; `design_tokens_literals` scans the canvas sources | — |
+| Hit testing | Done | `canvas`: `hit_picks_the_topmost_item`, `hit_matches_drawn_pixels`, `hit_respects_clipping_and_cover`, `hit_costs_follow_nearby_items`, `item_boxes_match_drawn_half_pixels` | — |
+| Events: Down, Drag, Up with `cancelled`, Click with `clicks`, Move with its leave, Wheel, Key, Activate, Focus | Done | `canvas`: `pointer_events_report_content_points`, `capture_ends_with_the_gesture`, `wheel_is_reported_and_stopped`, `keys_are_reported_and_enter_activates`, `double_clicks_count_on_one_item`, `moves_report_hover_and_leave`, `moves_keep_their_order`, `hiding_queues_one_leave`, `focus_events_follow_the_element` | — |
+| `navigate_canvas()`: wheel zoom and pan, drag pan on empty space | Done | `canvas`: `navigation_zooms_about_the_pointer`, `navigation_reports_what_it_consumed`, `cancelled_drags_do_not_pan_further`; example and studio "Canvas" | — |
+| Keyboard navigation between items | Done | `canvas`: `neighbours_step_by_position_within_a_row`, `neighbour_steps_cost_the_row`; example and studio "Canvas" | The timeline's choice of item keys |
+| Item widgets for visible items | Done | `canvas`: `widgets_exist_only_for_visible_items`, `widget_follows_its_item_while_panning`, `focused_widget_survives_culling`, `mouse_down_on_a_widget_is_not_a_canvas_press`, `widget_builder_cannot_change_the_canvas`, `throwing_widget_builder_is_logged_once` | — |
+| Accessibility through the host frame | Done | `canvas`: `visible_named_items_are_published`, `publishing_costs_the_visible_items`, `focus_is_published_while_the_canvas_has_it`, `requests_map_to_events`, `list_focus_request_focuses_the_canvas`, `canvas_ids_cannot_collide`, `blurring_the_content_context_ends_the_focus_claim`; studio "Canvas" (published controls, routed requests, focus moving to the workbench and back) | — |
+| The same picture on OpenGL and Dawn | Done | `canvas_backends`: `same_picture_on_both_renderers`, `comparison_catches_real_differences` | — |
+| Cost at 10,000 items, counted | Done | `canvas`: `scale_10000_items` | — |
+| Interim consumers: the diagnostics scene, the example's and the studio's Canvas Diagnostics views | Partial | `canvas`: `diagnostics_scene_follows_its_contract`; example and studio "Canvas" | The timeline replaces them |
+
 ## Roadmap
 
 Each phase gets its own design or plan, then subagent-driven execution with
@@ -149,7 +178,7 @@ is P4 and F5 is P5. Each phase gets its own plan.
 | Phase | Status | Delivers | Waits for |
 |---|---|---|---|
 | F0 foundation | Done | Document hierarchy, change detail, revision, colors and `replace()`; versioned project files; multi-selection; operator schemas, `OperatorResult` and groups; palette prompts; module services and tick; editor-area views; viewport click and box selection with render on change; vector and color fields; studio New, Open, Save, Save As and Exit, a splittable viewport tab and on-demand redraw (see "Creative tools F0 coverage") | — |
-| F1 timeline and animation | In progress: F1a done (see "Creative tools F1a coverage") | `Ref` and `Time` values, the evaluated view, the canvas, keys and clips with their operators, transport actions, a timeline view, workspace pages (layout version 5) and persisted editor-area tabs; `ModuleContext::jobs` and `settings` with their first consumers | A canvas text spike, then its plan |
+| F1 timeline and animation | In progress: F1a and the canvas done (see "Creative tools F1a coverage" and "Creative tools F1 canvas coverage") | `Ref` and `Time` values, the evaluated view, the canvas, keys and clips with their operators, transport actions, a timeline view, workspace pages (layout version 5) and persisted editor-area tabs; `ModuleContext::jobs` and `settings` with their first consumers | The timeline's plan |
 | F2 node graph | Planned | Node types, typed ports, incremental evaluation on `jobs`, a canvas node editor | F1's shared base |
 | F3 real 3D renderer | Blocked | `viewport_vispy` on the shared device, mesh and volume from C++, move and hover viewport events | The renderer repository's owner agreeing to its five changes |
 | F4 video editing | Planned | Media assets, a decoder interface, job chunks and priorities, a viewer, playback, export | F1 |
@@ -276,5 +305,5 @@ is P4 and F5 is P5. Each phase gets its own plan.
 | P5 / F5 | Model providers (cloud, local or both); which operators the agent may run without confirmation; the context budget, the markdown subset and the confirmation UI |
 | P6 | Python version, and whether the interpreter is bundled or found on the system |
 | P7 | Decided: Material Symbols Outlined (Apache-2.0), as a static subset |
-| F1 | The canvas API (after the text spike), snapping, the curve editor and the page switcher |
+| F1 | Snapping, the curve editor, the page switcher and the timeline's item navigation keys |
 | After F0 | A native file dialog in place of the Quick Pick path prompt; numeric ranges and a "defaults to the context item" flag in operator schemas; whether the test renderer draws a color's alpha |
