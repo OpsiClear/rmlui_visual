@@ -255,6 +255,12 @@ OperatorResult ParameterPrompt::invoke(const ActionRegistry& actions, const Acti
         return done;
     }, translate_);
     if (!result || ran) return result;
+    // An operator whose poll threw is disabled without the exception's message, which an explicit poll returns for
+    // the host's log.
+    if (operators_.describe(target.id())) {
+        auto polled = operators_.poll(target.id(), {}, target.context());
+        if (!polled && !polled.error.empty()) return polled;
+    }
     const auto shown = actions.present({target});
     if (shown.empty() || shown.front().status.disabled_reason.empty())
         return refused(text("The command is not available."));

@@ -103,7 +103,8 @@ public:
     void cancel();
     // Invokes a captured palette or menu action, which may start this prompt through the registry's prompt. Returns
     // a refusal with the action's disabled reason when it cannot run, or with the message of an exception it threw,
-    // and otherwise done, whether the action ran or started a prompt.
+    // and otherwise done, whether the action ran or started a prompt. For an operator whose poll threw, the refusal
+    // carries the poll's message in its error, so a host logs it once per invocation and not on every frame.
     OperatorResult invoke(const ActionRegistry& actions, const ActionTarget& target);
 };
 

@@ -136,7 +136,8 @@ struct OperatorResult {
     bool done = false;
     std::string reason;                      // a full sentence when the run was refused
     std::vector<std::string> created;        // IDs the change created, in edit order
-    // The message of the exception that run_guarded() turned into this refusal, for the host's log. Empty otherwise.
+    // The message of the exception that a poll threw or that run_guarded() turned into this refusal, for the host's
+    // log. Empty otherwise.
     std::string error;
     explicit operator bool() const { return done; }
 };
@@ -186,12 +187,15 @@ public:
     void add(ActionDefinition definition, Execute execute, Poll poll = {}, MergeKey merge_key = {});
     bool remove(std::string_view id);
     std::optional<OperatorDescription> describe(std::string_view id) const;
-    // Sorted by ID.
+    // The declared operators, sorted by ID, so a tool built from the list never offers an operator without a
+    // schema. describe() also answers for an undeclared one, with declared false.
     std::vector<OperatorDescription> list() const;
     // Refuses an unknown operator, parameters that break its declaration, or a disabled poll, with the reason.
     // Initial values fill omitted parameters before the poll runs. A change that alters nothing succeeds
     // without an undo step. Exceptions from execute reach the caller and leave the document and undo stack
-    // unchanged.
+    // unchanged. A poll is a query, so an exception from it is caught instead: run() and poll() refuse with "The
+    // operator is not available." and the message in OperatorResult::error, and the action's status is disabled
+    // with that reason, without the message, because hosts ask for it every frame.
     OperatorResult run(std::string_view id, const OperatorParams& params = {}, const ActionContext& context = {});
     // Answers as run() would without executing: the same refusal and reason, or done with nothing created. It
     // checks the current document, so it cannot foresee a refusal that an earlier run of a batch would cause.

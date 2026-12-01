@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <exception>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -38,6 +39,26 @@ const OperatorParameter* find_parameter(const OperatorDescription& description, 
     for (const auto& parameter : description.parameters)
         if (parameter.name == name) return &parameter;
     return nullptr;
+}
+
+constexpr auto unavailable = "The operator is not available.";
+
+// Calls the poll. A poll is a query, so an exception from it disables the operator with the unavailable reason, and
+// its message goes to error for the host's log.
+ActionStatus guarded_poll(const OperatorRegistry::Poll& poll, const Document& document, const OperatorParams& params,
+        const ActionContext& context, std::string& error) {
+    try {
+        return poll(document, params, context);
+    } catch (const std::exception& caught) {
+        error = caught.what();
+        if (error.empty()) error = "An exception without a message";
+    } catch (...) {
+        error = "An exception that is not a std::exception";
+    }
+    ActionStatus status;
+    status.enabled = false;
+    status.disabled_reason = unavailable;
+    return status;
 }
 
 OperatorResult refused(std::string reason) {
@@ -166,8 +187,8 @@ std::optional<OperatorDescription> OperatorRegistry::describe(std::string_view i
 
 std::vector<OperatorDescription> OperatorRegistry::list() const {
     std::vector<OperatorDescription> described;
-    described.reserve(entries_.size());
-    for (const auto& entry : entries_) described.push_back(entry.second->description);
+    for (const auto& entry : entries_)
+        if (entry.second->description.declared) described.push_back(entry.second->description);
     return described;
 }
 
@@ -181,9 +202,13 @@ OperatorResult OperatorRegistry::admit(const Entry& entry, const OperatorParams&
             if (parameter.initial && !filled.count(parameter.name)) filled.emplace(parameter.name, *parameter.initial);
     }
     if (entry.poll) {
-        const auto status = entry.poll(document_, filled, context);
-        if (!status.enabled)
-            return refused(status.disabled_reason.empty() ? "The operator is not available." : status.disabled_reason);
+        std::string error;
+        const auto status = guarded_poll(entry.poll, document_, filled, context, error);
+        if (!status.enabled) {
+            auto result = refused(status.disabled_reason.empty() ? unavailable : status.disabled_reason);
+            result.error = std::move(error);
+            return result;
+        }
     }
     OperatorResult result;
     result.done = true;
@@ -196,7 +221,9 @@ ActionStatus OperatorRegistry::action_status(const Entry& entry, const ActionCon
     const auto& parameters = entry.description.parameters;
     for (const auto& parameter : parameters)
         if (parameter.initial) filled.emplace(parameter.name, *parameter.initial);
-    auto status = entry.poll ? entry.poll(document_, filled, context) : ActionStatus();
+    // The status is asked every frame, so a poll's exception message is left for poll() and run() to report.
+    std::string error;
+    auto status = entry.poll ? guarded_poll(entry.poll, document_, filled, context, error) : ActionStatus();
     if (!status.enabled || !entry.description.declared) return status;
     for (const auto& parameter : parameters) {
         if (!parameter.required) continue;

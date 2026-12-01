@@ -448,6 +448,25 @@ void attach_detach_and_attach_again() {
     probe.detach(context);
 }
 
+void invoke_reports_a_throwing_poll() {
+    Fixture f;
+    f.operators.add({"test.fragile", "Fragile", "Test", "", "", {{"palette", 0, 2}}},
+        [](const Document&, const OperatorParams&, const ActionContext&) { return Change(); },
+        [](const Document&, const OperatorParams&, const ActionContext& context) -> ActionStatus {
+            if (context.item == "cube-1") throw std::runtime_error("The poll failed on " + context.item);
+            return {};
+        });
+    ParameterPrompt prompt(f.operators);
+    const auto target = f.actions.capture_action("test.fragile", item("cube-1"));
+    check(target && f.actions.present({*target}).front().status.disabled_reason == "The operator is not available.",
+        "the palette did not show the throwing poll as unavailable");
+    const auto refused = prompt.invoke(f.actions, *target);
+    check(!refused && refused.reason == "The operator is not available." &&
+        refused.error == "The poll failed on cube-1", "invoke() did not report the poll's exception for the log");
+    const auto fine = f.actions.capture_action("test.fragile", item("cube-2"));
+    check(fine && bool(prompt.invoke(f.actions, *fine)), "invoke() refused an operator whose poll allows it");
+}
+
 }
 
 int main() {
@@ -532,5 +551,6 @@ int main() {
             other.clear();
             check(other == selection, "clear did not empty the selection");
         }},
+        {"invoke_reports_a_throwing_poll", invoke_reports_a_throwing_poll},
     });
 }

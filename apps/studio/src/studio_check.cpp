@@ -975,6 +975,33 @@ void check_prompt(Studio& studio, std::vector<std::string>& logged) {
     check(shows_alert(studio, "The check operator failed."), "Prompt: the exception did not show as the alert");
     expect_logged(logged, "A command failed: The check operator failed", "Prompt: the exception was not logged");
 
+    // An operator whose poll throws shows as unavailable, and the frames that ask for its status log nothing. A run
+    // that finds it unavailable shows the reason and logs the poll's message once.
+    bool poll_throws = true;
+    studio.operators.add({"check.poll", "Poll in the Check", "Check", "", "", {{"palette", 9, 1}}},
+        [](const Document&, const OperatorParams&, const ActionContext&) { return Change(); },
+        [&poll_throws](const Document&, const OperatorParams&, const ActionContext&) -> ActionStatus {
+            if (poll_throws) throw std::runtime_error("The check poll failed");
+            return {};
+        });
+    check(studio.shortcut(GLFW_KEY_P, GLFW_PRESS, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT) && workbench.quick_pick_open(),
+        "Prompt: Ctrl+Shift+P did not open the Command Palette");
+    workbench.input_quick_pick({{}, U"Poll in the Check"});
+    for (int i = 0; i < 3; ++i) draw(studio);
+    const auto unavailable = studio.actions.status("check.poll");
+    check(logged.empty() && !unavailable.enabled && unavailable.disabled_reason == "The operator is not available.",
+        "Prompt: a throwing poll was not unavailable, or its frames logged it");
+    poll_throws = false;
+    draw(studio);
+    // The poll throws again between the frame that showed the row enabled and the run.
+    poll_throws = true;
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+    draw(studio);
+    draw(studio);
+    studio.operators.remove("check.poll");
+    check(shows_alert(studio, "The operator is not available."), "Prompt: the throwing poll did not show as the alert");
+    expect_logged(logged, "A command failed: The check poll failed", "Prompt: the poll's exception was not logged once");
+
     // A rejected Properties draft shows its reason in the same alert, and an edit that applies outdates it.
     click_row(studio, outliner_bounds(studio, "cube-1"));
     check(studio.selection.primary == "cube-1", "Prompt: the click did not select cube-1 again");

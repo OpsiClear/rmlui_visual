@@ -53,6 +53,8 @@ class ActionTarget {
 
 public:
     std::string_view id() const { return id_; }
+    // The context the target was captured with, which an invocation passes on.
+    const ActionContext& context() const { return context_; }
 };
 
 struct ActionPresentation {

@@ -663,7 +663,7 @@ void schema_validates_and_fills_initial_values() {
         "a change that alters nothing succeeds without a step");
 }
 
-void list_describes_declared_and_undeclared_operators() {
+void list_holds_only_declared_operators() {
     Fixture f;
     f.operators.add(OperatorDefinition{{"test.make", "Make", "Test"}, "Makes an object.",
         {{"size", "The edge length.", ParameterType::Real, false, DocumentValue(1.0)},
@@ -671,14 +671,18 @@ void list_describes_declared_and_undeclared_operators() {
         [](const Document&, const OperatorParams& params, const ActionContext&) { return create_named(params); });
     f.operators.add({"test.legacy", "Legacy", "Old"},
         [](const Document&, const OperatorParams&, const ActionContext&) { return Change(); });
+    f.operators.add(OperatorDefinition{{"test.blank", "Blank", "Test"}, "Takes nothing."},
+        [](const Document&, const OperatorParams&, const ActionContext&) { return Change(); });
     const auto listed = f.operators.list();
-    check(listed.size() == 2 && listed[0].id == "test.legacy" && listed[1].id == "test.make", "sorted by ID");
-    check(!listed[0].declared && listed[0].title == "Legacy" && listed[0].category == "Old" &&
-        listed[0].parameters.empty() && listed[0].description.empty(), "undeclared");
+    check(listed.size() == 2 && listed[0].id == "test.blank" && listed[1].id == "test.make",
+        "list() is not the declared operators sorted by ID");
     check(listed[1].declared && listed[1].title == "Make" && listed[1].category == "Test" &&
         listed[1].description == "Makes an object." && listed[1].parameters.size() == 2, "declared");
     check(listed[1].parameters[0].name == "size" && listed[1].parameters[1].name == "name" &&
         listed[1].parameters[1].required, "parameters in declaration order");
+    const auto legacy = f.operators.describe("test.legacy");
+    check(legacy && !legacy->declared && legacy->title == "Legacy" && legacy->category == "Old" &&
+        legacy->parameters.empty() && legacy->description.empty(), "describe() of an undeclared operator");
     const auto described = f.operators.describe("test.make");
     check(described && described->parameters[0].initial == DocumentValue(1.0), "describe");
     check(!f.operators.describe("test.none"), "describe misses");
@@ -1194,6 +1198,38 @@ void clear_keeps_the_document_modified() {
     check(!undo.modified(), "a replace did not mark the document saved");
 }
 
+void throwing_poll_disables_and_refuses() {
+    Fixture f;
+    bool executed = false;
+    f.operators.add(OperatorDefinition{{"test.fragile", "Fragile", "Test"}, "Fails to poll."},
+        [&](const Document&, const OperatorParams&, const ActionContext&) {
+            executed = true;
+            return Change().create("made", "cube");
+        },
+        [](const Document&, const OperatorParams&, const ActionContext& context) -> ActionStatus {
+            if (context.item == "odd") throw 7;
+            throw std::runtime_error("The poll failed");
+        });
+    const auto status = f.actions.status("test.fragile");
+    check(!status.enabled && status.disabled_reason == "The operator is not available.",
+        "a throwing poll did not disable the action with the reason");
+    const auto polled = f.operators.poll("test.fragile");
+    check(!polled && polled.reason == "The operator is not available." && polled.error == "The poll failed",
+        "poll() did not refuse with the exception's message");
+    const auto state = f.undo.state();
+    const auto ran = f.operators.run("test.fragile");
+    check(!ran && ran.reason == "The operator is not available." && ran.error == "The poll failed",
+        "run() did not refuse with the exception's message");
+    check(!f.actions.invoke("test.fragile"), "the disabled action ran");
+    check(!executed && !f.document.contains("made") && f.undo.state() == state && !f.undo.can_undo(),
+        "a refused run executed or recorded a step");
+    ActionContext odd;
+    odd.item = "odd";
+    const auto other = f.operators.run("test.fragile", {}, odd);
+    check(!other && other.error == "An exception that is not a std::exception" && !executed,
+        "an exception that is not a std::exception was not refused");
+}
+
 }
 
 int main() {
@@ -1223,7 +1259,7 @@ int main() {
         {"clear_discards_an_open_group", clear_discards_an_open_group},
         {"noop_commits_record_nothing", noop_commits_record_nothing},
         {"schema_validates_and_fills_initial_values", schema_validates_and_fills_initial_values},
-        {"list_describes_declared_and_undeclared_operators", list_describes_declared_and_undeclared_operators},
+        {"list_holds_only_declared_operators", list_holds_only_declared_operators},
         {"group_makes_one_undo_step", group_makes_one_undo_step},
         {"bad_definitions_throw", bad_definitions_throw},
         {"validation_refusals_call_nothing", validation_refusals_call_nothing},
@@ -1249,5 +1285,6 @@ int main() {
         {"no_merge_across_an_undo", no_merge_across_an_undo},
         {"merged_drag_keeps_the_saved_marker_rules", merged_drag_keeps_the_saved_marker_rules},
         {"clear_keeps_the_document_modified", clear_keeps_the_document_modified},
+        {"throwing_poll_disables_and_refuses", throwing_poll_disables_and_refuses},
     });
 }
