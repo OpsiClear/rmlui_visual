@@ -22,13 +22,16 @@ struct Fixture {
     SceneModule scene;
 
     // With services, the module gets the action registry and the context keys, which the registry evaluates.
-    explicit Fixture(bool services = false, const Translate* translate = nullptr, bool attach = true) {
+    // A lent registry must outlive the fixture, which detaches the scene last.
+    explicit Fixture(bool services = false, const Translate* translate = nullptr, bool attach = true,
+            ObjectTypes* types = nullptr) {
         if (services) {
             context.actions = &actions;
             context.keys = &keys;
             actions.use_context_keys(&keys);
         }
         context.translate = translate;
+        context.types = types;
         if (attach) scene.attach(context);
     }
     ~Fixture() { scene.detach(context); }
@@ -180,10 +183,10 @@ void deleting_the_selection_clears_it() {
     f.operators.run(add_object_operator);
     f.selection.select("cube-1");
     f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}});
-    check(f.selection.objects == Objects({"cube-1"}) && f.selection.primary == "cube-1",
+    check(f.selection.objects() == Objects({"cube-1"}) && f.selection.primary() == "cube-1",
         "unrelated delete cleared the selection");
     f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}});
-    check(f.selection.empty() && f.selection.primary.empty(), "selection was not cleared");
+    check(f.selection.empty() && f.selection.primary().empty(), "selection was not cleared");
 }
 
 void deleting_a_selected_object_prunes_it() {
@@ -193,7 +196,7 @@ void deleting_a_selected_object_prunes_it() {
     f.selection.select("cube-2");
     f.selection.add("cube-1");
     f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}});
-    check(f.selection.objects == Objects({"cube-2"}) && f.selection.primary == "cube-2",
+    check(f.selection.objects() == Objects({"cube-2"}) && f.selection.primary() == "cube-2",
         "the selection is not cube-2 alone with cube-2 as its primary");
 }
 
@@ -231,8 +234,8 @@ void select_all_and_clear_are_actions() {
     check(f.actions.describe(select_all_action)->definition.title == "Select All" &&
         f.actions.describe(clear_selection_action)->definition.title == "Clear Selection",
         "the selection actions are misnamed");
-    check(f.actions.invoke(select_all_action) && f.selection.objects == Objects({"cube-1", "cube-2"}) &&
-        f.selection.primary == "cube-2", "Select All did not select cube-1 and cube-2 with cube-2 as the primary");
+    check(f.actions.invoke(select_all_action) && f.selection.objects() == Objects({"cube-1", "cube-2"}) &&
+        f.selection.primary() == "cube-2", "Select All did not select cube-1 and cube-2 with cube-2 as the primary");
     check(!f.scene.tick(f.context), "the scene tick asked for another frame");
     check(f.keys.get(selection_count_key) == ContextValue{2.0}, "the selection count key is not 2 after a tick");
     check(f.actions.status(clear_selection_action).enabled && f.actions.invoke(clear_selection_action) &&
@@ -484,7 +487,7 @@ void delete_skips_selected_descendants() {
     f.selection.add("cube-2");
     // The palette's context names the primary as its item.
     ActionContext palette;
-    palette.item = f.selection.primary;
+    palette.item = std::string(f.selection.primary());
     const auto result = f.operators.run(delete_object_operator, {}, palette);
     check(result.done && f.document.objects() == Objects({"cube-3"}), "delete did not remove cube-1 and its child");
     check(f.undo.undo() && !f.undo.can_undo(), "the delete was not one undo step");
@@ -699,6 +702,112 @@ void detach_removes_the_operators() {
     check(f.actions.describe(add_object_operator) && f.operators.run(add_object_operator), "second attach failed");
 }
 
+// A poll without parameters is remembered, so a change of the selection, the document or the context item must each
+// give a new answer.
+void remembered_polls_follow_the_selection_document_and_item() {
+    Fixture f(true);
+    f.add(3);
+    const auto enabled = [&](std::string_view id, const ActionContext& context = {}) {
+        return f.actions.status(id, context).enabled;
+    };
+    // Set Color's action needs a prompt for its color to be enabled, and a palette polls it without one.
+    f.operators.set_prompt([](std::string_view, const ActionContext&) {});
+    const auto colorable = [&](const ActionContext& context = {}) { return enabled(set_color_operator, context); };
+    check(!enabled(delete_object_operator) && !enabled(set_parent_operator) && !enabled(clear_parent_operator) &&
+        !colorable(), "the polls were enabled without a selection");
+    f.selection.replace({"cube-1", "cube-2"});
+    check(enabled(delete_object_operator) && enabled(set_parent_operator) && !enabled(clear_parent_operator) &&
+        colorable(), "the polls missed the selection");
+    check(bool(f.operators.run(set_parent_operator)), "Set Parent did not run");
+    check(!enabled(set_parent_operator) && enabled(clear_parent_operator), "the polls missed the parenting");
+    check(f.undo.undo() && enabled(set_parent_operator) && !enabled(clear_parent_operator),
+        "the polls missed the undo");
+    ActionContext third;
+    third.item = "cube-3";
+    f.selection.clear();
+    check(enabled(delete_object_operator, third) && !enabled(delete_object_operator),
+        "Delete's poll missed the context item");
+    check(colorable(third) && !colorable(),
+        "Set Color's poll missed the context item");
+    check(bool(f.operators.run(delete_object_operator, {{"object", std::string("cube-3")}})) &&
+        !enabled(delete_object_operator, third), "Delete's poll missed the removal of its item");
+    check(!colorable(third), "Set Color's poll missed the removal of its item");
+    ActionContext first;
+    first.item = "cube-1";
+    check(enabled(delete_object_operator, first) && colorable(first),
+        "Delete or Set Color was disabled for cube-1");
+    f.document.replace(Document());
+    check(!enabled(delete_object_operator, first), "Delete's poll missed the replace");
+    check(!colorable(first), "Set Color's poll missed the replace");
+}
+
+// cube-1, then seq-1 holding track-1, which holds cube-2, with sequences shown and tracks hidden.
+void add_a_sequence(Fixture& f, ObjectTypes& types) {
+    Change change;
+    change.create("cube-1", cube_object_type).create("seq-1", "sequence").create_child("seq-1", "track-1", "track")
+        .create_child("track-1", "cube-2", cube_object_type);
+    f.document.apply(change);
+    types.add("sequence", {"Sequence", true});
+    types.add("track", {"Track", false});
+}
+
+void select_all_selects_shown_objects() {
+    ObjectTypes types;
+    Fixture f(true, nullptr, true, &types);
+    add_a_sequence(f, types);
+    check(f.actions.invoke(select_all_action) && f.selection.objects() == Objects({"cube-1", "seq-1"}) &&
+        f.selection.primary() == "seq-1", "Select All did not select only cube-1 and seq-1");
+    types.remove("track");
+    check(f.actions.invoke(select_all_action) &&
+        f.selection.objects() == Objects({"cube-1", "seq-1", "track-1", "cube-2"}),
+        "Select All did not follow the registry");
+}
+
+void the_scene_registers_cubes_while_attached() {
+    ObjectTypes types;
+    Fixture f(true, nullptr, true, &types);
+    const auto* cube = types.find(cube_object_type);
+    check(cube && cube->label == "Cube" && cube->outliner, "attach did not register the shown Cube type");
+    f.scene.detach(f.context);
+    check(!types.find(cube_object_type), "detach left the cube type");
+    // A taken type is a contract violation, and the failed attach leaves the host's registration alone.
+    types.add(cube_object_type, {"Box", false});
+    bool threw = false;
+    try {
+        f.scene.attach(f.context);
+    } catch (const std::invalid_argument& error) {
+        threw = std::string(error.what()) == "Duplicate object type: cube";
+    }
+    check(threw && !f.operators.describe(add_object_operator) && !f.actions.describe(select_all_action),
+        "attach over a taken cube type did not throw, or it left operators or actions");
+    check(types.find(cube_object_type)->label == "Box", "the failed attach changed the host's cube type");
+    types.remove(cube_object_type);
+    f.scene.attach(f.context);
+    check(types.find(cube_object_type)->label == "Cube", "attach after a failed attach did not register cubes");
+}
+
+// The registry filters only what the Outliner lists and Select All selects. The operators act on any object, and
+// their polls never read the registry, so a change of the registry cannot leave a remembered answer stale.
+void operators_act_on_hidden_objects() {
+    ObjectTypes types;
+    Fixture f(true, nullptr, true, &types);
+    add_a_sequence(f, types);
+    f.selection.select("track-1");
+    check(f.actions.status(delete_object_operator).enabled && f.actions.status(clear_parent_operator).enabled,
+        "the polls refused the hidden track-1");
+    types.remove("track");
+    types.add("key", {"Key", false});
+    check(f.actions.status(delete_object_operator).enabled && f.actions.status(clear_parent_operator).enabled,
+        "a registry change altered the polls");
+    // Delete carries the hidden descendants with their shown parent, and one undo brings them all back.
+    types.add("track", {"Track", false});
+    f.selection.select("seq-1");
+    check(f.actions.invoke(delete_object_operator) && f.document.objects() == Objects({"cube-1"}) &&
+        f.selection.empty(), "Delete did not remove seq-1 with its hidden descendants");
+    check(f.undo.undo() && f.document.objects() == Objects({"cube-1", "seq-1", "track-1", "cube-2"}),
+        "undo did not restore seq-1 and its hidden descendants");
+}
+
 }
 
 int main() {
@@ -735,5 +844,10 @@ int main() {
         {"set_color_on_the_selection_is_one_step", set_color_on_the_selection_is_one_step},
         {"equal_color_adds_no_step", equal_color_adds_no_step},
         {"non_finite_numbers_are_refused", non_finite_numbers_are_refused},
+        {"remembered_polls_follow_the_selection_document_and_item",
+            remembered_polls_follow_the_selection_document_and_item},
+        {"select_all_selects_shown_objects", select_all_selects_shown_objects},
+        {"the_scene_registers_cubes_while_attached", the_scene_registers_cubes_while_attached},
+        {"operators_act_on_hidden_objects", operators_act_on_hidden_objects},
     });
 }

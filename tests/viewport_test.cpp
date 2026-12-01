@@ -771,7 +771,7 @@ int main() {
             const auto first = project(view.camera(), {0, 0, 0}), second = project(view.camera(), {2, 0, 0});
             const Position empty{4, 4};
             const auto selected = [&](const Objects& objects, const char* primary) {
-                return f.selection.objects == objects && f.selection.primary == primary;
+                return f.selection.objects() == objects && f.selection.primary() == primary;
             };
             click(element, first);
             check(selected({"cube-1"}, "cube-1"), "A click did not select cube-1");
@@ -802,6 +802,17 @@ int main() {
             box({std::min(first[0], second[0]) - 5, std::min(first[1], second[1]) - 5},
                 {std::max(first[0], second[0]) + 5, std::max(first[1], second[1]) + 5});
             check(selected({"cube-1", "cube-2"}, "cube-2"), "A box around both did not select both");
+            // A box over the selected set leaves the selection's revision, so the view needs no render.
+            const auto revision = f.selection.revision();
+            viewport.tick(f.context);
+            view.place({0, 0, target_width, target_height}, 1);
+            check(!view.needs_render() && !viewport.tick(f.context), "The view needs a render after it was placed");
+            box({std::min(first[0], second[0]) - 5, std::min(first[1], second[1]) - 5},
+                {std::max(first[0], second[0]) + 5, std::max(first[1], second[1]) + 5});
+            check(selected({"cube-1", "cube-2"}, "cube-2") && f.selection.revision() == revision,
+                "A box over the selected set changed the selection's revision");
+            check(!view.needs_render(), "A box over the selected set invalidated the view");
+            check(!viewport.tick(f.context), "A box over the selected set asked for a frame");
             box(empty, {empty[0] + 3, empty[1] + 3});
             check(f.selection.empty(), "A box around nothing did not clear the selection");
             check(!f.undo.can_undo(), "Selecting changed the document");
@@ -834,7 +845,7 @@ int main() {
             dispatch(element, "drag", parameters);
             check(f.transform("cube-1").translation != Vec3{}, "The Ctrl+drag did not move cube-1");
             f.document.replace(loaded());
-            check(f.selection.objects == Objects{"cube-1"} && f.selection.primary == "cube-1",
+            check(f.selection.objects() == Objects{"cube-1"} && f.selection.primary() == "cube-1",
                 "The replace did not prune the selection to cube-1");
             parameters["mouse_x"] = centre[0] + 40;
             dispatch(element, "drag", parameters);
@@ -858,7 +869,7 @@ int main() {
             f.document.replace(loaded());
             dispatch(element, "mouseup", parameters);
             dispatch(element, "dragend", parameters);
-            check(f.selection.objects == Objects{"cube-1"} && f.transform("cube-1") == Transform{},
+            check(f.selection.objects() == Objects{"cube-1"} && f.transform("cube-1") == Transform{},
                 "A Ctrl+press that began before the replace toggled or moved the new cube-1");
             // The next drag moves the new cube-1.
             drag(element, centre, {centre[0] + 30, centre[1]}, "ctrl_key");
@@ -952,14 +963,14 @@ int main() {
                 const auto camera = view.camera();
                 const auto first = project(camera, {0, 0, 0}), second = project(camera, {2, 0, 0});
                 jittery_click(element, first);
-                check(f.selection.objects == Objects{"cube-1"} && view.camera() == camera,
+                check(f.selection.objects() == Objects{"cube-1"} && view.camera() == camera,
                     "A click that moved one pixel did not select cube-1, or it orbited");
                 jittery_click(element, second, "ctrl_key");
-                check(f.selection.objects == Objects{"cube-1", "cube-2"} && !f.undo.can_undo() &&
+                check(f.selection.objects() == Objects{"cube-1", "cube-2"} && !f.undo.can_undo() &&
                     f.transform("cube-1") == Transform{}, "A Ctrl+click that moved one pixel dragged instead of toggling");
                 press(element, Rml::Input::KI_B);
                 jittery_click(element, first);
-                check(f.selection.objects == Objects{"cube-1"} && f.selection.primary == "cube-1",
+                check(f.selection.objects() == Objects{"cube-1"} && f.selection.primary() == "cube-1",
                     "With B armed, a click that moved one pixel did not select cube-1");
                 press(element, Rml::Input::KI_ESCAPE);
                 // At scale 2 the slop is 6 pixels, so a 5 pixel travel is still a click.
@@ -985,7 +996,7 @@ int main() {
                 press(element, Rml::Input::KI_B);
                 drag_through(element, {{first[0] - 8, first[1] - 8}, {first[0] - 7, first[1] - 8},
                     {first[0] + 8, first[1] + 8}});
-                check(f.selection.objects == Objects{"cube-1"}, "A box past the slop did not select cube-1");
+                check(f.selection.objects() == Objects{"cube-1"}, "A box past the slop did not select cube-1");
                 viewport.detach(f.context);
                 check_no_device_errors();
                 check(content.messages.empty(), "RmlUi logged a message");
@@ -1029,7 +1040,7 @@ int main() {
             dispatch(element, "dragend", parameters);
             content.render();
             check(!armed() && !marquee(element)->IsVisible(true), "Escape did not end the box drag");
-            check(f.selection.objects == Objects{"cube-1"} && view.camera() == camera,
+            check(f.selection.objects() == Objects{"cube-1"} && view.camera() == camera,
                 "A cancelled box changed the selection or orbited");
             viewport.detach(f.context);
             check(content.messages.empty(), "RmlUi logged a message");

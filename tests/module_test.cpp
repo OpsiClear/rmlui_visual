@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -467,6 +468,73 @@ void invoke_reports_a_throwing_poll() {
     check(fine && bool(prompt.invoke(f.actions, *fine)), "invoke() refused an operator whose poll allows it");
 }
 
+// The message of the invalid_argument that add() throws, or empty when it throws none.
+std::string refusal_of_add(ObjectTypes& types, std::string type, ObjectTypeInfo info) {
+    try {
+        types.add(std::move(type), std::move(info));
+    } catch (const std::invalid_argument& error) {
+        return error.what();
+    }
+    return {};
+}
+
+void object_types_refuse_bad_registrations() {
+    ObjectTypes types;
+    check(types.revision() == 0 && types.shown("sequence") && !types.find("sequence"),
+        "a new registry is not empty with revision 0");
+    check(refusal_of_add(types, "", {"Nothing", true}) == "Empty object type" && types.revision() == 0,
+        "an empty type was not refused with its message, or it advanced the revision");
+    check(refusal_of_add(types, "track", {"Track", false}).empty(), "a new type was refused");
+    const auto added = types.revision();
+    check(added > 0 && types.find("track") && types.find("track")->label == "Track" && !types.shown("track"),
+        "add did not register the hidden track or advance the revision");
+    check(refusal_of_add(types, "track", {"Track", false}) == "Duplicate object type: track" &&
+        refusal_of_add(types, "track", {"Lane", true}) == "Duplicate object type: track",
+        "a repeat, with the same or other flags, was not refused with its message");
+    check(types.revision() == added && types.find("track")->label == "Track" && !types.shown("track"),
+        "a refused repeat changed the registration or the revision");
+    check(!types.remove("clip") && types.revision() == added, "removing an unknown type changed the registry");
+    check(types.remove("track") && types.revision() > added && !types.find("track") && types.shown("track"),
+        "remove did not drop the type or advance the revision");
+}
+
+// Revisions come from one counter, so a registry assigned from another never shows the revision it had.
+void object_types_carry_their_revision() {
+    ObjectTypes lent, other;
+    lent.add("track", {"Track", false});
+    other.add("clip", {"Clip", false});
+    other.add("key", {"Key", false});
+    check(lent.revision() != other.revision(), "two registries share a revision");
+    const auto before = lent.revision();
+    ObjectTypes copy(lent);
+    check(copy.revision() == before && copy.find("track"), "a copy did not carry the revision and types");
+    lent = other;
+    check(lent.revision() != before && lent.revision() == other.revision() && !lent.find("track"),
+        "an assignment did not carry the other registry");
+    ObjectTypes moved(std::move(other));
+    check(moved.find("key") && moved.revision() == lent.revision(), "a move did not carry the types and revision");
+    check(!other.find("key") && other.revision() == 0 && other.shown("key"), "a moved-from registry is not empty");
+}
+
+void shown_objects_cut_hidden_subtrees() {
+    Document document;
+    Change change;
+    change.create("cube-1", "cube").create("seq-1", "sequence").create_child("seq-1", "track-1", "track")
+        .create_child("track-1", "cube-2", "cube").create_child("seq-1", "group-1", "group")
+        .create_child("group-1", "cube-3", "cube");
+    document.apply(change);
+    ObjectTypes types;
+    types.add("sequence", {"Sequence", true});
+    types.add("track", {"Track", false});
+    check(shown_objects(document, &types) == std::vector<std::string>{"cube-1", "seq-1", "group-1", "cube-3"},
+        "a hidden type or its subtree was shown, or an unregistered type was hidden");
+    check(shown_objects(document, nullptr) == document.objects(), "no registry did not show every object");
+    types.add("group", {"Group", false});
+    types.remove("track");
+    check(shown_objects(document, &types) == std::vector<std::string>{"cube-1", "seq-1", "track-1", "cube-2"},
+        "the shown objects did not follow the registry");
+}
+
 }
 
 int main() {
@@ -517,40 +585,159 @@ int main() {
             Change remove;
             remove.remove("c");
             document.apply(remove);
-            check(selection.prune(document) && selection.primary == "b" &&
-                selection.objects == std::vector<std::string>{"a", "b"}, "primary not passed on");
-            check(!selection.prune(document), "a second prune changed the selection");
-        }},
-        {"prune_repairs_a_missing_primary", [] {
-            Document document;
-            Change change;
-            change.create("a", "cube").create("b", "cube");
-            document.apply(change);
-            Selection selection;
-            selection.objects = {"a", "b"};
-            check(selection.prune(document) && selection.primary == "b" &&
-                selection.objects == std::vector<std::string>{"a", "b"}, "prune did not make b the primary");
+            check(selection.prune(document) && selection.primary() == "b" &&
+                selection.objects() == std::vector<std::string>{"a", "b"}, "primary not passed on");
             check(!selection.prune(document), "a second prune changed the selection");
         }},
         {"toggle_and_select", [] {
             Selection selection;
             selection.select("a");
             selection.toggle("b");
-            check(selection.objects == std::vector<std::string>{"a", "b"} && selection.primary == "b" &&
+            check(selection.objects() == std::vector<std::string>{"a", "b"} && selection.primary() == "b" &&
                 selection.contains("a") && selection.contains("b"), "toggle did not add b as the primary");
             selection.toggle("b");
-            check(selection.objects == std::vector<std::string>{"a"} && selection.primary == "a" &&
+            check(selection.objects() == std::vector<std::string>{"a"} && selection.primary() == "a" &&
                 !selection.contains("b"), "toggle did not remove b and pass the primary to a");
             selection.select("");
-            check(selection.empty() && selection.primary.empty(), "select of an empty ID did not clear");
+            check(selection.empty() && selection.primary().empty(), "select of an empty ID did not clear");
             Selection other;
             other.add("a");
             other.select("b");
-            check(other.objects == std::vector<std::string>{"b"} && other.primary == "b" && other != selection,
+            check(other.objects() == std::vector<std::string>{"b"} && other.primary() == "b" && other != selection,
                 "select did not replace the selection");
             other.clear();
             check(other == selection, "clear did not empty the selection");
         }},
+        {"selection_revision_follows_changes_only", [] {
+            Selection selection;
+            const auto start = selection.revision();
+            selection.add("a");
+            selection.add("b");
+            check(selection.contains("a") && selection.primary() == "b" && selection.size() == 2, "add");
+            const auto added = selection.revision();
+            check(added != start, "a change kept the revision");
+            selection.add("b");
+            selection.toggle("");
+            check(selection.revision() == added, "a change that changed nothing advanced the revision");
+            const Selection copy = selection;
+            check(copy.revision() == selection.revision() && copy == selection, "a copy differs");
+            selection.toggle("a");
+            check(!selection.contains("a") && copy.revision() != selection.revision(), "toggle");
+        }},
+        {"bulk_forms_skip_repeats_and_empty_ids", [] {
+            Selection selection;
+            selection.replace({"a", "", "b", "a", "c"});
+            check(selection.objects() == std::vector<std::string>{"a", "b", "c"} && selection.primary() == "c",
+                "replace");
+            selection.add_all({"b", "d"}, "b");
+            check(selection.objects() == std::vector<std::string>{"a", "c", "b", "d"} && selection.primary() == "b",
+                "add_all did not move b last and add d");
+            selection.replace({"x"}, "missing");
+            check(selection.primary() == "x", "a primary outside the members was kept");
+            selection.replace({});
+            check(selection.empty() && selection.primary().empty(), "an empty replace left members");
+        }},
+        {"contains_after_middle_removal", [] {
+            Selection selection;
+            selection.replace({"a", "b", "c", "d"});
+            selection.toggle("b");
+            check(selection.contains("c") && selection.contains("d") && !selection.contains("b"),
+                "index after removal");
+            selection.add("a");
+            check(selection.objects() == std::vector<std::string>{"c", "d", "a"} && selection.contains("c"), "re-add");
+        }},
+        {"removals_reindex_the_tail", [] {
+            Selection selection;
+            selection.replace({"a", "b", "c", "d"});
+            selection.toggle("b");
+            selection.toggle("d");
+            selection.toggle("c");
+            check(selection.objects() == std::vector<std::string>{"a"} && selection.primary() == "a" &&
+                selection.contains("a") && !selection.contains("b") && !selection.contains("c") &&
+                !selection.contains("d"), "the removals did not leave exactly a");
+        }},
+        {"no_op_changes_keep_the_revision", [] {
+            Document document;
+            Change change;
+            change.create("a", "cube").create("b", "cube");
+            document.apply(change);
+            Selection selection;
+            selection.clear();
+            check(selection.revision() == 0, "clear on an empty selection advanced the revision");
+            selection.select("a");
+            auto revision = selection.revision();
+            selection.select("a");
+            check(selection.revision() == revision, "select of the sole member advanced the revision");
+            selection.replace({"a", "b"});
+            revision = selection.revision();
+            selection.replace({"a", "b"}, "b");
+            check(selection.revision() == revision, "replace to the same state advanced the revision");
+            selection.add_all({"a", "b"});
+            selection.add_all({"b"}, "b");
+            check(selection.revision() == revision, "add_all to the same state advanced the revision");
+            check(!selection.prune(document) && selection.revision() == revision,
+                "a prune that removed nothing advanced the revision");
+        }},
+        {"changes_advance_the_revision", [] {
+            Document document;
+            Change change;
+            change.create("a", "cube").create("b", "cube");
+            document.apply(change);
+            Selection selection;
+            const auto advances = [&](auto&& mutate, const char* failure) {
+                const auto revision = selection.revision();
+                mutate();
+                check(selection.revision() != revision, failure);
+            };
+            advances([&] { selection.select("a"); }, "select did not advance the revision");
+            advances([&] { selection.replace({"a", "b", "c"}); }, "replace did not advance the revision");
+            advances([&] { selection.add_all({"a"}); }, "add_all did not advance the revision");
+            advances([&] { selection.replace({"a", "b", "c"}); }, "a new order did not advance the revision");
+            advances([&] { selection.replace({"a", "b", "c"}, "a"); },
+                "a primary-only change did not advance the revision");
+            check(selection.objects() == std::vector<std::string>{"a", "b", "c"} && selection.primary() == "a",
+                "the primary-only change altered the order");
+            advances([&] { check(selection.prune(document), "prune removed nothing"); },
+                "prune did not advance the revision");
+            advances([&] { selection.clear(); }, "clear did not advance the revision");
+        }},
+        {"prune_of_a_middle_id_keeps_the_order", [] {
+            Document document;
+            Change change;
+            change.create("a", "cube").create("b", "cube").create("c", "cube");
+            document.apply(change);
+            Selection selection;
+            selection.replace({"a", "b", "c"});
+            Change remove;
+            remove.remove("b");
+            document.apply(remove);
+            check(selection.prune(document) && selection.objects() == std::vector<std::string>{"a", "c"} &&
+                selection.primary() == "c" && selection.contains("a") && selection.contains("c") &&
+                !selection.contains("b"), "the prune did not keep a and c in order");
+        }},
+        {"a_moved_from_selection_is_empty", [] {
+            Selection selection;
+            selection.replace({"a", "b"});
+            const auto revision = selection.revision();
+            Selection moved(std::move(selection));
+            check(moved.objects() == std::vector<std::string>{"a", "b"} && moved.primary() == "b" &&
+                moved.revision() == revision && moved.contains("a"), "the move did not carry the state");
+            check(selection.empty() && selection.primary().empty() && selection.revision() == 0 &&
+                !selection.contains("a") && selection == Selection(), "the moved-from selection is not empty");
+            Selection assigned;
+            assigned.select("x");
+            assigned = std::move(moved);
+            check(assigned.objects() == std::vector<std::string>{"a", "b"} && assigned.revision() == revision &&
+                !assigned.contains("x") && assigned.contains("b"), "the move assignment did not carry the state");
+            check(moved.empty() && moved.primary().empty() && moved.revision() == 0 && !moved.contains("a"),
+                "the moved-from selection is not empty after a move assignment");
+            moved.add("z");
+            check(moved.objects() == std::vector<std::string>{"z"} && moved.contains("z") && moved.revision() != 0,
+                "a moved-from selection did not take a new member");
+        }},
         {"invoke_reports_a_throwing_poll", invoke_reports_a_throwing_poll},
+        {"object_types_refuse_bad_registrations", object_types_refuse_bad_registrations},
+        {"object_types_carry_their_revision", object_types_carry_their_revision},
+        {"shown_objects_cut_hidden_subtrees", shown_objects_cut_hidden_subtrees},
     });
 }

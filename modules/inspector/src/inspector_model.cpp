@@ -46,7 +46,7 @@ std::string control_id(const Group& group, std::size_t axis) { return std::strin
 // The selected objects that the document holds, in the order chosen.
 std::vector<std::string> present(const Document& document, const Selection& selection) {
     std::vector<std::string> objects;
-    for (const auto& object : selection.objects)
+    for (const auto& object : selection.objects())
         if (document.contains(object)) objects.push_back(object);
     return objects;
 }
@@ -113,9 +113,9 @@ std::string trimmed(std::string_view text) {
 
 }
 
-std::vector<CollectionRow> outliner_rows(const Document& document) {
+std::vector<CollectionRow> outliner_rows(const Document& document, const ObjectTypes* types) {
     std::vector<CollectionRow> rows;
-    for (const auto& object : document.objects()) {
+    for (const auto& object : shown_objects(document, types)) {
         CollectionRow row;
         row.id = object;
         row.parent = std::string(document.parent(object));
@@ -150,7 +150,7 @@ std::vector<PropertyField> property_fields(const Document& document, const Selec
         return translate && *translate ? (*translate)(english) : std::string(english);
     };
     const auto mixed = text("Mixed");
-    const auto chosen = std::find(objects.begin(), objects.end(), selection.primary);
+    const auto chosen = std::find(objects.begin(), objects.end(), selection.primary());
     const auto& primary = chosen != objects.end() ? *chosen : objects.back();
     std::vector<PropertyField> fields;
 

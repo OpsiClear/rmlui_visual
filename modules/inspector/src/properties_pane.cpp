@@ -77,7 +77,10 @@ void InspectorModule::PropertiesPane::place(const Rect& box) {
     if (!element_) return;
     panes_.place(pane_id, box, context_.frame ? context_.frame->framebuffer_scale : 1.f);
     panes_.set_visible(pane_id, true);
-    if (!built_ || rendered_ != context_.selection) {
+    const auto& selection = context_.selection;
+    // A selection changed and changed back selects what the form shows, so the form and its draft stay.
+    if (built_ && rendered_.revision() != selection.revision() && rendered_ == selection) rendered_ = selection;
+    if (!built_ || rendered_.revision() != selection.revision()) {
         // A draft typed for the objects the form shows commits to them before the form shows the new selection, as
         // leaving the field would. A replace already dropped the drafts when it rebuilt the form. The commit comes
         // after the host placed other parts for this frame, so the module asks for another frame.
@@ -154,7 +157,7 @@ bool InspectorModule::PropertiesPane::commit_focused() {
     auto* control = control_of(context ? context->GetFocusElement() : nullptr);
     if (!control || control->GetId().empty()) return false;
     // When every object the form showed is gone, the draft has nothing to go to, and the user refused nothing.
-    const auto& objects = rendered_.objects;
+    const auto& objects = rendered_.objects();
     const auto& document = context_.document;
     if (std::none_of(objects.begin(), objects.end(), [&](const std::string& id) { return document.contains(id); }))
         return false;

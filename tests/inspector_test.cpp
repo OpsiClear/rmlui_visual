@@ -20,7 +20,11 @@ struct Fixture {
     ModuleContext context{operators, document, selection, views, layout};
     SceneModule scene;
 
-    Fixture() { scene.attach(context); }
+    // A lent registry must outlive the fixture, which detaches the scene last.
+    explicit Fixture(ObjectTypes* types = nullptr) {
+        context.types = types;
+        scene.attach(context);
+    }
     ~Fixture() { scene.detach(context); }
 
     Transform transform(std::string_view object) const {
@@ -403,13 +407,13 @@ void shift_click_extends_from_a_fixed_anchor() {
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-1"));
     check(anchor == "cube-1", "a plain click did not set the anchor");
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-3", false, true));
-    check(f.selection.objects == Objects({"cube-1", "cube-2", "cube-3"}) && f.selection.primary == "cube-3" &&
+    check(f.selection.objects() == Objects({"cube-1", "cube-2", "cube-3"}) && f.selection.primary() == "cube-3" &&
         anchor == "cube-1", "Shift+click on cube-3 did not select cube-1 to cube-3");
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-4", false, true));
-    check(f.selection.objects == Objects({"cube-1", "cube-2", "cube-3", "cube-4"}) &&
-        f.selection.primary == "cube-4" && anchor == "cube-1", "Shift+click on cube-4 did not extend from cube-1");
+    check(f.selection.objects() == Objects({"cube-1", "cube-2", "cube-3", "cube-4"}) &&
+        f.selection.primary() == "cube-4" && anchor == "cube-1", "Shift+click on cube-4 did not extend from cube-1");
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-2", false, true));
-    check(f.selection.objects == Objects({"cube-1", "cube-2"}) && f.selection.primary == "cube-2" &&
+    check(f.selection.objects() == Objects({"cube-1", "cube-2"}) && f.selection.primary() == "cube-2" &&
         anchor == "cube-1", "Shift+click on cube-2 did not shrink the range to cube-1 and cube-2");
 }
 
@@ -419,7 +423,7 @@ void shift_click_toward_an_earlier_row() {
     std::string anchor;
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-3"));
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-1", false, true));
-    check(f.selection.objects == Objects({"cube-3", "cube-2", "cube-1"}) && f.selection.primary == "cube-1" &&
+    check(f.selection.objects() == Objects({"cube-3", "cube-2", "cube-1"}) && f.selection.primary() == "cube-1" &&
         anchor == "cube-3", "Shift+click toward cube-1 did not select cube-3 to cube-1 with cube-1 as the primary");
 }
 
@@ -430,10 +434,10 @@ void ctrl_click_removes_a_row_and_moves_the_anchor() {
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-1"));
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-3", false, true));
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-2", true));
-    check(f.selection.objects == Objects({"cube-1", "cube-3"}) && f.selection.primary == "cube-3" &&
+    check(f.selection.objects() == Objects({"cube-1", "cube-3"}) && f.selection.primary() == "cube-3" &&
         anchor == "cube-2", "Ctrl+click did not remove cube-2 and make it the anchor");
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-4", false, true));
-    check(f.selection.objects == Objects({"cube-2", "cube-3", "cube-4"}) && f.selection.primary == "cube-4" &&
+    check(f.selection.objects() == Objects({"cube-2", "cube-3", "cube-4"}) && f.selection.primary() == "cube-4" &&
         anchor == "cube-2", "Shift+click after a Ctrl+click did not extend from cube-2");
 }
 
@@ -442,11 +446,11 @@ void shift_click_without_an_anchor_is_a_plain_click() {
     add_four(f);
     std::string anchor;
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-2", false, true));
-    check(f.selection.objects == Objects({"cube-2"}) && f.selection.primary == "cube-2" && anchor == "cube-2",
+    check(f.selection.objects() == Objects({"cube-2"}) && f.selection.primary() == "cube-2" && anchor == "cube-2",
         "Shift+click without an anchor did not select cube-2 alone");
     f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}});
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-4", false, true));
-    check(f.selection.objects == Objects({"cube-4"}) && anchor == "cube-4",
+    check(f.selection.objects() == Objects({"cube-4"}) && anchor == "cube-4",
         "Shift+click from a removed anchor did not select cube-4 alone");
 }
 
@@ -475,7 +479,9 @@ void outliner_shows_the_tree() {
 // The Outliner as the module projects it, through a CollectionTree that keeps the collapse state.
 struct Outliner {
     CollectionTree tree{outliner_view};
-    explicit Outliner(const Document& document) { tree.replace(outliner_rows(document)); }
+    explicit Outliner(const Document& document, const ObjectTypes* types = nullptr) {
+        tree.replace(outliner_rows(document, types));
+    }
     CollectionSnapshot snapshot() { return *outliner_snapshot(tree); }
 };
 
@@ -530,17 +536,18 @@ void shift_range_covers_only_visible_rows() {
     std::string anchor;
     select_outliner_row(f.selection, anchor, collapsed, row_click("cube-1"));
     select_outliner_row(f.selection, anchor, collapsed, row_click("cube-4", false, true));
-    check(f.selection.objects == Objects({"cube-1", "cube-3", "cube-4"}) && f.selection.primary == "cube-4",
+    check(f.selection.objects() == Objects({"cube-1", "cube-3", "cube-4"}) && f.selection.primary() == "cube-4",
         "Shift+click selected a row hidden inside the collapsed cube-1");
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-4", false, true));
-    check(f.selection.objects == Objects({"cube-1", "cube-2", "cube-3", "cube-4"}),
+    check(f.selection.objects() == Objects({"cube-1", "cube-2", "cube-3", "cube-4"}),
         "Shift+click over the expanded cube-1 did not select its child");
     // A hidden anchor acts as no anchor, and a hidden row changes nothing.
     std::string hidden = "cube-2";
     select_outliner_row(f.selection, hidden, collapsed, row_click("cube-4", false, true));
-    check(f.selection.objects == Objects({"cube-4"}) && hidden == "cube-4", "Shift+click ranged from a hidden anchor");
+    check(f.selection.objects() == Objects({"cube-4"}) && hidden == "cube-4",
+        "Shift+click ranged from a hidden anchor");
     select_outliner_row(f.selection, hidden, collapsed, row_click("cube-2"));
-    check(f.selection.objects == Objects({"cube-4"}) && hidden == "cube-4", "a click on a hidden row selected it");
+    check(f.selection.objects() == Objects({"cube-4"}) && hidden == "cube-4", "a click on a hidden row selected it");
 }
 
 OperatorResult refusal(std::string reason, std::string error = {}) {
@@ -634,6 +641,103 @@ void outliner_rebuilds_only_when_its_rows_change() {
     inspector.detach(f.context);
 }
 
+void hidden_types_and_their_subtrees_leave_the_outliner() {
+    Document document;
+    Change change;
+    change.create("cube-1", "cube").create("seq-1", "sequence").create_child("seq-1", "track-1", "track")
+        .create_child("track-1", "cube-2", "cube");
+    document.apply(change);
+    ObjectTypes types;
+    types.add("sequence", {"Sequence", true});
+    types.add("track", {"Track", false});
+    std::vector<std::string> ids;
+    for (const auto& row : outliner_rows(document, &types)) ids.push_back(row.id);
+    check(ids == std::vector<std::string>{"cube-1", "seq-1"}, "a hidden type or its subtree was listed");
+    check(outliner_rows(document).size() == 4, "no registry must list every object");
+}
+
+// The ids of the rows that the module's Outliner shows.
+Objects shown_rows(InspectorModule& inspector) {
+    Objects ids;
+    for (const auto& row : inspector.outliner()->rows) ids.push_back(row.id);
+    return ids;
+}
+
+// A change of the registry rebuilds the Outliner in the next tick, which asks for a frame to show it. Document changes
+// and a replace rebuild it with the registry's current types.
+void outliner_follows_the_object_types() {
+    ObjectTypes types;
+    Fixture f(&types);
+    Change change;
+    change.create("cube-1", cube_object_type).create("seq-1", "sequence").create_child("seq-1", "track-1", "track");
+    f.document.apply(change);
+    InspectorModule inspector;
+    inspector.attach(f.context);
+    check(!inspector.tick(f.context), "an unchanged registry asked for a frame");
+    check(shown_rows(inspector) == Objects({"cube-1", "seq-1", "track-1"}), "an unregistered type was not listed");
+    auto shown = inspector.outliner();
+    types.add("track", {"Track", false});
+    check(inspector.tick(f.context), "registering a hidden type did not ask for a frame");
+    check(inspector.outliner() != shown && shown_rows(inspector) == Objects({"cube-1", "seq-1"}),
+        "the Outliner kept the rows of a hidden type");
+    check(!inspector.outliner()->rows[1].expanded, "seq-1 kept a disclosure for its hidden child");
+    check(!inspector.tick(f.context), "the tick asked for a frame again without a change");
+    f.document.apply(Change().create_child("seq-1", "track-2", "track").create("cube-2", cube_object_type));
+    check(shown_rows(inspector) == Objects({"cube-1", "seq-1", "cube-2"}), "an added hidden object was listed");
+    f.document.replace(Document(f.document));
+    check(shown_rows(inspector) == Objects({"cube-1", "seq-1", "cube-2"}), "a replace listed the hidden objects");
+    check(types.remove("track") && inspector.tick(f.context), "removing a type did not ask for a frame");
+    check(shown_rows(inspector) == Objects({"cube-1", "seq-1", "track-1", "track-2", "cube-2"}),
+        "the Outliner did not list the objects of a removed type");
+    inspector.detach(f.context);
+    types.add("sequence", {"Sequence", false});
+    inspector.attach(f.context);
+    check(!inspector.tick(f.context) && shown_rows(inspector) == Objects({"cube-1", "cube-2"}),
+        "attach did not build the Outliner with the registry's types");
+    inspector.detach(f.context);
+}
+
+// Shift ranges and the anchor use the rows that show, so a hidden object is never selected from the Outliner.
+void shift_range_and_anchor_skip_hidden_types() {
+    ObjectTypes types;
+    Fixture f(&types);
+    Change change;
+    change.create("cube-1", cube_object_type).create("key-1", "key").create("cube-2", cube_object_type);
+    f.document.apply(change);
+    types.add("key", {"Key", false});
+    const auto rows = Outliner(f.document, &types).snapshot();
+    std::string anchor;
+    select_outliner_row(f.selection, anchor, rows, row_click("cube-1"));
+    select_outliner_row(f.selection, anchor, rows, row_click("cube-2", false, true));
+    check(f.selection.objects() == Objects({"cube-1", "cube-2"}) && f.selection.primary() == "cube-2",
+        "a Shift range selected the hidden key-1");
+    select_outliner_row(f.selection, anchor, rows, row_click("key-1"));
+    check(f.selection.objects() == Objects({"cube-1", "cube-2"}) && anchor == "cube-1",
+        "a click on the hidden key-1 changed the selection or the anchor");
+    std::string hidden = "key-1";
+    select_outliner_row(f.selection, hidden, rows, row_click("cube-2", false, true));
+    check(f.selection.objects() == Objects({"cube-2"}) && hidden == "cube-2",
+        "a Shift+click ranged from the hidden anchor key-1");
+}
+
+// A row that a hidden type removes loses its collapse state, as a row whose object disappears does.
+void collapse_state_drops_while_a_type_is_hidden() {
+    ObjectTypes types;
+    Fixture f(&types);
+    Change change;
+    change.create("group-1", "group").create_child("group-1", "cube-1", cube_object_type);
+    f.document.apply(change);
+    Outliner outliner(f.document, &types);
+    check(outliner.tree.toggle("group-1") && outliner.snapshot().rows.size() == 1, "group-1 did not collapse");
+    types.add("group", {"Group", false});
+    outliner.tree.replace(outliner_rows(f.document, &types));
+    check(outliner.snapshot().state == CollectionState::Empty, "the hidden group-1 or its child was listed");
+    types.remove("group");
+    outliner.tree.replace(outliner_rows(f.document, &types));
+    check(outliner.snapshot().rows.size() == 2 && outliner.snapshot().rows[0].expanded,
+        "group-1 stayed collapsed while its type was hidden");
+}
+
 }
 
 int main() {
@@ -671,5 +775,9 @@ int main() {
         {"a_parent_and_its_child_each_get_the_local_value", a_parent_and_its_child_each_get_the_local_value},
         {"an_unchanged_color_commit_records_no_step", an_unchanged_color_commit_records_no_step},
         {"outliner_rebuilds_only_when_its_rows_change", outliner_rebuilds_only_when_its_rows_change},
+        {"hidden_types_and_their_subtrees_leave_the_outliner", hidden_types_and_their_subtrees_leave_the_outliner},
+        {"outliner_follows_the_object_types", outliner_follows_the_object_types},
+        {"shift_range_and_anchor_skip_hidden_types", shift_range_and_anchor_skip_hidden_types},
+        {"collapse_state_drops_while_a_type_is_hidden", collapse_state_drops_while_a_type_is_hidden},
     });
 }

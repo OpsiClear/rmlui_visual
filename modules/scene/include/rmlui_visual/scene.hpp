@@ -78,12 +78,17 @@ Matrix4 parent_world_matrix(const Document& document, std::string_view object);
 // A transform, name or color equal to the stored one changes nothing, so it adds no undo step and keeps the redo steps.
 // The selection drops the objects that stop existing.
 // With ModuleContext::actions it also registers two view-state actions, which add no undo step:
-//   selection.all         Select All: every object in pre-order, with the last as the primary.
+//   selection.all         Select All: every object that shown_objects() lists for ModuleContext::types, in
+//                         pre-order, with the last as the primary.
 //   selection.clear       Clear Selection, enabled when scene.selectionCount > 0 if ModuleContext::keys is lent.
 // With ModuleContext::keys, tick() publishes the selection's size as scene.selectionCount. Built-in titles,
-// categories and disabled reasons go through ModuleContext::translate. A throwing attach() registers nothing.
+// categories and disabled reasons go through ModuleContext::translate. With ModuleContext::types it registers the
+// shown type "cube", labelled "Cube", and detach() removes it; attach() throws std::invalid_argument when the type is
+// taken. A throwing attach() registers nothing.
 class SceneModule final : public Module {
     ModuleContext* context_ = nullptr;
+    // The registry that attach() added the cube type to, or null.
+    ObjectTypes* types_ = nullptr;
     std::size_t subscription_ = 0;
     std::optional<std::size_t> published_count_;
 

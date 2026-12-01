@@ -4,8 +4,11 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -49,6 +52,15 @@ std::string trimmed(std::string_view text) {
     return std::string(text.substr(first, text.find_last_not_of(space) - first + 1));
 }
 
+// Only a change that removed an object can leave the selection holding one the document lacks. The inspector prunes
+// its copy of the selection on the same condition, so an ID the document never held stays in both or neither.
+bool removes_objects(const DocumentChange& change) {
+    if (change.replaced) return true;
+    for (const auto& object : change.changes)
+        if (object.removed) return true;
+    return false;
+}
+
 ActionStatus disabled(std::string reason) {
     ActionStatus status;
     status.enabled = false;
@@ -58,20 +70,32 @@ ActionStatus disabled(std::string reason) {
 
 // The IDs the document holds, in its pre-order.
 std::vector<std::string> in_document_order(const Document& document, const std::vector<std::string>& ids) {
+    const std::unordered_set<std::string_view> wanted(ids.begin(), ids.end());
     std::vector<std::string> ordered;
-    for (const auto& id : document.objects())
-        if (std::find(ids.begin(), ids.end(), id) != ids.end()) ordered.push_back(id);
+    for (auto& id : document.objects())
+        if (wanted.count(id)) ordered.push_back(std::move(id));
     return ordered;
+}
+
+// The one ID, when the document holds it.
+std::vector<std::string> held(const Document& document, const std::string& id) {
+    if (!document.contains(id)) return {};
+    return {id};
 }
 
 // The objects whose ancestors are not among them. A moved or removed object carries its descendants, so they are
 // left out.
 std::vector<std::string> topmost(const Document& document, const std::vector<std::string>& objects) {
+    const std::unordered_set<std::string_view> among(objects.begin(), objects.end());
     std::vector<std::string> kept;
     for (const auto& object : objects) {
-        if (std::none_of(objects.begin(), objects.end(),
-                [&](const std::string& other) { return document.is_ancestor(other, object); }))
+        if (!document.contains(object)) {
             kept.push_back(object);
+            continue;
+        }
+        auto at = document.parent(object);
+        while (!at.empty() && !among.count(at)) at = document.parent(at);
+        if (at.empty()) kept.push_back(object);
     }
     return kept;
 }
@@ -80,15 +104,54 @@ std::vector<std::string> topmost(const Document& document, const std::vector<std
 // alone, as a VS Code list acts on an unselected row.
 std::vector<std::string> targets(const Document& document, const OperatorParams& params, const ActionContext& context,
         const Selection& selection) {
-    if (const auto* object = string_parameter(params, "object")) return in_document_order(document, {*object});
-    if (!context.item.empty() && !selection.contains(context.item))
-        return in_document_order(document, {context.item});
-    return in_document_order(document, selection.objects);
+    if (const auto* object = string_parameter(params, "object")) return held(document, *object);
+    if (!context.item.empty() && !selection.contains(context.item)) return held(document, context.item);
+    return in_document_order(document, selection.objects());
 }
 
 std::vector<std::string> deletions(const Document& document, const OperatorParams& params,
         const ActionContext& context, const Selection& selection) {
     return topmost(document, targets(document, params, context, selection));
+}
+
+// What one operator's poll without parameters found, for the document revision, selection revision and context item
+// it found it at. A palette, menu or toolbar asks every frame, and equal revisions imply equal contents.
+struct PollMemo {
+    std::uint64_t document = 0, selection = 0;
+    std::string item;
+    // Whether the operator found nothing to act on.
+    bool none = false;
+    // Set Parent's refusal, which depends on more than its targets.
+    std::string refusal;
+    bool valid = false;
+};
+
+template <typename Compute>
+const PollMemo& remembered(PollMemo& memo, const Document& document, const Selection& selection,
+        const ActionContext& context, Compute compute) {
+    if (memo.valid && memo.document == document.revision() && memo.selection == selection.revision() &&
+            memo.item == context.item)
+        return memo;
+    // A throw leaves the memo invalid rather than half computed.
+    memo.valid = false;
+    compute(memo);
+    memo.document = document.revision();
+    memo.selection = selection.revision();
+    memo.item = context.item;
+    memo.valid = true;
+    return memo;
+}
+
+using Find = std::vector<std::string> (*)(const Document&, const OperatorParams&, const ActionContext&,
+    const Selection&);
+
+// Whether a poll finds nothing to act on. A poll with parameters always computes.
+bool finds_none(PollMemo& memo, Find find, const Document& document, const OperatorParams& params,
+        const ActionContext& context, const Selection& selection) {
+    if (!params.empty()) return find(document, params, context, selection).empty();
+    return remembered(memo, document, selection, context, [&](PollMemo& fresh) {
+        fresh.none = find(document, params, context, selection).empty();
+    }).none;
 }
 
 // The depth an object has, counting a root as depth 1.
@@ -139,7 +202,7 @@ Parenting parenting(const Document& document, const OperatorParams& params, cons
         plan.refusal = missing_parent_reason;
         return plan;
     }
-    plan.parent = parent ? *parent : selection.primary;
+    plan.parent = parent ? *parent : std::string(selection.primary());
     if (object && !parent && (plan.parent.empty() || plan.parent == *object || !document.contains(plan.parent))) {
         plan.refusal = needs_parent_reason;
         return plan;
@@ -147,7 +210,7 @@ Parenting parenting(const Document& document, const OperatorParams& params, cons
     std::vector<std::string> chosen;
     if (object) chosen.push_back(*object);
     else {
-        for (const auto& id : selection.objects)
+        for (const auto& id : selection.objects())
             if (id != plan.parent) chosen.push_back(id);
     }
     const auto children = in_document_order(document, chosen);
@@ -310,6 +373,10 @@ void SceneModule::attach(ModuleContext& context) {
         added_operators.push_back(std::move(id));
     };
     try {
+        if (context.types) {
+            context.types->add(cube_object_type, {text("Cube"), true});
+            types_ = context.types;
+        }
         add({add_object_operator, text("Add Cube"), category, "", "", {{"palette", 1, 0}}},
             "Adds a cube named after its ID with an identity transform, or with the given name.",
             {parameter("name", "The new cube's name.", ParameterType::String)}, add_cube);
@@ -322,10 +389,11 @@ void SceneModule::attach(ModuleContext& context) {
                 for (const auto& object : deletions(document, params, run, selection)) change.remove(object);
                 return change;
             },
-            [&selection, text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+            [&selection, text, memo = std::make_shared<PollMemo>()](const Document& document,
+                    const OperatorParams& params, const ActionContext& run) {
                 if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
-                return deletions(document, params, run, selection).empty() ? disabled(text(delete_reason))
-                                                                           : ActionStatus();
+                return finds_none(*memo, deletions, document, params, run, selection) ? disabled(text(delete_reason))
+                                                                                      : ActionStatus();
             });
         add({set_transform_operator, text("Set Transform"), category},
             "Sets an object's transform, which is relative to its parent.",
@@ -366,9 +434,16 @@ void SceneModule::attach(ModuleContext& context) {
                 for (const auto& child : plan.children) change.move(child, plan.parent);
                 return change;
             },
-            [&selection, text](const Document& document, const OperatorParams& params, const ActionContext&) {
-                const auto plan = parenting(document, params, selection);
-                return plan.refusal.empty() ? ActionStatus() : disabled(text(plan.refusal));
+            [&selection, text, memo = std::make_shared<PollMemo>()](const Document& document,
+                    const OperatorParams& params, const ActionContext& run) {
+                if (!params.empty()) {
+                    const auto refusal = parenting(document, params, selection).refusal;
+                    return refusal.empty() ? ActionStatus() : disabled(text(refusal));
+                }
+                const auto& refusal = remembered(*memo, document, selection, run, [&](PollMemo& fresh) {
+                    fresh.refusal = parenting(document, params, selection).refusal;
+                }).refusal;
+                return refusal.empty() ? ActionStatus() : disabled(text(refusal));
             });
         add({clear_parent_operator, text("Clear Parent"), category, "", "", {{"palette", 1, 3}}},
             "Moves objects to the end of the roots, keeping their transforms.",
@@ -380,10 +455,11 @@ void SceneModule::attach(ModuleContext& context) {
                 for (const auto& object : parented(document, params, run, selection)) change.move(object, {});
                 return change;
             },
-            [&selection, text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+            [&selection, text, memo = std::make_shared<PollMemo>()](const Document& document,
+                    const OperatorParams& params, const ActionContext& run) {
                 if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
-                return parented(document, params, run, selection).empty() ? disabled(text(clear_parent_reason))
-                                                                          : ActionStatus();
+                return finds_none(*memo, parented, document, params, run, selection) ?
+                    disabled(text(clear_parent_reason)) : ActionStatus();
             });
         add({set_color_operator, text("Set Color"), category, "", "", {{"palette", 1, 5}}},
             "Sets the color of objects as one undo step, where a child does not inherit its parent's color.",
@@ -394,22 +470,19 @@ void SceneModule::attach(ModuleContext& context) {
                 return set_color(document, params, run, selection);
             },
             // The registry refuses a run without a color, and the palette polls without one before it asks for it.
-            [&selection, text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+            [&selection, text, memo = std::make_shared<PollMemo>()](const Document& document,
+                    const OperatorParams& params, const ActionContext& run) {
                 if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
                 const auto* color = color_of(params);
                 if (color && !finite(*color)) return disabled(text(non_finite_color_reason));
-                return targets(document, params, run, selection).empty() ? disabled(text("Select an object."))
-                                                                         : ActionStatus();
+                return finds_none(*memo, targets, document, params, run, selection) ?
+                    disabled(text("Select an object.")) : ActionStatus();
             });
 
         if (auto* actions = context.actions) {
             const auto selection_category = text("Selection");
             actions->add({select_all_action, text("Select All"), selection_category, "", "", {{"palette", 2, 0}}},
-                [&context] {
-                    auto& selected = context.selection;
-                    selected.clear();
-                    for (const auto& object : context.document.objects()) selected.add(object);
-                });
+                [&context] { context.selection.replace(shown_objects(context.document, context.types)); });
             added_actions.push_back(select_all_action);
             ActionDefinition clear{clear_selection_action, text("Clear Selection"), selection_category, "", "",
                 {{"palette", 2, 1}}};
@@ -418,12 +491,14 @@ void SceneModule::attach(ModuleContext& context) {
             actions->add(std::move(clear), [&context] { context.selection.clear(); });
             added_actions.push_back(clear_selection_action);
         }
-        subscription_ = context.document.subscribe([&context](const DocumentChange&) {
-            context.selection.prune(context.document);
+        subscription_ = context.document.subscribe([&context](const DocumentChange& change) {
+            if (removes_objects(change)) context.selection.prune(context.document);
         });
     } catch (...) {
         for (const auto& id : added_operators) operators.remove(id);
         for (const auto& id : added_actions) context.actions->remove(id);
+        if (types_) types_->remove(cube_object_type);
+        types_ = nullptr;
         throw;
     }
     published_count_.reset();
@@ -441,13 +516,15 @@ void SceneModule::detach(ModuleContext& context) {
         context.actions->remove(clear_selection_action);
     }
     if (context.keys && published_count_) context.keys->remove(selection_count_key);
+    if (types_) types_->remove(cube_object_type);
+    types_ = nullptr;
     published_count_.reset();
     context_ = nullptr;
 }
 
 bool SceneModule::tick(ModuleContext& context) {
     if (!context_ || !context.keys) return false;
-    const auto count = context.selection.objects.size();
+    const auto count = context.selection.size();
     if (published_count_ == count) return false;
     context.keys->set(selection_count_key, static_cast<double>(count));
     published_count_ = count;

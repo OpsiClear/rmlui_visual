@@ -43,6 +43,10 @@ if(RMLUI_VISUAL_BUILD_MODULES)
   target_link_libraries(inspector_test PRIVATE rmlui_visual::inspector)
   add_test(NAME inspector COMMAND inspector_test)
 
+  add_executable(scale_test scale_test.cpp)
+  target_link_libraries(scale_test PRIVATE rmlui_visual::inspector)
+  add_test(NAME scale COMMAND scale_test)
+
   add_executable(project_test project_test.cpp)
   target_link_libraries(project_test PRIVATE rmlui_visual::project)
   add_test(NAME project COMMAND project_test "${CMAKE_CURRENT_SOURCE_DIR}/project_fixtures")
