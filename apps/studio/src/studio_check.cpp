@@ -671,8 +671,8 @@ void run_steps(Studio& studio, GLFWwindow* window) {
         "Multi-select: object.add did not create cube-2");
     Transform beside;
     beside.translation = {twice.translation.x + 2, twice.translation.y, twice.translation.z};
-    check(studio.operators.run(set_transform_operator, {{"object", std::string("cube-2")}, {"transform", beside}}),
-        "Multi-select: cube-2 did not move beside cube-1");
+    const OperatorParams params{{"object", std::string("cube-2")}, {"transform", beside}};
+    check(bool(studio.operators.run(set_transform_operator, params)), "Multi-select: cube-2 did not move beside cube-1");
     draw(studio);
     const auto first_row = workbench.bounds(collection_control_id(outliner_view, "cube-1", outliner_view));
     const auto second_row = workbench.bounds(collection_control_id(outliner_view, "cube-2", outliner_view));

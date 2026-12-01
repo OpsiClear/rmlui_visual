@@ -407,7 +407,7 @@ int main() {
                 second.z == offset.z, "Ctrl+drag did not move both selected cubes by the same offset");
             check(f.undo.undo() && f.transform("cube-1") == Transform{} && f.transform("cube-2").translation.x == 2 &&
                 !f.undo.can_undo(), "Ctrl+drag of two cubes was not one undo step");
-            check(f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}}),
+            check(bool(f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}})),
                 "cube-2 was not deleted");
             f.undo.clear();
 
