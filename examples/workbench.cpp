@@ -766,8 +766,19 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     const auto item = workbench.quick_pick_bounds("a");
     expect(item.x + item.width - 8, item.y + item.height * .5f, "list.hoverBackground",
         "A selected menu item does not draw list.hoverBackground");
-    expect(item.x + item.width * .5f, item.y + .5f, "menu.selectionBorder",
-        "A selected menu item does not draw menu.selectionBorder");
+    // VS Code outlines a menu item only under keyboard focus: not when the pointer opened the menu, from the first
+    // navigation key on, and no longer once the pointer moves.
+    const auto outlined = [&](const Rect& row) {
+        return close_to(read_pixel(frame, row.x + row.width * .5f, row.y + .5f), rgb(color("menu.selectionBorder")));
+    };
+    check(!outlined(item), "A menu opened with the pointer outlines its first item");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Down}});
+    render_frame(workbench, frame);
+    const auto next_item = workbench.quick_pick_bounds("b");
+    check(outlined(next_item), "A keyboard-selected menu item does not draw menu.selectionBorder");
+    workbench.input_quick_pick({{item.x + item.width * .5f, item.y + item.height * .5f}});
+    render_frame(workbench, frame);
+    check(!outlined(next_item), "A menu item kept its keyboard outline after the pointer moved");
     workbench.close_quick_pick();
     // editorGroupHeader.tabsBorder runs under the active tab unless tab.activeBorder covers it. Without either, the
     // active tab joins its editor.

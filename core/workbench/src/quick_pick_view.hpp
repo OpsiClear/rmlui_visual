@@ -38,6 +38,8 @@ class QuickPickView final : private Rml::EventListener {
     ColorThemeType theme_type_ = ColorThemeType::Dark;
     std::optional<ContrastColors> contrast_;
     float ratio_ = 1;
+    // The last pointer position, so that only a moved pointer ends keyboard navigation.
+    std::optional<std::pair<float, float>> pointer_;
     QuickPickPresentation presentation_ = QuickPickPresentation::Picker;
     bool open_ = false, dirty_ = false;
     bool menu() const { return presentation_ == QuickPickPresentation::Menu; }

@@ -78,11 +78,11 @@ constexpr char styles[] = R"rcss(
 #quick-pick .quick-pick-row.available:hover { background-color: var(--vscode-list-hoverBackground); }
 #quick-pick .quick-pick-row.selected { background-color: var(--vscode-quickInputList-focusBackground);
     color: var(--vscode-quickInputList-focusForeground); border-left-color: var(--vscode-focusBorder); }
-/* Menus select with the list hover colors, as VS Code's do, and outline the keyboard-selected item in
-   menu.selectionBorder. */
+/* Menus select with the list hover colors, as VS Code's do, and outline the selected item in menu.selectionBorder
+   only while the keyboard moves the selection. High-contrast themes outline it always. */
 #quick-pick.view-menu .quick-pick-row.available:hover, #quick-pick.view-menu .quick-pick-row.selected {
     background-color: var(--vscode-list-hoverBackground); color: var(--vscode-list-hoverForeground); }
-#quick-pick.view-menu .quick-pick-row.selected { border-color: var(--vscode-menu-selectionBorder); }
+#quick-pick.view-menu.keyboard .quick-pick-row.selected { border-color: var(--vscode-menu-selectionBorder); }
 #quick-pick .quick-pick-row.unavailable { color: var(--vscode-disabledForeground); focus: none; }
 #quick-pick .quick-pick-caption { display: flex; align-items: center; }
 #quick-pick .quick-pick-label { flex: 1; min-width: 0; padding-right: var(--space-3); }
@@ -207,6 +207,8 @@ void QuickPickView::open(QuickPickPrompt prompt, std::uint64_t session) {
     update(prompt, {}, std::string_view{});
     query_.clear();
     result_.reset();
+    pointer_.reset();
+    if (surface_) surface_->SetClass("keyboard", false);
     dirty_ = true;
     open_ = true;
     document_->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
@@ -541,6 +543,12 @@ void QuickPickView::input(const QuickPickInput& input) {
     const auto& p = input.pointer;
     const int mods = (p.ctrl ? Rml::Input::KM_CTRL : 0) | (p.shift ? Rml::Input::KM_SHIFT : 0) |
         (input.alt ? Rml::Input::KM_ALT : 0);
+    // A navigation key shows keyboard selection; a moved pointer or a click hides it again, as :focus-visible does.
+    if (p.down || !pointer_ || pointer_->first != p.x || pointer_->second != p.y) surface_->SetClass("keyboard", false);
+    pointer_ = std::pair{p.x, p.y};
+    for (const auto key : input.keys)
+        if (key == QuickPickKey::Up || key == QuickPickKey::Down || key == QuickPickKey::Home ||
+                key == QuickPickKey::End) surface_->SetClass("keyboard", true);
     const bool inside = contains(element_rect(surface_, ratio_), p.x, p.y);
     context_->ProcessMouseMove(inside ? static_cast<int>(p.x * ratio_) : -10000,
         inside ? static_cast<int>(p.y * ratio_) : -10000, mods);
