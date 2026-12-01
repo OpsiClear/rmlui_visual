@@ -106,6 +106,7 @@ ColorRegistry make_registry() {
             darken(reference("editorHoverWidget.background"), 0.05), reference("editorWidget.background"),
             reference("editorWidget.background")});
     registry.add("editorInfo.foreground", {hex("#59a4f9"), hex("#0063d3"), hex("#59a4f9"), hex("#0063d3")});
+    registry.add("editorRuler.foreground", {hex("#5a5a5a"), hex("#d3d3d3"), hex("#ffffff"), hex("#292929")});
     registry.add("editorWarning.foreground", {hex("#cca700"), hex("#bf8803"), hex("#ffd370"), hex("#895503")});
     registry.add("editorWidget.background", {hex("#252526"), hex("#f3f3f3"), hex("#0c141f"), hex("#ffffff")});
     registry.add("editorWidget.border", {transparent(reference("editorWidget.foreground"), 0.2),
