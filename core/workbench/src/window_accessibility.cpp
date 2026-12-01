@@ -84,6 +84,7 @@ int control_type(AccessibleRole role) {
     case AccessibleRole::MenuItem: return UIA_MenuItemControlTypeId;
     case AccessibleRole::ProgressBar: return UIA_ProgressBarControlTypeId;
     case AccessibleRole::CheckBox: return UIA_CheckBoxControlTypeId;
+    case AccessibleRole::MenuBar: return UIA_MenuBarControlTypeId;
     case AccessibleRole::Group: return UIA_GroupControlTypeId;
     }
     return UIA_GroupControlTypeId;

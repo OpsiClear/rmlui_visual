@@ -144,7 +144,9 @@ ViewLayout contributions() {
 }
 
 struct Notes {
-    enum class Picker { Drafts, SeveralDrafts, DraftTabs, TabActions, Commands, ExtensionFile, RowActions, Toolbar };
+    enum class Picker {
+        Drafts, SeveralDrafts, DraftTabs, TabActions, Commands, ExtensionFile, RowActions, Toolbar, MenuBar
+    };
     struct Note {
         std::string id, title;
         std::vector<CollectionRow> outline;
@@ -262,6 +264,11 @@ struct Notes {
     std::string command_center_view;
     std::optional<ExtensionRowContext> row_context;
     std::vector<ActionTarget> picker_targets, editor_tools;
+    // The title bar's menus list the actions placed on their surfaces.
+    std::vector<MenuBarMenu> menu_bar{{"file", "File", "menubar.file"}, {"edit", "Edit", "menubar.edit"},
+        {"view", "View", "menubar.view"}};
+    std::optional<MenuBarRequest> menu_request;
+    bool toggle_menu_bar = false;
     std::string moved_view_focus;
     Input input;
     std::u32string characters;
@@ -303,38 +310,45 @@ struct Notes {
             builtin_keys.push_back({{id, action.title, action.category, action.shortcut, {}, {}, action.keywords}, {}});
             actions.add(std::move(action), std::move(invoke), {}, [this, id] { return shortcut_label(id); });
         };
-        bind({"notes.new", "New note", "Notes", "", "", {{"toolbar", 0, 0}, {"palette", 0, 0}}}, [&] {
+        bind({"notes.new", "New note", "Notes", "", "",
+                {{"toolbar", 0, 0}, {"palette", 0, 0}, {"menubar.file", 0, 0}}}, [&] {
             notes.insert(notes.begin(), Note{"draft-" + std::to_string(notes.size() + 1), "Untitled", {}});
             layout.reveal("notes.draft");
         });
-        bind({"notes.find", "Find draft", "Notes", "Ctrl+P", "", {{"palette", 0, 1}}}, [&] {
+        bind({"notes.find", "Find draft", "Notes", "Ctrl+P", "", {{"palette", 0, 1}, {"menubar.edit", 0, 0}}}, [&] {
             next_picker = Picker::Drafts;
         });
-        bind({"notes.open-several", "Open Several Drafts", "Notes", "", "", {{"palette", 0, 2}}}, [&] {
+        bind({"notes.open-several", "Open Several Drafts", "Notes", "", "",
+                {{"palette", 0, 2}, {"menubar.file", 0, 1}}}, [&] {
             next_picker = Picker::SeveralDrafts;
         });
-        bind({"notes.commands", "Command Palette", "Notes", "Ctrl+Shift+P"}, [&] {
+        bind({"notes.commands", "Command Palette", "Notes", "Ctrl+Shift+P", "", {{"menubar.view", 0, 0}}}, [&] {
             next_picker = Picker::Commands;
         });
-        actions.add({check_outlines, "Check Outlines", "Notes", "", "", {{"palette", 0, 3}}}, [&] {
+        actions.add({check_outlines, "Check Outlines", "Notes", "", "",
+                {{"palette", 0, 3}, {"menubar.edit", 1, 0}}}, [&] {
             outline_check.start(jobs, notes);
         }, [&] { return ActionStatus{true, !outline_check.active() && !notes.empty()}; });
-        actions.add({"notes.extensions", "Manage UI Extensions", "Notes", "", "", {{"palette", 1, 0}}}, [&] {
+        actions.add({"notes.extensions", "Manage UI Extensions", "Notes", "", "",
+                {{"palette", 1, 0}, {"menubar.file", 1, 2}}}, [&] {
             manage_extensions_requested = true;
         });
-        bind({"notes.settings", "Settings", "Notes", "", "", {{"palette", 1, 1}}}, [&] {
+        bind({"notes.settings", "Settings", "Notes", "", "", {{"palette", 1, 1}, {"menubar.file", 1, 0}}}, [&] {
             next_preferences = false;
         });
-        bind({"notes.shortcuts", "Keyboard Shortcuts", "Notes", "", "", {{"palette", 1, 2}}}, [&] {
+        bind({"notes.shortcuts", "Keyboard Shortcuts", "Notes", "", "",
+                {{"palette", 1, 2}, {"menubar.file", 1, 1}}}, [&] {
             next_preferences = true;
         });
-        actions.add({"notes.stack-views", "Stack Draft and Outline", "View", "", "", {{"palette", 1, 2}}}, [&] {
+        actions.add({"notes.stack-views", "Stack Draft and Outline", "View", "", "",
+                {{"palette", 1, 2}, {"menubar.view", 1, 0}}}, [&] {
             layout.set_stacked("notes.writing", !layout.stacked("notes.writing"));
         }, [&] { return ActionStatus{true, true, layout.stacked("notes.writing"), {}}; });
         for (const auto step : {1, -1})
             bind({step > 0 ? "workbench.focusNextRegion" : "workbench.focusPreviousRegion",
                     step > 0 ? "Focus Next Region" : "Focus Previous Region", "View", step > 0 ? "Ctrl+F6" : "Ctrl+Shift+F6",
-                    {}, {{"palette", 1, step > 0 ? 3 : 4}}}, [this, step] { focus_step = step; });
+                    {}, {{"palette", 1, step > 0 ? 3 : 4}, {"menubar.view", 2, step > 0 ? 0 : 1}}},
+                [this, step] { focus_step = step; });
         extensions.register_native_provider(draft_index_id, draft_index_binary, draft_source_id, {
             [this] {
                 auto snapshot = collection("notes.draft");
@@ -478,6 +492,7 @@ struct Notes {
         TitleBarContent title;
         title.app_icon = "$(description)";
         title.labels = {"Find draft", "Search", "Command Palette", "Commands"};
+        title.menus = menu_bar;
         WorkbenchInsets insets{workbench.place_title_bar(title),
             sidebar_mode && layout.activity_bar_position() == ActivityBarPosition::Side ? workbench.rail_width() : 0,
             status_height * frame.scale};
@@ -708,6 +723,24 @@ struct Notes {
             }
             return place();
         }
+        case Picker::MenuBar: {
+            if (!menu_request) return;
+            // Placement groups become categories, which a menu draws as separators. The collapsed menu bar lists
+            // the menus.
+            const auto entries = actions.present(picker_targets);
+            std::vector<std::string> groups;
+            for (const auto& action : entries) groups.push_back(std::to_string(action.group));
+            for (std::size_t i = 0; i < entries.size(); ++i) {
+                const auto& action = entries[i];
+                items.push_back({action.definition.id, action.definition.title, groups[i], action.definition.shortcut,
+                    action.status.enabled, {}, action.status.disabled_reason, {}, 0, action.status.checked});
+            }
+            if (menu_request->surface == menu_bar_surface)
+                for (const auto& menu : menu_bar) items.push_back({menu.id, menu.title, {}, {}});
+            workbench.place_view_menu(items, menu_request->anchor,
+                {8, 8, static_cast<float>(frame.width) - 16, static_cast<float>(frame.height) - 16});
+            return;
+        }
         case Picker::ExtensionFile: {
             const auto path = workbench.quick_pick_query();
             if (!path.empty()) items.push_back({path, path, "Local manifest", {}, true});
@@ -881,6 +914,10 @@ struct Notes {
             const auto view = activity.activate(command, extensions.activity_destinations());
             if (extensions.has_view(view)) moved_view_focus = view;
         }
+        if (auto request = workbench.take_menu_bar_request()) {
+            menu_request = std::move(*request);
+            next_picker = Picker::MenuBar;
+        }
         bool palette_from_center = false;
         for (const auto action : workbench.take_command_center_actions()) {
             if (action == CommandCenterAction::QuickOpen) actions.invoke("notes.find");
@@ -917,10 +954,20 @@ struct Notes {
                 if (tab_action) focus_draft_tab = apply_editor_tab_action(editors,tab_action->second,tab_action->first,picked->id);
                 break;
             case Picker::Commands:
-            case Picker::Toolbar: {
+            case Picker::Toolbar:
+            case Picker::MenuBar: {
                 const auto target = std::find_if(picker_targets.begin(), picker_targets.end(),
                     [&](const auto& item) { return item.id() == picked->id; });
                 if (target != picker_targets.end()) actions.invoke(*target);
+                // The collapsed menu bar opens the chosen menu in its place.
+                const auto menu = std::find_if(menu_bar.begin(), menu_bar.end(),
+                    [&](const auto& item) { return item.id == picked->id; });
+                if (picker == Picker::MenuBar && menu_request && menu_request->surface == menu_bar_surface &&
+                        menu != menu_bar.end()) {
+                    menu_request = MenuBarRequest{menu->id, menu->surface, menu_request->anchor,
+                        menu_request->keyboard};
+                    next_picker = Picker::MenuBar;
+                }
                 break;
             }
             case Picker::ExtensionFile:
@@ -965,6 +1012,13 @@ struct Notes {
                 break;
             case Picker::ExtensionFile: break;
             case Picker::RowActions: workbench.open_quick_pick({"Search row actions", "No available row actions."}); break;
+            case Picker::MenuBar:
+                picker_targets.clear();
+                if (menu_request && menu_request->surface != menu_bar_surface)
+                    picker_targets = actions.capture_actions(menu_request->surface,
+                        extensions.action_context(focused_view(workbench)));
+                workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
+                break;
             }
         }
         if (const auto page = std::exchange(next_preferences, {})) preferences.open(workbench,*page);
@@ -1133,12 +1187,65 @@ void verify_toolbar_overflow(Workbench& workbench) {
     std::cout << "Independent Notes single-row toolbar/title and keyboard overflow passed at 200%\n";
 }
 
+void verify_menu_bar(Workbench& workbench) {
+    Notes notes;
+    const Frame frame{1040, 600};
+    const auto refresh = [&] {
+        notes.dispatch(workbench);
+        notes.place_picker(workbench, frame);
+    };
+    const auto keys = [&](std::vector<QuickPickKey> pressed) {
+        workbench.input_quick_pick({{}, {}, std::move(pressed)});
+        refresh();
+    };
+    notes.present(workbench, frame);
+    const auto file = workbench.bounds(menu_bar_title("file"));
+    check(file.width > 0 && workbench.bounds(menu_bar_title("view")).width > 0, "Notes did not show its menu bar");
+    Input pointer{file.x + file.width / 2, file.y + file.height / 2};
+    pointer.down = true;
+    workbench.input(pointer);
+    pointer.down = false;
+    pointer.up = true;
+    workbench.input(pointer);
+    refresh();
+    check(workbench.quick_pick_open() && workbench.quick_pick_bounds("notes.new").width > 0 &&
+        workbench.quick_pick_bounds("notes.settings").width > 0 && workbench.quick_pick_bounds("notes.find").width == 0,
+        "The File menu does not list the actions on menubar.file");
+    check(workbench.quick_pick_bounds("notes.settings", QuickPickPart::Separator).height > 0,
+        "The File menu does not separate its placement groups");
+    keys({QuickPickKey::Right});
+    check(workbench.quick_pick_bounds("notes.find").width > 0 && workbench.quick_pick_bounds("notes.new").width == 0,
+        "Right in the File menu did not open the Edit menu");
+    keys({QuickPickKey::Right});
+    check(workbench.quick_pick_bounds("notes.stack-views").width > 0 &&
+        workbench.quick_pick_bounds("workbench.focusNextRegion").width > 0, "Right did not open the View menu");
+    keys({QuickPickKey::Accept});
+    check(workbench.quick_pick_open() && notes.picker == Notes::Picker::Commands,
+        "Command Palette in the View menu did not open the palette");
+    keys({QuickPickKey::Dismiss});
+    check(workbench.focus_menu_bar() && workbench.focused_control() == menu_bar_title("file"),
+        "Alt did not focus the File title");
+    Input enter;
+    enter.enter = true;
+    workbench.input(enter);
+    refresh();
+    check(workbench.quick_pick_bounds("notes.new").width > 0, "Enter on the File title did not open its menu");
+    keys({QuickPickKey::Dismiss});
+    check(!workbench.quick_pick_open() && workbench.focused_control() == menu_bar_title("file"),
+        "Escape in the File menu did not return to its title");
+    Input escape;
+    escape.escape = true;
+    workbench.input(escape);
+    check(!workbench.menu_bar_focused(), "Escape on the File title did not leave the menu bar");
+    std::cout << "Notes menu bar listed its File, Edit and View surfaces, moved between menus and ran a command\n";
+}
+
 void verify_command_center(Workbench& workbench) {
     Notes notes;
     notes.notes.push_back({"other-draft", "Other draft", {}});
     // At scale 2 the wide pill keeps the full label (38 % of 1600 is over 272 × 2), and the narrow one turns compact
-    // while leaving room beside the app icon and, on Windows, the window controls.
-    const Frame wide{1600, 600, 2}, narrow{600, 600, 2};
+    // while leaving room beside the app icon, the collapsed menu bar and, on Windows, the window controls.
+    const Frame wide{1600, 600, 2}, narrow{700, 600, 2};
     const auto search = command_center_control(CommandCenterAction::QuickOpen);
     const auto commands = command_center_control(CommandCenterAction::CommandPalette);
     const auto geometry = [&](const Frame& frame) {
@@ -2920,6 +3027,7 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
     if (verify_only) {
         verify(workbench, notes); verify_collection(workbench, notes); verify_quick_pick(workbench, notes);
         verify_command_center(workbench);
+        verify_menu_bar(workbench);
         verify_toolbar_overflow(workbench);
         verify_view_menu(workbench);
         if (!extension_dir.empty()) {
@@ -2958,8 +3066,13 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
         } else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_RELEASE) input.context_click = true;
     });
     glfwSetKeyCallback(window, [](GLFWwindow* source, int key, int, int action, int mods) {
-        if (action != GLFW_PRESS && action != GLFW_REPEAT) return;
         auto& notes = *static_cast<Notes*>(glfwGetWindowUserPointer(source));
+        // Alt pressed and released with no other key toggles the menu bar.
+        static bool alt_alone = false;
+        const bool alt_key = key == GLFW_KEY_LEFT_ALT || key == GLFW_KEY_RIGHT_ALT;
+        if (action == GLFW_PRESS) alt_alone = alt_key && !(mods & (GLFW_MOD_SHIFT | GLFW_MOD_CONTROL));
+        if (alt_key && action == GLFW_RELEASE && std::exchange(alt_alone, false)) notes.toggle_menu_bar = true;
+        if (action != GLFW_PRESS && action != GLFW_REPEAT) return;
         auto& input = notes.input;
         input.tab = key == GLFW_KEY_TAB;
         input.enter = key == GLFW_KEY_ENTER;
@@ -2969,7 +3082,7 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
         notes.alt = (mods & GLFW_MOD_ALT) != 0;
         if (input.ctrl && !notes.alt && !input.shift && (key == GLFW_KEY_UP || key == GLFW_KEY_DOWN))
             notes.stack_resize = key == GLFW_KEY_UP ? -1 : 1;
-        if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) input.cancel_view_drag = true;
+        if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) input.cancel_view_drag = input.escape = true;
         if (action == GLFW_PRESS && ((!input.ctrl && !notes.alt && input.shift && key == GLFW_KEY_F10) || key == GLFW_KEY_MENU))
             input.context_key = true;
         if (action == GLFW_PRESS) notes.pending_shortcut = shortcut_key(key, mods);
@@ -3033,6 +3146,10 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
                 if (const auto view = notes.controller.stack_tab_to_body(workbench); !view.empty() && workbench.focus_collection(view))
                     input.tab = false;
             const auto resize = std::exchange(notes.stack_resize, 0);
+            if (std::exchange(notes.toggle_menu_bar, false)) {
+                if (workbench.menu_bar_focused()) workbench.clear_focus();
+                else workbench.focus_menu_bar();
+            }
             if (!notes.controller.input_stacks(workbench, input, resize, false))
                 workbench.input(input, &notes.layout);
             if (!input.cancel_view_drag && !workbench.view_drag_active() && !workbench.sash_active())
@@ -3041,6 +3158,7 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
         notes.pending_shortcut.clear();
         notes.characters.clear();
         notes.pick_keys.clear();
+        notes.toggle_menu_bar = false;
         notes.dispatch(workbench);
         notes.place_picker(workbench, frame);
         workbench.publish_accessibility();

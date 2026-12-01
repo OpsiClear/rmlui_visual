@@ -165,6 +165,28 @@ on the others. Keep utility actions such as Settings at the bottom.
   Pass `translate` to name the window controls. Other
   platforms, and `TitleBar::Native`, keep the native caption and draw the bar
   without window controls.
+- Fill `TitleBarContent::menus` to draw a menu bar after the app icon. Each
+  `MenuBarMenu` has a stable ID, a title and an `ActionRegistry` surface such
+  as `menubar.file`. Drain `take_menu_bar_request()` each frame. In the same
+  frame, open the request with `open_quick_pick()` and
+  `QuickPickPresentation::Menu`, list the actions on the request's surface,
+  and call `place_view_menu(items, request.anchor, limits)` each frame while
+  it is open. Use placement groups as row categories to separate groups. A
+  menu opened this way belongs to the menu bar: it opens at its title's left
+  edge, Left and Right move to the adjacent menu, moving the pointer onto
+  another title opens that menu, and Escape returns focus to the title. A
+  request opened from the keyboard starts with the keyboard selection shown.
+  When the titles would leave the command center less than its minimum
+  width, they collapse into one `$(menu)` title, `application_menu_id`. Its
+  request has an empty `menu` and the surface `menu_bar_surface`. List the
+  menus in it and open the chosen one at the same anchor. Titles are UI
+  Automation menu items in a menu bar, and the open menu is a menu.
+- On a focused menu title, `input()` takes Left and Right to move between
+  titles, Down, Enter and Space to request the menu, and `Input::escape` to
+  leave the bar. Call `focus_menu_bar()` when Alt is pressed and released
+  alone, and `clear_focus()` when `menu_bar_focused()` is already true.
+  `GlfwInput` does both. Under `TitleBar::Custom` the window still takes
+  Alt+F4, and Alt+Space opens the window menu.
 - Quick Pick, collections and settings use `fold_search_text()` for canonical
   Unicode matching with case folding. The public helper gives native host
   filters the same search keys. Keep the original captions, paths and IDs

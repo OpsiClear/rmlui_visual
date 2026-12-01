@@ -13,10 +13,13 @@ activityBarBadge.foreground
 activityWarningBadge.background
 activityWarningBadge.foreground
 
-# Title bar and command center
+# Title bar, menu bar and command center
 titleBar.activeBackground
 titleBar.activeForeground
 titleBar.border
+menubar.selectionBackground
+menubar.selectionForeground
+menubar.selectionBorder
 commandCenter.background
 commandCenter.foreground
 commandCenter.border

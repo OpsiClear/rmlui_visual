@@ -14,7 +14,7 @@ struct Rect {
 
 enum class AccessibleRole {
     Group, Toolbar, TabList, Tab, Button, Edit, List, ListItem,
-    Tree, TreeItem, Text, Status, Dialog, Viewer, Menu, MenuItem, ProgressBar, CheckBox
+    Tree, TreeItem, Text, Status, Dialog, Viewer, Menu, MenuItem, ProgressBar, CheckBox, MenuBar
 };
 
 struct AccessibleRange {double value, maximum;};

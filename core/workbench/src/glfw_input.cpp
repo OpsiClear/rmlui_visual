@@ -131,6 +131,8 @@ private:
     Modal modal_ = Modal::None;
     unsigned buttons_ = 0;
     int mods_ = 0;
+    // An Alt key pressed with no other key or button since. Its release toggles the menu bar, as in VS Code.
+    bool alt_alone_ = false;
 
     static std::unordered_map<GLFWwindow*, Impl*>& routers() {
         static std::unordered_map<GLFWwindow*, Impl*> instances;
@@ -249,6 +251,9 @@ private:
     void key(int key, int, int action, int mods) {
         mods_ = mods;
         sync_modal();
+        const bool alt = key == GLFW_KEY_LEFT_ALT || key == GLFW_KEY_RIGHT_ALT;
+        if (action == GLFW_PRESS) alt_alone_ = alt && !(mods & (GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_SUPER));
+        const bool alt_alone = alt && action == GLFW_RELEASE && std::exchange(alt_alone_, false);
         if (modal_ == Modal::Picker) {
             if (action != GLFW_RELEASE) {
                 if (const auto command = picker_key(key, mods)) send_picker(cursor(), {}, command);
@@ -257,6 +262,15 @@ private:
         }
         if (modal_ == Modal::None) {
             if (options_.key && options_.key(key, action, mods)) return;
+            if (alt_alone && workbench_.menu_bar_focused()) {
+                workbench_.clear_focus();
+                focus_content_document();
+                return;
+            }
+            if (alt_alone && workbench_.focus_menu_bar()) {
+                focus_content_document();
+                return;
+            }
             if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS && capture_ == Surface::Workbench &&
                 (buttons_ & (1u << GLFW_MOUSE_BUTTON_LEFT))) {
                 cancel_pointer();
@@ -273,7 +287,7 @@ private:
                 input.enter = (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) && !input.ctrl;
                 input.space = key == GLFW_KEY_SPACE && !input.ctrl;
                 input.context_key = key == GLFW_KEY_MENU || (key == GLFW_KEY_F10 && input.shift);
-                input.cancel_view_drag = key == GLFW_KEY_ESCAPE;
+                input.cancel_view_drag = input.escape = key == GLFW_KEY_ESCAPE;
                 input.collection_navigation = collection_key(key);
                 if (input.tab || input.enter || input.space || input.context_key || input.cancel_view_drag ||
                     input.collection_navigation != CollectionNavigation::None) {
@@ -314,6 +328,7 @@ private:
     void button(int button, int action, int mods) {
         if (button < 0 || button > GLFW_MOUSE_BUTTON_LAST) return;
         mods_ = mods;
+        alt_alone_ = false;
         sync_modal();
         auto input = cursor();
         const auto bit = 1u << button;
@@ -369,6 +384,7 @@ private:
     void focus(int focused) {
         if (focused) return;
         mods_ = 0;
+        alt_alone_ = false;
         cancel_pointer();
     }
 

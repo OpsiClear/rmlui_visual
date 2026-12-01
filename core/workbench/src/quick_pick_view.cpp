@@ -207,14 +207,14 @@ QuickPickView::QuickPickView(std::string_view family, std::string_view styleshee
 
 QuickPickView::~QuickPickView() { Rml::RemoveContext(context_name); }
 
-void QuickPickView::open(QuickPickPrompt prompt, std::uint64_t session) {
+void QuickPickView::open(QuickPickPrompt prompt, std::uint64_t session, bool keyboard) {
     accessibility_id_ = "picker/" + std::to_string(session);
     model_ = {};
     update(prompt, {}, std::string_view{});
     query_.clear();
     result_.reset();
     pointer_.reset();
-    if (surface_) surface_->SetClass("keyboard", false);
+    if (surface_) surface_->SetClass("keyboard", keyboard && menu());
     dirty_ = true;
     open_ = true;
     document_->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
@@ -451,7 +451,7 @@ void QuickPickView::ProcessEvent(Rml::Event& event) {
 }
 
 Rect QuickPickView::present(const Frame& frame, std::string_view theme_sheet, ColorThemeType theme_type,
-        const std::vector<CommandContribution>& items, const Rect& limits, std::optional<Rect> anchor) {
+        const std::vector<CommandContribution>& items, const Rect& limits, std::optional<Rect> anchor, bool menu_bar) {
     if (!open_) return {};
     if (!(limits.width > 0 && limits.height > 0) || !std::isfinite(limits.x) || !std::isfinite(limits.y) ||
         !std::isfinite(limits.width) || !std::isfinite(limits.height))
@@ -507,8 +507,11 @@ Rect QuickPickView::present(const Frame& frame, std::string_view theme_sheet, Co
             width = std::max(width, ink + (chrome(surface_) + row_chrome + slot) / ratio_);
         }
         area.width = std::min({width, limits.width, metric("--size-popup-max")});
-        area.x = std::clamp(anchor->x + anchor->width - area.width, limits.x, limits.x + limits.width - area.width);
-        const auto gap = metric("--space-2");
+        // A menu bar menu opens at its title's left edge and meets its bottom, as VS Code's do. Other menus end at
+        // their anchor's right edge, a small gap below it.
+        const float start = menu_bar ? anchor->x : anchor->x + anchor->width - area.width;
+        area.x = std::clamp(start, limits.x, limits.x + limits.width - area.width);
+        const auto gap = menu_bar ? 0.f : metric("--space-2");
         bottom_start = std::clamp(anchor->y + anchor->height + gap, limits.y, limits.y + limits.height);
         top_end = std::clamp(anchor->y - gap, limits.y, limits.y + limits.height);
         below = limits.y + limits.height - bottom_start;
@@ -552,7 +555,7 @@ void QuickPickView::input(const QuickPickInput& input) {
     // A navigation key shows keyboard selection; a moved pointer or a click hides it again, as :focus-visible does.
     // The first input after opening only seeds the pointer, so a pointer resting where the surface opens is no move.
     const bool moved = pointer_ && (pointer_->first != p.x || pointer_->second != p.y);
-    if (p.down || !pointer_ || moved) surface_->SetClass("keyboard", false);
+    if (p.down || moved) surface_->SetClass("keyboard", false);
     pointer_ = std::pair{p.x, p.y};
     for (const auto key : input.keys)
         if (key == QuickPickKey::Up || key == QuickPickKey::Down || key == QuickPickKey::Home ||

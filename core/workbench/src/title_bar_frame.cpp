@@ -177,6 +177,13 @@ struct TitleBarFrame::Impl {
                 else glfwMaximizeWindow(self.glfw);
             }
             return 0;
+        // Alt alone belongs to the menu bar, so it does not enter the system's menu mode. Alt+Space opens the window
+        // menu, which GLFW drops unless the host asked for keyboard menus.
+        case WM_SYSCOMMAND:
+            if ((w & 0xfff0) != SC_KEYMENU) break;
+            if (l == 0) return 0;
+            if (l == VK_SPACE) return DefWindowProcW(window, message, w, l);
+            break;
         case WM_NCDESTROY:
             RemoveWindowSubclass(window, procedure, reinterpret_cast<UINT_PTR>(&self));
             self.window = nullptr;

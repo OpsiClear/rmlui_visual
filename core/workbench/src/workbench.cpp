@@ -58,7 +58,7 @@ constexpr auto command_palette = "command-palette";
 void validate_options(const Options& options) {
     std::unordered_set<std::string> ids{"activity", "activity-views", "toolbar", "tooltip", "workspace", "rmlui-view-header",
         CollectionView::root_id, toolbar_title_id, toolbar_overflow_id, title_bar_id, window_minimize_id,
-        window_maximize_id, window_close_id};
+        window_maximize_id, window_close_id, application_menu_id};
     for (const auto& control : options.controls) {
         if (!valid_id(control.id) || !ids.insert(control.id).second)
             throw std::invalid_argument("Invalid or duplicate workbench control ID: " + control.id);
@@ -790,6 +790,14 @@ struct TitleBarMount {
     std::array<std::string, 3> labels;  // minimize, maximize or restore, close
     float width = 0;
     bool visible = false, window_controls = false, maximized = false;
+    // The menu bar: one title per menu and the application menu, which stands in for all of them when collapsed.
+    Rml::Element *menubar = nullptr, *application_menu = nullptr;
+    std::vector<Rml::Element*> menu_titles;
+    std::vector<MenuBarMenu> menus;
+    std::string application_label;
+    std::optional<std::size_t> open_menu;  // a menu index, or menus.size() for the application menu
+    float expanded_width = 0, expanded_scale = 0;  // the titles' width when last shown, at that dp ratio
+    bool collapsed = false;
 
     static std::string window_button(const char* id, const char* part, const char* icon) {
         return std::string("<button id=\"") + id + "\" class=\"title-bar-button window-control " + part +
@@ -814,17 +822,20 @@ struct TitleBarMount {
         auto* first = document.GetFirstChild();
         root = first ? document.InsertBefore(std::move(element), first) : document.AppendChild(std::move(element));
         root->SetInnerRML("<span class=\"title-bar-app-icon\" aria-hidden=\"true\" />"
+            "<div class=\"title-bar-menubar\" role=\"menubar\" />"
             "<span class=\"title-bar-spacer\" /><div class=\"title-bar-layout\" role=\"group\" />"
             "<div class=\"title-bar-window\">" + window_button(window_minimize_id, "window-minimize", "$(minimize)") +
             window_button(window_maximize_id, "window-maximize", "$(crop_square)") +
             window_button(window_close_id, "window-close", "$(close)") + "</div>");
         app_icon = child_with_class(root, "title-bar-app-icon");
+        menubar = child_with_class(root, "title-bar-menubar");
         layout = child_with_class(root, "title-bar-layout");
         window_group = child_with_class(root, "title-bar-window");
         minimize = document.GetElementById(window_minimize_id);
         maximize = document.GetElementById(window_maximize_id);
         close = document.GetElementById(window_close_id);
         show_app_icon();
+        rebuild_menus();
         rebuild_layout(options, states);
         window_group->SetClass("hidden", !window_controls);
         const bool restore = std::exchange(maximized, false);
@@ -838,6 +849,60 @@ struct TitleBarMount {
         app_icon->SetInnerRML(glyph_markup(app_glyph));
         if (app_glyph.empty()) app_icon->SetProperty("display", "none");
         else app_icon->RemoveProperty("display");
+    }
+
+    void rebuild_menus() {
+        std::string markup;
+        const auto title = [&](const std::string& id, const char* kind) {
+            return "<button id=\"" + escaped(id) + "\" class=\"title-bar-button menubar-title" + kind +
+                "\" role=\"menuitem\" aria-haspopup=\"true\"";
+        };
+        for (const auto& menu : menus)
+            markup += title(menu_bar_title(menu.id), "") + " aria-label=\"" + escaped(menu.title) + "\">" +
+                escaped(menu.title) + "</button>";
+        if (!menus.empty())
+            markup += title(application_menu_id, " menubar-more has-icon") + " aria-label=\"" +
+                escaped(application_label) + "\">" + glyph_markup("$(menu)") + "</button>";
+        menubar->SetInnerRML(markup);
+        menu_titles.clear();
+        for (const auto& menu : menus) menu_titles.push_back(menubar->GetElementById(menu_bar_title(menu.id)));
+        application_menu = menus.empty() ? nullptr : menubar->GetElementById(application_menu_id);
+        expanded_width = expanded_scale = 0;
+        const auto open = std::exchange(open_menu, std::nullopt);
+        set_open(open);
+        show_collapsed(collapsed, true);
+    }
+
+    void show_collapsed(bool value, bool force = false) {
+        if (collapsed == value && !force) return;
+        collapsed = value;
+        for (auto* title : menu_titles) {
+            if (value) title->SetProperty("display", "none");
+            else title->RemoveProperty("display");
+        }
+        if (!application_menu) return;
+        if (value) application_menu->RemoveProperty("display");
+        else application_menu->SetProperty("display", "none");
+    }
+
+    Rml::Element* menu_title(std::size_t index) const {
+        return index < menu_titles.size() ? menu_titles[index] : application_menu;
+    }
+
+    // The index of a shown title the element belongs to: a menu, or menus.size() for the application menu.
+    std::optional<std::size_t> menu_at(const Rml::Element* element) const {
+        if (!menubar || !belongs_to(element, menubar)) return {};
+        if (application_menu && collapsed && belongs_to(element, application_menu)) return menus.size();
+        for (std::size_t i = 0; i < menu_titles.size() && !collapsed; ++i)
+            if (belongs_to(element, menu_titles[i])) return i;
+        return {};
+    }
+
+    void set_open(std::optional<std::size_t> index) {
+        if (open_menu == index) return;
+        if (open_menu) if (auto* title = menu_title(*open_menu)) title->SetClass("open", false);
+        open_menu = index;
+        if (open_menu) if (auto* title = menu_title(*open_menu)) title->SetClass("open", true);
     }
 
     void rebuild_layout(const Options& options, const std::vector<State>& states) {
@@ -956,6 +1021,16 @@ struct Workbench::Impl final : Rml::EventListener {
     std::map<std::string, CollectionView, std::less<>> collections;
     std::unique_ptr<QuickPickView> quick_pick;
     std::uint64_t picker_session = 0;
+    // A Menu Quick Pick opened in the frame its menu bar request was taken belongs to the menu bar.
+    struct MenuSession {
+        std::size_t menu = 0;
+        std::uint64_t session = 0;
+        bool escape = false;
+        std::optional<std::pair<float, float>> pointer;
+    };
+    std::optional<std::pair<std::size_t, MenuBarRequest>> menu_request;
+    std::optional<std::pair<std::size_t, bool>> menu_link;
+    std::optional<MenuSession> menu_session;
     std::vector<AccessibilityRequest> picker_requests, collection_requests;
     // The live document's head up to its style element, and the host stylesheet in that element.
     std::string document_head, stylesheet;
@@ -976,7 +1051,8 @@ struct Workbench::Impl final : Rml::EventListener {
     Rect place_choices(const std::vector<CommandContribution>& items, const Rect& limits,
             std::optional<Rect> anchor = {}) {
         if (!quick_pick || !quick_pick->is_open()) return {};
-        const auto box = quick_pick->present(frame, theme_sheet, theme_type, items, limits, anchor);
+        const auto box = quick_pick->present(frame, theme_sheet, theme_type, items, limits, anchor,
+            active_menu() != nullptr);
         for (const auto& request : std::exchange(picker_requests, {})) quick_pick->accessibility_request(request);
         return box;
     }
@@ -1041,6 +1117,10 @@ struct Workbench::Impl final : Rml::EventListener {
             for (auto* button : {title_bar.minimize, title_bar.maximize, title_bar.close})
                 if (button->GetId() == id) return button->IsVisible(true) ? button : nullptr;
             for (auto* button : title_bar.layout_buttons) if (button->GetId() == id) return button;
+            for (std::size_t i = 0; i <= title_bar.menu_titles.size(); ++i) {
+                auto* title = title_bar.menu_title(i);
+                if (title && title->GetId() == id) return title->IsVisible(true) ? title : nullptr;
+            }
         }
         for (const auto& [mount, header] : headers) {
             if (!header.visible) continue;
@@ -1084,6 +1164,49 @@ struct Workbench::Impl final : Rml::EventListener {
         show_keyboard_navigation(keyboard);
         hover = button;
         return true;
+    }
+
+    MenuSession* active_menu() {
+        const bool open = menu_session && quick_pick && quick_pick->is_open() &&
+            menu_session->session == picker_session;
+        return open ? &*menu_session : nullptr;
+    }
+
+    void request_menu(std::size_t index, bool keyboard) {
+        const auto anchor = button_bounds(title_bar.menu_title(index));
+        if (frame.blocked || anchor.width <= 0 || anchor.height <= 0) return;
+        const bool all = index >= title_bar.menus.size();
+        menu_request.emplace(index, MenuBarRequest{all ? std::string() : title_bar.menus[index].id,
+            all ? std::string(menu_bar_surface) : title_bar.menus[index].surface, anchor, keyboard});
+    }
+
+    std::optional<std::size_t> focused_menu() const {
+        return focused && title_bar.visible ? title_bar.menu_at(context->GetFocusElement()) : std::nullopt;
+    }
+
+    // Keys on a focused menu title: Left and Right move between titles, Down, Enter and Space request the menu, and
+    // Escape leaves the bar. Returns whether the title took the input.
+    bool menu_bar_key(const Input& input) {
+        const auto index = focused_menu();
+        if (!index) return false;
+        const auto navigation = input.collection_navigation;
+        const auto count = title_bar.menus.size();
+        if (navigation == CollectionNavigation::Left || navigation == CollectionNavigation::Right) {
+            const auto step = navigation == CollectionNavigation::Right ? 1 : count - 1;
+            if (!title_bar.collapsed) focus_button(title_bar.menu_title((*index + step) % count));
+            return true;
+        }
+        if (navigation == CollectionNavigation::Next || input.enter || input.space) {
+            request_menu(*index, true);
+            return true;
+        }
+        if (input.escape) {
+            context->GetFocusElement()->Blur();
+            focused = false;
+            show_keyboard_navigation(false);
+            return true;
+        }
+        return navigation != CollectionNavigation::None;
     }
 
     void fit_toolbar() {
@@ -1388,13 +1511,19 @@ struct Workbench::Impl final : Rml::EventListener {
             }
             if (target->GetTagName() != "button") continue;
             if (title_bar.owns(target)) {
+                const auto& type = event.GetType();
+                if (const auto menu = title_bar.menu_at(target)) {
+                    if (type == "click" && !frame.blocked) request_menu(*menu, false);
+                    if (type == "mouseover" || type == "focus") hover = target;
+                    if ((type == "mouseout" || type == "blur") && hover == target) hover = nullptr;
+                    return;
+                }
                 const auto at = std::find(title_bar.layout_buttons.begin(), title_bar.layout_buttons.end(), target);
                 if (at != title_bar.layout_buttons.end()) {
                     const auto index = static_cast<std::size_t>(at - title_bar.layout_buttons.begin());
                     observe_button(event, target, commands, title_bar.layout_ids[index]);
                     return;
                 }
-                const auto& type = event.GetType();
                 if (type == "click" && target->IsVisible(true)) act_on_window(target);
                 if (type == "mouseover" || type == "focus") hover = target;
                 if ((type == "mouseout" || type == "blur") && hover == target) hover = nullptr;
@@ -1458,7 +1587,7 @@ struct Workbench::Impl final : Rml::EventListener {
         auto* focus = focused && keyboard_navigation ? context->GetFocusElement() : nullptr;
         auto* target = focus && focus->GetTagName() == "button" && focus->HasAttribute("aria-label") ? focus : hover;
         const auto anchor = button_bounds(target);
-        if (frame.blocked || anchor.width <= 0 || anchor.height <= 0) {
+        if (frame.blocked || anchor.width <= 0 || anchor.height <= 0 || title_bar.menu_at(target)) {
             tooltip->SetProperty("display", "none");
             return;
         }
@@ -1717,6 +1846,7 @@ bool Workbench::reload() {
 void Workbench::update(const Frame& frame, const std::vector<ControlState>& states) {
     auto& p = *impl_;
     if (states.size() != p.states.size()) throw std::invalid_argument("Expected one state per workbench control");
+    p.menu_link.reset();
     const double width = double(frame.width) * frame.framebuffer_scale;
     const double height = double(frame.height) * frame.framebuffer_scale;
     const auto scale = frame.scale * frame.framebuffer_scale;
@@ -1958,6 +2088,10 @@ std::string title_bar_control(std::string_view control) {
     return std::string(title_bar_id) + "-" + std::string(control);
 }
 
+std::string menu_bar_title(std::string_view menu) {
+    return "workbench-menu-bar-" + std::string(menu);
+}
+
 float Workbench::place_title_bar(const TitleBarContent& content,
         const std::function<std::string(std::string_view)>& translate) {
     auto& p = *impl_;
@@ -1969,6 +2103,12 @@ float Workbench::place_title_bar(const TitleBarContent& content,
         if (!p.find_control(id)) throw std::invalid_argument("Unknown title bar layout control: " + id);
         if (!layout_ids.insert(id).second) throw std::invalid_argument("Duplicate title bar control: " + id);
     }
+    std::unordered_set<std::string_view> menu_ids;
+    for (const auto& menu : content.menus) {
+        if (!valid_id(menu.id) || menu.title.empty() || menu.surface.empty())
+            throw std::invalid_argument("Invalid menu bar menu: " + menu.id);
+        if (!menu_ids.insert(menu.id).second) throw std::invalid_argument("Duplicate menu bar menu: " + menu.id);
+    }
     const auto text = [&](const char* source) { return translate ? translate(source) : std::string(source); };
     const bool custom = p.title_frame && p.title_frame->active();
     const bool maximized = custom && p.title_frame->maximized();
@@ -1976,6 +2116,23 @@ float Workbench::place_title_bar(const TitleBarContent& content,
         bar.app_glyph = content.app_icon;
         bar.show_app_icon();
     }
+    const auto same_menu = [](const MenuBarMenu& a, const MenuBarMenu& b) {
+        return a.id == b.id && a.title == b.title && a.surface == b.surface;
+    };
+    auto application_label = text("Application Menu");
+    if (bar.application_label != application_label || bar.menus.size() != content.menus.size() ||
+            !std::equal(bar.menus.begin(), bar.menus.end(), content.menus.begin(), same_menu)) {
+        if (p.focused && belongs_to(p.context->GetFocusElement(), bar.menubar)) clear_focus();
+        if (belongs_to(p.hover, bar.menubar)) p.hover = nullptr;
+        p.menu_request.reset();
+        p.menu_link.reset();
+        bar.menus = content.menus;
+        bar.application_label = std::move(application_label);
+        bar.rebuild_menus();
+        // Styled now, the new titles stack in document order under a pointer that rests on them.
+        p.document->UpdateDocument();
+    }
+    if (!p.active_menu()) bar.set_open({});
     if (bar.layout_ids != content.layout_controls) {
         if (p.focused && bar.layout && belongs_to(p.context->GetFocusElement(), bar.layout)) clear_focus();
         if (belongs_to(p.hover, bar.layout)) p.hover = nullptr;
@@ -1998,13 +2155,31 @@ float Workbench::place_title_bar(const TitleBarContent& content,
     p.context->Update();
 
     const float height = p.element_bounds(bar.root).height;
-    const auto app = p.element_bounds(bar.app_icon);
-    const float left = app.width > 0 ? app.x + app.width : 0.f;
+    // The parts at the right keep their width. The menu titles collapse when they would leave the command center
+    // less than its minimum width.
     float right = static_cast<float>(p.frame.width);
-    for (auto* group : {bar.layout, bar.window_group}) {
-        const auto box = p.element_bounds(group);
-        if (box.width > 0) right = std::min(right, box.x);
+    for (auto* group : {bar.layout, bar.window_group}) right -= p.element_bounds(group).width;
+    if (!bar.menus.empty()) {
+        const float ratio = p.frame.scale * p.frame.framebuffer_scale;
+        if (bar.collapsed && bar.expanded_scale != ratio) {
+            bar.show_collapsed(false);
+            p.context->Update();
+        }
+        const auto titles = p.element_bounds(bar.menubar);
+        if (!bar.collapsed) {
+            bar.expanded_width = titles.width;
+            bar.expanded_scale = ratio;
+        }
+        const bool collapse = right - (titles.x + bar.expanded_width) < command_center_min_width * p.frame.scale;
+        if (collapse != bar.collapsed) {
+            if (p.focused && belongs_to(p.context->GetFocusElement(), bar.menubar)) clear_focus();
+            bar.show_collapsed(collapse);
+            p.context->Update();
+        }
     }
+    const auto app = p.element_bounds(bar.app_icon);
+    const auto titles = p.element_bounds(bar.menubar);
+    const float left = titles.width > 0 ? titles.x + titles.width : app.width > 0 ? app.x + app.width : 0.f;
     const auto center = place_command_center({left, 0, std::max(0.f, right - left), height}, content.labels,
         content.quick_open_enabled, content.palette_enabled);
     if (custom) {
@@ -2016,12 +2191,32 @@ float Workbench::place_title_bar(const TitleBarContent& content,
         geometry.close = p.element_bounds(bar.close);
         if (center.width > 0) geometry.interactive.push_back(center);
         for (auto* button : bar.layout_buttons) geometry.interactive.push_back(p.element_bounds(button));
+        for (std::size_t i = 0; i <= bar.menu_titles.size(); ++i) {
+            const auto title = p.button_bounds(bar.menu_title(i));
+            if (title.width > 0) geometry.interactive.push_back(title);
+        }
         p.title_frame->set_geometry(std::move(geometry));
         p.title_frame->set_dark(
             p.theme_type == ColorThemeType::Dark || p.theme_type == ColorThemeType::HighContrastDark);
     }
     return height;
 }
+
+std::optional<MenuBarRequest> Workbench::take_menu_bar_request() {
+    auto& p = *impl_;
+    auto pending = std::exchange(p.menu_request, std::nullopt);
+    if (!pending) return {};
+    p.menu_link.emplace(pending->first, pending->second.keyboard);
+    return std::move(pending->second);
+}
+
+bool Workbench::focus_menu_bar() {
+    auto& p = *impl_;
+    if (quick_pick_open() || !p.title_bar.visible || p.title_bar.menus.empty()) return false;
+    return p.focus_button(p.title_bar.menu_title(p.title_bar.collapsed ? p.title_bar.menus.size() : 0));
+}
+
+bool Workbench::menu_bar_focused() const { return impl_->focused_menu().has_value(); }
 
 std::vector<CommandCenterAction> Workbench::take_command_center_actions() {
     std::vector<CommandCenterAction> result;
@@ -2631,7 +2826,12 @@ void Workbench::open_quick_pick(QuickPickPrompt prompt) {
         }
         p.system.loading = false;
     }
-    p.quick_pick->open(prompt, ++p.picker_session);
+    const auto link = std::exchange(p.menu_link, std::nullopt);
+    const bool menu_bar = link && prompt.presentation == QuickPickPresentation::Menu;
+    p.quick_pick->open(prompt, ++p.picker_session, menu_bar && link->second);
+    if (menu_bar) p.menu_session = Impl::MenuSession{link->first, p.picker_session};
+    else p.menu_session.reset();
+    p.title_bar.set_open(menu_bar ? std::optional{link->first} : std::nullopt);
     p.hover = nullptr;
     p.tooltip->SetProperty("display", "none");
     p.document->SetClass("keyboard-navigation", false);
@@ -2652,10 +2852,18 @@ std::string_view Workbench::quick_pick_query() const {
 void Workbench::close_quick_pick() {
     auto& p = *impl_;
     if (!quick_pick_open()) return;
+    const auto* menu = p.active_menu();
+    const auto session = menu ? std::optional{*menu} : std::nullopt;
     p.quick_pick->close();
     p.picker_requests.clear();
     p.document->SetClass("keyboard-navigation", p.keyboard_navigation);
     p.sync_list_focus();
+    if (!session) return;
+    // Escape returns to the menu's title, as VS Code's menu bar does. Anything else leaves the bar.
+    p.menu_session.reset();
+    p.title_bar.set_open({});
+    if (session->escape) p.focus_button(p.title_bar.menu_title(session->menu));
+    else if (menu_bar_focused()) clear_focus();
 }
 
 float Workbench::place_quick_pick(const std::vector<CommandContribution>& items, const Rect& limits) {
@@ -2667,7 +2875,37 @@ Rect Workbench::place_view_menu(const std::vector<CommandContribution>& items, c
 }
 
 void Workbench::input_quick_pick(const QuickPickInput& input) {
-    if (quick_pick_open()) impl_->quick_pick->input(input);
+    if (!quick_pick_open()) return;
+    auto& p = *impl_;
+    if (auto* menu = p.active_menu()) {
+        // A menu bar menu gives way to the menu whose title the pointer moves onto or Left and Right reach.
+        const auto& bar = p.title_bar;
+        const std::pair point{input.pointer.x, input.pointer.y};
+        const bool moved = menu->pointer && *menu->pointer != point;
+        menu->pointer = point;
+        std::optional<std::pair<std::size_t, bool>> next;
+        for (std::size_t i = 0; moved && !bar.collapsed && i < bar.menu_titles.size(); ++i)
+            if (i != menu->menu && point_in(p.button_bounds(bar.menu_titles[i]), point.first, point.second))
+                next.emplace(i, false);
+        const auto count = bar.menus.size();
+        for (const auto key : input.keys) {
+            if (key == QuickPickKey::Dismiss) {
+                menu->escape = true;
+                break;
+            }
+            if ((key == QuickPickKey::Left || key == QuickPickKey::Right) && !bar.collapsed && menu->menu < count)
+                next.emplace((menu->menu + (key == QuickPickKey::Right ? 1 : count - 1)) % count, true);
+        }
+        if (next && next->first != menu->menu) {
+            p.request_menu(next->first, next->second);
+            QuickPickInput dismiss;
+            dismiss.pointer = Input{input.pointer.x, input.pointer.y};
+            dismiss.keys = {QuickPickKey::Dismiss};
+            p.quick_pick->input(dismiss);
+            return;
+        }
+    }
+    p.quick_pick->input(input);
 }
 
 std::optional<QuickPickResult> Workbench::take_quick_pick_result(bool keep_open) {
@@ -2762,11 +3000,11 @@ void Workbench::publish_accessibility(AccessibilityFrame host) {
         return;
     }
     const auto* focus = p.focused && !p.frame.blocked ? p.context->GetFocusElement() : nullptr;
-    const auto describe = [&](Rml::Element* element, const std::string& parent,
-            std::optional<bool> selected = {}, std::optional<bool> expanded = {}) {
+    const auto describe = [&](Rml::Element* element, const std::string& parent, std::optional<bool> selected = {},
+            std::optional<bool> expanded = {}, std::optional<AccessibleRole> as = {}) {
         const auto bounds = p.button_bounds(element);
         if (bounds.width <= 0 || bounds.height <= 0) return;
-        const auto role = selected.has_value() ? AccessibleRole::Tab : AccessibleRole::Button;
+        const auto role = as ? *as : selected.has_value() ? AccessibleRole::Tab : AccessibleRole::Button;
         auto& node = host.controls.emplace_back("control/" + element->GetId(), parent,
             element->GetAttribute<Rml::String>("aria-label", ""), role, bounds);
         node.enabled = node.focusable = !p.frame.blocked && !element->HasAttribute("disabled");
@@ -2786,6 +3024,12 @@ void Workbench::publish_accessibility(AccessibilityFrame host) {
     }
     if (p.title_bar.visible) {
         host.controls.emplace_back("titlebar", "", "", AccessibleRole::Group, p.element_bounds(p.title_bar.root));
+        if (!p.title_bar.menus.empty()) {
+            host.controls.emplace_back("titlebar/menubar", "titlebar", "", AccessibleRole::MenuBar,
+                p.element_bounds(p.title_bar.menubar));
+            for (std::size_t i = 0; i <= p.title_bar.menu_titles.size(); ++i)
+                describe(p.title_bar.menu_title(i), "titlebar/menubar", {}, false, AccessibleRole::MenuItem);
+        }
         for (auto* button : p.title_bar.layout_buttons) describe(button, "titlebar");
         for (auto* button : {p.title_bar.minimize, p.title_bar.maximize, p.title_bar.close})
             describe(button, "titlebar");
@@ -3039,7 +3283,7 @@ void Workbench::input(const Input& input, const ViewLayout* views) {
         else for (auto& [mount, collection] : p.collections)
             if (collection.show_actions(target)) break;
     }
-    if (keyboard_active()) {
+    if (keyboard_active() && !p.menu_bar_key(input)) {
         if (status_bar_focused())
             p.focus_button(p.status.adjacent_action(p.context->GetFocusElement(), input.collection_navigation));
         else if (input.collection_navigation != CollectionNavigation::None)

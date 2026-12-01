@@ -24,13 +24,14 @@ constexpr Token metric_tokens[] = {
     {"--space-6", "24dp"},
 
     // Insets the grid cannot express: editor tab padding, status item padding and margin, keybinding chip
-    // padding and the gap after an icon.
+    // padding, the gap after an icon and a menu bar title's padding, 8dp less its border.
     {"--space-tab", "10dp"},
     {"--space-status", "5dp"},
     {"--space-status-margin", "3dp"},
     {"--space-chip-y", "3dp"},
     {"--space-chip-x", "5dp"},
     {"--space-icon", "6dp"},
+    {"--space-menubar", "7dp"},
 
     // Control heights. A row holds one line of list or status content, a
     // control is a toolbar or action button, a header is a title bar, side bar
@@ -73,6 +74,7 @@ constexpr Token metric_tokens[] = {
     {"--size-quick-pick", "600dp"},
     {"--size-quick-pick-separator", "30dp"},
     {"--size-window-control", "46dp"},
+    {"--size-menubar-more", "38dp"},
     {"--size-icon-search", "14dp"},
     {"--size-icon-toast", "18dp"},
     {"--size-toolbar-separator", "16dp"},
