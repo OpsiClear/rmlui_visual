@@ -1033,14 +1033,6 @@ std::string numbered(int i) { return "o" + std::to_string(i); }
 
 using Seconds = std::chrono::duration<double>;
 
-// The fastest of three runs, so a pause on a busy machine does not count.
-template <typename Run>
-Seconds fastest(Run run) {
-    auto best = run();
-    for (int i = 0; i < 2; ++i) best = std::min(best, run());
-    return best;
-}
-
 // m merged commits that each move all k objects, as a Ctrl+drag of k objects over m pointer events.
 Seconds merged_drag(int k, int m) {
     Document document;
@@ -1075,15 +1067,28 @@ Seconds grouped_edit(int k) {
     return std::chrono::steady_clock::now() - start;
 }
 
+// Eight times the size may cost at most 24 times as long, in the best of five runs, with the sizes taking turns so a
+// busy moment of the machine slows both: linear work takes about 8, or 10 to 14 as the larger size outgrows the
+// caches, and quadratic work about 64. Cases are sized so the small run takes at least 2 ms in Release.
+template <typename Small, typename Large>
+bool linear(Small small, Large large) {
+    auto best_small = small(), best_large = large();
+    for (int i = 0; i < 4; ++i) {
+        best_small = std::min(best_small, small());
+        best_large = std::min(best_large, large());
+    }
+    return best_large / best_small < 24;
+}
+
 void merged_drag_cost_is_linear() {
-    // Linear work grows about 4 times from m to 4m, and copying the accumulated inverse on each commit about 16 times.
-    const auto ratio = fastest([] { return merged_drag(4, 1000); }) / fastest([] { return merged_drag(4, 250); });
-    check(ratio < 8, "merged commits copy the whole step on each commit");
+    // m against 8m commits, where copying the accumulated inverse on each commit is quadratic.
+    check(linear([] { return merged_drag(4, 750); }, [] { return merged_drag(4, 6000); }),
+        "merged commits copy the whole step on each commit");
 }
 
 void group_cost_is_linear() {
-    const auto ratio = fastest([] { return grouped_edit(2000); }) / fastest([] { return grouped_edit(500); });
-    check(ratio < 8, "grouped commits copy the whole group on each commit");
+    check(linear([] { return grouped_edit(1500); }, [] { return grouped_edit(12000); }),
+        "grouped commits copy the whole group on each commit");
 }
 
 void merged_drag_of_several_objects_undoes_exactly() {

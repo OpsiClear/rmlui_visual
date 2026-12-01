@@ -9,6 +9,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <random>
 #include <set>
@@ -157,6 +158,31 @@ Seconds root_reorders(int n) {
     return std::chrono::steady_clock::now() - start;
 }
 
+// One timed run of a case, in seconds, which prepares its state before it starts the clock. A trial keeps what it
+// prepares alive, so both sizes exist while their runs interleave.
+using Trial = std::function<double()>;
+
+Trial timed(std::function<void()> setup, std::function<void()> run) {
+    return [setup = std::move(setup), run = std::move(run)] {
+        setup();
+        const auto start = std::chrono::steady_clock::now();
+        run();
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    };
+}
+
+// Eight times the size may cost at most 24 times as long, in the best of five runs, with the sizes taking turns so a
+// busy moment of the machine slows both: linear work takes about 8, or 10 to 14 as the larger size outgrows the
+// caches, and quadratic work about 64. Cases are sized so the small run takes at least 2 ms in Release.
+bool linear(const Trial& small, const Trial& large) {
+    double best_small = 1e9, best_large = 1e9;
+    for (int i = 0; i < 5; ++i) {
+        best_small = std::min(best_small, small());
+        best_large = std::min(best_large, large());
+    }
+    return best_large / best_small < 24;
+}
+
 // The fastest of three runs, in seconds. Sizes are chosen so the small run takes at least 2 ms in Release.
 double fastest(const std::function<void()>& setup, const std::function<void()>& run) {
     double best = 1e9;
@@ -167,6 +193,23 @@ double fastest(const std::function<void()>& setup, const std::function<void()>& 
         best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
     }
     return best;
+}
+
+// A removal of every tenth of n objects, which are roots or children of one parent, timed from a copy of the
+// prebuilt document.
+Trial removing_a_tenth(int n, bool children) {
+    auto prebuilt = std::make_shared<Document>();
+    auto remove = std::make_shared<Change>();
+    Change make;
+    if (children) make.create("p", "group");
+    for (int i = 0; i < n; ++i) {
+        if (children) make.create_child("p", "r" + std::to_string(i), "cube");
+        else make.create("r" + std::to_string(i), "cube");
+    }
+    for (int i = 0; i < n; i += 10) remove->remove("r" + std::to_string(i));
+    prebuilt->apply(make);
+    auto document = std::make_shared<std::optional<Document>>();
+    return timed([=] { document->emplace(*prebuilt); }, [=] { (*document)->apply(*remove); });
 }
 
 std::vector<Referrer> sorted(std::vector<Referrer> referrers) {
@@ -560,10 +603,9 @@ int main() {
             check(ratio < 3, "apply copies children");
         }},
         {"one_large_apply_reports_in_linear_time", [] {
-            // One apply of 10 000 sets against one of 40 000. Linear reporting costs about 4 times as much, and a
-            // linear search per reported ID about 16 times.
-            const auto ratio = fastest([] { return one_apply(40000); }) / fastest([] { return one_apply(10000); });
-            check(ratio < 8, "report is quadratic");
+            // One apply of 10 000 sets against one of 80 000, where a linear search per reported ID is quadratic.
+            check(linear([] { return one_apply(10000).count(); }, [] { return one_apply(80000).count(); }),
+                "report is quadratic");
         }},
         {"a_reorder_does_not_walk_the_moved_subtree", [] {
             // The same 4 000 reorders of an object with 2 500 and with 20 000 children. A move that cannot deepen
@@ -828,32 +870,15 @@ int main() {
             check(document.children("p") == before, "positions not restored");
         }},
         {"removing_a_tenth_of_many_siblings_is_linear", [] {
-            // n against 4n: linear costs about 4 times as much, quadratic about 16. Each run starts from a copy of
-            // the prebuilt document, because undoing a large removal costs more than the removal.
-            const auto cost = [](int n) {
-                Document prebuilt;
-                Change make, remove;
-                for (int i = 0; i < n; ++i) make.create("r" + std::to_string(i), "cube");
-                for (int i = 0; i < n; i += 10) remove.remove("r" + std::to_string(i));
-                prebuilt.apply(make);
-                std::optional<Document> document;
-                return fastest([&] { document.emplace(prebuilt); }, [&] { document->apply(remove); });
-            };
-            check(cost(80000) / cost(20000) < 8, "removing siblings is quadratic");
+            // n against 8n. Each run starts from a copy of the prebuilt document, because undoing a large removal
+            // costs more than the removal.
+            check(linear(removing_a_tenth(10000, false), removing_a_tenth(80000, false)),
+                "removing siblings is quadratic");
         }},
         {"removing_a_tenth_of_many_children_is_linear", [] {
             // As above, under one parent, whose list validation also replays.
-            const auto cost = [](int n) {
-                Document prebuilt;
-                Change make, remove;
-                make.create("p", "group");
-                for (int i = 0; i < n; ++i) make.create_child("p", "r" + std::to_string(i), "cube");
-                for (int i = 0; i < n; i += 10) remove.remove("r" + std::to_string(i));
-                prebuilt.apply(make);
-                std::optional<Document> document;
-                return fastest([&] { document.emplace(prebuilt); }, [&] { document->apply(remove); });
-            };
-            check(cost(80000) / cost(20000) < 8, "removing children is quadratic");
+            check(linear(removing_a_tenth(10000, true), removing_a_tenth(80000, true)),
+                "removing children is quadratic");
         }},
         {"batched_and_one_at_a_time_removal_agree", [] {
             // Random changes, half of them removals only, applied in one apply and one edit per apply. The states
@@ -1404,20 +1429,21 @@ int main() {
             }
         }},
         {"removing_a_hub_with_its_referrers_is_linear", [] {
-            // One change removes n referrers of a hub, then the hub: n against 4n, where linear costs about 4 times
-            // as much and a scan of the referrers or of the document per removal about 16.
+            // One change removes n referrers of a hub, then the hub: n against 8n, where a scan of the referrers or
+            // of the document per removal is quadratic.
             const auto cost = [](int n) {
-                Document prebuilt;
-                Change make, remove;
+                auto prebuilt = std::make_shared<Document>();
+                auto remove = std::make_shared<Change>();
+                Change make;
                 make.create("hub", "x");
                 for (int i = 0; i < n; ++i) make.create("r" + std::to_string(i), "x", {{"to", Ref{"hub"}}});
-                for (int i = 0; i < n; ++i) remove.remove("r" + std::to_string(i));
-                remove.remove("hub");
-                prebuilt.apply(make);
-                std::optional<Document> document;
-                return fastest([&] { document.emplace(prebuilt); }, [&] { document->apply(remove); });
+                for (int i = 0; i < n; ++i) remove->remove("r" + std::to_string(i));
+                remove->remove("hub");
+                prebuilt->apply(make);
+                auto document = std::make_shared<std::optional<Document>>();
+                return timed([=] { document->emplace(*prebuilt); }, [=] { (*document)->apply(*remove); });
             };
-            check(cost(80000) / cost(20000) < 8, "removing referrers is quadratic");
+            check(linear(cost(10000), cost(80000)), "removing referrers is quadratic");
         }},
         {"removing_a_referenced_object_does_not_scan_the_document", [] {
             // The same 2 000 removals of a target with its referrer, each undone, among n and 8n other objects.
@@ -1544,22 +1570,20 @@ int main() {
                 });
             };
             check(among(40000) / among(5000) < 3, "remove_with_referrers scans the document");
-            // A chain of n and 4n objects, each referring to the one before: about 4 times the cost when linear, and
-            // about 16 when each step rescans what it removed.
+            // A chain of n and 8n objects, each referring to the one before, where rescanning what each step
+            // removed is quadratic.
             const auto chain = [](int n) {
-                Document document;
+                auto document = std::make_shared<Document>();
                 Change make;
                 make.create(numbered(0), "x");
                 for (int i = 1; i < n; ++i) make.create(numbered(i), "x", {{"to", Ref{numbered(i - 1)}}});
-                document.apply(make);
-                std::size_t size = 0;
-                const auto cost = fastest([] {}, [&] {
-                    size = remove_with_referrers(document, {numbered(0)}).edits().size();
+                document->apply(make);
+                return timed([] {}, [document, n] {
+                    const auto size = remove_with_referrers(*document, {numbered(0)}).edits().size();
+                    check(size == static_cast<std::size_t>(n), "the chain was not removed whole");
                 });
-                check(size == static_cast<std::size_t>(n), "the chain was not removed whole");
-                return cost;
             };
-            check(chain(80000) / chain(20000) < 8, "remove_with_referrers is not linear");
+            check(linear(chain(10000), chain(80000)), "remove_with_referrers is not linear");
         }},
     });
 }
