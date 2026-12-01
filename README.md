@@ -1746,8 +1746,8 @@ controls to `publish_accessibility()` and routes their requests to it. When
 the workbench takes keyboard input, through a focused control or the open
 Quick Pick, a content element other than a field loses keyboard focus, so the
 canvas reports the loss, and it gets the focus back when the workbench lets go
-unless the content focused something else meanwhile. A field keeps its focus,
-so a command run meanwhile commits its draft first. Rename Object and Set
+unless the content focused something else or took a press meanwhile. A field
+keeps its focus, so a command run meanwhile commits its draft first. Rename Object and Set
 Color from the palette ask for the name or the color in the Quick Pick. A
 refused palette or menu run, prompt or Properties commit shows its reason as
 an alert in the status bar, a `StatusItem` with `alert` set, until a click
@@ -2284,9 +2284,10 @@ RmlUi keeps one focus element per context. A host with a content context
 beside the workbench's blurs the content context's focus when keyboard input
 moves to the workbench, or the canvas keeps reporting focus. The studio does
 this when the workbench takes keyboard input, a focused control or the open
-Quick Pick, and gives the canvas its focus back when the workbench lets go.
-Clear the workbench's focus with `clear_focus()` when a request focuses the
-canvas.
+Quick Pick, and gives the canvas its focus back when the workbench lets go,
+unless a press reached the content meanwhile, which a capture-phase
+`mousedown` listener on the content document notes. Clear the workbench's
+focus with `clear_focus()` when a request focuses the canvas.
 
 ### OpenGL and Dawn
 

@@ -3225,7 +3225,8 @@ bool canvas_controls(const AccessibilityFrame& frame) {
 // Canvas Diagnostics, the canvas's interim consumer, an editor tab on Dawn: it opens from the palette, draws its
 // clips and playhead in theme colors, idles while nothing changes, selects on a click, zooms at the pointer, moves item
 // focus with the arrows and selects with Enter, publishes its controls and takes their requests, loses keyboard focus
-// to the workbench and gets it back, and follows a theme switch in one frame.
+// to the workbench and gets it back unless a press in the content came meanwhile, and follows a theme switch in one
+// frame.
 void check_canvas_diagnostics(Studio& studio) {
     using Selected = std::vector<std::string>;
     auto& view = *studio.canvas_diagnostics;
@@ -3325,6 +3326,35 @@ void check_canvas_diagnostics(Studio& studio) {
     expect_settles(studio, "Canvas: closing the palette left frames to draw");
     check(view.focused() && published.focused == "host/canvas/diagnostics/item/clip.1",
         "Canvas: closing the palette did not give the canvas its focus back");
+    // A press on empty content that takes no focus, while the workbench holds the keyboard, cancels that restore: when
+    // the workbench lets go, the content's focus stays where the press left it. The empty content is a decoration of
+    // the document that takes no focus, so the press leaves the document's focus, where the studio parked it.
+    check(studio.workbench.focus_control(add_object_operator), "Canvas: the toolbar's Add Cube took no focus");
+    auto* content_document = studio.context.content->GetOwnerDocument();
+    auto* decoration = content_document->AppendChild(content_document->CreateElement("div"));
+    decoration->SetProperty("position", "absolute");
+    decoration->SetProperty("left", "0px");
+    decoration->SetProperty("top", "0px");
+    decoration->SetProperty("width", "4px");
+    decoration->SetProperty("height", "4px");
+    decoration->SetProperty("z-index", "1");
+    decoration->SetProperty("focus", "none");
+    draw(studio);
+    check(!view.focused(), "Canvas: the canvas kept keyboard focus while the workbench took it");
+    studio.content->ProcessMouseMove(1, 1, 0);
+    check(studio.content->GetHoverElement() == decoration,
+        "Canvas: the press for the focus restore missed the decoration");
+    studio.workbench.clear_focus();
+    studio.content->ProcessMouseButtonDown(0, 0);
+    studio.content->ProcessMouseButtonUp(0, 0);
+    draw(studio);
+    check(!view.focused() && studio.content->GetFocusElement() == content_document &&
+        studio.workbench.focused_control().empty(),
+        "Canvas: a press on empty content did not cancel the canvas's focus restore");
+    content_document->RemoveChild(decoration);
+    canvas_click(studio, canvas, {20, 28});
+    draw(studio);
+    check(view.focused(), "Canvas: a click on empty space did not focus the canvas again");
 
     // Requests for the canvas's controls reach it: Focus moves item focus, and Invoke activates, which selects.
     check(studio.workbench.focus_control(add_object_operator), "Canvas: the toolbar's Add Cube took no focus again");

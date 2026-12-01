@@ -226,7 +226,7 @@ double update_delay(const Studio& studio) {
 }
 
 // The input router goes first, then the window callbacks, then the modules in reverse order of attachment and the
-// Canvas Diagnostics view, then the content context.
+// Canvas Diagnostics view, then the content press listener and the content context.
 void shut_down(Studio& studio) {
     studio.input.reset();
     remove_window_wakes(studio);
@@ -236,6 +236,9 @@ void shut_down(Studio& studio) {
     studio.canvas_diagnostics.reset();
     studio.content_return.reset();
     studio.content_parked.reset();
+    if (studio.context.content)
+        studio.context.content->GetOwnerDocument()->RemoveEventListener(Rml::EventId::Mousedown,
+            &studio.content_press, true);
     studio.context.content = nullptr;
     if (studio.content) Rml::RemoveContext(content_name);
     studio.content = nullptr;
@@ -864,7 +867,8 @@ void dispatch(Studio& studio) {
 // workbench, to a focused control or the open Quick Pick. When the workbench takes keyboard input, a content element
 // other than a field loses focus, as a click in the workbench takes it, so a canvas reports the loss and stops naming
 // itself focused. A field keeps it, so that a command run meanwhile commits the field's draft first. When the
-// workbench lets keyboard input go, the element takes focus back unless the content focused something else meanwhile.
+// workbench lets keyboard input go, the element takes focus back unless the content focused something else meanwhile
+// or a press reached the content, which ContentPressListener reports.
 void follow_keyboard(Studio& studio) {
     auto& workbench = studio.workbench;
     const bool held = workbench.keyboard_active() || workbench.quick_pick_open();
@@ -897,6 +901,11 @@ std::string first_sequence(const Document& document) {
     return {};
 }
 
+}
+
+void ContentPressListener::ProcessEvent(Rml::Event&) {
+    studio_.content_return.reset();
+    studio_.content_parked.reset();
 }
 
 StudioAnimation::StudioAnimation(const Document& document, EvaluatedView& view, ObjectTypes& types)
@@ -964,6 +973,7 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
         if (!body) throw std::runtime_error("The studio content document did not load");
         body->Show();
         context.content = body->GetElementById("studio-panes");
+        body->AddEventListener(Rml::EventId::Mousedown, &content_press, true);
         install_window_wakes(*this);
         attach(scene);
         attach(inspector);

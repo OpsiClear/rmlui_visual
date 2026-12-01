@@ -20,6 +20,7 @@
 
 #include "canvas_diagnostics_view.hpp"
 
+#include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
 
 #include <atomic>
@@ -126,6 +127,20 @@ public:
     const AnimationIndex& index() const { return *index_; }
 };
 
+struct Studio;
+
+// Listens for presses in the content document in the capture phase. A press cancels the focus restore that the
+// workbench taking keyboard input left pending, so the press decides the content's focus. The studio removes it before
+// the document goes.
+class ContentPressListener final : public Rml::EventListener {
+    Studio& studio_;
+
+    void ProcessEvent(Rml::Event& event) override;
+
+public:
+    explicit ContentPressListener(Studio& studio) : studio_(studio) {}
+};
+
 // The studio's host state. ~Studio() releases the input router, restores the window callbacks it replaced, detaches the
 // modules in reverse order, destroys the Canvas Diagnostics view and removes the content context. The members then go in reverse order, so the interim
 // animation removes its provider and types before the type registry and the evaluated view go, the evaluated view
@@ -209,9 +224,11 @@ struct Studio {
     // The host controls of the last frame, as it passed them to Workbench::publish_accessibility().
     AccessibilityFrame accessibility;
     // Whether the workbench held keyboard input in the last frame, through a focused control or the open Quick Pick,
-    // and the content element that lost focus when it took it, with the document focus parked in its place.
+    // and the content element that lost focus when it took it, with the document focus parked in its place. A press in
+    // the content clears both, through content_press.
     bool workbench_keys = false;
     Rml::ObserverPtr<Rml::Element> content_return, content_parked;
+    ContentPressListener content_press{*this};
     // The attached modules in the order of attachment. Only these are ticked.
     std::vector<Module*> attached;
     std::unique_ptr<GlfwInput> input;
