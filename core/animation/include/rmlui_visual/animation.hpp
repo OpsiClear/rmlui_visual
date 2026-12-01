@@ -190,6 +190,9 @@ struct KeyRequest {
 //      clip that covers the sequence's range (or 240 frames at 24 fps from 0 when the sequence has no valid range)
 //      and the time; a track is created when none qualifies.
 //   Channels are found through the references to the object, so the cost follows the object's channels.
+// - Overlapping clips, which only a hand-edited document holds, are tolerated and never block a key: the key goes to
+//   the clip that holds the time, the later sibling as the index reads it, else the nearest clip grows to the time
+//   without crossing a clip the index reads.
 // - Growing never makes clips of a track overlap. A clip that ends before the time grows to the later of the
 //   sequence's end and one flick past the time, but no further than the next clip's start, which lies after the
 //   time because no clip of the track holds it. A clip that starts after the time starts at it, with its offset moved
@@ -210,10 +213,6 @@ struct KeyRequest {
 // 5. "A time must lie within about 74 days of zero." The time lies beyond time_limit, or the clip that would hold the
 //    key would end, last or hold the key beyond it.
 // 6. "The sequence does not exist." The named sequence is not a root of type "sequence".
-// 7. "The clips of the track overlap." The last unmuted animation track has clips and none of them can hold the time
-//    without crossing another. The clip that ends last before the time, or the first that starts after it, can always
-//    grow without crossing a clip the index reads, overlapping or not, so the reason guards the growth rule and no
-//    document reaches it.
 // The change passes Document::apply, and the inverse it returns restores the document exactly.
 AnimationEdit key_property(const Document& document, const KeyRequest& request);
 

@@ -1631,7 +1631,7 @@ int main() {
         {"key_property_keys_beside_overlapping_clips", [] {
             // Every arrangement of three clips on the grid 0, 10, ..., 50 of the last track in which two of them
             // overlap, keyed at every time from -5 to 55. Hand-edited overlaps never block a key: every request keys
-            // each component exactly, and none refuses with "The clips of the track overlap.".
+            // each component exactly, and none refuses or throws.
             int arrangements = 0, refused = 0;
             for (int a = 0; a < 5; ++a)
                 for (int b = a + 1; b <= 5; ++b)

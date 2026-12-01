@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <limits>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -558,15 +559,13 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
     struct Placement {
         std::string channel, clip;
         Window window;
-        // No clip can hold the time: overlapping clips of the track block every growth.
-        bool blocked = false;
     };
     // The clip that holds the time on each track that takes a key, so that a track never has two. The empty ID
     // stands for the track to create.
     std::map<std::string, Placement, std::less<>> holding;
     // The clip that holds the time on a track: its active clip, else the clip that ends last before the time, grown,
     // or else the first that starts after it, grown. Every component keyed on the track uses it, whatever the order
-    // of the request. Nothing when the track has no clip or overlapping clips block every growth.
+    // of the request. Nothing when the track has no clip.
     std::map<std::string, std::optional<Placement>, std::less<>> designations;
     const auto designated = [&](const std::string& track) -> const std::optional<Placement>& {
         const auto found = designations.find(track);
@@ -598,8 +597,9 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
         } else if (const auto& found = designated(last_track)) {
             place = *found;
         } else {
-            place.blocked = true;
-            return place;
+            // The clip that ends last before the time, or the first that starts after it, always grows without
+            // crossing a clip the index reads, overlapping or not, so a track with clips always holds the time.
+            throw std::logic_error("No clip holds the keyed time");
         }
         holding.emplace(last_track, place);
         return place;
@@ -666,11 +666,8 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
         }
     } while (holding.size() != claims);
     for (const auto& placement : placements)
-        if (!placement.blocked && (!valid(placement.window) ||
-                !within_time_limit(time - placement.window.start + placement.window.offset)))
+        if (!valid(placement.window) || !within_time_limit(time - placement.window.start + placement.window.offset))
             return refuse(beyond);
-    if (std::any_of(placements.begin(), placements.end(), [](const Placement& place) { return place.blocked; }))
-        return refuse("The clips of the track overlap.");
 
     Change change;
     IdMaker ids(document);
