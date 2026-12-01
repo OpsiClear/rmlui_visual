@@ -433,8 +433,8 @@ int main() {
             check(cost(20000) / cost(2500) < 3, "a read grows with the table");
         }},
         {"an_evaluation_is_linear_in_its_overrides", [] {
-            // Time changes, each read once, with n and 4n overrides: linear against quadratic, a bound of 8. The two
-            // sizes take turns, so both see the same machine; each keeps its fastest of three runs.
+            // Time changes, each read once, with n and 8n overrides: linear against quadratic, a bound of 24. The two
+            // sizes take turns, so both see the same machine; each keeps its fastest of five runs.
             struct Setup {
                 Document document;
                 EvaluatedView view;
@@ -454,15 +454,15 @@ int main() {
                 }
             };
             const auto ratio = [](int n, int evaluations) {
-                Setup small(n), large(4 * n);
+                Setup small(n), large(8 * n);
                 auto fast_small = small.run(evaluations), fast_large = large.run(evaluations);
-                for (int i = 0; i < 2; ++i) {
+                for (int i = 0; i < 4; ++i) {
                     fast_small = std::min(fast_small, small.run(evaluations));
                     fast_large = std::min(fast_large, large.run(evaluations));
                 }
                 return fast_large / fast_small;
             };
-            check(ratio(2500, 80) < 8, "an evaluation is quadratic");
+            check(ratio(2500, 80) < 24, "an evaluation is quadratic");
         }},
         {"a_provider_that_uses_its_view_is_refused", [] {
             // Last, because a regression recurses until the stack overflows.

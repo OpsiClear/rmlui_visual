@@ -122,10 +122,11 @@ Seconds lookups(int n, int queries) {
     return elapsed;
 }
 
-// The fastest of three runs at each size, the sizes interleaved so a busy moment slows both alike.
-double cost_ratio(const std::function<Seconds()>& small, const std::function<Seconds()>& large) {
+// The fastest of three runs at each size, or of five for a linear case, the sizes interleaved so a busy moment slows
+// both alike.
+double cost_ratio(const std::function<Seconds()>& small, const std::function<Seconds()>& large, int runs = 3) {
     auto best_small = small(), best_large = large();
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 1; i < runs; ++i) {
         best_small = std::min(best_small, small());
         best_large = std::min(best_large, large());
     }
@@ -1137,7 +1138,7 @@ int main() {
             check(allocations == before, "a steady evaluation allocated");
         }},
         {"evaluation_cost_follows_channels", [] {
-            // n against 4n channels: linear against quadratic, a bound of 8.
+            // n against 8n channels: linear against quadratic, a bound of 24, the fastest of five runs.
             struct Setup {
                 Document document;
                 AnimationIndex index;
@@ -1145,14 +1146,14 @@ int main() {
                 Seconds run() {
                     Tally out;
                     const auto start = std::chrono::steady_clock::now();
-                    for (int t = 0; t < 100; ++t) index.evaluate(Time{t * 7}, out);
+                    for (int t = 0; t < 20; ++t) index.evaluate(Time{t * 35}, out);
                     const auto elapsed = std::chrono::steady_clock::now() - start;
                     check(out.sets > 0, "nothing was evaluated");
                     return elapsed;
                 }
             };
-            Setup small(2500), large(10000);
-            check(cost_ratio([&] { return small.run(); }, [&] { return large.run(); }) < 8,
+            Setup small(5000), large(40000);
+            check(cost_ratio([&] { return small.run(); }, [&] { return large.run(); }, 5) < 24,
                     "evaluation is not linear in the channels");
         }},
         {"evaluation_cost_ignores_unrelated_objects", [] {
