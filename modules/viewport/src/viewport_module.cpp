@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -278,6 +279,7 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
                         continue;
                     }
                     start.driven = true;
+                    start.sent = start.transform;
                 }
                 starts_.push_back(std::move(start));
             }
@@ -294,21 +296,31 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
     struct Run {
         std::string id;
         OperatorParams params;
+        // The drag's entry for the object, and the pose the run sends.
+        std::size_t start = 0;
+        Transform moved;
     };
     std::vector<Run> runs;
     const Vec3 moved_by{offset.x * depth_scale_, offset.y * depth_scale_, offset.z * depth_scale_};
-    for (const auto& start : starts_) {
+    for (std::size_t index = 0; index < starts_.size(); ++index) {
+        const auto& start = starts_[index];
         const auto& m = start.to_parent;
         auto moved = start.transform;
         auto& at = moved.translation;
         const auto& d = moved_by;
         at = {at.x + m[0] * d.x + m[1] * d.y + m[2] * d.z, at.y + m[3] * d.x + m[4] * d.y + m[5] * d.z,
             at.z + m[6] * d.x + m[7] * d.y + m[8] * d.z};
-        const auto* current = shown.get(start.object, object_transform_property);
-        const auto* now = current ? std::get_if<Transform>(current) : nullptr;
-        // An unchanged transform would only add an empty undo step.
-        if (now && *now == moved) continue;
-        Run run{start.commit, {{"object", start.object}, {"transform", moved}}};
+        // An unchanged transform would only add an empty undo step. A stored one is compared with the document's, and
+        // a driven one with the pose this drag last sent, which holds at the time the drag keys: the view shows the
+        // time now, which may have moved since the drag began.
+        if (start.driven) {
+            if (moved == start.sent) continue;
+        } else {
+            const auto* current = shown.get(start.object, object_transform_property);
+            const auto* now = current ? std::get_if<Transform>(current) : nullptr;
+            if (now && *now == moved) continue;
+        }
+        Run run{start.commit, {{"object", start.object}, {"transform", moved}}, index, moved};
         if (start.driven) {
             run.params.emplace("time", drag_time_);
             const auto described = operators.describe(run.id);
@@ -341,6 +353,9 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
             return ran;
         }, context_->translate);
         if (!result) return refuse(std::move(result));
+        // A listener may have ended the drag meanwhile.
+        for (const auto& run : runs)
+            if (run.start < starts_.size()) starts_[run.start].sent = run.moved;
     }
     if (finished) end_drag();
 }

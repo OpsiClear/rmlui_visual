@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <functional>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -1898,6 +1899,83 @@ int main() {
                 "The second move did not move further, or the drag was refused");
             check(f.undo.undo() && !f.undo.can_undo() && !f.document.get("cube-1", "keyed"),
                 "The drag across a time change was not one undo step");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"a_driven_move_equal_to_the_value_now_still_commits", [] {
+            // A drag of the undriven cube-1 finds x2, the x that the second of two moves gives it. Then a provider
+            // drives x from 0 at t = 0 to x2 at t = 1 s, and the same drag starts at t = 0 with the time moved to 1 s
+            // between its moves. The second move's pose equals the view's value at 1 s, but the drag keys at 0, where
+            // the key still holds the first move's x, so the move must reach the commit operator.
+            Fixture f;
+            f.undo.clear();
+            std::vector<Time> times;
+            std::vector<Transform> keyed;
+            const bool refuse = false;
+            add_key_transform(f, times, refuse, &keyed);
+            f.context.evaluated = &f.view;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            view.camera() = face_on();
+            placed_view(viewport, content);
+            f.selection.select("cube-1");
+            const auto from = project(view.camera(), {0, 0, 0});
+            const auto two_moves = [&](const std::function<void()>& between) {
+                Rml::Dictionary parameters;
+                parameters["ctrl_key"] = 1;
+                parameters["mouse_x"] = from[0];
+                parameters["mouse_y"] = from[1];
+                dispatch(*view.element(), "dragstart", parameters);
+                parameters["mouse_x"] = from[0] + 15;
+                dispatch(*view.element(), "drag", parameters);
+                between();
+                parameters["mouse_x"] = from[0] + 30;
+                dispatch(*view.element(), "drag", parameters);
+                dispatch(*view.element(), "dragend", parameters);
+            };
+            two_moves([] {});
+            const double x2 = f.transform("cube-1").translation.x;
+            check(x2 > 0 && f.undo.undo() && f.transform("cube-1") == Transform{} && !f.undo.can_undo(),
+                "The undriven drag did not move cube-1 in one step");
+            EvaluationProvider provider;
+            provider.id = "test.slide";
+            provider.evaluate = [x2](const Document& document, Time time, OverrideSink& sink) {
+                const auto* stored = document.get("cube-1", object_transform_property);
+                auto transform = stored && std::holds_alternative<Transform>(*stored) ? std::get<Transform>(*stored) :
+                    Transform();
+                transform.translation.x = double(time.flicks) / flicks_per_second * x2;
+                sink.set("cube-1", object_transform_property, transform);
+            };
+            provider.commit_operator = [](std::string_view) { return std::string(key_transform_operator); };
+            f.view.add_provider(provider);
+            two_moves([&] { f.view.set_time(Time{flicks_per_second}); });
+            const auto* shown = f.view.get("cube-1", object_transform_property);
+            check(shown && std::get<Transform>(*shown).translation.x == x2,
+                "At 1 s the view does not show the second move's x");
+            check(keyed.size() == 2 && times == std::vector<Time>{Time{0}, Time{0}} && keyed[0].translation.x > 0 &&
+                keyed[0].translation.x < x2 && keyed[1].translation.x == x2,
+                "The second move, equal to the view's value at its time, did not key x2 at the drag's time");
+            check(f.undo.undo() && !f.undo.can_undo() && !f.document.get("cube-1", "keyed") && !viewport.take_refusal(),
+                "The driven drag was not one undo step");
+            // A move back to the drag-start pose differs from the pose the drag last sent, so it is keyed too.
+            f.view.set_time(Time{0});
+            keyed.clear();
+            Rml::Dictionary parameters;
+            parameters["ctrl_key"] = 1;
+            parameters["mouse_x"] = from[0];
+            parameters["mouse_y"] = from[1];
+            dispatch(*view.element(), "dragstart", parameters);
+            parameters["mouse_x"] = from[0] + 15;
+            dispatch(*view.element(), "drag", parameters);
+            parameters["mouse_x"] = from[0];
+            dispatch(*view.element(), "drag", parameters);
+            dispatch(*view.element(), "dragend", parameters);
+            check(keyed.size() == 2 && keyed[0].translation.x > 0 && keyed[1].translation.x == 0,
+                "A driven move back to the drag-start pose was not keyed");
             viewport.detach(f.context);
             check_no_device_errors();
             check(content.messages.empty(), "RmlUi logged a message");
