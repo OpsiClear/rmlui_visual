@@ -14,8 +14,14 @@ int main() {
             for (const char* name : {"fit_screen", "restart_alt", "save", "note_add", "link", "content_copy",
                     "content_paste", "download", "upload", "arrow_back", "arrow_forward", "select_all", "deselect",
                     "arrow_selector_tool", "rectangle", "circle", "pentagon", "polyline", "scatter_plot",
-                    "shape_line", "donut_large", "image", "format_shapes", "check_circle", "biotech"})
+                    "shape_line", "donut_large", "image", "format_shapes", "check_circle", "biotech", "diamond",
+                    "skip_previous", "skip_next", "repeat"})
                 check(icon_codepoint(name).has_value(), "A host icon name is not in the subset");
+        }},
+        {"timeline icons", [] {
+            for (const char* name : {"diamond", "skip_previous", "skip_next", "repeat"})
+                check(icon_codepoint(name).has_value(), "an icon of the timeline is missing");
+            check(strip_icons("$(repeat) Loop") == "Loop", "a new name is not an icon in labels");
         }},
         {"unknown name", [] {
             check(!icon_codepoint("not_an_icon"), "unknown name has no codepoint");

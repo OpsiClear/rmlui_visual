@@ -85,3 +85,7 @@ image
 format_shapes
 check_circle
 biotech
+diamond
+skip_previous
+skip_next
+repeat

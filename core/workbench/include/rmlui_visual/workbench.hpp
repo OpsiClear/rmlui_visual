@@ -208,7 +208,9 @@ public:
     void set_color_customizations(ColorCustomizations colors);
     // The active theme's resolved color for a registered ID; nullopt for an unknown ID or no color.
     std::optional<ThemeColor> theme_color(std::string_view id) const;
-    // Metric tokens and the active theme's --vscode-* variables, for hosts' own documents.
+    // Metric tokens and the active theme's --vscode-* variables, followed by the rule that draws "$(name)" icon glyphs
+    // (.icon) and centers a button.has-icon's glyph, for hosts' own documents. Put it first in a content document and
+    // replace it when it changes, so the document's glyphs and colors follow the theme.
     const std::string& theme_stylesheet() const;
 
     float rail_width() const;

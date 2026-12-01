@@ -84,3 +84,7 @@ image e3f4
 format_shapes e25e
 check_circle f0be
 biotech ea3a
+diamond ead5
+skip_previous e045
+skip_next e044
+repeat e040
