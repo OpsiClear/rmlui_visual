@@ -557,6 +557,57 @@ void check_hierarchy(Studio& studio) {
     draw(studio);
     check(outliner_row("Cube 2, cube") != nullptr, "Hierarchy: expanding cube-1 did not show cube-2's row again");
     check(studio.selection.objects == Objects{"cube-2", "cube-1"}, "Hierarchy: the disclosure changed the selection");
+
+    // Left collapses the focused row and Right expands it, through the collection's keyboard path.
+    const auto press = [&](CollectionNavigation navigation) {
+        Input input;
+        input.collection_navigation = navigation;
+        workbench.input(input, &studio.layout);
+        draw(studio);
+        draw(studio);
+    };
+    const auto collapsed = [&] {
+        auto* row = outliner_row("Cube 1, cube");
+        check(row != nullptr, "Hierarchy: cube-1's row is missing");
+        return !outliner_row("Cube 2, cube") && row->GetAttribute<Rml::String>("aria-expanded", "") == "false";
+    };
+    click_row(studio, outliner_bounds(studio, "cube-1"));
+    press(CollectionNavigation::Left);
+    check(collapsed(), "Hierarchy: Left did not collapse cube-1's row");
+    press(CollectionNavigation::Right);
+    check(!collapsed() && outliner_row("Cube 2, cube"), "Hierarchy: Right did not expand cube-1's row");
+
+    // A row that loses its last child forgets that it was collapsed, so it opens when it has children again.
+    press(CollectionNavigation::Left);
+    check(collapsed(), "Hierarchy: Left did not collapse cube-1's row again");
+    check(bool(studio.operators.run(clear_parent_operator, {{"object", std::string("cube-2")}})) &&
+        bool(studio.operators.run(set_parent_operator,
+            {{"object", std::string("cube-2")}, {"parent", std::string("cube-1")}})),
+        "Hierarchy: cube-2 did not leave cube-1 and come back");
+    draw(studio);
+    check(!collapsed() && outliner_row("Cube 2, cube"), "Hierarchy: cube-1 stayed collapsed after losing its child");
+
+    // Under a parent turned 90 degrees about Z, Ctrl+drag still moves cube-2 with the pointer. cube-2 starts at the
+    // parent's origin, where the camera's target is, so the drop point is where its centre lands.
+    Transform turned;
+    turned.rotation_degrees = {0, 0, 90};
+    check(bool(studio.operators.run(set_transform_operator,
+            {{"object", std::string("cube-1")}, {"transform", turned}})) &&
+        bool(studio.operators.run(set_transform_operator,
+            {{"object", std::string("cube-2")}, {"transform", Transform{}}})),
+        "Hierarchy: cube-1 did not turn or cube-2 did not move to its origin");
+    draw(studio);
+    click_row(studio, outliner_bounds(studio, "cube-2"));
+    check(studio.selection.objects == Objects{"cube-2"}, "Hierarchy: cube-2 is not selected alone");
+    const auto start = project(*view, {});
+    ctrl_drag(*view->element(), composited(studio, start), 120);
+    draw(studio);
+    const auto world = object_world_matrix(document, "cube-2");
+    const auto landed = project(*view, {world[12], world[13], world[14]});
+    check(std::abs(landed[0] - (start[0] + 120)) <= 2 && std::abs(landed[1] - start[1]) <= 2,
+        "Hierarchy: Ctrl+drag under a turned parent did not move cube-2 with the pointer");
+    check(inside(*view, landed) && shows_object(studio, read(studio, view->texture(), landed)),
+        "Hierarchy: cube-2 is not drawn where the pointer dropped it");
 }
 
 void run_steps(Studio& studio, GLFWwindow* window) {

@@ -302,7 +302,9 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     controller.dispatch(workbench);
     dispatch(*this);
     frame_requested = false;
-    for (Module* module : attached) frame_requested = module->tick(context) || frame_requested;
+    // A copy, so a tick that attaches or detaches a module does not invalidate the loop.
+    const auto ticked = attached;
+    for (Module* module : ticked) frame_requested = module->tick(context) || frame_requested;
     // The Outliner highlights the selection that this frame's input and ticks left, in the frame that changed it.
     workbench.select_collection_rows(selection.primary,
         [this](std::string_view id) { return selection.contains(id); }, outliner_view);
@@ -336,7 +338,16 @@ bool Studio::shortcut(int key, int action, int mods) {
 }
 
 void Studio::attach(Module& module) {
-    module.attach(context);
+    if (std::find(attached.begin(), attached.end(), &module) != attached.end())
+        throw std::invalid_argument("Module is already attached: " + std::string(module.id()));
+    // A module whose attach() throws partway may have registered some of its contributions, so it is detached at
+    // once, which removes them.
+    try {
+        module.attach(context);
+    } catch (...) {
+        module.detach(context);
+        throw;
+    }
     attached.push_back(&module);
 }
 

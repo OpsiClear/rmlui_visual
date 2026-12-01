@@ -89,7 +89,8 @@ struct Studio {
     bool shortcut(int key, int action, int mods);
     // Captures the palette actions with the selected object as their item and opens them in Quick Pick.
     void open_palette();
-    // Attaches a module of the studio and records it as attached. Attaching an attached module throws.
+    // Attaches a module of the studio and records it as attached. Attaching an attached module throws, and a module
+    // whose attach() throws is detached again, so none of its contributions remain.
     void attach(Module& module);
     // Detaches a module and forgets it. A module that is not attached is left alone.
     void detach(Module& module);
