@@ -38,7 +38,35 @@ struct DocumentColor {
     bool operator!=(const DocumentColor& other) const;
 };
 
-using DocumentValue = std::variant<bool, std::int64_t, double, std::string, Vec3, Transform, DocumentColor>;
+// A reference to another object by ID, or to the object itself.
+struct Ref {
+    std::string id;
+    bool operator==(const Ref& other) const { return id == other.id; }
+    bool operator!=(const Ref& other) const { return id != other.id; }
+};
+
+// A time in flicks. Overflow is the caller's to avoid: every value inside time_limit stays far from it.
+struct Time {
+    std::int64_t flicks = 0;
+    bool operator==(Time other) const { return flicks == other.flicks; }
+    bool operator!=(Time other) const { return flicks != other.flicks; }
+    bool operator<(Time other) const { return flicks < other.flicks; }
+    bool operator<=(Time other) const { return flicks <= other.flicks; }
+    bool operator>(Time other) const { return flicks > other.flicks; }
+    bool operator>=(Time other) const { return flicks >= other.flicks; }
+    Time operator+(Time other) const { return {flicks + other.flicks}; }
+    Time operator-(Time other) const { return {flicks - other.flicks}; }
+    Time operator*(std::int64_t factor) const { return {flicks * factor}; }
+};
+
+inline constexpr std::int64_t flicks_per_second = 705'600'000;
+// Operators refuse a time beyond it; the evaluator ignores one. 2^52 flicks is about 74 days.
+inline constexpr std::int64_t time_limit = std::int64_t(1) << 52;
+// True from -time_limit to time_limit, both included.
+bool within_time_limit(Time time);
+
+using DocumentValue = std::variant<bool, std::int64_t, double, std::string, Vec3, Transform, DocumentColor, Ref,
+    Time>;
 using Properties = std::map<std::string, DocumentValue, std::less<>>;
 
 // "#RRGGBB" or "#RRGGBBAA", either case. Returns nothing for any other text.

@@ -66,6 +66,10 @@ struct SiblingRemovals {
 
 }
 
+bool within_time_limit(Time time) {
+    return time.flicks >= -time_limit && time.flicks <= time_limit;
+}
+
 bool DocumentColor::operator==(const DocumentColor& other) const {
     return r == other.r && g == other.g && b == other.b && a == other.a;
 }

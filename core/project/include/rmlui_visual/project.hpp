@@ -17,8 +17,8 @@ inline constexpr std::size_t project_max_depth = document_max_depth;
 
 // The document as project JSON: the same document always gives the same bytes. Throws std::runtime_error, and
 // returns nothing, for a non-finite number in any value, color channels included ("Cannot save a non-finite
-// number: <object>.<property>"), for text that is not UTF-8, and for a hierarchy deeper than project_max_depth.
-// A finite color channel outside 0 to 1 is written as it is and reads back unchanged; only format_color() clamps
+// number: <object>.<property>"), for text that is not UTF-8, for a hierarchy deeper than project_max_depth, and
+// for a Ref or Time value, which this format version cannot hold. A finite color channel outside 0 to 1 is written as it is and reads back unchanged; only format_color() clamps
 // it.
 std::string write_project(const Document& document);
 // A new document from project JSON. Throws std::runtime_error, and builds nothing, for a damaged, foreign,

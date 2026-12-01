@@ -188,6 +188,8 @@ bool finite(const DocumentValue& value) {
             t->rotation_degrees.y, t->rotation_degrees.z, t->scale.x, t->scale.y, t->scale.z});
     }
     if (const auto* c = std::get_if<DocumentColor>(&value)) return all_finite({c->r, c->g, c->b, c->a});
+    if (std::holds_alternative<Ref>(value) || std::holds_alternative<Time>(value))
+        throw std::runtime_error("Cannot save a reference or a time yet");
     return true;
 }
 
@@ -208,6 +210,8 @@ OrderedJson value_json(const DocumentValue& value) {
             transform["rotation_degrees"] = vec3_json(v.rotation_degrees);
             transform["scale"] = vec3_json(v.scale);
             result["transform"] = std::move(transform);
+        } else if constexpr (std::is_same_v<T, Ref> || std::is_same_v<T, Time>) {
+            throw std::runtime_error("Cannot save a reference or a time yet");
         } else {
             static_assert(std::is_same_v<T, DocumentColor>);
             result["color"] = OrderedJson::array({v.r, v.g, v.b, v.a});

@@ -185,7 +185,7 @@ int main(int argc, char** argv) {
             check(std::get<double>(*loaded.get("z", "sum")) == 0.1 + 0.2, "0.1 + 0.2");
             check(text.rfind("{\n  \"format\": \"rmlui-visual-project\",\n  \"version\": 1,\n  \"objects\": [\n"
                 "    {\n      \"id\": \"a\",\n      \"type\": \"group\",\n      \"properties\": {\n"
-                "        \"count\": {", 0) == 0, "the layout differs from Decision 1");
+                "        \"count\": {", 0) == 0, "the layout changed");
             check(loaded.objects() == document.objects() && loaded.parent("b") == "a", "structure");
             check(loaded.roots() == document.roots() && loaded.children("a") == document.children("a"),
                 "sibling order");
@@ -287,6 +287,17 @@ int main(int argc, char** argv) {
             check(throws_runtime([&] { save_project(document, kept); }), "a non-finite save over a file succeeded");
             check(read_file(kept) == write_project(sample()) && names_in(temp.path()) ==
                 std::vector<std::string>{"kept.rvis-project"}, "a refused save touched the previous file");
+        }},
+        {"references_and_times_refuse_to_save", [] {
+            for (const auto& value : {DocumentValue(Ref{"a"}), DocumentValue(Time{3})}) {
+                Document document;
+                document.apply(Change().create("a", "cube", {{"size", 1.0}}).create("b", "cube", {{"v", value}}));
+                check(runtime_message([&] { write_project(document); }) == "Cannot save a reference or a time yet",
+                    "a reference or a time saved");
+                TempDirectory temp;
+                check(throws_runtime([&] { save_project(document, temp.path() / "never.rvis-project"); }) &&
+                    fs::is_empty(temp.path()), "a refused save wrote a file");
+            }
         }},
         {"failed_save_leaves_the_old_file", [] {
             TempDirectory temp;

@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <random>
 #include <stdexcept>
@@ -773,6 +775,35 @@ int main() {
                 check(exact_state(batched) == after && exact_state(sequential) == after, "redo is not exact");
             }
             check(batched_rounds > 100, "too few rounds remove two siblings in one change");
+        }},
+        {"equal_ref_and_time_sets_are_no_ops", [] {
+            Document document;
+            Change make;
+            make.create("a", "x", {{"at", Time{3}}, {"to", Ref{"a"}}});
+            document.apply(make);
+            const auto revision = document.revision();
+            Change same;
+            same.set("a", "at", Time{3}).set("a", "to", Ref{"a"});
+            check(document.apply(same).empty() && document.revision() == revision, "an equal set changed the document");
+            Change other;
+            other.set("a", "at", Time{4}).set("a", "to", Ref{"b"});
+            const auto inverse = document.apply(other);
+            check(document.revision() == revision + 1 && inverse.edits().size() == 2, "a different set did nothing");
+            check(std::get<Time>(*document.get("a", "at")) == Time{4} &&
+                std::get<Ref>(*document.get("a", "to")).id == "b", "a different set was not stored");
+            check(!(DocumentValue(Time{3}) == DocumentValue(std::int64_t(3))), "a Time equals an integer");
+            check(!(DocumentValue(Ref{"a"}) == DocumentValue(std::string("a"))), "a Ref equals a string");
+        }},
+        {"times_compare_and_add", [] {
+            check(Time{2} + Time{3} == Time{5} && Time{2} - Time{3} == Time{-1} && Time{4} * 3 == Time{12}, "arithmetic");
+            check(Time{1} < Time{2} && Time{2} <= Time{2} && Time{3} > Time{2} && Time{2} >= Time{2} &&
+                Time{1} != Time{2} && !(Time{2} < Time{2}), "comparison");
+            check(flicks_per_second == 705'600'000 && time_limit == std::int64_t(1) << 52, "constants");
+            check(within_time_limit(Time{time_limit}) && within_time_limit(Time{-time_limit}) &&
+                within_time_limit(Time{0}), "inside the limit");
+            check(!within_time_limit(Time{time_limit + 1}) && !within_time_limit(Time{-time_limit - 1}) &&
+                !within_time_limit(Time{std::numeric_limits<std::int64_t>::min()}) &&
+                !within_time_limit(Time{std::numeric_limits<std::int64_t>::max()}), "beyond the limit");
         }},
         {"removing_a_recreated_id_again_agrees", [] {
             // c1 leaves p, comes back under q and leaves again, so its stored parent is not where it goes from.

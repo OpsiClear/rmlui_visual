@@ -1289,5 +1289,25 @@ int main() {
         {"merged_drag_keeps_the_saved_marker_rules", merged_drag_keeps_the_saved_marker_rules},
         {"clear_keeps_the_document_modified", clear_keeps_the_document_modified},
         {"throwing_poll_disables_and_refuses", throwing_poll_disables_and_refuses},
+        {"ref_and_time_parameters_are_typed", [] {
+            Fixture f;
+            f.document.apply(Change().create("cube", "cube"));
+            f.operators.add(OperatorDefinition({"check.at", "At", "Check"}, "Sets a time and a target.",
+                    {{"at", "The time.", ParameterType::Time, true},
+                        {"target", "The target.", ParameterType::Ref, true}}),
+                [](const Document&, const OperatorParams& params, const ActionContext&) {
+                    Change change;
+                    change.set("cube", "at", params.at("at")).set("cube", "target", params.at("target"));
+                    return change;
+                });
+            check(!f.operators.run("check.at", {{"at", std::int64_t(5)}, {"target", Ref{"cube"}}}),
+                "an int passed as Time");
+            check(!f.operators.run("check.at", {{"at", Time{5}}, {"target", std::string("cube")}}),
+                "a string passed as Ref");
+            check(bool(f.operators.run("check.at", {{"at", Time{5}}, {"target", Ref{"cube"}}})), "a Time was refused");
+            check(std::get<Time>(*f.document.get("cube", "at")) == Time{5}, "time not stored");
+            check(std::get<Ref>(*f.document.get("cube", "target")) == Ref{"cube"}, "reference not stored");
+            check(!is_promptable(ParameterType::Time) && !is_promptable(ParameterType::Ref), "promptable");
+        }},
     });
 }
