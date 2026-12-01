@@ -57,7 +57,7 @@ public:
     // Once the set is full, an item may draw at any kept size, up to the largest.
     bool full() const { return sizes_.size() == canvas_max_text_sizes; }
     int largest_px() const;
-    // The kept size for size_dp (Decision 1); counts a fallback when the set is full. Null when the family has no face.
+    // The kept size for size_dp; counts a fallback when the set is full. Null when the family has no face.
     const Size* size(float size_dp, float ratio, CanvasStats& stats);
     float width(const Size& size, std::string_view text) const;
     // The longest prefix (by UTF-8 code point, never before a combining mark) that fits with an ellipsis (U+2026), or

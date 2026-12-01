@@ -643,7 +643,7 @@ void CanvasScene::build(Rml::RenderManager& manager, SceneLayer& layer, TileKey 
         const auto& fill_id = selected && !style.selected_fill.empty() ? style.selected_fill : style.fill;
         const auto& stroke_id = selected && !style.selected_stroke.empty() ? style.selected_stroke : style.stroke;
         const auto fill = paint(theme_.color(fill_id)), stroke = paint(theme_.color(stroke_id));
-        // High contrast (Decision 7): a filled shape takes the contrastBorder outline, a selected one the
+        // High contrast: a filled shape takes the contrastBorder outline, a selected one the
         // contrastActiveBorder outline, inside its edge and over its own stroke.
         const bool outlined = item.shape == CanvasShape::Rect || item.shape == CanvasShape::RoundedRect ||
             item.shape == CanvasShape::Marker;
@@ -721,7 +721,7 @@ void CanvasScene::render(Rml::Element& element, const CanvasView& view, CanvasSt
         scale_y_ = view.scale_y;
     }
     // Every color in use is read each frame, from the element as the frame styled it, so a theme sheet swap, a
-    // customization or a host's own variable reaches every tile, built or not, before any draws (Decision 7).
+    // customization or a host's own variable reaches every tile, built or not, before any draws.
     const bool styles_changed = std::exchange(styles_changed_, false);
     if (theme_.refresh(element, stats.colors_resolved, styles_changed))
         for (auto& [name, layer] : layers_) layer.tiles.clear();
