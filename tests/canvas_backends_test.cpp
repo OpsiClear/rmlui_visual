@@ -30,12 +30,23 @@ namespace {
 // mean absolute difference of the RGB channels is at most max_mean and at most max_share of the pixels differ by more
 // than share_threshold in a channel. Every Text item's rectangle and every pixel more than feather_reach device pixels
 // from a feathered edge (a RoundedRect's outline, a Marker, the Bezier) is identical. Within a feathered item's
-// reach, the mean signed difference of each channel stays within max_ink, so the two renderers cover the item alike.
+// reach, the mean signed difference of each channel stays within max_ink, so the two renderers cover the item alike,
+// and the mean absolute difference of the RGB channels stays within max_item, so they draw it in the same place.
 inline constexpr double max_mean = 0.5;
 inline constexpr double max_share = 0.01;
 inline constexpr int share_threshold = 8;
 inline constexpr double feather_reach = 2; // device pixels
 inline constexpr double max_ink = 1.5;
+// The worst item measures 2.33 at ratio 1 and 1.31 at ratio 2, and a key moved by one pixel measures 11.2, so the
+// bound keeps a margin of 1.7 above the first and 2.8 below the last.
+inline constexpr double max_item = 4;
+
+// The view shows content x at view_scale_x dp per frame. The diagnostics end a label one frame inside its clip, in
+// content x, so the label keeps clear of the clip's feathered edge and rounded corner only while a frame spans enough
+// device pixels: the byte-identical text rule holds from min_frame_px device pixels per frame, and at ratio 1 and 2
+// this view spans 4 and 8.
+inline constexpr double view_scale_x = 4; // dp per frame
+inline constexpr double min_frame_px = 4;
 
 inline constexpr int frame_width = 900, frame_height = 600;
 
@@ -76,8 +87,9 @@ std::optional<Box> pixel_box(const Canvas& canvas, const std::string& id, float 
     return out;
 }
 
-// The diagnostics with 1,000 clips at 4 dp per frame, two clips selected, filling the frame, drawn three times.
+// The diagnostics with 1,000 clips at view_scale_x, two clips selected, filling the frame, drawn three times.
 Picture draw(Renderer renderer, float ratio, const Setup& setup = {}) {
+    check(view_scale_x * ratio >= min_frame_px, "the comparison is not valid at this scale");
     auto h = renderer == Renderer::OpenGl ? std::make_unique<CanvasHarness>(ratio, frame_width, frame_height)
         : std::make_unique<CanvasHarness>(ratio, frame_width, frame_height, gpu());
     Picture out;
@@ -91,7 +103,7 @@ Picture draw(Renderer renderer, float ratio, const Setup& setup = {}) {
         canvas.element()->SetProperty("width", "100%");
         canvas.element()->SetProperty("height", "100%");
         show_canvas_diagnostics(canvas);
-        canvas.set_view({{0, 0}, 4, 1});
+        canvas.set_view({{0, 0}, view_scale_x, 1});
         // Both selected fills and the playhead are translucent in Dark 2026.
         canvas.set_selection({"clip.41", "clip.85"});
         if (setup) setup(*h, canvas);
@@ -151,7 +163,7 @@ std::vector<bool> feather_mask(const Picture& picture) {
 }
 
 struct Comparison {
-    double mean = 0, share = 0, worst_ink = 0;
+    double mean = 0, share = 0, worst_ink = 0, worst_item = 0;
     std::size_t text_differences = 0, sharp_differences = 0;
     // The first rule broken, empty when the pictures are the same within the tolerance.
     std::string failure;
@@ -185,26 +197,31 @@ Comparison compare(const Picture& gl, const Picture& dawn) {
         });
     for (const auto& item : gl.feathered) {
         std::array<double, 3> sum{};
-        double pixels = 0;
+        double absolute = 0, pixels = 0;
         each_pixel(item.grown(feather_reach), [&](int, int, std::size_t p) {
-            for (int c = 0; c < 3; ++c) sum[c] += difference(p, c);
+            for (int c = 0; c < 3; ++c) {
+                sum[c] += difference(p, c);
+                absolute += std::abs(difference(p, c));
+            }
             ++pixels;
         });
         for (const double channel : sum)
             out.worst_ink = std::max(out.worst_ink, std::abs(channel) / std::max(pixels, 1.0));
+        out.worst_item = std::max(out.worst_item, absolute / (3 * std::max(pixels, 1.0)));
     }
     if (out.text_differences > 0) out.failure = "a Text item's rectangle differs";
     else if (out.sharp_differences > 0) out.failure = "a pixel away from every feathered edge differs";
     else if (out.worst_ink > max_ink) out.failure = "a feathered item's coverage differs";
+    else if (out.worst_item > max_item) out.failure = "a feathered item is drawn in another place";
     else if (out.mean > max_mean) out.failure = "the mean channel difference is over the limit";
     else if (out.share > max_share) out.failure = "too many pixels differ by more than the threshold";
     return out;
 }
 
 void print(const char* what, const Comparison& result) {
-    std::printf("canvas_backends: %s: mean %.4f, share over %d %.5f, worst ink %.4f, sharp %zu, text %zu%s%s\n", what,
-        result.mean, share_threshold, result.share, result.worst_ink, result.sharp_differences, result.text_differences,
-        result.failure.empty() ? "" : ": ", result.failure.c_str());
+    std::printf("canvas_backends: %s: mean %.4f, share over %d %.5f, worst ink %.4f, worst item %.4f, sharp %zu, "
+        "text %zu%s%s\n", what, result.mean, share_threshold, result.share, result.worst_ink, result.worst_item,
+        result.sharp_differences, result.text_differences, result.failure.empty() ? "" : ": ", result.failure.c_str());
 }
 
 bool same_boxes(const std::vector<Box>& a, const std::vector<Box>& b) {
@@ -262,6 +279,52 @@ void comparison_catches_real_differences() {
                 offset.pixels[(static_cast<std::size_t>(y) * frame_width + x) * 4 + c] =
                     offset.pixels[(static_cast<std::size_t>(y) * frame_width + x - 1) * 4 + c];
     expect_failure("a tile offset by one pixel", offset);
+
+    // Feathered items drawn one device pixel to the right: the diagnostics' key and link layers again, with the chosen
+    // items moved by a pixel's width in frames. The whole key layer breaks the overall mean; one key or the link alone
+    // breaks only the per-item rule.
+    const auto moved = [](std::function<bool(const std::string&)> moves) {
+        return [moves](CanvasHarness&, Canvas& canvas) {
+            const CanvasDiagnostics scene;
+            const double f = scene.frames_per_clip, pixel = 1 / view_scale_x;
+            std::vector<CanvasItem> keys;
+            for (std::size_t n = 0; n < scene.clips; ++n) {
+                const double x = static_cast<double>(n % 40) * f, top = 32 + 34 * static_cast<double>(n / 40);
+                for (int k = 0; k < 2; ++k) {
+                    CanvasItem key;
+                    key.id = "key." + std::to_string(n) + "." + std::to_string(k);
+                    key.shape = CanvasShape::Marker;
+                    key.points = {{x + (k ? 3 * f / 4 : f / 4) + (moves(key.id) ? pixel : 0), top + 6}};
+                    key.style.fill = "charts.green";
+                    key.size_dp = 8;
+                    keys.push_back(std::move(key));
+                }
+            }
+            canvas.set_layer("keys", 2, std::make_shared<const std::vector<CanvasItem>>(std::move(keys)));
+            const double shift = moves("link") ? pixel : 0, bottom = 32 + 28;
+            CanvasItem link;
+            link.id = "link";
+            link.shape = CanvasShape::Bezier;
+            link.points = {{f - 1 + shift, bottom}, {f - 0.5 + shift, bottom + 4}, {f + 0.5 + shift, bottom + 4},
+                {f + 1 + shift, bottom}};
+            link.style.stroke = "charts.purple";
+            link.style.stroke_dp = 1.5f;
+            canvas.set_layer("links", 3, std::make_shared<const std::vector<CanvasItem>>(std::vector<CanvasItem>{link}));
+        };
+    };
+    const auto reference = compare(gl, draw(Renderer::Dawn, 1, moved([](const std::string&) { return false; })));
+    print("the key and link layers set again", reference);
+    check(reference.failure.empty(), "the key and link layers set again do not match the diagnostics");
+    expect_failure("a key layer offset by one pixel", draw(Renderer::Dawn, 1,
+        moved([](const std::string& id) { return id.rfind("key.", 0) == 0; })));
+    for (const auto* id : {"key.41.0", "link"}) {
+        const auto result = compare(gl, draw(Renderer::Dawn, 1, moved([id](const std::string& item) {
+            return item == id;
+        })));
+        print((std::string("one item offset by one pixel: ") + id).c_str(), result);
+        if (result.failure != "a feathered item is drawn in another place")
+            throw std::runtime_error(std::string("The per-item rule missed an item offset by one pixel: ") + id);
+    }
 
     for (const auto* layer : {"ruler", "clips", "keys", "links", "playhead"})
         expect_failure((std::string("a missing layer: ") + layer).c_str(), draw(Renderer::Dawn, 1,
