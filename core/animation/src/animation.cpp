@@ -415,7 +415,8 @@ public:
 // A channel of the sequence that writes the requested property and component of the object.
 struct Candidate {
     std::string channel, clip, track;
-    // Among the sequence's unmuted animation tracks, so a later track ranks higher.
+    // The track's place among the sequence's children, so a later track ranks higher; 0 when every candidate shares
+    // one track.
     std::size_t track_position = 0;
     bool keyed = false;
 };
@@ -616,24 +617,32 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
     // The sequence's range when the index could hold a clip of it, else 240 frames at 24 fps from 0.
     const auto default_duration = *frame_time(default_frames, default_rate);
     Window range{Time{}, default_duration, Time{}};
-    std::vector<std::string> tracks;
+    // Whether the track is one of the sequence's unmuted animation tracks, the tracks that take keys.
+    const auto keyable = [&](std::string_view track) {
+        return !sequence.empty() && document.contains(track) && document.type(track) == track_type &&
+                document.parent(track) == sequence &&
+                typed_or(document, track, kind_property, std::string(animation_track_kind)) == animation_track_kind &&
+                !typed_or(document, track, mute_property, false);
+    };
+    // The last of them, found from the end, so a sequence of many tracks costs only the muted ones after it.
+    std::string last_track;
     if (!sequence.empty()) {
         const auto* start = typed<Time>(document, sequence, start_property);
         const auto* duration = typed<Time>(document, sequence, duration_property);
         if (start && duration && within_time_limit(*start) && within_time_limit(*duration) &&
                 valid({*start, *start + *duration, Time{}}))
             range = {*start, *start + *duration, Time{}};
-        for (const auto& id : children_of(document, sequence, track_type))
-            if (typed_or(document, id, kind_property, std::string(animation_track_kind)) == animation_track_kind &&
-                    !typed_or(document, id, mute_property, false))
-                tracks.push_back(id);
+        const auto& children = document.children(sequence);
+        for (auto id = children.rbegin(); id != children.rend() && last_track.empty(); ++id)
+            if (keyable(*id)) last_track = *id;
     }
     Timeline timeline(document, time, range.end);
 
     // The object's channels in the sequence, found through the references to the object, so the cost follows them
     // and not the size of the clips they share.
     std::map<std::string, std::vector<Candidate>, std::less<>> candidates;
-    if (!tracks.empty())
+    std::vector<std::string> candidate_tracks;
+    if (!last_track.empty())
         for (const auto& referrer : document.referrers(request.object)) {
             const auto& channel = referrer.object;
             if (referrer.property != target_property || document.type(channel) != channel_type) continue;
@@ -645,11 +654,24 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
             if (clip.empty() || document.type(clip) != clip_type) continue;
             if (!clip_window(document, clip)) continue;
             const auto track = std::string(document.parent(clip));
-            const auto position = std::find(tracks.begin(), tracks.end(), track);
-            if (position == tracks.end()) continue;
-            candidates[component].push_back({channel, clip, track, std::size_t(position - tracks.begin()),
-                    has_readable_key(document, channel)});
+            if (!keyable(track)) continue;
+            if (std::find(candidate_tracks.begin(), candidate_tracks.end(), track) == candidate_tracks.end())
+                candidate_tracks.push_back(track);
+            candidates[component].push_back({channel, clip, track, 0, has_readable_key(document, channel)});
         }
+    // Candidates on more than one track are ranked by the tracks' order, which costs one walk of the tracks.
+    if (candidate_tracks.size() > 1) {
+        std::vector<std::size_t> positions(candidate_tracks.size());
+        const auto& children = document.children(sequence);
+        for (std::size_t i = 0; i < children.size(); ++i) {
+            const auto found = std::find(candidate_tracks.begin(), candidate_tracks.end(), children[i]);
+            if (found != candidate_tracks.end()) positions[std::size_t(found - candidate_tracks.begin())] = i;
+        }
+        for (auto& entry : candidates)
+            for (auto& candidate : entry.second)
+                candidate.track_position = positions[std::size_t(std::find(candidate_tracks.begin(),
+                        candidate_tracks.end(), candidate.track) - candidate_tracks.begin())];
+    }
 
     // Where each component's key goes: a channel, or a new one (empty) in a clip, or in the clip to create (empty).
     struct Placement {
@@ -683,7 +705,6 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
         return designations.emplace(track, std::move(place)).first->second;
     };
     // The clip of the last unmuted animation track that holds the time, else a new clip.
-    const std::string last_track = tracks.empty() ? std::string() : tracks.back();
     const auto fallback = [&]() -> Placement {
         const auto claimed = holding.find(last_track);
         if (claimed != holding.end()) return claimed->second;

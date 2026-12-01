@@ -160,8 +160,8 @@ public:
     PropertyState state(Time time, std::string_view object, std::string_view property,
         std::string_view component) const;
     // The stored value with this index's channels at the time laid over it, as evaluate() would set it, or the stored
-    // value when no channel writes it. Nothing when the document does not store the property. Costs a search per
-    // unmuted track and the pair's channels.
+    // value when no channel writes it. Nothing when the document does not store the property. Costs one search per
+    // unmuted track that holds a channel of the property, plus the property's channels.
     std::optional<DocumentValue> value(Time time, std::string_view object, std::string_view property) const;
     // Whether an unmuted animation track of the sequence holds a channel for the component with a key the index reads,
     // at any time. False for a component that does not fit the stored value, which no channel can write. Costs the
@@ -206,7 +206,9 @@ struct KeyRequest {
 //   c. else to a new channel on the last unmuted animation track, in the clip that holds the time there, else in a new
 //      clip that covers the sequence's range (or 240 frames at 24 fps from 0 when the sequence has no valid range)
 //      and the time; a track is created when none qualifies.
-//   Channels are found through the references to the object, so the cost follows the object's channels.
+//   Channels are found through the references to the object, so the cost follows the object's channels; the last
+//   track is found from the end of the sequence, and the tracks are walked once only when the object's channels lie
+//   on more than one.
 // - Overlapping clips, which only a hand-edited document holds, are tolerated and never block a key: the key goes to
 //   the clip that holds the time, the later sibling as the index reads it, else the nearest clip grows to the time
 //   without crossing a clip the index reads.
@@ -229,7 +231,8 @@ struct KeyRequest {
 //    has another type than the stored one.
 // 4. "A value must be a finite number." A keyed component of the value is not finite.
 // 5. "A time must lie within about 74 days of zero." The time lies beyond time_limit, or the clip that would hold the
-//    key would end, last or hold the key beyond it.
+//    key would end, last or hold the key beyond it. A key at exactly time_limit is always refused, because its clip
+//    must end after it and within the limit.
 // 6. "The sequence does not exist." The named sequence is not a root of type "sequence".
 // The change passes Document::apply, and the inverse it returns restores the document exactly.
 AnimationEdit key_property(const Document& document, const KeyRequest& request);
@@ -242,17 +245,21 @@ struct CommitRequest {
 // Records an edit of a driven property at the time in one change: each component that the index animates and whose
 // number differs from the one value() shows is keyed through key_property() in the index's sequence; each other
 // component whose number differs from the stored one is written to the stored value, which keeps the stored numbers of
-// the keyed components. Equal numbers change nothing, so an unchanged value gives an empty change. Zeros of either sign
-// are equal, as they are to Document::apply, which skips a Set of an equal value.
-// - When keying grows a clip whose other channels would then write a component of the property at the time, that
-//   component is keyed too, at its requested number. Applying the change and evaluating at the time through the index
-//   gives exactly the requested numbers.
+// the keyed components. When no clip grows, equal numbers change nothing, so an unchanged value gives an empty change.
+// Zeros of either sign are equal, as they are to Document::apply, which skips a Set of an equal value.
+// - When keying grows a clip whose other channels would then change the shown number of a component of the property at
+//   the time, that component is keyed too, at its requested number, though it equals the shown one. Applying the change
+//   and evaluating at the time through the index gives exactly the requested numbers. Other properties and other
+//   objects that the grown clip drives can still change at that time, as key_property() says.
 // - It refuses with key_property()'s reasons, in its order, with an empty change: the time is checked before anything
 //   is built, and every component of the value must be finite, keyed or not. "The sequence does not exist." and the
 //   clip reach of reason 5 apply only when a component is keyed.
+// - No key can lie at exactly time_limit, because its clip must end after it and within the limit. So a commit at
+//   time_limit that keys a component is refused with "A time must lie within about 74 days of zero.", while one that
+//   only writes the stored value is accepted.
 // It throws std::invalid_argument when the index reads another document, and std::logic_error for an unreachable state,
-// as key_property() does. Its cost follows the object's channels; a change that grows a clip also costs a copy of the
-// document and an index of the copy.
+// as key_property() does. It costs the object's channels and, when the change grows a clip, the tracks that hold the
+// property's channels, never a copy of the document.
 AnimationEdit commit_value(const Document& document, const AnimationIndex& index, const CommitRequest& request);
 
 }

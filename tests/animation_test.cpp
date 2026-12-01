@@ -645,6 +645,61 @@ bool animated_in(const Document& document, const std::string& sequence, std::str
     return false;
 }
 
+// The keys a change creates.
+std::size_t created_keys(const Change& change) {
+    std::size_t count = 0;
+    for (const auto& edit : change.edits()) count += edit.kind == Change::Kind::Create && edit.type == key_type;
+    return count;
+}
+
+// cube-1's translation.x and .y keyed at frame 0 (1 and 2) in a clip of 240 frames, and a second track whose clip holds
+// a keyed channel for each of the unrelated cubes. A commit of cube-1 at frame 300 grows its clip.
+struct GrowingCommit {
+    Document document;
+    std::unique_ptr<AnimationIndex> index;
+    explicit GrowingCommit(int unrelated) {
+        document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}}));
+        Transform early;
+        early.translation = {1, 2, 0};
+        key(document, {"cube-1", "transform", {"translation.x", "translation.y"}, early, frame(0)});
+        const auto sequence = first_sequence(document);
+        Change change;
+        change.create_child(sequence, "u-track", track_type)
+                .create_child("u-track", "u-clip", clip_type, clip_at(0, frame(240).flicks));
+        for (int i = 0; i < unrelated; ++i) {
+            const auto cube = "u-cube-" + std::to_string(i), channel = "u-channel-" + std::to_string(i);
+            change.create(cube, "cube", {{"transform", Transform{}}})
+                    .create_child("u-clip", channel, channel_type, channel_of(cube, "translation.x"));
+            for (int k = 0; k < 2; ++k)
+                change.create_child(channel, channel + "-key-" + std::to_string(k), key_type, key_at(k * 100, k));
+        }
+        document.apply(change);
+        index = std::make_unique<AnimationIndex>(document, sequence);
+    }
+};
+
+// m cubes, each with a track of its own whose clip of 240 frames keys its translation.x and .y at frame 0 (1 and 2).
+struct GrowingGroup {
+    Document document;
+    std::unique_ptr<AnimationIndex> index;
+    explicit GrowingGroup(int cubes) {
+        Change change;
+        change.create("g-sequence", sequence_type);
+        for (int i = 0; i < cubes; ++i) {
+            const auto n = std::to_string(i), cube = "g-cube-" + n, track = "g-track-" + n, clip = "g-clip-" + n;
+            change.create(cube, "cube", {{"transform", Transform{}}})
+                    .create_child("g-sequence", track, track_type)
+                    .create_child(track, clip, clip_type, clip_at(0, frame(240).flicks))
+                    .create_child(clip, "g-x-" + n, channel_type, channel_of(cube, "translation.x"))
+                    .create_child("g-x-" + n, "g-kx-" + n, key_type, key_at(0, 1))
+                    .create_child(clip, "g-y-" + n, channel_type, channel_of(cube, "translation.y"))
+                    .create_child("g-y-" + n, "g-ky-" + n, key_type, key_at(0, 2));
+        }
+        document.apply(change);
+        index = std::make_unique<AnimationIndex>(document, "g-sequence");
+    }
+};
+
 // Whether the change sets a window property of a clip that the document holds, which is how a clip grows.
 bool grows_a_clip(const Document& document, const Change& change) {
     for (const auto& edit : change.edits())
@@ -2497,6 +2552,59 @@ int main() {
             };
             check(constant_cost([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }),
                     "a commit walks every channel of the clip");
+        }},
+        {"a_growing_commit_costs_its_property_not_the_document", [] {
+            // The same commits, each growing cube-1's clip, among n and 8n unrelated cubes with channels in another
+            // clip: a bound of 3.
+            GrowingCommit small(2000), large(16000);
+            const auto run = [](GrowingCommit& setup) {
+                std::size_t keys = 0;
+                const auto start = std::chrono::steady_clock::now();
+                for (int i = 0; i < 300; ++i) {
+                    const auto edit = commit_value(setup.document, *setup.index, {"cube-1", "transform",
+                            at_x(10 + i), frame(300)});
+                    check(grows_a_clip(setup.document, edit.change), "the commit did not grow the clip");
+                    keys += created_keys(edit.change);
+                }
+                const auto elapsed = std::chrono::steady_clock::now() - start;
+                check(keys == 600, "x and y were not keyed");
+                return Seconds(elapsed);
+            };
+            check(constant_cost([&] { return run(small); }, [&] { return run(large); }),
+                    "a growing commit costs the document");
+        }},
+        {"a_value_costs_the_tracks_that_hold_its_channels", [] {
+            // One cube's value among n and 8n tracks that animate other cubes: a bound of 3.
+            GrowingGroup small(1000), large(8000);
+            const auto run = [](GrowingGroup& group) {
+                double sum = 0;
+                const auto start = std::chrono::steady_clock::now();
+                for (int i = 0; i < 10000; ++i) sum += shown(*group.index, Time{i % 2}, "g-cube-0").translation.y;
+                const auto elapsed = std::chrono::steady_clock::now() - start;
+                check(sum == 20000, "the value was not read");
+                return Seconds(elapsed);
+            };
+            check(constant_cost([&] { return run(small); }, [&] { return run(large); }),
+                    "a value walks every track");
+        }},
+        {"a_group_of_growing_commits_is_linear", [] {
+            // m cubes on tracks of their own, each committed and applied in turn so that its clip grows: m against
+            // 8m, a bound of 24.
+            const auto trial = [](int cubes) {
+                auto setup = std::make_shared<std::unique_ptr<GrowingGroup>>();
+                return timed([setup, cubes] { *setup = std::make_unique<GrowingGroup>(cubes); }, [setup, cubes] {
+                    auto& group = **setup;
+                    std::size_t keys = 0;
+                    for (int i = 0; i < cubes; ++i) {
+                        const auto edit = commit_value(group.document, *group.index, {"g-cube-" + std::to_string(i),
+                                "transform", at_x(9), frame(300)});
+                        keys += created_keys(edit.change);
+                        group.document.apply(edit.change);
+                    }
+                    check(keys == std::size_t(2 * cubes), "x and y were not keyed");
+                });
+            };
+            check(linear_cost(trial(250), trial(2000)), "a group of growing commits is not linear");
         }},
         {"steady_evaluation_does_not_allocate", [] {
             auto document = many_channels(50, 8);

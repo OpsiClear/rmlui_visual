@@ -23,6 +23,12 @@ struct Channel {
     // The working-copy slot of the object and property.
     std::size_t pair = 0;
     std::vector<Key> keys;
+};
+
+// Beside each channel, so the channels that evaluate() walks stay small.
+struct ChannelRecord {
+    // The channel's ID among the clip's members.
+    std::size_t member = 0;
     // Whether it counts in its pair's animated components: it has a key and lies on an unmuted track.
     bool animating = false;
 };
@@ -33,6 +39,7 @@ struct Clip {
     Time start, end, offset;
     std::size_t sibling = 0;
     std::vector<Channel> channels;
+    std::vector<ChannelRecord> records;
     // (pair slot, channel index) for every channel, sorted, so a state query finds a pair's channels by search.
     std::vector<std::pair<std::size_t, std::size_t>> by_pair;
     // The IDs of every channel and key under the clip, so a change to one that is gone still finds its clip.
@@ -54,6 +61,9 @@ struct Pair {
     std::size_t users = 0;
     // Each component with the number of its animating channels, so animates() needs no walk of the clips.
     std::vector<std::pair<std::string, std::size_t>> animated;
+    // Each track that holds a channel of the pair, by position, with the number of those channels, so a read of the
+    // pair walks only these tracks.
+    std::map<std::size_t, std::size_t> tracks;
 };
 
 template <typename Value>
@@ -192,11 +202,16 @@ struct AnimationIndex::Impl {
     }
 
     void forget(Clip& clip) {
-        for (const auto& channel : clip.channels) {
-            if (channel.animating) count_animating(channel, false);
+        for (std::size_t i = 0; i < clip.channels.size(); ++i) {
+            const auto& channel = clip.channels[i];
+            if (clip.records[i].animating) count_animating(channel, false);
+            auto& on_tracks = pairs[channel.pair].tracks;
+            const auto track = on_tracks.find(clip.track);
+            if (--track->second == 0) on_tracks.erase(track);
             release(channel.pair);
         }
         clip.channels.clear();
+        clip.records.clear();
         clip.by_pair.clear();
         for (const auto& member : clip.members) {
             const auto found = owner.find(member);
@@ -209,6 +224,7 @@ struct AnimationIndex::Impl {
     void fill(Clip& clip) {
         for (const auto& channel_id : document.children(clip.id)) {
             if (document.type(channel_id) != channel_type) continue;
+            const auto member = clip.members.size();
             clip.members.push_back(channel_id);
             const auto& key_ids = document.children(channel_id);
             for (const auto& key_id : key_ids) clip.members.push_back(key_id);
@@ -225,8 +241,10 @@ struct AnimationIndex::Impl {
             std::stable_sort(channel.keys.begin(), channel.keys.end(),
                     [](const Key& a, const Key& b) { return a.time < b.time; });
             channel.pair = acquire(channel.object, channel.property);
-            channel.animating = !channel.keys.empty() && !tracks[clip.track].mute;
-            if (channel.animating) count_animating(channel, true);
+            ++pairs[channel.pair].tracks[clip.track];
+            const bool animating = !channel.keys.empty() && !tracks[clip.track].mute;
+            if (animating) count_animating(channel, true);
+            clip.records.push_back({member, animating});
             clip.by_pair.emplace_back(channel.pair, clip.channels.size());
             clip.channels.push_back(std::move(channel));
         }
@@ -479,24 +497,138 @@ struct AnimationIndex::Impl {
                 std::make_pair(pair, std::numeric_limits<std::size_t>::max()))};
     }
 
+    // What a change that keys one pair at a time does to that pair's reads, taken from the change: the clips it grows,
+    // by track, with their new start and offset; the number at the time of every channel it keys; and the channels of
+    // the pair it adds, in order, with their clips.
+    struct Pending {
+        struct Grown {
+            const Clip* clip = nullptr;
+            Time start, offset;
+        };
+        struct Added {
+            std::string clip, channel, component;
+        };
+        std::map<std::size_t, Grown> grown;
+        std::unordered_map<std::string, double> keyed;
+        std::vector<Added> added;
+    };
+
+    // Lays the pair's channels in the clip over the result at the content time, in sibling order, and then the
+    // channels a pending change adds to the clip, which come after them.
+    void lay_clip(const Clip& clip, Time content, std::optional<std::size_t> pair, DocumentValue& result,
+            const Pending* pending) const {
+        if (pair) {
+            const auto [first, last] = channels_of(clip, *pair);
+            for (auto entry = first; entry != last; ++entry) {
+                const auto& channel = clip.channels[entry->second];
+                std::optional<double> number;
+                if (pending) {
+                    const auto keyed = pending->keyed.find(clip.members[clip.records[entry->second].member]);
+                    if (keyed != pending->keyed.end()) number = keyed->second;
+                }
+                if (!number) number = evaluate_keys(channel.keys, content);
+                if (number && std::isfinite(*number)) set_component(result, channel.component, *number);
+            }
+        }
+        if (pending) lay_added(clip.id, result, *pending);
+    }
+
+    static void lay_added(std::string_view clip, DocumentValue& result, const Pending& pending) {
+        for (const auto& added : pending.added) {
+            const auto keyed = pending.keyed.find(added.channel);
+            if (added.clip == clip && keyed != pending.keyed.end())
+                set_component(result, added.component, keyed->second);
+        }
+    }
+
     // Lays the pair's channels over the stored value in evaluate()'s order, so the last write of a component wins.
+    // Only the tracks that hold the pair's channels can write it.
     std::optional<DocumentValue> value(Time time, std::string_view object, std::string_view property) const {
         const auto* stored = document.get(object, property);
         if (!stored) return {};
         DocumentValue result = *stored;
         const auto pair = find_pair(object, property);
         if (!pair) return result;
-        for (const auto& track : tracks) {
+        for (const auto& entry : pairs[*pair].tracks) {
+            const auto& track = tracks[entry.first];
             if (track.mute) continue;
-            const auto* clip = active(track, time);
-            if (!clip) continue;
-            const auto content = time - clip->start + clip->offset;
-            const auto [first, last] = channels_of(*clip, *pair);
-            for (auto entry = first; entry != last; ++entry) {
-                const auto& channel = clip->channels[entry->second];
-                const auto number = evaluate_keys(channel.keys, content);
-                if (number && std::isfinite(*number)) set_component(result, channel.component, *number);
+            if (const auto* clip = active(track, time)) lay_clip(*clip, time - clip->start + clip->offset, pair, result,
+                    nullptr);
+        }
+        return result;
+    }
+
+    // The pair's value at the time once the change is applied, with the stored value it would then hold. The change
+    // comes from key_property() for this pair at this time, and the index is current with the document: the change
+    // grows only clips that hold no other clip's place on their track, keys channels at the time, and adds channels to
+    // the clip that holds the time, or to a new clip on the last track, which applies after the others. It costs the
+    // change, the tracks that hold the pair's channels or the change's clips, and the pair's channels.
+    DocumentValue value_after(Time time, std::string_view object, std::string_view property, DocumentValue result,
+            const Change& change) const {
+        Pending pending;
+        std::map<std::string, Pending::Grown> windows;
+        for (const auto& edit : change.edits()) {
+            const auto* number = std::get_if<double>(&edit.value);
+            if (edit.kind == Change::Kind::Set) {
+                const auto clip = clips.find(edit.id);
+                if (clip != clips.end()) {
+                    const auto* moment = std::get_if<Time>(&edit.value);
+                    const auto* grown = clip->second.get();
+                    auto& window = windows.emplace(edit.id, Pending::Grown{grown, grown->start, grown->offset})
+                            .first->second;
+                    if (moment && edit.property == start_property) window.start = *moment;
+                    if (moment && edit.property == offset_property) window.offset = *moment;
+                } else if (number && edit.property == value_property && document.contains(edit.id) &&
+                        document.type(edit.id) == key_type) {
+                    pending.keyed[std::string(document.parent(edit.id))] = *number;
+                }
+                continue;
             }
+            if (edit.kind != Change::Kind::Create) continue;
+            const auto found = [&](const char* name) {
+                const auto value = edit.properties.find(name);
+                return value == edit.properties.end() ? nullptr : &value->second;
+            };
+            if (edit.type == key_type) {
+                const auto* value = found(value_property);
+                if (value && std::holds_alternative<double>(*value)) pending.keyed[edit.parent] = std::get<double>(*value);
+            } else if (edit.type == channel_type) {
+                const auto* target = found(target_property);
+                const auto* name = found(channel_property_property);
+                const auto* component = found(component_property);
+                if (target && std::holds_alternative<Ref>(*target) && std::get<Ref>(*target).id == object && name &&
+                        std::holds_alternative<std::string>(*name) && std::get<std::string>(*name) == property)
+                    pending.added.push_back({edit.parent, edit.id, component && std::holds_alternative<std::string>(
+                            *component) ? std::get<std::string>(*component) : std::string()});
+            }
+        }
+        for (const auto& entry : windows) pending.grown[entry.second.clip->track] = entry.second;
+
+        // The tracks that can write the pair: those that hold its channels, its grown clips or its new channels.
+        const auto pair = find_pair(object, property);
+        std::vector<std::size_t> walk;
+        if (pair)
+            for (const auto& entry : pairs[*pair].tracks) walk.push_back(entry.first);
+        for (const auto& entry : pending.grown) walk.push_back(entry.first);
+        for (const auto& added : pending.added) {
+            const auto clip = clips.find(added.clip);
+            if (clip != clips.end()) walk.push_back(clip->second->track);
+        }
+        std::sort(walk.begin(), walk.end());
+        walk.erase(std::unique(walk.begin(), walk.end()), walk.end());
+        for (const auto index : walk) {
+            if (tracks[index].mute) continue;
+            const auto grown = pending.grown.find(index);
+            if (grown != pending.grown.end())
+                lay_clip(*grown->second.clip, time - grown->second.start + grown->second.offset, pair, result, &pending);
+            else if (const auto* clip = active(tracks[index], time))
+                lay_clip(*clip, time - clip->start + clip->offset, pair, result, &pending);
+        }
+        // A new clip holds only new channels, on the last track or a new one, so it writes after every other.
+        for (const auto& added : pending.added) {
+            const auto keyed = pending.keyed.find(added.channel);
+            if (!clips.count(added.clip) && keyed != pending.keyed.end())
+                set_component(result, added.component, keyed->second);
         }
         return result;
     }
@@ -631,12 +763,14 @@ AnimationEdit commit_value(const Document& document, const AnimationIndex& index
         } else if (requested(name) != *component_value(*stored, name)) {
             written.push_back(name);
         }
-    const auto build = [&](Change keys) {
-        if (written.empty()) return keys;
-        // The keyed components keep their stored numbers.
+    // The stored value with the written components, which keeps the stored numbers of the keyed ones.
+    const auto stored_after = [&] {
         auto value = *stored;
         for (const auto& name : written) set_component(value, name, requested(name));
-        keys.set(object, property, std::move(value));
+        return value;
+    };
+    const auto build = [&](Change keys) {
+        if (!written.empty()) keys.set(object, property, stored_after());
         return keys;
     };
     if (keyed.empty()) return {build(Change()), {}};
@@ -645,11 +779,9 @@ AnimationEdit commit_value(const Document& document, const AnimationIndex& index
         if (!edit.refusal.empty()) return edit;
         auto change = build(std::move(edit.change));
         if (!grows_a_clip(document, change)) return {std::move(change), {}};
-        // A grown clip's other channels may write components that were not keyed, so the result is read from a copy
-        // and every component that would differ is keyed too.
-        Document after(document);
-        after.apply(change);
-        const auto result = *AnimationIndex(after, index.sequence()).value(request.time, object, property);
+        // A grown clip's other channels may write components that were not keyed, so the value after the change is
+        // read through the index and every component that would differ is keyed too.
+        const auto result = index.impl_->value_after(request.time, object, property, stored_after(), change);
         bool added = false;
         for (const auto& name : names) {
             if (*component_value(result, name) == requested(name)) continue;
