@@ -61,7 +61,8 @@ struct ViewportPointer {
     float x = 0, y = 0;
     // Box: the pixels from the press to the release, both included.
     Rect box;
-    // The modifiers held at the press.
+    // The modifiers held at the press for a Click, and at the drag's start for a Box. ViewportModule records Ctrl on
+    // a Box but treats it as a plain box, which replaces the selection.
     bool ctrl = false, shift = false;
 };
 
@@ -70,9 +71,11 @@ struct ViewportPointer {
 // place() sizes the texture in framebuffer pixels and renders the scene when the view needs it. The view tracks its
 // size and camera; the host invalidates it when anything else the renderer draws changes.
 // Input:
-//   a click (a press and release of the primary button with no drag between) reports a Click pointer;
+//   a click (a press and release of the primary button whose pointer stays within 3 dp of the press) reports a
+//   Click pointer. A drag engages once the pointer leaves that slop, and then starts from the press;
 //   B arms box selection: the next drag shows a div.viewport-marquee child over the pixels it covers and reports a
-//   Box pointer when it ends, instead of orbiting. Escape disarms;
+//   Box pointer when it ends, instead of orbiting. Escape disarms it, or cancels the box being dragged. While a box
+//   is armed or dragged, the surface has the class box-select and the cursor "cross";
 //   dragging orbits (0.4 degrees per pixel);
 //   Shift+drag pans;
 //   the wheel zooms;
@@ -87,7 +90,7 @@ class ViewportView {
 
 public:
     // The world-space offset since the drag began, on the view plane through the camera's target, the drag's
-    // gesture serial, and whether it ended. The press reports a zero offset.
+    // gesture serial, and whether it ended. A zero offset is reported when the drag engages.
     using ObjectDrag = std::function<void(const Vec3& offset, std::int64_t gesture, bool finished)>;
 
     // The device, the backend and the renderer outlive the view.
@@ -102,6 +105,9 @@ public:
     void hide();
     void on_object_drag(ObjectDrag drag);
     void on_pointer(std::function<void(const ViewportPointer&)> pointer);
+    // Ends the object drag in progress, or a Ctrl+press that has not left the click slop yet, so the rest of that
+    // gesture reports nothing, not even a click.
+    void end_object_drag();
     // The next place() renders even when the size and camera are unchanged.
     void invalidate();
     // Whether place() would render: never rendered, resized, camera changed, or invalidated.
@@ -125,7 +131,8 @@ inline constexpr std::array<double, 4> test_scene_clear_color{31.0 / 255, 31.0 /
 // Clicks and boxes in the view change the selection:
 //   a click on an object selects it, Ctrl+click toggles it and Shift+click adds it;
 //   a click on empty space without a modifier clears the selection;
-//   a box replaces the selection with the objects whose origins it covers, and Shift+box adds them.
+//   a box replaces the selection with the objects whose origins it covers, and Shift+box adds them. Ctrl+box is
+//   recorded in the pointer and currently replaces the selection like a plain box.
 // It needs ModuleContext::gpu, ::renderer and ::content; without them it contributes nothing. The host places view()
 // in its editor area, after ticking the module in the same frame, so the view renders what changed.
 class ViewportModule final : public Module {
@@ -165,7 +172,7 @@ public:
     // returns whether the view needs another frame.
     bool tick(ModuleContext& context) override;
     ViewportView* view();
-    TestSceneRenderer* renderer();
+    const TestSceneRenderer* renderer() const;
     // The renderer's clear color, kept across detach and attach. A host passes its editor.background so the view
     // matches the editor area.
     void set_clear_color(const std::array<double, 4>& color);

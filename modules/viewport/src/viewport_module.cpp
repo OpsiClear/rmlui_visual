@@ -36,11 +36,14 @@ void ViewportModule::attach(ModuleContext& context) {
             drag_object(offset, gesture, finished);
         });
         view->on_pointer([this](const ViewportPointer& pointer) { point(pointer); });
-        // A replaced document ends the drag in progress: view_gesture_ stays until the drag ends, so its later
-        // events find no objects to move, even when the new document reuses their IDs.
+        // A replaced document ends the drag in progress, and one still inside the click slop, so no later event
+        // moves an object of the new document that reuses an ID.
         subscription_ = context.document.subscribe([this](const DocumentChange& change) {
-            if (view_) view_->invalidate();
-            if (change.replaced) starts_.clear();
+            if (!view_) return;
+            view_->invalidate();
+            if (!change.replaced) return;
+            starts_.clear();
+            view_->end_object_drag();
         });
         renderer_ = std::move(renderer);
         view_ = std::move(view);
@@ -75,7 +78,7 @@ bool ViewportModule::tick(ModuleContext& context) {
 
 ViewportView* ViewportModule::view() { return view_.get(); }
 
-TestSceneRenderer* ViewportModule::renderer() { return renderer_.get(); }
+const TestSceneRenderer* ViewportModule::renderer() const { return renderer_.get(); }
 
 void ViewportModule::set_clear_color(const std::array<double, 4>& color) {
     if (color == clear_color_) return;

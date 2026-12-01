@@ -782,10 +782,14 @@ the contract:
   clear color changes, and its tick returns `needs_render()`, which the
   `place()` that follows answers. A click selects the cube under the
   pointer, Ctrl+click toggles it and Shift+click adds it, and a click on
-  empty space clears the selection. `B` arms a box for the next drag, which
+  empty space clears the selection. A pointer that moves less than 3 dp
+  between press and release still clicks, and a drag starts from the press
+  once the pointer moves farther. `B` arms a box for the next drag, which
   shows a `div.viewport-marquee` child and selects the cubes whose origins
-  it covers, or adds them with Shift. Escape disarms it. Style the marquee
-  in the content document's sheet. Dragging orbits the camera, Shift+drag
+  it covers, or adds them with Shift. Escape disarms it or cancels the box
+  being dragged. While a box is armed or dragged, the view element has the
+  class `box-select` and the cursor `cross`. Style the marquee in the content
+  document's sheet. Dragging orbits the camera, Shift+drag
   pans and the wheel zooms. Once a click has given the view keyboard focus,
   the arrow keys orbit and the keys `+` and `-` zoom. Ctrl+drag moves the
   selected objects with the pointer as one undo step, whatever their depth

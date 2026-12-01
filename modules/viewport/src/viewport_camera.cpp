@@ -12,8 +12,6 @@ constexpr double pi = 3.14159265358979323846;
 constexpr double max_pitch = 89;
 constexpr double zoom_factor = 0.9;
 constexpr double min_distance = 0.5, max_distance = 500;
-// Below this determinant a linear part counts as singular, as in the renderer.
-constexpr double singular_determinant = 1e-12;
 
 double radians(double degrees) { return degrees * pi / 180; }
 

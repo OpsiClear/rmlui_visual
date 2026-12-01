@@ -34,8 +34,6 @@ struct alignas(256) CubeUniforms {
 constexpr std::uint64_t uniform_binding_size = 128;
 // Cubes per frame that the first uniform buffer holds. The buffer doubles whenever a frame needs more.
 constexpr std::size_t initial_uniform_slots = 64;
-// Below this determinant the model's upper 3x3 counts as singular.
-constexpr double singular_determinant = 1e-12;
 // An object without a color property is drawn in the color that object.add gives a new cube.
 constexpr std::array<float, 4> base_color{static_cast<float>(default_object_color.r),
     static_cast<float>(default_object_color.g), static_cast<float>(default_object_color.b),

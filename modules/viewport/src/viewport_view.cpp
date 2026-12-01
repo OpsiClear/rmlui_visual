@@ -4,6 +4,7 @@
 #include <rmlui_visual/media_widgets.hpp>
 #include <rmlui_visual/rml_panes.hpp>
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/ElementInstancer.h>
@@ -27,11 +28,15 @@ namespace {
 constexpr double pi = 3.14159265358979323846;
 constexpr double orbit_per_pixel = 0.4;  // degrees
 constexpr double orbit_per_key = 15;     // degrees
+// How far the pointer travels from the press before a drag engages. A shorter travel stays a click.
+constexpr double click_slop = 3;         // dp
+constexpr auto box_select_class = "box-select";
 // WebGPU's default maxTextureDimension2D, for a device that does not report its limits.
 constexpr int default_max_side = 8192;
 constexpr auto surface_tag = "viewport-view";
 
-enum class DragMode { None, Orbit, Pan, Object, Box };
+// Pending until the pointer leaves the click slop.
+enum class DragMode { None, Pending, Orbit, Pan, Object, Box };
 
 // Fills its pane, draws the view's texture and forwards its own input events to the view, which clears both
 // callbacks before it goes.
@@ -88,16 +93,17 @@ struct ViewportView::Impl {
     wgpu::Texture texture;
     std::uintptr_t handle = 0;
     int width = 0, height = 0, max_side = 0;
-    // The drag in progress. Its mode comes from the modifiers held when it began, and positions are framebuffer
-    // pixels in the content context.
+    // The drag in progress. Its mode comes from an armed box or the modifiers held when it began, and positions are
+    // framebuffer pixels in the content context. start is where the drag began, which is the press.
     DragMode mode = DragMode::None;
     Rml::Vector2f start, last;
+    bool drag_ctrl = false, drag_shift = false;
     std::int64_t gesture = 0, next_gesture = 1;
-    // The press of the primary button in progress, which becomes a click unless a drag starts before the release.
-    bool pressed = false, press_dragged = false, press_ctrl = false, press_shift = false;
+    // The press of the primary button in progress, which becomes a click unless a drag engages before the release.
+    bool pressed = false, press_engaged = false, press_ctrl = false, press_shift = false;
     Rml::Vector2f press_at;
-    // B arms a box for the next drag. A box drag keeps the modifiers held when it began.
-    bool box_armed = false, box_ctrl = false, box_shift = false;
+    // B arms a box for the next drag.
+    bool box_armed = false;
     // What the last render drew: whether there was one, and its camera and size. An invalidation forces the next.
     bool rendered = false, invalid = false;
     ViewportCamera rendered_camera;
@@ -127,6 +133,30 @@ struct ViewportView::Impl {
         id.clear();
         mode = DragMode::None;
         pressed = box_armed = false;
+    }
+
+    // The surface shows box selection while it is armed or dragged.
+    void show_box_state() {
+        if (!surface) return;
+        const bool on = box_armed || mode == DragMode::Box;
+        surface->SetClass(box_select_class, on);
+        if (on) surface->SetProperty("cursor", "cross");
+        else surface->RemoveProperty("cursor");
+    }
+
+    void arm_box(bool armed) {
+        box_armed = armed;
+        show_box_state();
+    }
+
+    void hide_marquee() {
+        if (marquee) marquee->SetProperty("display", "none");
+    }
+
+    // The click slop in content pixels.
+    double slop() const {
+        const auto* context = surface ? surface->GetContext() : nullptr;
+        return click_slop * (context ? context->GetDensityIndependentPixelRatio() : 1.f);
     }
 
     void release_texture() {
@@ -222,14 +252,16 @@ struct ViewportView::Impl {
     void press(const Rml::Event& event) {
         if (!primary_button(event)) return;
         pressed = true;
-        press_dragged = false;
+        press_engaged = false;
         press_at = pointer(event, {});
         press_ctrl = held(event, "ctrl_key");
         press_shift = held(event, "shift_key");
     }
 
+    // A release before a drag engages is a click, and it ends the pending drag.
     void release(const Rml::Event& event) {
-        if (!primary_button(event) || !std::exchange(pressed, false) || press_dragged) return;
+        if (!primary_button(event) || !std::exchange(pressed, false) || press_engaged) return;
+        if (mode == DragMode::Pending) mode = DragMode::None;
         const auto origin = texture_origin();
         ViewportPointer click;
         click.x = press_at.x - origin.x;
@@ -239,21 +271,28 @@ struct ViewportView::Impl {
         report(click);
     }
 
+    // RmlUi starts a drag on any move, from the press. It stays pending until the pointer leaves the click slop.
     void begin_drag(const Rml::Event& event) {
-        press_dragged = true;
         start = last = pointer(event, {});
-        if (std::exchange(box_armed, false)) {
+        drag_ctrl = held(event, "ctrl_key");
+        drag_shift = held(event, "shift_key");
+        mode = DragMode::Pending;
+    }
+
+    // The gesture starts at the press, so its first step covers the travel through the slop.
+    void engage() {
+        press_engaged = true;
+        if (box_armed) {
             mode = DragMode::Box;
-            box_ctrl = held(event, "ctrl_key");
-            box_shift = held(event, "shift_key");
+            arm_box(false);
             show_marquee(start);
-        } else if (held(event, "ctrl_key")) {
+        } else if (drag_ctrl) {
             mode = DragMode::Object;
             gesture = next_gesture++;
-            // The press starts the object drag, so whatever happens before the first move applies to it.
+            // The engaging move starts the object drag, so whatever happens before it applies to the drag.
             if (object_drag) object_drag({}, gesture, false);
         } else {
-            mode = held(event, "shift_key") ? DragMode::Pan : DragMode::Orbit;
+            mode = drag_shift ? DragMode::Pan : DragMode::Orbit;
         }
     }
 
@@ -261,18 +300,26 @@ struct ViewportView::Impl {
     void drag(const Rml::Event& event, bool finished) {
         if (mode == DragMode::None) return;
         const auto position = pointer(event, last);
+        if (mode == DragMode::Pending) {
+            if (!(std::hypot(position.x - start.x, position.y - start.y) > slop())) {
+                if (finished) mode = DragMode::None;
+                return;
+            }
+            engage();
+        }
         const double dx = position.x - last.x, dy = position.y - last.y;
         last = position;
         if (mode == DragMode::Box) {
             show_marquee(position);
             if (!finished) return;
-            if (marquee) marquee->SetProperty("display", "none");
+            hide_marquee();
             mode = DragMode::None;
+            show_box_state();
             ViewportPointer box;
             box.kind = ViewportPointer::Kind::Box;
             box.box = box_between(start, position);
-            box.ctrl = box_ctrl;
-            box.shift = box_shift;
+            box.ctrl = drag_ctrl;
+            box.shift = drag_shift;
             return report(box);
         }
         if (mode == DragMode::Orbit) camera.orbit(-orbit_per_pixel * dx, orbit_per_pixel * dy);
@@ -291,9 +338,16 @@ struct ViewportView::Impl {
     void key(Rml::Event& event) {
         if (held(event, "ctrl_key") || held(event, "alt_key") || held(event, "meta_key")) return;
         switch (event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN)) {
-        case Rml::Input::KI_B: box_armed = true; break;
+        case Rml::Input::KI_B: arm_box(true); break;
         case Rml::Input::KI_ESCAPE:
-            if (!std::exchange(box_armed, false)) return;
+            if (!box_armed && mode != DragMode::Box) return;
+            // A box being dragged, or a press that would become one, ends without a click or a selection.
+            if (mode == DragMode::Box || mode == DragMode::Pending) {
+                mode = DragMode::None;
+                pressed = false;
+                hide_marquee();
+            }
+            arm_box(false);
             break;
         case Rml::Input::KI_LEFT: camera.orbit(-orbit_per_key, 0); break;
         case Rml::Input::KI_RIGHT: camera.orbit(orbit_per_key, 0); break;
@@ -381,6 +435,14 @@ void ViewportView::on_object_drag(ObjectDrag drag) { impl_->object_drag = std::m
 
 void ViewportView::on_pointer(std::function<void(const ViewportPointer&)> pointer) {
     impl_->pointer_callback = std::move(pointer);
+}
+
+void ViewportView::end_object_drag() {
+    auto& impl = *impl_;
+    const bool pending = impl.mode == DragMode::Pending && impl.drag_ctrl && !impl.box_armed;
+    if (impl.mode != DragMode::Object && !pending) return;
+    impl.mode = DragMode::None;
+    impl.pressed = false;
 }
 
 void ViewportView::invalidate() { impl_->invalid = true; }

@@ -279,6 +279,47 @@ bool shows_lit_color(const Pixel& pixel, double r, double g, double b) {
 
 using Objects = std::vector<std::string>;
 
+// A click whose pointer moves one pixel to the right while the button is down, as RmlUi sends it: the move starts a
+// drag, and the release comes before the drag's end.
+void jittery_click(Rml::Element& element, const Position& at, const char* modifier = nullptr) {
+    Rml::Dictionary parameters;
+    if (modifier) parameters[modifier] = 1;
+    parameters["button"] = 0;
+    parameters["mouse_x"] = at[0];
+    parameters["mouse_y"] = at[1];
+    dispatch(element, "mousedown", parameters);
+    dispatch(element, "dragstart", parameters);
+    parameters["mouse_x"] = at[0] + 1;
+    dispatch(element, "drag", parameters);
+    dispatch(element, "mouseup", parameters);
+    dispatch(element, "dragend", parameters);
+}
+
+// A drag through the given content pixels: dragstart at the first, drag at each of the others, dragend at the last.
+void drag_through(Rml::Element& element, const std::vector<Position>& path, const char* modifier = nullptr) {
+    Rml::Dictionary parameters;
+    if (modifier) parameters[modifier] = 1;
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        parameters["mouse_x"] = path[i][0];
+        parameters["mouse_y"] = path[i][1];
+        dispatch(element, i == 0 ? "dragstart" : "drag", parameters);
+    }
+    dispatch(element, "dragend", parameters);
+}
+
+// The module's view placed over the host content so that its texture has the target's size at the framebuffer scale,
+// with the content's dp ratio at that scale, as the studio keeps it.
+ViewportView& placed_view_at(ViewportModule& viewport, HostContent& content, int scale) {
+    content.context->SetDensityIndependentPixelRatio(static_cast<float>(scale));
+    auto* view = viewport.view();
+    check(view && view->element(), "The view is missing");
+    view->place({0, 0, float(target_width) / scale, float(target_height) / scale}, float(scale));
+    check(view->texture_width() == target_width && view->texture_height() == target_height,
+        "The view's texture does not have the target's size");
+    content.render();
+    return *view;
+}
+
 }
 
 int main() {
@@ -809,6 +850,16 @@ int main() {
             dispatch(element, "dragend", parameters);
             check(f.transform("cube-1") == Transform{} && !f.undo.can_undo(),
                 "A drag that began before the replace moved the new cube-1");
+            // A Ctrl+press still inside the click slop ends as well, so its release toggles nothing.
+            parameters["button"] = 0;
+            parameters["mouse_x"] = centre[0];
+            dispatch(element, "mousedown", parameters);
+            dispatch(element, "dragstart", parameters);
+            f.document.replace(loaded());
+            dispatch(element, "mouseup", parameters);
+            dispatch(element, "dragend", parameters);
+            check(f.selection.objects == Objects{"cube-1"} && f.transform("cube-1") == Transform{},
+                "A Ctrl+press that began before the replace toggled or moved the new cube-1");
             // The next drag moves the new cube-1.
             drag(element, centre, {centre[0] + 30, centre[1]}, "ctrl_key");
             check(f.transform("cube-1").translation.x > 0, "A drag after the replace did not move cube-1");
@@ -882,6 +933,178 @@ int main() {
                 bool(f.operators.run(set_parent_operator,
                 {{"object", std::string("cube-2")}, {"parent", std::string("cube-1")}})), "cube-2 was not parented");
             check(follows("cube-2"), "A child nearer than the target under a scaled parent did not follow");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"a_slight_move_is_still_a_click", [] {
+            // Below the click slop of 3 dp the pointer's travel changes nothing, at framebuffer scale 1 and 2.
+            for (const int scale : {1, 2}) {
+                Fixture f;
+                check(f.operators.run(add_object_operator) && f.move("cube-2", {2, 0, 0}), "cube-2 was not added");
+                f.undo.clear();
+                HostContent content;
+                lend(f, content);
+                ViewportModule viewport;
+                viewport.attach(f.context);
+                auto& view = placed_view_at(viewport, content, scale);
+                auto& element = *view.element();
+                const auto camera = view.camera();
+                const auto first = project(camera, {0, 0, 0}), second = project(camera, {2, 0, 0});
+                jittery_click(element, first);
+                check(f.selection.objects == Objects{"cube-1"} && view.camera() == camera,
+                    "A click that moved one pixel did not select cube-1, or it orbited");
+                jittery_click(element, second, "ctrl_key");
+                check(f.selection.objects == Objects{"cube-1", "cube-2"} && !f.undo.can_undo() &&
+                    f.transform("cube-1") == Transform{}, "A Ctrl+click that moved one pixel dragged instead of toggling");
+                press(element, Rml::Input::KI_B);
+                jittery_click(element, first);
+                check(f.selection.objects == Objects{"cube-1"} && f.selection.primary == "cube-1",
+                    "With B armed, a click that moved one pixel did not select cube-1");
+                press(element, Rml::Input::KI_ESCAPE);
+                // At scale 2 the slop is 6 pixels, so a 5 pixel travel is still a click.
+                if (scale == 2) {
+                    drag_through(element, {first, {first[0] + 5, first[1]}});
+                    check(view.camera() == camera, "A 5 pixel travel at scale 2 orbited");
+                }
+                // Past the slop the drag orbits from the press, so the first step includes the travel so far.
+                const int far = 4 * scale;
+                drag_through(element, {{100, 60}, {101, 60}, {100 + far, 60}});
+                check(std::abs(view.camera().yaw_degrees - (camera.yaw_degrees - 0.4 * far)) < 1e-9,
+                    "A drag past the slop did not orbit by its whole travel");
+                view.camera() = camera;
+                // A Ctrl+drag past the slop keeps the object under the pointer.
+                f.selection.select("cube-2");
+                const Position dropped{second[0] + 30, second[1] - 20};
+                drag_through(element, {second, {second[0] + 1, second[1]}, dropped}, "ctrl_key");
+                const auto m = object_world_matrix(f.document, "cube-2");
+                const auto landed = project(camera, {m[12], m[13], m[14]});
+                check(std::abs(landed[0] - dropped[0]) <= 1 && std::abs(landed[1] - dropped[1]) <= 1 &&
+                    f.undo.undo() && !f.undo.can_undo(), "A Ctrl+drag past the slop did not follow the pointer");
+                // A box past the slop selects.
+                press(element, Rml::Input::KI_B);
+                drag_through(element, {{first[0] - 8, first[1] - 8}, {first[0] - 7, first[1] - 8},
+                    {first[0] + 8, first[1] + 8}});
+                check(f.selection.objects == Objects{"cube-1"}, "A box past the slop did not select cube-1");
+                viewport.detach(f.context);
+                check_no_device_errors();
+                check(content.messages.empty(), "RmlUi logged a message");
+            }
+        }},
+        {"escape_cancels_a_box_and_armed_state_shows", [] {
+            Fixture f;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            auto& element = *view.element();
+            const auto armed = [&] {
+                return element.IsClassSet("box-select") &&
+                    element.GetProperty<Rml::String>("cursor") == Rml::String("cross");
+            };
+            check(!armed(), "The view shows box selection before B");
+            press(element, Rml::Input::KI_B);
+            check(armed(), "B does not show on the surface");
+            press(element, Rml::Input::KI_ESCAPE);
+            check(!armed(), "Escape left the armed state showing");
+            // Escape during the box drag cancels it: the marquee goes and the selection stays.
+            f.selection.select("cube-1");
+            const auto centre = project(view.camera(), {0, 0, 0});
+            const auto camera = view.camera();
+            press(element, Rml::Input::KI_B);
+            Rml::Dictionary parameters;
+            parameters["mouse_x"] = 2;
+            parameters["mouse_y"] = 2;
+            dispatch(element, "dragstart", parameters);
+            parameters["mouse_x"] = 20;
+            parameters["mouse_y"] = 20;
+            dispatch(element, "drag", parameters);
+            content.render();
+            check(armed() && marquee(element)->IsVisible(true), "The box drag does not show");
+            press(element, Rml::Input::KI_ESCAPE);
+            parameters["mouse_x"] = centre[0] + 10;
+            parameters["mouse_y"] = centre[1] + 10;
+            dispatch(element, "drag", parameters);
+            dispatch(element, "dragend", parameters);
+            content.render();
+            check(!armed() && !marquee(element)->IsVisible(true), "Escape did not end the box drag");
+            check(f.selection.objects == Objects{"cube-1"} && view.camera() == camera,
+                "A cancelled box changed the selection or orbited");
+            viewport.detach(f.context);
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"view_reports_pointer_gestures_at_framebuffer_scale_2", [] {
+            // The view sits at logical (40, 20), so its texture starts at content pixel (80, 40), and texels and the
+            // marquee's box are content pixels.
+            HostContent content;
+            content.context->SetDensityIndependentPixelRatio(2);
+            CountingRenderer renderer;
+            ViewportView view(gpu(), content.backend, renderer);
+            view.mount(*content.host, "pointer");
+            view.place({40, 20, 80, 60}, 2);
+            content.render();
+            check(view.texture_width() == 160 && view.texture_height() == 120, "The texture is not 160 x 120");
+            std::vector<ViewportPointer> reported;
+            view.on_pointer([&](const ViewportPointer& pointer) { reported.push_back(pointer); });
+            auto& element = *view.element();
+            click(element, {90, 45});
+            check(reported.size() == 1 && reported[0].kind == ViewportPointer::Kind::Click && reported[0].x == 10 &&
+                reported[0].y == 5, "The click was not reported at texel (10, 5)");
+            press(element, Rml::Input::KI_B);
+            Rml::Dictionary parameters;
+            parameters["mouse_x"] = 100;
+            parameters["mouse_y"] = 50;
+            dispatch(element, "dragstart", parameters);
+            parameters["mouse_x"] = 140;
+            parameters["mouse_y"] = 70;
+            dispatch(element, "drag", parameters);
+            content.render();
+            auto* box = marquee(element);
+            check(box && box->IsVisible(true) && box->GetAbsoluteLeft() == 100 && box->GetAbsoluteTop() == 50 &&
+                box->GetOffsetWidth() == 41 && box->GetOffsetHeight() == 21,
+                "The marquee does not cover content pixels (100, 50) to (140, 70)");
+            dispatch(element, "dragend", parameters);
+            check(reported.size() == 2 && reported[1].kind == ViewportPointer::Kind::Box && reported[1].box.x == 20 &&
+                reported[1].box.y == 10 && reported[1].box.width == 41 && reported[1].box.height == 21,
+                "The box was not reported as texels (20, 10) to (60, 30)");
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"ctrl_drag_moves_objects_at_different_depths_by_the_primary_offset", [] {
+            // The drag plane goes through the primary, and every selected object moves by its world offset.
+            Fixture f;
+            check(f.operators.run(add_object_operator) && f.operators.run(add_object_operator) &&
+                f.move("cube-1", {0, 0, 4}) && f.move("cube-2", {1.5, 0, -6}) && f.move("cube-3", {-1, 1, 1}),
+                "the cubes were not set up");
+            f.undo.clear();
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto* view = viewport.view();
+            view->camera() = face_on();
+            placed_view(viewport, content);
+            f.selection.select("cube-2");
+            f.selection.add("cube-3");
+            f.selection.add("cube-1");
+            const auto from = project(view->camera(), {0, 0, 4});
+            const Position dropped{from[0] + 25, from[1] + 15};
+            drag(*view->element(), from, dropped, "ctrl_key");
+            const auto moved = f.transform("cube-1").translation;
+            const auto landed = project(view->camera(), moved);
+            check(std::abs(landed[0] - dropped[0]) <= 1 && std::abs(landed[1] - dropped[1]) <= 1,
+                "The primary did not follow the pointer");
+            const Vec3 offset{moved.x, moved.y, moved.z - 4};
+            const auto by = [&](const char* object, const Vec3& start) {
+                const auto at = f.transform(object).translation;
+                return std::abs(at.x - start.x - offset.x) < 1e-9 && std::abs(at.y - start.y - offset.y) < 1e-9 &&
+                    std::abs(at.z - start.z - offset.z) < 1e-9;
+            };
+            check(by("cube-2", {1.5, 0, -6}) && by("cube-3", {-1, 1, 1}),
+                "The other selected cubes did not move by the primary's offset");
+            check(f.undo.undo() && !f.undo.can_undo() && f.transform("cube-1").translation == Vec3{0, 0, 4} &&
+                f.transform("cube-2").translation == Vec3{1.5, 0, -6} &&
+                f.transform("cube-3").translation == Vec3{-1, 1, 1}, "The drag was not one undo step");
             viewport.detach(f.context);
             check_no_device_errors();
             check(content.messages.empty(), "RmlUi logged a message");

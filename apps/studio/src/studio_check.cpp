@@ -681,6 +681,12 @@ void check_viewport_selection(Studio& studio, const Vec3& first_at, const Vec3& 
     check(shows({border.red, border.green, border.blue, 255}, theme_color(studio, "focusBorder")) &&
         marquee.GetAbsoluteLeft() == from[0] && marquee.GetAbsoluteTop() == from[1] &&
         marquee.GetOffsetWidth() == to[0] - from[0] + 1, "Box select: the marquee is not the focus border's box");
+    // The fill is the editor's translucent selection color, so the cubes show through it.
+    const auto fill = marquee.GetProperty<Rml::Colourb>("background-color");
+    const auto selection_fill = theme_color(studio, "editor.inactiveSelectionBackground");
+    check(selection_fill.a < 1 && shows({fill.red, fill.green, fill.blue, 255}, selection_fill) &&
+        std::abs(fill.alpha - std::lround(selection_fill.a * 255)) <= 1,
+        "Box select: the marquee is not filled with editor.inactiveSelectionBackground");
     surface.DispatchEvent("dragend", parameters);
     check(selection.objects == Objects{"cube-1", "cube-2"} && selection.primary == "cube-2",
         "Box select: a box over both cubes did not select both");
@@ -691,7 +697,7 @@ void check_viewport_selection(Studio& studio, const Vec3& first_at, const Vec3& 
 
     // Render on change. Frames without input draw the viewport's last texture without rendering it again, and a
     // change renders in the frame that follows it.
-    auto& renderer = *studio.viewport.renderer();
+    const auto& renderer = *studio.viewport.renderer();
     draw(studio);
     const auto rendered = renderer.render_count();
     draw(studio);
