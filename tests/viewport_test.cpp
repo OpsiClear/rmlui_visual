@@ -344,6 +344,57 @@ int main() {
                 "Only the selected one of two cubes should be tinted");
             check_no_device_errors();
         }},
+        {"child_moves_with_its_parent", [] {
+            // cube-2 sits at (2, 0, 0) relative to its parent cube-1, so it follows cube-1's transform.
+            Fixture f;
+            check(f.operators.run(add_object_operator) && f.move("cube-2", {2, 0, 0}), "cube-2 was not added");
+            check(bool(f.operators.run(set_parent_operator,
+                {{"object", std::string("cube-2")}, {"parent", std::string("cube-1")}})), "cube-2 was not parented");
+            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            Target target;
+            ViewportCamera camera;
+            check(f.move("cube-1", {-2, 0, 0}), "cube-1 did not move");
+            renderer.render(target.texture, camera, target_width, target_height);
+            check(shows_object(target.at(project(camera, {0, 0, 0}))), "cube-2 did not move with its parent");
+            check(background(target.at(project(camera, {2, 0, 0}))), "cube-2 still shows at its local position");
+            Transform turned;
+            turned.rotation_degrees = {0, 0, 90};
+            check(bool(f.operators.run(set_transform_operator,
+                {{"object", std::string("cube-1")}, {"transform", turned}})), "cube-1 did not turn");
+            renderer.render(target.texture, camera, target_width, target_height);
+            check(shows_object(target.at(project(camera, {0, 2, 0}))), "cube-2 did not turn with its parent");
+            check(background(target.at(project(camera, {2, 0, 0}))), "cube-2 ignored its parent's rotation");
+            check_no_device_errors();
+        }},
+        {"ctrl_drag_skips_a_selected_child", [] {
+            // Transforms are local to the parent, so moving a child whose parent moves too would move it twice.
+            Fixture f;
+            check(f.operators.run(add_object_operator) && f.move("cube-2", {2, 0, 0}), "cube-2 was not added");
+            check(bool(f.operators.run(set_parent_operator,
+                {{"object", std::string("cube-2")}, {"parent", std::string("cube-1")}})), "cube-2 was not parented");
+            HostContent content;
+            f.context.content = content.host;
+            f.context.gpu = &gpu();
+            f.context.renderer = &content.backend;
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto* view = viewport.view();
+            check(view && view->element(), "The view is missing");
+            view->place({0, 0, target_width, target_height}, 1);
+            content.render();
+            const auto centre = project(view->camera(), {0, 0, 0});
+            f.selection.select("cube-2");
+            f.selection.add("cube-1");
+            f.undo.clear();
+            drag(*view->element(), centre, {centre[0] + 30, centre[1]}, "ctrl_key");
+            check(f.transform("cube-1").translation != Vec3{}, "Ctrl+drag did not move the parent");
+            check(f.transform("cube-2").translation == Vec3{2, 0, 0}, "Ctrl+drag moved the selected child as well");
+            check(f.undo.undo() && !f.undo.can_undo() && f.transform("cube-1") == Transform{},
+                "Ctrl+drag was not one undo step");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
         {"module_without_gpu_contributes_nothing", [] {
             Fixture f;
             ViewportModule viewport;

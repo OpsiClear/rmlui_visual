@@ -186,6 +186,61 @@ void shift_click_without_an_anchor_is_a_plain_click() {
         "Shift+click from a removed anchor did not select cube-4 alone");
 }
 
+void parent(Fixture& f, std::string object, std::string parent) {
+    check(bool(f.operators.run(set_parent_operator, {{"object", std::move(object)}, {"parent", std::move(parent)}})),
+        "object.set_parent did not run");
+}
+
+void outliner_shows_the_tree() {
+    Fixture f;
+    for (int i = 0; i < 3; ++i) f.operators.run(add_object_operator);
+    parent(f, "cube-2", "cube-1");
+    const auto snapshot = outliner_snapshot(f.document);
+    check(snapshot.tree && snapshot.multiple, "the Outliner is not a multi-select tree");
+    check(snapshot.rows.size() == 3 && snapshot.rows[0].id == "cube-1" && snapshot.rows[1].id == "cube-2" &&
+        snapshot.rows[2].id == "cube-3", "the rows are not in pre-order");
+    const auto& root = snapshot.rows[0];
+    const auto& child = snapshot.rows[1];
+    const auto& leaf = snapshot.rows[2];
+    check(child.parent == "cube-1" && child.depth == 1, "the child row lacks its parent ID or depth 1");
+    check(root.parent.empty() && root.depth == 0 && root.expanded == true, "the parent row is not an expanded root");
+    check(!child.expanded && !leaf.expanded && leaf.depth == 0 && leaf.parent.empty(),
+        "a row without children has a disclosure state");
+}
+
+void outliner_hides_the_children_of_a_collapsed_row() {
+    Fixture f;
+    for (int i = 0; i < 4; ++i) f.operators.run(add_object_operator);
+    parent(f, "cube-2", "cube-1");
+    parent(f, "cube-3", "cube-2");
+    const auto snapshot = outliner_snapshot(f.document, {"cube-1"});
+    check(snapshot.rows.size() == 2 && snapshot.rows[0].id == "cube-1" && snapshot.rows[0].expanded == false &&
+        snapshot.rows[1].id == "cube-4", "the collapsed cube-1 still shows its descendants");
+    const auto inner = outliner_snapshot(f.document, {"cube-2"});
+    check(inner.rows.size() == 3 && inner.rows[1].id == "cube-2" && inner.rows[1].expanded == false &&
+        inner.rows[2].id == "cube-4", "the collapsed cube-2 still shows cube-3");
+}
+
+// As in VS Code, a Shift range covers the rows that show, in display order.
+void shift_range_covers_only_visible_rows() {
+    Fixture f;
+    add_four(f);
+    parent(f, "cube-2", "cube-1");
+    std::string anchor;
+    const std::set<std::string, std::less<>> collapsed{"cube-1"};
+    select_outliner_row(f.selection, anchor, f.document, row_click("cube-1"), collapsed);
+    select_outliner_row(f.selection, anchor, f.document, row_click("cube-4", false, true), collapsed);
+    check(f.selection.objects == Objects({"cube-1", "cube-3", "cube-4"}) && f.selection.primary == "cube-4",
+        "Shift+click selected a row hidden inside the collapsed cube-1");
+    select_outliner_row(f.selection, anchor, f.document, row_click("cube-4", false, true));
+    check(f.selection.objects == Objects({"cube-1", "cube-2", "cube-3", "cube-4"}),
+        "Shift+click over the expanded cube-1 did not select its child");
+    // A hidden anchor acts as no anchor.
+    std::string hidden = "cube-2";
+    select_outliner_row(f.selection, hidden, f.document, row_click("cube-4", false, true), collapsed);
+    check(f.selection.objects == Objects({"cube-4"}) && hidden == "cube-4", "Shift+click ranged from a hidden anchor");
+}
+
 void attach_without_content_contributes_only_the_outliner() {
     Fixture f;
     InspectorModule inspector;
@@ -213,5 +268,8 @@ int main() {
         {"shift_click_toward_an_earlier_row", shift_click_toward_an_earlier_row},
         {"ctrl_click_removes_a_row_and_moves_the_anchor", ctrl_click_removes_a_row_and_moves_the_anchor},
         {"shift_click_without_an_anchor_is_a_plain_click", shift_click_without_an_anchor_is_a_plain_click},
+        {"outliner_shows_the_tree", outliner_shows_the_tree},
+        {"outliner_hides_the_children_of_a_collapsed_row", outliner_hides_the_children_of_a_collapsed_row},
+        {"shift_range_covers_only_visible_rows", shift_range_covers_only_visible_rows},
     });
 }

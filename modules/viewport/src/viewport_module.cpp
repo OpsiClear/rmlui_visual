@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <variant>
 
 namespace rmlui_visual {
@@ -60,9 +61,13 @@ void ViewportModule::drag_object(const Vec3& offset, std::int64_t gesture, bool 
         view_gesture_ = gesture;
         gesture_ = next_gesture_++;
         starts_.clear();
-        // The drag starts from the primary, so it moves nothing without one.
+        // The drag starts from the primary, so it moves nothing without one. Transforms are relative to the parent,
+        // so an object whose ancestor is selected moves with it and is not moved again.
         if (!selection.primary.empty()) {
             for (const auto& object : selection.objects) {
+                if (std::any_of(selection.objects.begin(), selection.objects.end(),
+                        [&](const std::string& other) { return document.is_ancestor(other, object); }))
+                    continue;
                 const auto* value = document.get(object, object_transform_property);
                 if (const auto* transform = value ? std::get_if<Transform>(value) : nullptr)
                     starts_.emplace_back(object, *transform);

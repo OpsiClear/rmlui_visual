@@ -216,8 +216,8 @@ bool palette_lists(const std::vector<ActionPresentation>& actions, std::string_v
         [&](const ActionPresentation& action) { return action.definition.id == id; });
 }
 
-constexpr std::array<const char*, 6> palette_actions{"edit.undo", "edit.redo", add_object_operator,
-    delete_object_operator, select_all_action, clear_selection_action};
+constexpr std::array<const char*, 8> palette_actions{"edit.undo", "edit.redo", add_object_operator,
+    delete_object_operator, set_parent_operator, clear_parent_operator, select_all_action, clear_selection_action};
 
 // The active theme's color for a registered ID.
 ThemeColor theme_color(const Studio& studio, const char* id) {
@@ -463,6 +463,102 @@ void check_theme(Studio& studio) {
     expect("Theme: the Properties pane or its field did not return to the dark theme");
 }
 
+// The Outliner row with an accessible label, or null.
+Rml::Element* outliner_row(const std::string& label) {
+    auto* root = workbench_document().GetElementById("rmlui-collection-" + std::string(outliner_view));
+    check(root, "The Outliner's collection element is missing");
+    Rml::ElementList rows;
+    root->GetElementsByClassName(rows, "collection-row");
+    for (auto* row : rows)
+        if (row->GetAttribute<Rml::String>("aria-label", "") == label) return row;
+    return nullptr;
+}
+
+// Where an Outliner row's title starts, in workbench document pixels.
+float title_left(Rml::Element& row) {
+    Rml::ElementList titles;
+    row.GetElementsByClassName(titles, "collection-title");
+    check(titles.size() == 1, "An Outliner row has no title");
+    return titles.front()->GetAbsoluteLeft();
+}
+
+Rect outliner_bounds(Studio& studio, const char* object) {
+    return studio.workbench.bounds(collection_control_id(outliner_view, object, outliner_view));
+}
+
+// Hierarchy. Set Parent from the palette parents the other selected cube to the primary. The Outliner shows the
+// child indented under its parent, a Ctrl+drag of both moves the parent, which carries the child, and the
+// parent's disclosure collapses its row.
+void check_hierarchy(Studio& studio) {
+    auto& workbench = studio.workbench;
+    auto& actions = studio.actions;
+    const auto& document = studio.document;
+    using Objects = std::vector<std::string>;
+    check(actions.invoke(select_all_action) && actions.invoke(delete_object_operator) && document.objects().empty(),
+        "Hierarchy: deleting every selected object did not empty the document");
+    check(actions.invoke(add_object_operator) && actions.invoke(add_object_operator) &&
+        document.objects() == Objects{"cube-1", "cube-2"}, "Hierarchy: Add Cube did not add cube-1 and cube-2");
+    Transform above;
+    above.translation = {0, 2, 0};
+    check(bool(studio.operators.run(set_transform_operator, {{"object", std::string("cube-2")}, {"transform", above}})),
+        "Hierarchy: cube-2 did not move above cube-1");
+    draw(studio);
+    click_row(studio, outliner_bounds(studio, "cube-2"));
+    click_row(studio, outliner_bounds(studio, "cube-1"), true);
+    check(studio.selection.objects == Objects{"cube-2", "cube-1"} && studio.selection.primary == "cube-1",
+        "Hierarchy: the clicks did not select both cubes with cube-1 as the primary");
+    check(studio.shortcut(GLFW_KEY_P, GLFW_PRESS, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT) && workbench.quick_pick_open(),
+        "Hierarchy: Ctrl+Shift+P did not open the Command Palette");
+    draw(studio);
+    workbench.input_quick_pick({{}, U"Set Parent"});
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+    draw(studio);
+    check(document.parent("cube-2") == "cube-1" && document.roots() == Objects{"cube-1"} &&
+        studio.undo.undo_label() == "Set Parent", "Hierarchy: Set Parent from the palette did not parent cube-2");
+    draw(studio);
+    auto* parent_row = outliner_row("Cube 1, cube");
+    auto* child_row = outliner_row("Cube 2, cube");
+    check(parent_row && child_row && parent_row->GetAttribute<Rml::String>("aria-level", "") == "1" &&
+        child_row->GetAttribute<Rml::String>("aria-level", "") == "2" &&
+        parent_row->GetAttribute<Rml::String>("aria-expanded", "") == "true",
+        "Hierarchy: the Outliner rows do not show cube-2 one level under the expanded cube-1");
+    check(title_left(*child_row) > title_left(*parent_row), "Hierarchy: the Outliner does not indent cube-2");
+
+    // Ctrl+drag moves cube-1 alone in the document, and cube-2 moves with it in the viewport.
+    auto* view = studio.viewport.view();
+    const auto parent_at = project(*view, {}), child_at = project(*view, above.translation);
+    check(inside(*view, parent_at) && inside(*view, child_at) &&
+        shows_object(studio, read(studio, view->texture(), child_at)), "Hierarchy: cube-2 is not drawn in the view");
+    ctrl_drag(*view->element(), composited(studio, parent_at), 120);
+    const auto offset = transform_of(studio, "cube-1").translation;
+    check(offset.x > 0 && transform_of(studio, "cube-2") == above,
+        "Hierarchy: Ctrl+drag did not move cube-1 alone in the document");
+    draw(studio);
+    const auto moved_parent = project(*view, offset), moved_child = project(*view, {offset.x, offset.y + 2, offset.z});
+    check(inside(*view, moved_parent) && inside(*view, moved_child), "Hierarchy: a moved cube left the view");
+    check(shows_object(studio, read(studio, view->texture(), moved_parent)) &&
+        background(studio, read(studio, view->texture(), parent_at)), "Hierarchy: cube-1 is not drawn where it moved");
+    check(shows_object(studio, read(studio, view->texture(), moved_child)) &&
+        background(studio, read(studio, view->texture(), child_at)), "Hierarchy: cube-2 did not move with cube-1");
+    check(actions.invoke("edit.undo") && transform_of(studio, "cube-1") == Transform{},
+        "Hierarchy: undo did not bring cube-1 back");
+    // The undo rebuilt the Outliner's rows, so a frame shows them before the next click presses one.
+    draw(studio);
+
+    // The disclosure collapses cube-1's row, which hides cube-2's row, and expands it again.
+    const auto disclosure = workbench.bounds(collection_disclosure_id(outliner_view, "cube-1", outliner_view));
+    check(disclosure.width > 0 && disclosure.height > 0, "Hierarchy: cube-1's row has no disclosure");
+    click(studio, disclosure);
+    check(studio.frame_requested, "Hierarchy: the collapsed Outliner did not ask for a frame to show it");
+    draw(studio);
+    check(!outliner_row("Cube 2, cube") && outliner_row("Cube 1, cube")->GetAttribute<Rml::String>(
+        "aria-expanded", "") == "false", "Hierarchy: collapsing cube-1 did not hide cube-2's row");
+    click(studio, workbench.bounds(collection_disclosure_id(outliner_view, "cube-1", outliner_view)));
+    draw(studio);
+    check(outliner_row("Cube 2, cube") != nullptr, "Hierarchy: expanding cube-1 did not show cube-2's row again");
+    check(studio.selection.objects == Objects{"cube-2", "cube-1"}, "Hierarchy: the disclosure changed the selection");
+}
+
 void run_steps(Studio& studio, GLFWwindow* window) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
@@ -654,12 +750,15 @@ void run_steps(Studio& studio, GLFWwindow* window) {
         "Delete: the Outliner highlights a row without a selection");
 
     // Detaching the inspector removes its views and its pane, and attaching it again restores them.
-    studio.inspector.detach(studio.context);
+    // Only attached modules are ticked.
+    studio.detach(studio.inspector);
     check(!studio.layout.has_view(outliner_view) && !studio.layout.has_view(properties_view) &&
         !field(studio, "inspector-name") && !shows_empty_message(studio),
         "Detach: the inspector left its views or its pane behind");
+    check(std::find(studio.attached.begin(), studio.attached.end(), &studio.inspector) == studio.attached.end(),
+        "Detach: the studio still ticks the detached inspector");
     draw(studio);
-    studio.inspector.attach(studio.context);
+    studio.attach(studio.inspector);
     draw(studio);
     check(studio.layout.has_view(properties_view) && shows_empty_message(studio),
         "Detach: attaching the inspector again did not restore its pane");
@@ -672,7 +771,8 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     Transform beside;
     beside.translation = {twice.translation.x + 2, twice.translation.y, twice.translation.z};
     const OperatorParams params{{"object", std::string("cube-2")}, {"transform", beside}};
-    check(bool(studio.operators.run(set_transform_operator, params)), "Multi-select: cube-2 did not move beside cube-1");
+    check(bool(studio.operators.run(set_transform_operator, params)),
+        "Multi-select: cube-2 did not move beside cube-1");
     draw(studio);
     const auto first_row = workbench.bounds(collection_control_id(outliner_view, "cube-1", outliner_view));
     const auto second_row = workbench.bounds(collection_control_id(outliner_view, "cube-2", outliner_view));
@@ -706,7 +806,8 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     // Select All and Clear Selection come from the scene module. Clear Selection follows scene.selectionCount, which
     // the scene's tick publishes, and no module asks for another frame.
     check(actions.invoke(select_all_action) &&
-        studio.selection.objects == std::vector<std::string>{"cube-1", "cube-2"} && studio.selection.primary == "cube-2",
+        studio.selection.objects == std::vector<std::string>{"cube-1", "cube-2"} &&
+        studio.selection.primary == "cube-2",
         "Multi-select: Select All did not select both cubes with cube-2 as the primary");
     draw(studio);
     check(!studio.frame_requested && studio.keys.get(selection_count_key) == ContextValue{2.0} &&
@@ -721,6 +822,19 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     check_title_bar(studio);
     check_menus(studio, window);
     check_theme(studio);
+
+    // Anchor. Deleting the anchor's object forgets the anchor, so a new object that reuses its ID is no anchor and
+    // a Shift+click after it selects the clicked row alone.
+    click_row(studio, outliner_bounds(studio, "cube-1"));
+    check(bool(studio.operators.run(delete_object_operator, {{"object", std::string("cube-1")}})) &&
+        actions.invoke(add_object_operator) && document.contains("cube-1"),
+        "Anchor: cube-1 was not deleted and added again");
+    draw(studio);
+    click_row(studio, outliner_bounds(studio, "cube-2"), false, true);
+    check(studio.selection.objects == std::vector<std::string>{"cube-2"},
+        "Anchor: a Shift+click ranged from the anchor of a deleted object whose ID came back");
+
+    check_hierarchy(studio);
 
     // 13. Errors.
     const auto errors = studio.gpu.take_errors();

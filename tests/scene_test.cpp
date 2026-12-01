@@ -19,13 +19,14 @@ struct Fixture {
     SceneModule scene;
 
     // With services, the module gets the action registry and the context keys, which the registry evaluates.
-    explicit Fixture(bool services = false) {
+    explicit Fixture(bool services = false, const Translate* translate = nullptr, bool attach = true) {
         if (services) {
             context.actions = &actions;
             context.keys = &keys;
             actions.use_context_keys(&keys);
         }
-        scene.attach(context);
+        context.translate = translate;
+        if (attach) scene.attach(context);
     }
     ~Fixture() { scene.detach(context); }
 
@@ -36,6 +37,14 @@ struct Fixture {
     Transform transform(std::string_view object) const {
         const auto* value = document.get(object, object_transform_property);
         return value ? std::get<Transform>(*value) : Transform{};
+    }
+    OperatorResult parent(std::string_view object, std::string_view parent) {
+        return operators.run(set_parent_operator, {{"object", std::string(object)}, {"parent", std::string(parent)}});
+    }
+    // cube-1 to cube-N as roots, with no undo steps.
+    void add(int count) {
+        for (int i = 0; i < count; ++i) operators.run(add_object_operator);
+        undo.clear();
     }
     bool move(std::string_view object, double x, std::int64_t gesture = 0) {
         Transform moved;
@@ -239,8 +248,207 @@ void no_actions_without_a_registry() {
     Fixture f;
     check(!f.actions.describe(select_all_action) && !f.actions.describe(clear_selection_action),
         "attach registered selection actions without a registry");
+    // Without the services the module still keeps the selection in step with the document.
+    f.operators.run(add_object_operator);
     f.selection.select("cube-1");
-    check(!f.scene.tick(f.context) && !f.keys.get(selection_count_key), "a tick without keys wrote a key");
+    check(!f.scene.tick(f.context), "a tick without keys asked for another frame");
+    f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}});
+    check(f.selection.empty(), "a delete without services did not prune the selection");
+}
+
+void clear_selection_without_keys_is_enabled() {
+    Fixture f;
+    // The host evaluates clauses against its keys but lends the module none, so nothing publishes the count.
+    f.scene.detach(f.context);
+    f.context.actions = &f.actions;
+    f.actions.use_context_keys(&f.keys);
+    f.scene.attach(f.context);
+    f.operators.run(add_object_operator);
+    f.selection.select("cube-1");
+    check(f.actions.status(clear_selection_action).enabled, "Clear Selection is disabled without context keys");
+    check(f.actions.invoke(clear_selection_action) && f.selection.empty(), "Clear Selection did not clear");
+}
+
+void a_failed_attach_registers_nothing() {
+    Fixture f(true, nullptr, false);
+    f.actions.add({select_all_action, "Taken", "Other"}, [] {});
+    bool threw = false;
+    try {
+        f.scene.attach(f.context);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    check(threw, "attach did not throw for a taken action ID");
+    check(!f.operators.describe(add_object_operator) && !f.operators.describe(clear_parent_operator) &&
+        !f.actions.describe(clear_selection_action), "the failed attach left operators or actions");
+    check(f.actions.describe(select_all_action)->definition.title == "Taken",
+        "the failed attach removed the host's action");
+    // No subscription remains, so a document change does not prune the selection.
+    f.selection.select("ghost");
+    f.document.apply(Change().create("box", cube_object_type));
+    check(f.selection.contains("ghost"), "the failed attach left its document subscription");
+    f.actions.remove(select_all_action);
+    f.scene.attach(f.context);
+    check(f.operators.describe(add_object_operator) && f.actions.describe(select_all_action),
+        "attach after a failed attach did not register the module");
+}
+
+void labels_use_the_translate_callback() {
+    const Translate translate = [](std::string_view english) { return "x:" + std::string(english); };
+    Fixture f(true, &translate);
+    const auto title = [&](std::string_view id) { return f.actions.describe(id)->definition.title; };
+    check(title(select_all_action) == "x:Select All" && title(clear_selection_action) == "x:Clear Selection" &&
+        f.actions.describe(select_all_action)->definition.category == "x:Selection",
+        "the selection actions do not use the Translate callback");
+    check(title(set_parent_operator) == "x:Set Parent" && title(clear_parent_operator) == "x:Clear Parent" &&
+        title(add_object_operator) == "x:Add Cube" && f.actions.describe(add_object_operator)->definition.category ==
+        "x:Object", "the operators do not use the Translate callback");
+    check(f.actions.status(set_parent_operator).disabled_reason == "x:Select the children, then the parent last." &&
+        f.actions.status(clear_parent_operator).disabled_reason == "x:Select an object that has a parent." &&
+        f.actions.status(delete_object_operator).disabled_reason == "x:Select an object to delete.",
+        "the disabled reasons do not use the Translate callback");
+    f.operators.run(add_object_operator);
+    check(f.undo.undo_label() == "x:Add Cube", "the undo label does not use the Translate callback");
+}
+
+void set_parent_moves_under_the_primary_and_undoes() {
+    Fixture f;
+    f.add(3);
+    f.move("cube-2", 2);
+    f.undo.clear();
+    // The children first, then the parent last, which becomes the primary.
+    f.selection.select("cube-3");
+    f.selection.add("cube-2");
+    f.selection.add("cube-1");
+    check(f.actions.status(set_parent_operator).enabled && f.actions.invoke(set_parent_operator),
+        "Set Parent did not run without parameters");
+    check(f.document.roots() == Objects({"cube-1"}) && f.document.children("cube-1") == Objects({"cube-2", "cube-3"}),
+        "Set Parent did not move cube-2 and cube-3 under cube-1 in document order");
+    check(f.transform("cube-2").translation.x == 2, "Set Parent changed the local transform");
+    check(f.undo.undo_label() == "Set Parent", "the undo step is not Set Parent");
+    // The objects that already are the primary's descendants are skipped, so a second run changes nothing.
+    check(bool(f.operators.run(set_parent_operator)) && f.undo.undo() && !f.undo.can_undo(),
+        "a second Set Parent added an undo step");
+    check(f.document.roots() == Objects({"cube-1", "cube-2", "cube-3"}) && f.document.children("cube-1").empty(),
+        "one undo did not restore the roots");
+    // With parameters, the object moves to the end of the parent's children.
+    check(f.parent("cube-1", "cube-3") && f.parent("cube-2", "cube-3") &&
+        f.document.children("cube-3") == Objects({"cube-1", "cube-2"}), "Set Parent by parameters did not append");
+    check(f.parent("cube-1", "cube-3") && f.document.children("cube-3") == Objects({"cube-2", "cube-1"}),
+        "Set Parent by parameters did not move the object to the end");
+    f.undo.clear();
+    check(f.parent("cube-1", "cube-3") && !f.undo.can_undo(), "moving the last child to the end added an undo step");
+}
+
+void parent_cycle_is_disabled_with_a_reason() {
+    Fixture f;
+    f.add(2);
+    f.selection.select("cube-1");
+    const auto alone = f.actions.status(set_parent_operator);
+    check(!alone.enabled && alone.disabled_reason == "Select the children, then the parent last.",
+        "Set Parent with one selected object is not disabled with its reason");
+    check(bool(f.parent("cube-2", "cube-1")), "cube-2 did not move under cube-1");
+    f.undo.clear();
+    // cube-1 is the selected child and cube-2, its own child, the parent.
+    f.selection.add("cube-2");
+    const auto cycle = f.actions.status(set_parent_operator);
+    check(!cycle.enabled && cycle.disabled_reason == "An object cannot become a child of its own descendant.",
+        "Set Parent onto a descendant is not disabled with its reason");
+    const auto refused = f.operators.run(set_parent_operator);
+    check(!refused && refused.reason == "An object cannot become a child of its own descendant.",
+        "Set Parent onto a descendant ran");
+    check(!f.parent("cube-1", "cube-2") && !f.parent("cube-1", "cube-1"), "a cycle by parameters ran");
+    check(f.document.parent("cube-2") == "cube-1" && f.document.roots() == Objects({"cube-1"}) && !f.undo.can_undo(),
+        "a refused Set Parent changed the document");
+    check(f.parent("cube-1", "cube-9").reason == "Select the children, then the parent last.",
+        "Set Parent onto a missing parent is not refused with its reason");
+}
+
+void delete_skips_selected_descendants() {
+    Fixture f;
+    f.add(3);
+    f.move("cube-2", 2);
+    f.parent("cube-2", "cube-1");
+    f.undo.clear();
+    f.selection.select("cube-1");
+    f.selection.add("cube-2");
+    // The palette's context names the primary as its item.
+    ActionContext palette;
+    palette.item = f.selection.primary;
+    const auto result = f.operators.run(delete_object_operator, {}, palette);
+    check(result.done && f.document.objects() == Objects({"cube-3"}), "delete did not remove cube-1 and its child");
+    check(f.undo.undo() && !f.undo.can_undo(), "the delete was not one undo step");
+    check(f.document.roots() == Objects({"cube-1", "cube-3"}) && f.document.children("cube-1") == Objects({"cube-2"}),
+        "undo did not restore cube-2 under cube-1");
+    check(f.transform("cube-2").translation.x == 2, "undo did not restore cube-2's transform");
+    // An item outside the selection is deleted alone, as VS Code's lists act on an unselected row.
+    f.selection.select("cube-3");
+    ActionContext other;
+    other.item = "cube-2";
+    check(f.actions.invoke(delete_object_operator, other) && !f.document.contains("cube-2") &&
+        f.document.contains("cube-3"), "delete of an unselected item touched the selection");
+}
+
+void clear_parent_moves_to_the_roots() {
+    Fixture f;
+    f.add(4);
+    f.parent("cube-2", "cube-1");
+    f.parent("cube-3", "cube-1");
+    f.undo.clear();
+    f.selection.select("cube-1");
+    const auto none = f.actions.status(clear_parent_operator);
+    check(!none.enabled && none.disabled_reason == "Select an object that has a parent.",
+        "Clear Parent without a parented object is not disabled with its reason");
+    f.selection.select("cube-3");
+    f.selection.add("cube-2");
+    f.selection.add("cube-4");
+    check(f.actions.invoke(clear_parent_operator) &&
+        f.document.roots() == Objects({"cube-1", "cube-4", "cube-2", "cube-3"}) &&
+        f.document.children("cube-1").empty(), "Clear Parent did not move cube-2 and cube-3 to the end of the roots");
+    check(f.undo.undo() && !f.undo.can_undo() && f.document.children("cube-1") == Objects({"cube-2", "cube-3"}),
+        "Clear Parent was not one undo step");
+    check(f.operators.run(clear_parent_operator, {{"object", std::string("cube-2")}}) &&
+        f.document.roots().back() == "cube-2" && f.document.children("cube-1") == Objects({"cube-3"}),
+        "Clear Parent by parameter did not move cube-2 to the roots");
+}
+
+struct Declared {
+    std::string name;
+    ParameterType type;
+    bool required;
+};
+
+void operators_are_described() {
+    Fixture f;
+    const std::vector<std::pair<const char*, std::vector<Declared>>> expected{
+        {add_object_operator, {{"name", ParameterType::String, false}}},
+        {delete_object_operator, {{"object", ParameterType::String, false}}},
+        {set_transform_operator, {{"object", ParameterType::String, false},
+            {"transform", ParameterType::Transform, true}, {"gesture", ParameterType::Integer, false}}},
+        {rename_object_operator, {{"object", ParameterType::String, false}, {"name", ParameterType::String, true}}},
+        {set_parent_operator, {{"object", ParameterType::String, false}, {"parent", ParameterType::String, false}}},
+        {clear_parent_operator, {{"object", ParameterType::String, false}}},
+    };
+    for (const auto& [id, parameters] : expected) {
+        const auto described = f.operators.describe(id);
+        check(described && described->declared, "a scene operator is not declared");
+        check(described->description.size() > 1 && described->description.back() == '.',
+            "a scene operator's description is not a sentence");
+        check(described->parameters.size() == parameters.size(), "a scene operator declares other parameters");
+        for (std::size_t i = 0; i < parameters.size(); ++i) {
+            const auto& parameter = described->parameters[i];
+            check(parameter.name == parameters[i].name && parameter.type == parameters[i].type &&
+                parameter.required == parameters[i].required && !parameter.initial && parameter.choices.empty(),
+                "a scene operator parameter has the wrong name, type or required flag");
+            check(parameter.description.size() > 1 && parameter.description.back() == '.',
+                "a scene operator parameter's description is not a sentence");
+        }
+    }
+    const auto rename = f.operators.describe("object.rename");
+    check(rename->parameters[1].name == "name" && rename->parameters[1].required &&
+        !rename->parameters[1].description.empty(), "object.rename does not declare name as required");
+    check(!f.operators.run(rename_object_operator, {{"object", std::string("cube-1")}, {"title", std::string("A")}}),
+        "object.rename accepted an undeclared parameter");
 }
 
 void detach_removes_the_operators() {
@@ -272,5 +480,13 @@ int main() {
         {"select_all_and_clear_are_actions", select_all_and_clear_are_actions},
         {"clear_selection_is_disabled_when_empty", clear_selection_is_disabled_when_empty},
         {"no_actions_without_a_registry", no_actions_without_a_registry},
+        {"clear_selection_without_keys_is_enabled", clear_selection_without_keys_is_enabled},
+        {"a_failed_attach_registers_nothing", a_failed_attach_registers_nothing},
+        {"labels_use_the_translate_callback", labels_use_the_translate_callback},
+        {"set_parent_moves_under_the_primary_and_undoes", set_parent_moves_under_the_primary_and_undoes},
+        {"parent_cycle_is_disabled_with_a_reason", parent_cycle_is_disabled_with_a_reason},
+        {"delete_skips_selected_descendants", delete_skips_selected_descendants},
+        {"clear_parent_moves_to_the_roots", clear_parent_moves_to_the_roots},
+        {"operators_are_described", operators_are_described},
     });
 }

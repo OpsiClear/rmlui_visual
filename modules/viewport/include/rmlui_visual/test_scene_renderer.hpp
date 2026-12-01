@@ -12,7 +12,8 @@ namespace rmlui_visual {
 
 class GpuDevice;
 
-// Draws every object of type cube_object_type as a lit unit cube (corners at -0.5 and 0.5) with its transform.
+// Draws every object of type cube_object_type as a lit unit cube (corners at -0.5 and 0.5) with its transform,
+// composed with the transforms of its ancestors, whatever their type.
 // The selected object is tinted. This is a pipeline fixture; the future vispy_vulkan adapter is another renderer.
 // The device, the document and the selection outlive the renderer.
 class TestSceneRenderer final : public ViewportRenderer {

@@ -8,6 +8,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -132,14 +135,47 @@ struct CubeDraw {
     bool mirrored = false;
 };
 
-CubeDraw cube_draw(const std::array<float, 16>& view_projection, const Transform& transform,
-        const std::array<float, 4>& color) {
-    const auto turn = rotation(transform.rotation_degrees);
-    const double scale[3] = {transform.scale.x, transform.scale.y, transform.scale.z};
-    const double translation[3] = {transform.translation.x, transform.translation.y, transform.translation.z};
-    Matrix3 linear;
+// An object's model matrix: the linear part, the translation, and the rotations alone for singular normals.
+struct Affine {
+    Matrix3 linear, turn;
+    std::array<double, 3> translation{};
+};
+
+Matrix3 product(const Matrix3& a, const Matrix3& b) {
+    Matrix3 result{};
     for (int row = 0; row < 3; ++row)
-        for (int column = 0; column < 3; ++column) linear[row][column] = turn[row][column] * scale[column];
+        for (int column = 0; column < 3; ++column)
+            for (int k = 0; k < 3; ++k) result[row][column] += a[row][k] * b[k][column];
+    return result;
+}
+
+Affine local_matrix(const Transform& transform) {
+    Affine local;
+    local.turn = rotation(transform.rotation_degrees);
+    const double scale[3] = {transform.scale.x, transform.scale.y, transform.scale.z};
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 3; ++column) local.linear[row][column] = local.turn[row][column] * scale[column];
+    local.translation = {transform.translation.x, transform.translation.y, transform.translation.z};
+    return local;
+}
+
+// The child's world matrix, the parent's world matrix times the child's local one.
+Affine compose(const Affine& parent, const Affine& child) {
+    Affine world;
+    world.linear = product(parent.linear, child.linear);
+    world.turn = product(parent.turn, child.turn);
+    for (int row = 0; row < 3; ++row) {
+        world.translation[row] = parent.translation[row];
+        for (int k = 0; k < 3; ++k) world.translation[row] += parent.linear[row][k] * child.translation[k];
+    }
+    return world;
+}
+
+CubeDraw cube_draw(const std::array<float, 16>& view_projection, const Affine& model,
+        const std::array<float, 4>& color) {
+    const auto& turn = model.turn;
+    const auto& linear = model.linear;
+    const auto& translation = model.translation;
     const auto cofactor = cofactors(linear);
     const double determinant =
         linear[0][0] * cofactor[0][0] + linear[0][1] * cofactor[0][1] + linear[0][2] * cofactor[0][2];
@@ -313,17 +349,22 @@ struct TestSceneRenderer::Impl {
         depth_view = depth.CreateView();
     }
 
-    // Collects every cube in document order.
+    // Collects every cube in document order. Transforms are relative to the parent, and the pre-order reaches a
+    // parent before its children, so each world matrix composes the parent's.
     void collect(const ViewportCamera& camera, double aspect) {
         uniforms.clear();
         mirrored.clear();
         const auto view_projection = camera.view_projection(aspect);
+        std::map<std::string, Affine, std::less<>> worlds;
         for (const auto& id : document.objects()) {
-            if (document.type(id) != cube_object_type) continue;
             const auto* value = document.get(id, object_transform_property);
             const auto* transform = value ? std::get_if<Transform>(value) : nullptr;
-            const auto cube = cube_draw(view_projection, transform ? *transform : Transform{},
-                selection.contains(id) ? selected_color : base_color);
+            auto model = local_matrix(transform ? *transform : Transform{});
+            const auto parent = document.parent(id);
+            if (!parent.empty()) model = compose(worlds.find(parent)->second, model);
+            const auto& world = worlds.emplace(id, model).first->second;
+            if (document.type(id) != cube_object_type) continue;
+            const auto cube = cube_draw(view_projection, world, selection.contains(id) ? selected_color : base_color);
             uniforms.push_back(cube.uniforms);
             mirrored.push_back(cube.mirrored);
         }

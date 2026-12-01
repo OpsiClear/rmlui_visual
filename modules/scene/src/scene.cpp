@@ -1,20 +1,31 @@
 #include <rmlui_visual/scene.hpp>
 
+#include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace rmlui_visual {
 
 namespace {
 
-constexpr auto category = "Object";
+using Text = std::function<std::string(std::string_view)>;
+
+constexpr auto delete_reason = "Select an object to delete.";
+constexpr auto set_parent_reason = "Select the children, then the parent last.";
+constexpr auto cycle_reason = "An object cannot become a child of its own descendant.";
+constexpr auto clear_parent_reason = "Select an object that has a parent.";
+
+const std::string* string_parameter(const OperatorParams& params, std::string_view name) {
+    const auto found = params.find(name);
+    return found == params.end() ? nullptr : std::get_if<std::string>(&found->second);
+}
 
 std::string target_of(const OperatorParams& params, const ActionContext& context) {
-    const auto found = params.find("object");
-    if (found != params.end()) {
-        if (const auto* object = std::get_if<std::string>(&found->second)) return *object;
-    }
+    if (const auto* object = string_parameter(params, "object")) return *object;
     return context.item;
 }
 
@@ -25,57 +36,109 @@ std::string trimmed(std::string_view text) {
     return std::string(text.substr(first, text.find_last_not_of(space) - first + 1));
 }
 
+ActionStatus disabled(std::string reason) {
+    ActionStatus status;
+    status.enabled = false;
+    status.disabled_reason = std::move(reason);
+    return status;
+}
+
+// The IDs the document holds, in its pre-order.
+std::vector<std::string> in_document_order(const Document& document, const std::vector<std::string>& ids) {
+    std::vector<std::string> ordered;
+    for (const auto& id : document.objects())
+        if (std::find(ids.begin(), ids.end(), id) != ids.end()) ordered.push_back(id);
+    return ordered;
+}
+
+// The objects a run acts on: the "object" parameter, or else the selection. An item outside the selection acts
+// alone, as a VS Code list acts on an unselected row.
+std::vector<std::string> targets(const Document& document, const OperatorParams& params, const ActionContext& context,
+        const Selection& selection) {
+    if (const auto* object = string_parameter(params, "object")) return in_document_order(document, {*object});
+    if (!context.item.empty() && !selection.contains(context.item))
+        return in_document_order(document, {context.item});
+    return in_document_order(document, selection.objects);
+}
+
+// Removing an object removes its subtree, so a selected descendant of a selected object is left out.
+std::vector<std::string> deletions(const Document& document, const OperatorParams& params,
+        const ActionContext& context, const Selection& selection) {
+    const auto chosen = targets(document, params, context, selection);
+    std::vector<std::string> topmost;
+    for (const auto& object : chosen) {
+        if (std::none_of(chosen.begin(), chosen.end(),
+                [&](const std::string& other) { return document.is_ancestor(other, object); }))
+            topmost.push_back(object);
+    }
+    return topmost;
+}
+
+struct Parenting {
+    std::string parent;
+    // In document order, without the moves that would change nothing.
+    std::vector<std::string> children;
+    const char* refusal = nullptr;
+};
+
+// Without parameters the selected objects other than the primary go under the primary, except those that already
+// are its descendants. An "object" parameter moves that object, and a "parent" parameter names the parent.
+Parenting parenting(const Document& document, const OperatorParams& params, const Selection& selection) {
+    Parenting plan;
+    const auto* object = string_parameter(params, "object");
+    const auto* parent = string_parameter(params, "parent");
+    plan.parent = parent ? *parent : selection.primary;
+    std::vector<std::string> chosen;
+    if (object) chosen.push_back(*object);
+    else {
+        for (const auto& id : selection.objects)
+            if (id != plan.parent) chosen.push_back(id);
+    }
+    const auto children = in_document_order(document, chosen);
+    if (!document.contains(plan.parent) || children.empty()) {
+        plan.refusal = set_parent_reason;
+        return plan;
+    }
+    for (const auto& child : children) {
+        if (child == plan.parent || document.is_ancestor(child, plan.parent)) {
+            plan.refusal = cycle_reason;
+            return plan;
+        }
+    }
+    for (const auto& child : children) {
+        if (object) {
+            const auto& siblings = document.children(plan.parent);
+            if (!siblings.empty() && siblings.back() == child) continue;
+        } else if (document.is_ancestor(plan.parent, child)) {
+            continue;
+        }
+        plan.children.push_back(child);
+    }
+    return plan;
+}
+
+std::vector<std::string> parented(const Document& document, const OperatorParams& params,
+        const ActionContext& context, const Selection& selection) {
+    auto chosen = targets(document, params, context, selection);
+    chosen.erase(std::remove_if(chosen.begin(), chosen.end(),
+        [&](const std::string& id) { return document.parent(id).empty(); }), chosen.end());
+    return chosen;
+}
+
 Change add_cube(const Document& document, const OperatorParams& params, const ActionContext&) {
     std::size_t number = 1;
     while (document.contains("cube-" + std::to_string(number))) ++number;
     std::string name = "Cube " + std::to_string(number);
-    const auto found = params.find("name");
-    if (found != params.end()) {
-        if (const auto* given = std::get_if<std::string>(&found->second)) name = *given;
-    }
+    if (const auto* given = string_parameter(params, "name")) name = *given;
     Change change;
     change.create("cube-" + std::to_string(number), cube_object_type,
         {{object_name_property, name}, {object_transform_property, Transform{}}});
     return change;
 }
 
-Change delete_object(const Document& document, const OperatorParams& params, const ActionContext& context) {
-    Change change;
-    const auto object = target_of(params, context);
-    if (document.contains(object)) change.remove(object);
-    return change;
-}
-
-ActionStatus target_status(const Document& document, const OperatorParams& params, const ActionContext& context,
-    const char* reason) {
-    ActionStatus status;
-    if (!document.contains(target_of(params, context))) {
-        status.enabled = false;
-        status.disabled_reason = reason;
-    }
-    return status;
-}
-
-ActionStatus delete_status(const Document& document, const OperatorParams& params, const ActionContext& context) {
-    return target_status(document, params, context, "Select an object to delete.");
-}
-
-ActionStatus object_status(const Document& document, const OperatorParams& params, const ActionContext& context) {
-    return target_status(document, params, context, "Select an object.");
-}
-
 const Transform* transform_of(const OperatorParams& params) {
     const auto found = params.find("transform");
     return found == params.end() ? nullptr : std::get_if<Transform>(&found->second);
-}
-
-// A palette or menu has no transform to pass, so only a run with one is enabled.
-ActionStatus transform_status(const Document& document, const OperatorParams& params, const ActionContext& context) {
-    if (transform_of(params)) return object_status(document, params, context);
-    ActionStatus status;
-    status.enabled = false;
-    status.disabled_reason = "Set Transform needs a transform.";
-    return status;
 }
 
 // An unchanged value gives an empty change, which adds no undo step and keeps the redo steps.
@@ -102,15 +165,22 @@ std::string set_transform_merge_key(const OperatorParams& params, const ActionCo
 Change rename_object(const Document& document, const OperatorParams& params, const ActionContext& context) {
     Change change;
     const auto object = target_of(params, context);
-    const auto found = params.find("name");
-    if (found == params.end() || !document.contains(object)) return change;
-    const auto* given = std::get_if<std::string>(&found->second);
-    if (!given) return change;
+    const auto* given = string_parameter(params, "name");
+    if (!given || !document.contains(object)) return change;
     const auto name = trimmed(*given);
     const auto* stored = document.get(object, object_name_property);
     const auto* current = stored ? std::get_if<std::string>(stored) : nullptr;
     if (!name.empty() && (!current || *current != name)) change.set(object, object_name_property, name);
     return change;
+}
+
+OperatorParameter parameter(const char* name, const char* description, ParameterType type, bool required = false) {
+    OperatorParameter declared;
+    declared.name = name;
+    declared.description = description;
+    declared.type = type;
+    declared.required = required;
+    return declared;
 }
 
 }
@@ -119,41 +189,121 @@ std::string_view SceneModule::id() const { return "scene"; }
 
 void SceneModule::attach(ModuleContext& context) {
     if (context_) throw std::logic_error("Module is already attached: scene");
-    auto& operators = context.operators;
-    operators.add({add_object_operator, "Add Cube", category, "", "", {{"palette", 1, 0}}}, add_cube);
-    operators.add({delete_object_operator, "Delete Object", category, "", "", {{"palette", 1, 1}}}, delete_object,
-        delete_status);
-    operators.add({set_transform_operator, "Set Transform", category}, set_transform, transform_status,
-        set_transform_merge_key);
-    operators.add({rename_object_operator, "Rename Object", category}, rename_object, object_status);
-    subscription_ = context.document.subscribe([&context](const DocumentChange&) {
-        context.selection.prune(context.document);
-    });
-    published_count_.reset();
-    context_ = &context;
-    if (!context.actions) return;
-
-    const auto text = [&context](std::string_view english) {
+    const Text text = [&context](std::string_view english) {
         return context.translate && *context.translate ? (*context.translate)(english) : std::string(english);
     };
-    const auto selection_category = text("Selection");
-    context.actions->add({select_all_action, text("Select All"), selection_category, "", "", {{"palette", 2, 0}}},
-        [&context] {
-            auto& selection = context.selection;
-            selection.clear();
-            for (const auto& object : context.document.objects()) selection.add(object);
+    auto& operators = context.operators;
+    const auto& selection = context.selection;
+    const auto category = text("Object");
+    // What this attach registered, so a throw removes exactly that and leaves the module detached.
+    std::vector<std::string> added_operators, added_actions;
+    const auto add = [&](ActionDefinition action, const char* description, std::vector<OperatorParameter> parameters,
+            OperatorRegistry::Execute execute, OperatorRegistry::Poll poll = {},
+            OperatorRegistry::MergeKey merge_key = {}) {
+        auto id = action.id;
+        operators.add(OperatorDefinition(std::move(action), description, std::move(parameters)), std::move(execute),
+            std::move(poll), std::move(merge_key));
+        added_operators.push_back(std::move(id));
+    };
+    try {
+        add({add_object_operator, text("Add Cube"), category, "", "", {{"palette", 1, 0}}},
+            "Adds a cube named after its ID with an identity transform, or with the given name.",
+            {parameter("name", "The new cube's name.", ParameterType::String)}, add_cube);
+        add({delete_object_operator, text("Delete Object"), category, "", "", {{"palette", 1, 1}}},
+            "Deletes objects together with their descendants as one undo step.",
+            {parameter("object", "The object to delete instead of the selected objects.", ParameterType::String)},
+            [&selection](const Document& document, const OperatorParams& params, const ActionContext& run) {
+                Change change;
+                for (const auto& object : deletions(document, params, run, selection)) change.remove(object);
+                return change;
+            },
+            [&selection, text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+                return deletions(document, params, run, selection).empty() ? disabled(text(delete_reason))
+                                                                           : ActionStatus();
+            });
+        add({set_transform_operator, text("Set Transform"), category},
+            "Sets an object's transform, which is relative to its parent.",
+            {parameter("object", "The object to change instead of the context's item.", ParameterType::String),
+                parameter("transform", "The new transform, relative to the parent.", ParameterType::Transform, true),
+                parameter("gesture", "A drag's number, so the commits that share it merge into one undo step.",
+                    ParameterType::Integer)},
+            set_transform,
+            // A palette or menu has no transform to pass, so only a run with one is enabled.
+            [text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+                if (!transform_of(params)) return disabled(text("Set Transform needs a transform."));
+                return document.contains(target_of(params, run)) ? ActionStatus() : disabled(text("Select an object."));
+            },
+            set_transform_merge_key);
+        add({rename_object_operator, text("Rename Object"), category},
+            "Renames an object with the trimmed name, where an empty name changes nothing.",
+            {parameter("object", "The object to rename instead of the context's item.", ParameterType::String),
+                parameter("name", "The new name.", ParameterType::String, true)},
+            rename_object,
+            [text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+                return document.contains(target_of(params, run)) ? ActionStatus() : disabled(text("Select an object."));
+            });
+        add({set_parent_operator, text("Set Parent"), category, "", "", {{"palette", 1, 2}}},
+            "Moves objects to the end of a parent's children, keeping their transforms relative to the parent.",
+            {parameter("object", "The object to move instead of the selected objects other than the primary.",
+                ParameterType::String),
+                parameter("parent", "The new parent instead of the selection's primary.", ParameterType::String)},
+            [&selection](const Document& document, const OperatorParams& params, const ActionContext&) {
+                Change change;
+                const auto plan = parenting(document, params, selection);
+                if (plan.refusal) return change;
+                for (const auto& child : plan.children) change.move(child, plan.parent);
+                return change;
+            },
+            [&selection, text](const Document& document, const OperatorParams& params, const ActionContext&) {
+                const auto plan = parenting(document, params, selection);
+                return plan.refusal ? disabled(text(plan.refusal)) : ActionStatus();
+            });
+        add({clear_parent_operator, text("Clear Parent"), category, "", "", {{"palette", 1, 3}}},
+            "Moves objects to the end of the roots, keeping their transforms.",
+            {parameter("object", "The object to move instead of the selected objects.", ParameterType::String)},
+            [&selection](const Document& document, const OperatorParams& params, const ActionContext& run) {
+                Change change;
+                for (const auto& object : parented(document, params, run, selection)) change.move(object, {});
+                return change;
+            },
+            [&selection, text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+                return parented(document, params, run, selection).empty() ? disabled(text(clear_parent_reason))
+                                                                          : ActionStatus();
+            });
+
+        if (auto* actions = context.actions) {
+            const auto selection_category = text("Selection");
+            actions->add({select_all_action, text("Select All"), selection_category, "", "", {{"palette", 2, 0}}},
+                [&context] {
+                    auto& selected = context.selection;
+                    selected.clear();
+                    for (const auto& object : context.document.objects()) selected.add(object);
+                });
+            added_actions.push_back(select_all_action);
+            ActionDefinition clear{clear_selection_action, text("Clear Selection"), selection_category, "", "",
+                {{"palette", 2, 1}}};
+            // Only a module that publishes the count may gate on it, or Clear Selection would stay disabled.
+            if (context.keys) clear.enablement = std::string(selection_count_key) + " > 0";
+            actions->add(std::move(clear), [&context] { context.selection.clear(); });
+            added_actions.push_back(clear_selection_action);
+        }
+        subscription_ = context.document.subscribe([&context](const DocumentChange&) {
+            context.selection.prune(context.document);
         });
-    ActionDefinition clear{clear_selection_action, text("Clear Selection"), selection_category, "", "",
-        {{"palette", 2, 1}}};
-    clear.enablement = std::string(selection_count_key) + " > 0";
-    context.actions->add(std::move(clear), [&context] { context.selection.clear(); });
+    } catch (...) {
+        for (const auto& id : added_operators) operators.remove(id);
+        for (const auto& id : added_actions) context.actions->remove(id);
+        throw;
+    }
+    published_count_.reset();
+    context_ = &context;
 }
 
 void SceneModule::detach(ModuleContext& context) {
     if (!context_) return;
     context.document.unsubscribe(subscription_);
     for (const auto id : {add_object_operator, delete_object_operator, set_transform_operator,
-             rename_object_operator})
+             rename_object_operator, set_parent_operator, clear_parent_operator})
         context.operators.remove(id);
     if (context.actions) {
         context.actions->remove(select_all_action);

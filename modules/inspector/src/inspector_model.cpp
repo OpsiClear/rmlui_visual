@@ -2,7 +2,11 @@
 #include <rmlui_visual/scene.hpp>
 
 #include <charconv>
+#include <cstddef>
+#include <map>
+#include <optional>
 #include <string>
+#include <string_view>
 
 namespace rmlui_visual {
 
@@ -40,18 +44,34 @@ std::string trimmed(std::string_view text) {
 
 }
 
-CollectionSnapshot outliner_snapshot(const Document& document) {
+CollectionSnapshot outliner_snapshot(const Document& document, const OutlinerCollapsed& collapsed) {
     CollectionSnapshot snapshot;
     snapshot.id = outliner_view;
     snapshot.label = "Outliner";
     snapshot.multiple = true;
+    snapshot.tree = true;
+    std::map<std::string_view, std::size_t> depths;
+    // The pre-order lists a subtree right after its root, so the rows hidden under a collapsed object are the ones
+    // that follow it at a greater depth.
+    std::optional<std::size_t> hiding;
     for (const auto& object : document.objects()) {
+        const auto parent = document.parent(object);
+        const auto depth = parent.empty() ? 0 : depths.at(parent) + 1;
+        depths.emplace(object, depth);
+        if (hiding && depth > *hiding) continue;
+        hiding.reset();
         CollectionRow row;
         row.id = object;
+        row.parent = std::string(parent);
+        row.depth = depth;
         const auto* name = document.get(object, object_name_property);
         const auto* text = name ? std::get_if<std::string>(name) : nullptr;
         row.title = text ? *text : object;
         row.detail = std::string(document.type(object));
+        if (!document.children(object).empty()) {
+            row.expanded = !collapsed.count(object);
+            if (!*row.expanded) hiding = depth;
+        }
         snapshot.rows.push_back(std::move(row));
     }
     if (snapshot.rows.empty()) {

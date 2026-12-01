@@ -725,33 +725,49 @@ outlives every attached module:
   when it is null.
 
 Call `Module::tick()` on every attached module once per frame, after
-dispatching that frame's input. A module returns true to ask for another
-frame.
+dispatching that frame's input, and never on a detached one. Inside it a
+module may change the selection, run operators and publish context keys. A
+module returns true to ask for another frame.
 
 A module contributes nothing that needs a missing field. These modules use
 the contract:
 - `SceneModule` registers the undoable object operators `object.add`,
-  `object.delete`, `object.set_transform` and `object.rename`. Transform
-  commits from one drag merge into one undo step. A transform or name equal
-  to the stored one adds no undo step. With the action registry it adds
-  Select All (`selection.all`) and Clear Selection (`selection.clear`) to the
-  palette, and with the context keys its tick publishes the selection's size
-  as `scene.selectionCount`, which enables Clear Selection.
+  `object.delete`, `object.set_transform`, `object.rename`,
+  `object.set_parent` and `object.clear_parent`, each with a declared
+  parameter schema that `OperatorRegistry::describe()` returns. Transforms
+  are relative to the parent, and a move keeps the transform, so the object
+  moves with its new parent. Run without parameters, Delete Object removes
+  the selected objects whose ancestors are not selected, in one undo step.
+  Set Parent moves the other selected objects under the primary, so select
+  the children first and the parent last, and Clear Parent moves the
+  selected objects to the roots. An item outside the selection, such as the
+  row a context menu opened on, acts alone. Transform commits from one drag
+  merge into one undo step. A transform, name or position equal to the
+  stored one adds no undo step. With the action registry it adds Select All
+  (`selection.all`) and Clear Selection (`selection.clear`) to the palette,
+  and with the context keys its tick publishes the selection's size as
+  `scene.selectionCount`, which then enables Clear Selection. Its titles,
+  categories and disabled reasons go through the `Translate` callback.
 - `InspectorModule` adds the Outliner to the primary side bar and Properties
-  to the secondary side bar. In the Outliner a click selects a row and
-  Ctrl+click toggles it, and both make the row the anchor. Shift+click
-  selects the rows from the anchor to the clicked one, which becomes the
-  primary. Pass the selection to `Workbench::select_collection_rows()` after
-  dispatching each frame's input, so the rows show it in the same frame.
-  Properties needs the content element. A field
-  commits on Enter or when it loses focus, and only after the user edits it.
-  A focused field without an edit follows undo and redo.
+  to the secondary side bar. The Outliner is a tree of the document's
+  hierarchy whose rows start expanded. A click selects a row and Ctrl+click
+  toggles it, and both make the row the anchor. Shift+click selects the rows
+  that show, from the anchor to the clicked one, which becomes the primary.
+  Rows inside a collapsed row are not selected. Pass the selection to
+  `Workbench::select_collection_rows()` after dispatching each frame's input
+  and ticking the modules, so the rows show it in the same frame. The
+  inspector's tick asks for another frame after a row collapses or expands.
+  Properties needs the content element. A field commits on Enter or when it
+  loses focus, and only after the user edits it. A focused field without an
+  edit follows undo and redo.
 - `ViewportModule` shows the document's cubes in a `ViewportView`, drawn on
-  the shared device by a `TestSceneRenderer`. It needs the device, the backend
-  and the content element. Place its `view()` in the editor area every frame.
+  the shared device by a `TestSceneRenderer`, which composes each cube's
+  transform with its ancestors'. It needs the device, the backend and the
+  content element. Place its `view()` in the editor area every frame.
   Dragging orbits the camera, Shift+drag pans and the wheel zooms. Once a
   click has given the view keyboard focus, the arrow keys orbit and the keys
-  `+` and `-` zoom. Ctrl+drag moves the selected object as one undo step.
+  `+` and `-` zoom. Ctrl+drag moves the selected objects as one undo step. It
+  skips an object whose ancestor is also selected, which moves with it.
   Camera input is view state and is never undoable. The view clears to
   (31, 31, 31) unless the host passes another opaque color to
   `set_clear_color()`. The studio passes `theme_color("editor.background")`
