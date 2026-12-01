@@ -458,7 +458,7 @@ void items_cross_tile_edges_without_seams() {
             const auto seam = pixel_at(pixels, 640, 512, y);
             check(!same_rgb(seam, background), "the RoundedRect left a gap at the tile boundary");
             for (const int x : {508, 510, 511, 513, 514, 516})
-                check(same_rgb(pixel_at(pixels, 640, x, y), seam), "the tile boundary differs from its neighbours");
+                check(same_rgb(pixel_at(pixels, 640, x, y), seam), "the tile boundary differs from its neighbors");
         }
     }
     check(h.log.empty(), "RmlUi logged a message");
@@ -2111,12 +2111,12 @@ void keys_are_reported_and_enter_activates() {
     }
     canvas.set_layer("a", 0, layer_of(std::move(items)));
     h.frame();
-    const auto next = [&](std::string_view from, CanvasKey key) { return canvas.neighbour(from, key).value_or(""); };
+    const auto next = [&](std::string_view from, CanvasKey key) { return canvas.neighbor(from, key).value_or(""); };
     check(next("b", CanvasKey::Right) == "c" && next("b", CanvasKey::Left) == "a", "Left and Right did not step");
-    check(next("c", CanvasKey::Right).empty() && next("a", CanvasKey::Left).empty(), "an end had a neighbour");
+    check(next("c", CanvasKey::Right).empty() && next("a", CanvasKey::Left).empty(), "an end had a neighbor");
     check(next("b", CanvasKey::Down) == "d" && next("d", CanvasKey::Up) == "b", "Up and Down did not pick the nearest");
     check(next("c", CanvasKey::Home) == "a" && next("a", CanvasKey::End) == "d", "Home and End did not take the ends");
-    check(next("b", CanvasKey::Space).empty() && next("x", CanvasKey::Right).empty(), "a neighbour for no direction");
+    check(next("b", CanvasKey::Space).empty() && next("x", CanvasKey::Right).empty(), "a neighbor for no direction");
     check(!canvas.focus_item("x") && !canvas.focus_item("missing") && canvas.focused_item().empty(),
         "an item without an accessible name took focus");
     check(canvas.focus_item("b") && canvas.focused_item() == "b", "focus_item did not focus the item");
@@ -2275,8 +2275,8 @@ void widget_scan_follows_the_widgets() {
     check(h.log.empty(), "RmlUi logged a message");
 }
 
-// A neighbour step costs the row or the adjacent row, not every accessible item.
-void neighbour_steps_cost_the_row() {
+// A neighbor step costs the row or the adjacent row, not every accessible item.
+void neighbor_steps_cost_the_row() {
     CanvasHarness h(1, 640, 400);
     Canvas canvas(h.body(), "c");
     fill_frame(h, canvas);
@@ -2290,23 +2290,23 @@ void neighbour_steps_cost_the_row() {
         }
     canvas.set_layer("a", 0, layer_of(std::move(items)));
     h.frame();
-    check(canvas.neighbour("k50.50", CanvasKey::Right) == std::optional<std::string>("k50.51"), "Right did not step");
+    check(canvas.neighbor("k50.50", CanvasKey::Right) == std::optional<std::string>("k50.51"), "Right did not step");
     for (const auto key : {CanvasKey::Left, CanvasKey::Right, CanvasKey::Up, CanvasKey::Down}) {
-        canvas_neighbour_visits = 0;
-        check(canvas.neighbour("k50.50", key).has_value(), "the step found no neighbour");
-        check(canvas_neighbour_visits <= 100, "a step visited more than a row");
+        canvas_neighbor_visits = 0;
+        check(canvas.neighbor("k50.50", key).has_value(), "the step found no neighbor");
+        check(canvas_neighbor_visits <= 100, "a step visited more than a row");
     }
-    check(canvas.neighbour("k50.50", CanvasKey::Up) == std::optional<std::string>("k49.50") &&
-        canvas.neighbour("k50.50", CanvasKey::Home) == std::optional<std::string>("k0.0") &&
-        canvas.neighbour("k50.50", CanvasKey::End) == std::optional<std::string>("k99.99"), "a step went wrong");
+    check(canvas.neighbor("k50.50", CanvasKey::Up) == std::optional<std::string>("k49.50") &&
+        canvas.neighbor("k50.50", CanvasKey::Home) == std::optional<std::string>("k0.0") &&
+        canvas.neighbor("k50.50", CanvasKey::End) == std::optional<std::string>("k99.99"), "a step went wrong");
     // A layer change rebuilds the order.
     auto extra = marker("extra", 1010, 1500, 8);
     extra.accessible_name = "Extra";
     canvas.set_layer("b", 1, layer_of({extra}));
-    check(canvas.neighbour("k50.50", CanvasKey::Right) == std::optional<std::string>("extra"),
+    check(canvas.neighbor("k50.50", CanvasKey::Right) == std::optional<std::string>("extra"),
         "a new layer was missed");
     canvas.remove_layer("b");
-    check(canvas.neighbour("k50.50", CanvasKey::Right) == std::optional<std::string>("k50.51"),
+    check(canvas.neighbor("k50.50", CanvasKey::Right) == std::optional<std::string>("k50.51"),
         "a removed layer was still stepped to");
     check(h.log.empty(), "RmlUi logged a message");
 }
@@ -2482,7 +2482,7 @@ void hiding_queues_one_leave() {
 }
 
 // Left and Right step by centre x within a row, whatever the heights of its items.
-void neighbours_step_by_position_within_a_row() {
+void neighbors_step_by_position_within_a_row() {
     CanvasHarness h(1, 640, 400);
     Canvas canvas(h.body(), "c");
     fill_frame(h, canvas);
@@ -2492,7 +2492,7 @@ void neighbours_step_by_position_within_a_row() {
     for (auto* item : {&a, &b, &p, &q, &r}) item->accessible_name = "Item " + item->id;
     canvas.set_layer("a", 0, layer_of({a, b, p, q, r}));
     h.frame();
-    const auto next = [&](std::string_view from, CanvasKey key) { return canvas.neighbour(from, key).value_or(""); };
+    const auto next = [&](std::string_view from, CanvasKey key) { return canvas.neighbor(from, key).value_or(""); };
     // b's diamond reaches higher than a's, so b's top is above a's.
     check(next("a", CanvasKey::Right) == "b" && next("a", CanvasKey::Left).empty(), "Right from a did not reach b");
     check(next("b", CanvasKey::Left) == "a" && next("b", CanvasKey::Right).empty(), "Left from b did not reach a");
@@ -3489,7 +3489,7 @@ int main() {
         {"destroyed_focused_canvas_reports_the_loss", destroyed_focused_canvas_reports_the_loss},
         {"wheel_is_reported_and_stopped", wheel_is_reported_and_stopped},
         {"keys_are_reported_and_enter_activates", keys_are_reported_and_enter_activates},
-        {"neighbours_step_by_position_within_a_row", neighbours_step_by_position_within_a_row},
+        {"neighbors_step_by_position_within_a_row", neighbors_step_by_position_within_a_row},
         {"double_clicks_count_on_one_item", double_clicks_count_on_one_item},
         {"moves_report_hover_and_leave", moves_report_hover_and_leave},
         {"moves_keep_their_order", moves_keep_their_order},
@@ -3498,7 +3498,7 @@ int main() {
         {"widget_builder_cannot_change_the_canvas", widget_builder_cannot_change_the_canvas},
         {"throwing_widget_builder_is_logged_once", throwing_widget_builder_is_logged_once},
         {"widget_scan_follows_the_widgets", widget_scan_follows_the_widgets},
-        {"neighbour_steps_cost_the_row", neighbour_steps_cost_the_row},
+        {"neighbor_steps_cost_the_row", neighbor_steps_cost_the_row},
         {"widgets_exist_only_for_visible_items", widgets_exist_only_for_visible_items},
         {"widget_follows_its_item_while_panning", widget_follows_its_item_while_panning},
         {"widgets_follow_a_layout_move", widgets_follow_a_layout_move},

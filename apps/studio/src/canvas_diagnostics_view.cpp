@@ -92,7 +92,7 @@ void CanvasDiagnosticsView::tick() {
         case CanvasEventType::Key:
             if (!moves_item_focus(event.key)) break;
             if (canvas.focused_item().empty()) canvas.focus_item("clip.0");
-            else if (const auto next = canvas.neighbour(canvas.focused_item(), event.key)) canvas.focus_item(*next);
+            else if (const auto next = canvas.neighbor(canvas.focused_item(), event.key)) canvas.focus_item(*next);
             break;
         case CanvasEventType::Activate: selection_ = {event.item}; break;
         case CanvasEventType::Focus:

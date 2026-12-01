@@ -358,7 +358,7 @@ std::optional<CanvasPlacement> canvas_placement(Rml::Element& element, const Can
     Rml::Rectanglei ancestors;
     if (Rml::ElementUtilities::GetClippingRegion(&element, ancestors, nullptr, true))
         out.clip = out.clip.Intersect(ancestors);
-    // Every tile moves by the same whole-pixel translation, rounded once, so neighbouring tiles meet exactly.
+    // Every tile moves by the same whole-pixel translation, rounded once, so neighboring tiles meet exactly.
     out.base_x = std::round(out.offset.x - left);
     out.base_y = std::round(out.offset.y - top);
     return out;
@@ -499,7 +499,7 @@ void CanvasScene::set_layer(std::string_view name, int order, CanvasLayer items)
     const auto existing = layers_.find(name);
     if (existing != layers_.end() && existing->second.items == items) {
         existing->second.order = order;
-        neighbours_.reset();
+        neighbors_.reset();
         return;
     }
     SceneLayer layer;
@@ -523,7 +523,7 @@ void CanvasScene::set_layer(std::string_view name, int order, CanvasLayer items)
     }
     layer.colors = CanvasTheme::ids(*items);
     theme_.use(layer.colors, existing != layers_.end() ? existing->second.colors : std::vector<std::string>());
-    neighbours_.reset();
+    neighbors_.reset();
     layer.index.build(*items);
     layer.items = std::move(items);
     if (existing != layers_.end()) existing->second = std::move(layer);
@@ -534,7 +534,7 @@ bool CanvasScene::remove_layer(std::string_view name) {
     const auto found = layers_.find(name);
     if (found == layers_.end()) return false;
     theme_.use({}, found->second.colors);
-    neighbours_.reset();
+    neighbors_.reset();
     layers_.erase(found);
     return true;
 }

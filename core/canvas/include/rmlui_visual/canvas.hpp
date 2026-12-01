@@ -231,7 +231,7 @@ public:
     // below, by vertical, then horizontal distance, then drawing order, from any row. Home and End take the first and
     // last item by the top, then the left of its points' bounds, then drawing order. A step costs the items of its row
     // or of the adjacent one; the order is rebuilt after a layer changes.
-    std::optional<std::string> neighbour(std::string_view from, CanvasKey direction) const;
+    std::optional<std::string> neighbor(std::string_view from, CanvasKey direction) const;
     // Called when an item whose widget flag is set becomes visible: fill the container, a positioned child of the
     // canvas kept over the item's bounds each frame. The canvas removes the container when the item leaves the
     // visible area unless the container holds focus, and when the item goes. The visible area is the one tiles use,

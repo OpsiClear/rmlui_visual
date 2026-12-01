@@ -154,16 +154,16 @@ bool CanvasScene::selected(std::string_view id) const {
     return std::binary_search(selection_.begin(), selection_.end(), id, std::less<>());
 }
 
-const NeighbourOrder& CanvasScene::neighbour_order() const {
-    if (neighbours_) return *neighbours_;
-    auto& order = neighbours_.emplace();
-    const auto top_left = [](const NeighbourEntry& e) { return std::make_tuple(e.bounds.top, e.bounds.left, e.draw); };
+const NeighborOrder& CanvasScene::neighbor_order() const {
+    if (neighbors_) return *neighbors_;
+    auto& order = neighbors_.emplace();
+    const auto top_left = [](const NeighborEntry& e) { return std::make_tuple(e.bounds.top, e.bounds.left, e.draw); };
     for (const auto* layer : drawing_order())
         for (std::size_t k = 0; k < layer->items->size(); ++k) {
             const auto& item = (*layer->items)[k];
-            ++canvas_neighbour_visits;
+            ++canvas_neighbor_visits;
             if (item.accessible_name.empty()) continue;
-            NeighbourEntry entry;
+            NeighborEntry entry;
             entry.bounds = layer->index.bounds[k];
             if (item.shape == CanvasShape::Marker) entry.marker_dp = item.size_dp / 2.0;
             entry.centre = {(entry.bounds.left + entry.bounds.right) / 2, (entry.bounds.top + entry.bounds.bottom) / 2};
@@ -179,7 +179,7 @@ const NeighbourOrder& CanvasScene::neighbour_order() const {
         }
     if (order.entries.empty()) return order;
     const auto first = *order.entries[order.first].id, last = *order.entries[order.last].id;
-    std::sort(order.entries.begin(), order.entries.end(), [](const NeighbourEntry& a, const NeighbourEntry& b) {
+    std::sort(order.entries.begin(), order.entries.end(), [](const NeighborEntry& a, const NeighborEntry& b) {
         return std::make_tuple(a.centre.y, a.centre.x, a.draw) < std::make_tuple(b.centre.y, b.centre.x, b.draw);
     });
     for (std::size_t k = 0; k < order.entries.size(); ++k) {
@@ -192,9 +192,9 @@ const NeighbourOrder& CanvasScene::neighbour_order() const {
 
 // The accessible items sorted by centre y make a step cost its row or the adjacent row: a row's members have their
 // centres within the largest half height of its extent.
-std::optional<std::string> CanvasScene::neighbour(std::string_view from, CanvasKey direction,
+std::optional<std::string> CanvasScene::neighbor(std::string_view from, CanvasKey direction,
         const CanvasView& view) const {
-    const auto& order = neighbour_order();
+    const auto& order = neighbor_order();
     const auto found = order.positions.find(from);
     if (found == order.positions.end()) return {};
     const auto& entries = order.entries;
@@ -204,15 +204,15 @@ std::optional<std::string> CanvasScene::neighbour(std::string_view from, CanvasK
         if (k == index) return {};
         return *entries[k].id;
     };
-    const auto by_y = [](const NeighbourEntry& e, double y) { return e.centre.y < y; };
-    const auto y_by = [](double y, const NeighbourEntry& e) { return y < e.centre.y; };
+    const auto by_y = [](const NeighborEntry& e, double y) { return e.centre.y < y; };
+    const auto y_by = [](double y, const NeighborEntry& e) { return y < e.centre.y; };
     switch (direction) {
     case CanvasKey::Home: return id(order.first);
     case CanvasKey::End: return id(order.last);
     case CanvasKey::Left:
     case CanvasKey::Right: {
         // A Marker's extent grows by half its size at the view's scale.
-        const auto extent = [&](const NeighbourEntry& e) {
+        const auto extent = [&](const NeighborEntry& e) {
             const double half = e.marker_dp / view.scale_y;
             return std::pair<double, double>{e.bounds.top - half, e.bounds.bottom + half};
         };
@@ -221,10 +221,10 @@ std::optional<std::string> CanvasScene::neighbour(std::string_view from, CanvasK
         const auto low = std::lower_bound(entries.begin(), entries.end(), top - reach, by_y);
         const auto high = std::upper_bound(low, entries.end(), bottom + reach, y_by);
         // Within the row, by centre x, then top, then drawing order.
-        const auto along = [](const NeighbourEntry& e) { return std::make_tuple(e.centre.x, e.bounds.top, e.draw); };
-        const NeighbourEntry* chosen = nullptr;
+        const auto along = [](const NeighborEntry& e) { return std::make_tuple(e.centre.x, e.bounds.top, e.draw); };
+        const NeighborEntry* chosen = nullptr;
         for (auto e = low; e != high; ++e) {
-            ++canvas_neighbour_visits;
+            ++canvas_neighbor_visits;
             const auto [e_top, e_bottom] = extent(*e);
             if (&*e == &origin || e_top > bottom || top > e_bottom) continue;
             const bool right = direction == CanvasKey::Right;
@@ -247,12 +247,12 @@ std::optional<std::string> CanvasScene::neighbour(std::string_view from, CanvasK
             if (begin == entries.end()) return {};
             end = std::upper_bound(begin, entries.end(), begin->centre.y, y_by);
         }
-        const NeighbourEntry* chosen = nullptr;
-        const auto key = [&](const NeighbourEntry& e) {
+        const NeighborEntry* chosen = nullptr;
+        const auto key = [&](const NeighborEntry& e) {
             return std::pair(std::abs(e.centre.x - origin.centre.x), e.draw);
         };
         for (auto e = begin; e != end; ++e) {
-            ++canvas_neighbour_visits;
+            ++canvas_neighbor_visits;
             if (!chosen || key(*e) < key(*chosen)) chosen = &*e;
         }
         return *chosen->id;
@@ -577,8 +577,8 @@ bool Canvas::focus_item(std::string_view id) {
     return true;
 }
 
-std::optional<std::string> Canvas::neighbour(std::string_view from, CanvasKey direction) const {
-    return impl_->scene.neighbour(from, direction, impl_->view);
+std::optional<std::string> Canvas::neighbor(std::string_view from, CanvasKey direction) const {
+    return impl_->scene.neighbor(from, direction, impl_->view);
 }
 
 }

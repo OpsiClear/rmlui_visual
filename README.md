@@ -2239,7 +2239,7 @@ and item focus stay yours.
 
 Items with an `accessible_name` are reachable from the keyboard. The canvas
 never moves item focus on a key by itself, so choose the keys: call
-`neighbour(from, key)` with Left, Right, Up, Down, Home or End to find the
+`neighbor(from, key)` with Left, Right, Up, Down, Home or End to find the
 next item and `focus_item()` to move there. `focused_item()` names the item.
 Item focus queues no `Focus` event, because you moved it. The canvas does not
 draw item focus: draw your own highlight at `item_bounds()` in the theme's

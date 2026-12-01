@@ -22,7 +22,7 @@ inline constexpr auto canvas_diagnostics_id = "diagnostics";
 // canvas_diagnostics.hpp. An editor-area view ("canvas_diagnostics") that holds a Canvas with the diagnostics scene
 // in a pane of the content document while its tab is open. navigate_canvas() zooms x at the pointer with Ctrl+wheel
 // and pans with the wheel and with a drag from empty space; a click selects its item, the arrows move item focus
-// through Canvas::neighbour() (the first of them focuses clip 0), and Enter's Activate selects the focused item. The
+// through Canvas::neighbor() (the first of them focuses clip 0), and Enter's Activate selects the focused item. The
 // selection is the view's own and never enters the document.
 class CanvasDiagnosticsView {
     WorkbenchController& controller_;
