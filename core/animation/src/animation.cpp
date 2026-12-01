@@ -353,7 +353,6 @@ struct Candidate {
     std::string channel, clip, track;
     // Among the sequence's unmuted animation tracks, so a later track ranks higher.
     std::size_t track_position = 0;
-    Window window;
     bool keyed = false;
 };
 
@@ -496,6 +495,11 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
     for (const auto& component : keyed)
         if (!std::isfinite(*component_value(request.value, component)))
             return refuse("A value must be a finite number.");
+    // The property's own order, so the request's order changes neither the placement nor the new IDs.
+    const auto order = components(*stored);
+    std::sort(keyed.begin(), keyed.end(), [&](const std::string& a, const std::string& b) {
+        return std::find(order.begin(), order.end(), a) < std::find(order.begin(), order.end(), b);
+    });
     const auto time = request.time;
     const char* beyond = "A time must lie within about 74 days of zero.";
     if (!within_time_limit(time)) return refuse(beyond);
@@ -542,12 +546,11 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
             if (std::find(keyed.begin(), keyed.end(), component) == keyed.end()) continue;
             const auto clip = std::string(document.parent(channel));
             if (clip.empty() || document.type(clip) != clip_type) continue;
-            const auto window = clip_window(document, clip);
-            if (!window) continue;
+            if (!clip_window(document, clip)) continue;
             const auto track = std::string(document.parent(clip));
             const auto position = std::find(tracks.begin(), tracks.end(), track);
             if (position == tracks.end()) continue;
-            candidates[component].push_back({channel, clip, track, std::size_t(position - tracks.begin()), *window,
+            candidates[component].push_back({channel, clip, track, std::size_t(position - tracks.begin()),
                     has_readable_key(document, channel)});
         }
 
@@ -555,41 +558,49 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
     struct Placement {
         std::string channel, clip;
         Window window;
+        // No clip can hold the time: overlapping clips of the track block every growth.
+        bool blocked = false;
     };
     // The clip that holds the time on each track that takes a key, so that a track never has two. The empty ID
     // stands for the track to create.
     std::map<std::string, Placement, std::less<>> holding;
-    // The clip of the last unmuted animation track that holds the time: its active clip, else the clip that ends last
-    // before the time or else the first that starts after it, grown; else a new clip.
+    // The clip that holds the time on a track: its active clip, else the clip that ends last before the time, grown,
+    // or else the first that starts after it, grown. Every component keyed on the track uses it, whatever the order
+    // of the request. Nothing when the track has no clip or overlapping clips block every growth.
+    std::map<std::string, std::optional<Placement>, std::less<>> designations;
+    const auto designated = [&](const std::string& track) -> const std::optional<Placement>& {
+        const auto found = designations.find(track);
+        if (found != designations.end()) return found->second;
+        std::optional<Placement> place;
+        const TrackClip* before = nullptr;
+        const TrackClip* after = nullptr;
+        for (const auto& clip : timeline.clips(track))
+            if (clip.window.end <= time && (!before || before->window.end <= clip.window.end))
+                before = &clip;
+            else if (time < clip.window.start && (!after || clip.window.start < after->window.start))
+                after = &clip;
+        for (const auto* clip : {timeline.active(track), before, after}) {
+            const auto window = clip ? timeline.grow(track, *clip) : std::nullopt;
+            if (!window) continue;
+            place = Placement{{}, clip->id, *window};
+            break;
+        }
+        return designations.emplace(track, std::move(place)).first->second;
+    };
+    // The clip of the last unmuted animation track that holds the time, else a new clip.
     const std::string last_track = tracks.empty() ? std::string() : tracks.back();
     const auto fallback = [&]() -> Placement {
         const auto claimed = holding.find(last_track);
         if (claimed != holding.end()) return claimed->second;
         Placement place;
-        bool placed = false;
-        if (!last_track.empty()) {
-            const auto& clips = timeline.clips(last_track);
-            const TrackClip* before = nullptr;
-            const TrackClip* after = nullptr;
-            for (const auto& clip : clips)
-                if (clip.window.end <= time && (!before || before->window.end <= clip.window.end))
-                    before = &clip;
-                else if (time < clip.window.start && (!after || clip.window.start < after->window.start))
-                    after = &clip;
-            for (const auto* clip : {timeline.active(last_track), before, after}) {
-                const auto window = clip ? timeline.grow(last_track, *clip) : std::nullopt;
-                if (!window) continue;
-                place = {{}, clip->id, *window};
-                placed = true;
-                break;
-            }
-            // Clips that overlap can block every growth; a clip of its own then holds only the time.
-            if (!placed && !clips.empty()) {
-                place.window = {time, time + Time{1}, Time{}};
-                placed = true;
-            }
+        if (last_track.empty() || timeline.clips(last_track).empty()) {
+            place.window = {std::min(range.start, time), std::max(range.end, time + Time{1}), Time{}};
+        } else if (const auto& found = designated(last_track)) {
+            place = *found;
+        } else {
+            place.blocked = true;
+            return place;
         }
-        if (!placed) place.window = {std::min(range.start, time), std::max(range.end, time + Time{1}), Time{}};
         holding.emplace(last_track, place);
         return place;
     };
@@ -600,22 +611,15 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
             if (claimed->second.clip == candidate.clip) return claimed->second.window;
             return {};
         }
-        if (const auto* active = timeline.active(candidate.track)) {
-            if (active->id == candidate.clip) return candidate.window;
-            return {};
-        }
-        return timeline.grow(candidate.track, {candidate.clip, candidate.window});
+        const auto& found = designated(candidate.track);
+        if (found && found->clip == candidate.clip) return found->window;
+        return {};
     };
-    const auto forward = [time](const Candidate& candidate) { return candidate.window.end <= time; };
-    // Between two candidates that can hold the time: the later track, then within a track the clip nearest in time,
-    // then the later sibling.
+    // Between two candidates that can hold the time, which lie in the one clip that holds it on each track: the later
+    // track, then the later sibling.
     const auto better = [&](const Candidate& a, const Candidate& b) {
         if (a.track_position != b.track_position) return a.track_position > b.track_position;
-        if (a.clip == b.clip) return later_sibling(document, a.channel, b.channel);
-        if (forward(a) != forward(b)) return forward(a);
-        if (forward(a) && a.window.end != b.window.end) return b.window.end < a.window.end;
-        if (!forward(a) && a.window.start != b.window.start) return a.window.start < b.window.start;
-        return later_sibling(document, a.clip, b.clip);
+        return later_sibling(document, a.channel, b.channel);
     };
     // The clip that will hold the time on the track: the one claimed in this change, else the active one.
     const auto holder = [&](const std::string& track) -> std::optional<std::pair<std::string, Window>> {
@@ -662,8 +666,11 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
         }
     } while (holding.size() != claims);
     for (const auto& placement : placements)
-        if (!valid(placement.window) || !within_time_limit(time - placement.window.start + placement.window.offset))
+        if (!placement.blocked && (!valid(placement.window) ||
+                !within_time_limit(time - placement.window.start + placement.window.offset)))
             return refuse(beyond);
+    if (std::any_of(placements.begin(), placements.end(), [](const Placement& place) { return place.blocked; }))
+        return refuse("The clips of the track overlap.");
 
     Change change;
     IdMaker ids(document);

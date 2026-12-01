@@ -177,23 +177,24 @@ struct KeyRequest {
 // - It keys every listed component without comparing it with the value shown; the caller compares against the
 //   evaluated value and lists what changed. A component listed twice is keyed once. It never writes stored values:
 //   setting the stored value of a component without a channel is a commit operator's work.
+// - The components are placed in the property's own order, so the order of the list changes neither the change nor
+//   the new IDs.
+// - On each track one clip holds the time for every component of the request: its active clip, else the clip that
+//   ends last before the time, grown, or else the first that starts after it, grown.
 // - Each component's key goes, among the unmuted animation tracks of the sequence:
 //   a. to the channel that drives the component at the time, as the index picks it: the last track whose active
 //      clip has a channel with a key the index reads, and the last such channel in that clip;
-//   b. else to a channel of the component that writes nothing at the time, whose clip holds the time or can grow to
-//      it: the last such track, and in it the clip nearest in time (the one that ends last before the time, else
-//      the first that starts after it), so a component stays on its track;
-//   c. else to a new channel on the last unmuted animation track, in its active clip, else in its clip that ends last
-//      before the time or else the first that starts after it, grown, else in a new clip that covers the sequence's
-//      range (or 240 frames at 24 fps from 0 when the sequence has no valid range) and the time; a track is created
-//      when none qualifies.
+//   b. else to a channel of the component that writes nothing at the time, in the clip that holds the time on its
+//      track: the last such track, so a component stays on its track;
+//   c. else to a new channel on the last unmuted animation track, in the clip that holds the time there, else in a new
+//      clip that covers the sequence's range (or 240 frames at 24 fps from 0 when the sequence has no valid range)
+//      and the time; a track is created when none qualifies.
 //   Channels are found through the references to the object, so the cost follows the object's channels.
 // - Growing never makes clips of a track overlap. A clip that ends before the time grows to the later of the
 //   sequence's end and one flick past the time, but no further than the next clip's start, which lies after the
 //   time because no clip of the track holds it. A clip that starts after the time starts at it, with its offset moved
-//   so that its keys keep their sequence times. A clip that cannot grow to the time without crossing another clip is
-//   passed over. On each track one clip holds the time for every component of the request. A grown clip's other
-//   channels also write in the range it gained, which can override earlier tracks there.
+//   so that its keys keep their sequence times. A grown clip's other channels also write in the range it gained,
+//   which can override earlier tracks there.
 // - Every key at that content time that the index reads gets the new value and keeps its interpolation and handles.
 //   A new key has the request's interpolation and no handles; a Bezier key without handles evaluates as linear in
 //   time until its handles are set.
@@ -209,6 +210,10 @@ struct KeyRequest {
 // 5. "A time must lie within about 74 days of zero." The time lies beyond time_limit, or the clip that would hold the
 //    key would end, last or hold the key beyond it.
 // 6. "The sequence does not exist." The named sequence is not a root of type "sequence".
+// 7. "The clips of the track overlap." The last unmuted animation track has clips and none of them can hold the time
+//    without crossing another. The clip that ends last before the time, or the first that starts after it, can always
+//    grow without crossing a clip the index reads, overlapping or not, so the reason guards the growth rule and no
+//    document reaches it.
 // The change passes Document::apply, and the inverse it returns restores the document exactly.
 AnimationEdit key_property(const Document& document, const KeyRequest& request);
 

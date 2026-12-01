@@ -1577,6 +1577,108 @@ int main() {
             check(shown.y == 6 && shown.z == 7 && std::get<Time>(*split.get("clip-2", start_property)) == frame(200) &&
                     std::get<Time>(*split.get("clip-1", duration_property)) == frame(200), "two clips held the time");
         }},
+        {"key_property_places_components_whatever_their_order", [] {
+            // track-1, the last track, has no clip at frame 150: clip-1 ends at frame 100 and clip-2 starts at frame
+            // 200. One component's channel lies in clip-1 and the other's in clip-2, either way round.
+            const auto frame = [](std::int64_t number) { return *frame_time(number, {24, 1}); };
+            const auto make = [&](const char* early, const char* late) {
+                Document document;
+                document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}})
+                        .create("sequence-1", sequence_type, {{start_property, Time{0}},
+                                {duration_property, frame(240)}})
+                        .create_child("sequence-1", "track-1", track_type)
+                        .create_child("track-1", "clip-1", clip_type, clip_at(0, frame(100).flicks))
+                        .create_child("clip-1", "early", channel_type, channel_of("cube-1", early))
+                        .create_child("early", "early-key", key_type, key_at(0, 1))
+                        .create_child("track-1", "clip-2", clip_type, clip_at(frame(200).flicks, frame(40).flicks))
+                        .create_child("clip-2", "late", channel_type, channel_of("cube-1", late))
+                        .create_child("late", "late-key", key_type, key_at(0, 2)));
+                return document;
+            };
+            Transform moved;
+            moved.translation = {8, 9, 0};
+            std::vector<Document> keyed;
+            for (const auto& [early, late] : {std::make_pair("translation.x", "translation.y"),
+                    std::make_pair("translation.y", "translation.x")}) {
+                auto forward = make(early, late), backward = make(early, late);
+                key(forward, {"cube-1", "transform", {"translation.x", "translation.y"}, moved, frame(150)});
+                key(backward, {"cube-1", "transform", {"translation.y", "translation.x"}, moved, frame(150)});
+                check(same_document(forward, backward), "the order of the components changed the placement");
+                // The clip that ends last before the time holds it for both: clip-1 grows up to clip-2, and the
+                // component whose channel lies in clip-2 gets a new channel in clip-1.
+                check(std::get<Time>(*forward.get("clip-1", duration_property)) == frame(200) &&
+                        std::get<Time>(*forward.get("clip-2", start_property)) == frame(200) &&
+                        forward.children("early").size() == 2 && forward.children("late").size() == 1 &&
+                        children_of_type(forward, "clip-1", channel_type).size() == 2,
+                        "the nearest clip before the time did not hold it for every component");
+                keyed.push_back(std::move(forward));
+                keyed.push_back(std::move(backward));
+            }
+            for (const auto* document : {&keyed[0], &keyed[1], &keyed[2], &keyed[3]}) {
+                AnimationIndex index(*document, "sequence-1");
+                Recorder out;
+                index.evaluate(frame(150), out);
+                const auto shown = std::get<Transform>(out.last("cube-1")->value).translation;
+                check(same_bits(shown.x, 8) && same_bits(shown.y, 9), "a keyed component does not evaluate exactly");
+                EvaluatedView view(*document);
+                auto shared = std::make_shared<AnimationIndex>(*document, "sequence-1");
+                view.add_provider(animation_provider(shared));
+                view.set_time(frame(150));
+                const auto viewed = std::get<Transform>(*view.get("cube-1", "transform")).translation;
+                check(same_bits(viewed.x, 8) && same_bits(viewed.y, 9), "the view does not show the keyed values");
+            }
+        }},
+        {"key_property_keys_beside_overlapping_clips", [] {
+            // Every arrangement of three clips on the grid 0, 10, ..., 50 of the last track in which two of them
+            // overlap, keyed at every time from -5 to 55. Hand-edited overlaps never block a key: every request keys
+            // each component exactly, and none refuses with "The clips of the track overlap.".
+            int arrangements = 0, refused = 0;
+            for (int a = 0; a < 5; ++a)
+                for (int b = a + 1; b <= 5; ++b)
+                    for (int c = 0; c < 5; ++c)
+                        for (int d = c + 1; d <= 5; ++d)
+                            for (int e = 0; e < 5; ++e)
+                                for (int f = e + 1; f <= 5; ++f) {
+                                    if (!((c < b && a < d) || (e < d && c < f) || (e < b && a < f))) continue;
+                                    ++arrangements;
+                                    for (std::int64_t time = -5; time <= 55; time += 10) {
+                                        Document document;
+                                        document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}})
+                                                .create("sequence-1", sequence_type, {{start_property, Time{0}},
+                                                        {duration_property, Time{50}}})
+                                                .create_child("sequence-1", "track-1", track_type)
+                                                .create_child("track-1", "clip-a", clip_type,
+                                                        clip_at(a * 10, (b - a) * 10))
+                                                .create_child("clip-a", "x-a", channel_type,
+                                                        channel_of("cube-1", "translation.x"))
+                                                .create_child("x-a", "x-a-key", key_type, key_at(0, 1))
+                                                .create_child("track-1", "clip-b", clip_type,
+                                                        clip_at(c * 10, (d - c) * 10))
+                                                .create_child("clip-b", "y-b", channel_type,
+                                                        channel_of("cube-1", "translation.y"))
+                                                .create_child("y-b", "y-b-key", key_type, key_at(0, 2))
+                                                .create_child("track-1", "clip-c", clip_type,
+                                                        clip_at(e * 10, (f - e) * 10)));
+                                        Transform moved;
+                                        moved.translation = {7, 8, 9};
+                                        const auto edit = key_property(document, {"cube-1", "transform",
+                                                {"translation.x", "translation.y", "translation.z"}, moved,
+                                                Time{time}});
+                                        if (!edit.refusal.empty()) {
+                                            check(edit.change.empty(), "a refusal carried a change");
+                                            ++refused;
+                                            continue;
+                                        }
+                                        document.apply(edit.change);
+                                        AnimationIndex index(document, "sequence-1");
+                                        Recorder out;
+                                        index.evaluate(Time{time}, out);
+                                        check(std::get<Transform>(out.last("cube-1")->value).translation ==
+                                                moved.translation, "a key beside overlapping clips is wrong");
+                                    }
+                                }
+            check(arrangements > 1000 && refused == 0, "overlapping clips blocked a key");
+        }},
         {"key_property_growth_lets_the_grown_clip_drive_its_other_channels", [] {
             // Track-1 drives y over the whole sequence; track-2's clip drives x and y for the first 100 frames.
             const auto frame = [](std::int64_t number) { return *frame_time(number, {24, 1}); };
