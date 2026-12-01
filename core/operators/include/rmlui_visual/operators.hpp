@@ -131,7 +131,8 @@ public:
     OperatorRegistry(const OperatorRegistry&) = delete;
     OperatorRegistry& operator=(const OperatorRegistry&) = delete;
     // Throws std::invalid_argument for a duplicate or empty parameter name, a choice list on a non-String
-    // parameter, or an initial value whose type differs from the parameter's or that is not one of its choices.
+    // parameter, or an initial value whose type differs from the parameter's, that is not one of its choices or
+    // that sits on a required parameter.
     void add(OperatorDefinition definition, Execute execute, Poll poll = {}, MergeKey merge_key = {});
     // Adds an undeclared operator, whose runs pass their parameters through unchecked.
     void add(ActionDefinition definition, Execute execute, Poll poll = {}, MergeKey merge_key = {});
@@ -145,8 +146,21 @@ public:
     // unchanged.
     OperatorResult run(std::string_view id, const OperatorParams& params = {}, const ActionContext& context = {});
     // Forward to the UndoStack, so a module holding only the registry can make several runs one undo step.
+    // Prefer OperatorGroup, which also ends the group when a run throws. end_group() throws std::logic_error
+    // when no group is open.
     void begin_group(std::string label);
     void end_group();
+};
+
+// Groups the runs made during its lifetime into one undo step, and ends the group even when a run throws.
+class OperatorGroup {
+    OperatorRegistry& operators_;
+
+public:
+    OperatorGroup(OperatorRegistry& operators, std::string label);
+    ~OperatorGroup();
+    OperatorGroup(const OperatorGroup&) = delete;
+    OperatorGroup& operator=(const OperatorGroup&) = delete;
 };
 
 }

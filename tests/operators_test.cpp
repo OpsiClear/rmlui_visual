@@ -596,9 +596,149 @@ void bad_definitions_throw() {
     check(refused({{"x", "One.", ParameterType::Bool}, {"x", "Two.", ParameterType::Bool}}), "duplicate name");
     check(refused({{"mode", "The mode.", ParameterType::String, false, DocumentValue(std::string("c")), {"a", "b"}}}),
         "initial outside its choices");
+    check(refused({{"n", "N.", ParameterType::Real, true, DocumentValue(1.0)}}), "required with an initial value");
     f.operators.add(OperatorDefinition{{"test.good", "Good", "Test"}, "Works.",
         {{"color", "The color.", ParameterType::Color, false, DocumentValue(DocumentColor{1, 0, 0, 1})}}}, execute);
     check(f.operators.describe("test.good").has_value(), "a valid definition");
+}
+
+void validation_refusals_call_nothing() {
+    Fixture f;
+    int polls = 0, executions = 0;
+    f.operators.add(OperatorDefinition{{"test.make", "Make", "Test"}, "Makes an object.",
+        {{"a_shape", "The shape.", ParameterType::String, false, {}, {"cube", "sphere"}},
+            {"name", "The object name.", ParameterType::String, true},
+            {"z_size", "The edge length.", ParameterType::Real}}},
+        [&](const Document&, const OperatorParams& params, const ActionContext&) {
+            ++executions;
+            return create_named(params);
+        },
+        [&](const Document&, const OperatorParams&, const ActionContext&) {
+            ++polls;
+            return ActionStatus();
+        });
+    const auto state = f.undo.state();
+    const auto revision = f.document.revision();
+    check(f.operators.run("test.make", {{"a_shape", std::string("cone")}, {"name", std::string("n")},
+        {"z_size", std::string("big")}}).reason == "The parameter z_size has the wrong type.", "type before choices");
+    check(f.operators.run("test.make", {{"a_shape", std::string("cone")}}).reason ==
+        "The value of a_shape is not one of its choices.", "choices before required");
+    check(f.operators.run("test.make", {{"name", std::string("n")}, {"other", true}}).reason ==
+        "The operator has no parameter named other.", "unknown");
+    check(f.operators.run("test.make").reason == "The parameter name is required.", "required");
+    check(polls == 0 && executions == 0, "a refused run called the poll or execute");
+    check(f.undo.state() == state && !f.undo.can_undo() && f.document.revision() == revision,
+        "a refused run recorded undo state");
+    check(bool(f.operators.run("test.make", {{"name", std::string("n")}})) && polls == 1 && executions == 1,
+        "a valid run calls each once");
+}
+
+void created_lists_children_and_recreated_ids() {
+    Fixture f;
+    f.document.apply(Change().create("old", "cube"));
+    f.operators.add({"test.tree", "Tree", "Test"}, [](const Document&, const OperatorParams&, const ActionContext&) {
+        Change change;
+        change.create("parent", "group").create_child("parent", "child", "cube");
+        return change;
+    });
+    f.operators.add({"test.recreate", "Recreate", "Test"},
+        [](const Document&, const OperatorParams&, const ActionContext&) {
+            Change change;
+            change.remove("old").create("old", "sphere");
+            return change;
+        });
+    const auto tree = f.operators.run("test.tree");
+    check(tree && tree.created == std::vector<std::string>{"parent", "child"}, "a child counts as created");
+    const auto recreated = f.operators.run("test.recreate");
+    check(recreated && recreated.created == std::vector<std::string>{"old"} && f.document.type("old") == "sphere",
+        "a removed and re-created ID counts as created");
+}
+
+void nested_and_empty_groups() {
+    Fixture f;
+    f.operators.add(OperatorDefinition{{"test.make", "Make", "Test"}, "Makes an object.",
+        {{"name", "The object name.", ParameterType::String, true}}},
+        [](const Document&, const OperatorParams& params, const ActionContext&) { return create_named(params); });
+    f.operators.begin_group("Empty");
+    f.operators.end_group();
+    check(!f.undo.can_undo(), "an empty group recorded a step");
+    f.operators.begin_group("Outer");
+    check(bool(f.operators.run("test.make", {{"name", std::string("a")}})), "outer run");
+    f.operators.begin_group("Inner");
+    check(bool(f.operators.run("test.make", {{"name", std::string("b")}})), "inner run");
+    f.operators.end_group();
+    check(!f.undo.can_undo(), "the inner end closed the outer group");
+    check(bool(f.operators.run("test.make", {{"name", std::string("c")}})), "outer run after the inner group");
+    f.operators.end_group();
+    check(f.undo.undo_label() == "Outer" && f.undo.undo() && f.document.size() == 0 && !f.undo.can_undo(),
+        "nested groups are one step");
+}
+
+void group_guard_ends_the_group_on_a_throw() {
+    Fixture f;
+    f.operators.add(OperatorDefinition{{"test.make", "Make", "Test"}, "Makes an object.",
+        {{"name", "The object name.", ParameterType::String, true}}},
+        [](const Document&, const OperatorParams& params, const ActionContext&) { return create_named(params); });
+    f.operators.add({"test.fail", "Fail", "Test"}, [](const Document&, const OperatorParams&, const ActionContext&)
+            -> Change { throw std::runtime_error("boom"); });
+    bool threw = false;
+    try {
+        OperatorGroup group(f.operators, "Edit");
+        f.operators.run("test.make", {{"name", std::string("a")}});
+        f.operators.run("test.make", {{"name", std::string("b")}});
+        f.operators.run("test.fail");
+    } catch (const std::runtime_error&) { threw = true; }
+    check(threw && f.undo.can_undo() && f.undo.undo_label() == "Edit", "the guard left the group open");
+    check(bool(f.operators.run("test.make", {{"name", std::string("c")}})) && f.undo.undo_label() == "Make",
+        "a later run joined the group");
+    check(f.undo.undo() && !f.document.contains("c") && f.document.contains("a"), "undo the later run");
+    check(f.undo.undo() && f.document.size() == 0 && !f.undo.can_undo(), "the runs before the throw are one step");
+    {
+        OperatorGroup group(f.operators, "Cleared");
+        f.operators.run("test.make", {{"name", std::string("d")}});
+        f.undo.clear();
+    }
+    check(!f.undo.can_undo() && f.document.contains("d"), "a guard over a cleared group");
+    bool ended = false;
+    try { f.operators.end_group(); } catch (const std::logic_error&) { ended = true; }
+    check(ended, "end_group without an open group throws");
+}
+
+void declared_operator_through_actions() {
+    Fixture f;
+    std::string seen;
+    bool enabled = true;
+    f.operators.add(OperatorDefinition{{"test.shape", "Shape", "Test"}, "Makes a shape.",
+        {{"shape", "The shape.", ParameterType::String, false, DocumentValue(std::string("cube")),
+            {"cube", "sphere"}}}},
+        [&](const Document&, const OperatorParams& params, const ActionContext& context) {
+            seen = std::get<std::string>(params.at("shape"));
+            Change change;
+            change.create(context.item, seen);
+            return change;
+        },
+        [&](const Document&, const OperatorParams&, const ActionContext&) {
+            ActionStatus status;
+            status.enabled = enabled;
+            if (!enabled) status.disabled_reason = "Busy.";
+            return status;
+        });
+    ActionContext context;
+    context.item = "made";
+    check(f.actions.status("test.shape", context).enabled, "status enabled");
+    check(f.actions.invoke("test.shape", context) && seen == "cube" && f.document.type("made") == "cube",
+        "invoke runs with the initial values");
+    check(f.undo.undo_label() == "Shape", "invoke records a step");
+    enabled = false;
+    const auto status = f.actions.status("test.shape", context);
+    check(!status.enabled && status.disabled_reason == "Busy.", "status reports the poll");
+    check(!f.actions.invoke("test.shape", context), "a disabled action does not run");
+    f.operators.add(OperatorDefinition{{"test.named", "Named", "Test"}, "Needs a name.",
+        {{"name", "The object name.", ParameterType::String, true}}},
+        [](const Document&, const OperatorParams& params, const ActionContext&) { return create_named(params); });
+    const auto state = f.undo.state();
+    f.actions.invoke("test.named");
+    check(f.undo.state() == state && f.document.size() == 1, "invoke without a required parameter changed nothing");
 }
 
 }
@@ -633,5 +773,10 @@ int main() {
         {"list_describes_declared_and_undeclared_operators", list_describes_declared_and_undeclared_operators},
         {"group_makes_one_undo_step", group_makes_one_undo_step},
         {"bad_definitions_throw", bad_definitions_throw},
+        {"validation_refusals_call_nothing", validation_refusals_call_nothing},
+        {"created_lists_children_and_recreated_ids", created_lists_children_and_recreated_ids},
+        {"nested_and_empty_groups", nested_and_empty_groups},
+        {"group_guard_ends_the_group_on_a_throw", group_guard_ends_the_group_on_a_throw},
+        {"declared_operator_through_actions", declared_operator_through_actions},
     });
 }
