@@ -1,6 +1,7 @@
 #include <rmlui_visual/evaluated_view.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <exception>
 #include <optional>
 #include <stdexcept>
@@ -11,6 +12,12 @@ namespace rmlui_visual {
 namespace {
 
 constexpr const char* unknown_exception = "an exception that is not a std::exception";
+
+// One counter for every view, so two views never report the same revision, even one built where another was
+// destroyed, and comparing a view's address and revision tells exactly whether it changed.
+std::atomic<std::uint64_t> view_revisions{0};
+
+std::uint64_t next_revision() { return ++view_revisions; }
 
 // Marks the view busy while a provider function runs, so a call back into the view throws instead of recursing.
 class Busy {
@@ -52,7 +59,7 @@ public:
 };
 
 EvaluatedView::EvaluatedView(const Document& document)
-        : document_(document), seen_document_(document.revision()) {}
+        : document_(document), revision_(next_revision()), seen_document_(document.revision()) {}
 
 const Document& EvaluatedView::document() const { return document_; }
 
@@ -71,7 +78,7 @@ void EvaluatedView::add_provider(EvaluationProvider provider) {
     ordered_.push_back(providers_.size() - 1);
     std::stable_sort(ordered_.begin(), ordered_.end(),
             [this](std::size_t a, std::size_t b) { return providers_[a].order < providers_[b].order; });
-    ++revision_;
+    revision_ = next_revision();
 }
 
 bool EvaluatedView::remove_provider(std::string_view id) {
@@ -85,7 +92,7 @@ bool EvaluatedView::remove_provider(std::string_view id) {
     ordered_.erase(std::find(ordered_.begin(), ordered_.end(), index));
     for (auto& position : ordered_)
         if (position > index) --position;
-    ++revision_;
+    revision_ = next_revision();
     return true;
 }
 
@@ -93,7 +100,7 @@ void EvaluatedView::set_time(Time time) {
     guard();
     if (time == time_) return;
     time_ = time;
-    ++revision_;
+    revision_ = next_revision();
 }
 
 Time EvaluatedView::time() const { return time_; }
@@ -125,7 +132,7 @@ std::uint64_t EvaluatedView::revision() const {
             seen.known = seen.failed = true;
         }
     }
-    if (changed) ++revision_;
+    if (changed) revision_ = next_revision();
     return revision_;
 }
 

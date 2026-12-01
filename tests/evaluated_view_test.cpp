@@ -502,5 +502,48 @@ int main() {
             check(errors == std::vector<std::string>{"asks: " + message, "counter: " + message, "loop: " + message,
                     "mover: " + message}, "errors");
         }},
+        {"two_views_never_share_a_revision", [] {
+            Document document;
+            document.apply(Change().create("a", "x", {{"x", 1.0}}));
+            EvaluatedView first(document), second(document);
+            std::vector<std::uint64_t> firsts{first.revision()}, seconds{second.revision()};
+            const auto note = [&] {
+                check(first.revision() != 0 && second.revision() != 0, "a revision was 0");
+                if (first.revision() != firsts.back()) firsts.push_back(first.revision());
+                if (second.revision() != seconds.back()) seconds.push_back(second.revision());
+            };
+            for (int i = 1; i <= 4; ++i) {
+                first.set_time(Time{i});
+                second.set_time(Time{i});
+                note();
+                document.apply(Change().set("a", "x", i + 0.5));
+                note();
+                first.add_provider(constant("p" + std::to_string(i), i, i));
+                second.add_provider(constant("p" + std::to_string(i), i, i));
+                note();
+                check(first.remove_provider("p" + std::to_string(i)) && second.remove_provider("p" + std::to_string(i)),
+                    "a provider was not removed");
+                note();
+            }
+            check(firsts.size() == 17 && seconds.size() == 17, "a change did not advance a revision");
+            std::sort(firsts.begin(), firsts.end());
+            std::sort(seconds.begin(), seconds.end());
+            const bool shared = std::any_of(firsts.begin(), firsts.end(),
+                    [&](std::uint64_t revision) { return std::binary_search(seconds.begin(), seconds.end(), revision); });
+            check(!shared && std::adjacent_find(firsts.begin(), firsts.end()) == firsts.end(),
+                    "two views reported the same revision, or one repeated its own");
+        }},
+        {"a_view_at_reused_storage_starts_at_a_new_revision", [] {
+            Document document;
+            alignas(EvaluatedView) unsigned char storage[sizeof(EvaluatedView)];
+            auto* view = new (storage) EvaluatedView(document);
+            const auto revision = view->revision();
+            view->~EvaluatedView();
+            view = new (storage) EvaluatedView(document);
+            const auto again = view->revision();
+            view->~EvaluatedView();
+            check(revision != 0 && again != 0 && again != revision,
+                    "a view constructed where another was destroyed reported its revision");
+        }},
     });
 }

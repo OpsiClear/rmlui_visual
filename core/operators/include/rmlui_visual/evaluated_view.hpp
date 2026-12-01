@@ -78,7 +78,7 @@ class EvaluatedView {
     // Indices into providers_, sorted by order, then by insertion.
     std::vector<std::size_t> ordered_;
     Time time_;
-    mutable std::uint64_t revision_ = 1, seen_document_ = 0, evaluated_ = 0;
+    mutable std::uint64_t revision_ = 0, seen_document_ = 0, evaluated_ = 0;
     // Beside providers_: each provider's revision when the view last asked.
     mutable std::vector<ProviderRevision> provider_revisions_;
     // The overrides of the last evaluation in the order they were set, reused by the next one, and the index to the
@@ -117,7 +117,9 @@ public:
     const EvaluationProvider* driver(std::string_view object, std::string_view property) const;
     const EvaluationProvider* keying() const;          // the last provider, by order, with a key_operator
     // Never 0. Advances on a document change, a different time, an added or removed provider and a change of a
-    // provider's revision.
+    // provider's revision. Revisions come from one counter for every view, so no two views ever report the same one,
+    // and a consumer that compares a view's address and revision with the ones it stored sees every change, even when
+    // a new view took the address of a destroyed one.
     std::uint64_t revision() const;
     // Messages of providers that threw, once each, for the host's log. A provider that throws contributes nothing
     // for that revision, and a message already waiting is not added again.

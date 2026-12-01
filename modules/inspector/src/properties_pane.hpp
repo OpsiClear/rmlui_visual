@@ -40,7 +40,8 @@ class InspectorModule::PropertiesPane final : private Rml::EventListener {
     // Whether the host places the pane, from place() until hide().
     bool placed_ = false;
     // The view and its revision that the controls show, and the ones that take_view_moved() last reported. A view is
-    // compared by address, because the host may lend another one between frames.
+    // compared by address too, because the host may lend another one between frames. Revisions are unique across views,
+    // so a view built where a destroyed one was still differs.
     const EvaluatedView* shown_view_ = nullptr;
     std::uint64_t shown_revision_ = 0;
     const EvaluatedView* asked_view_ = nullptr;
