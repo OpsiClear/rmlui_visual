@@ -93,17 +93,20 @@ struct KeyTime {
 // times, or a block of keys moved by one delta, never collide with themselves. Where a listed key that the index reads
 // lands at the time of other keys of its channel that it reads, the listed one that comes last among its siblings
 // stays and the change removes the others, so a channel never holds two keys it reads at one time where a key was
-// placed. A listed key the index cannot read moves and removes nothing. Costs the keys of the listed keys' channels.
+// placed: a key dropped onto another key replaces it. A listed key the index cannot read moves and removes nothing.
+// Costs the keys of the listed keys' channels.
 AnimationEdit set_key_times(const Document& document, const std::vector<KeyTime>& times);
 // Every listed key gets the value. Costs the listed keys.
 AnimationEdit set_key_values(const Document& document, const std::vector<std::string>& keys, double value);
 // Sets how the segment from each key to the next one moves; a time on a key keeps its value exactly. Constant and
-// linear keep the handles. Bezier gives each listed key whose four handle numbers are all zero flat handles a third of
-// each neighbouring segment long, right_time = (next - time) / 3 and left_time = -((time - previous) / 3) in whole
-// flicks toward zero, where the neighbours are the nearest keys of the channel that the index reads strictly before
-// and after it in time. A missing neighbour mirrors the other side, and a key without either keeps zeros. The first of
-// the keys at the next key's time, as the evaluator takes it, gets the left handle -((next - time) / 3) when its left
-// time and value are both zero. Handles set earlier are kept. Only the segment after the key changes shape, and the
+// linear keep the handles. Bezier gives each side of a listed key flat handles a third of its neighbouring segment
+// long, each side on its own and only when that side's time and value are both zero: left_time =
+// -((time - previous) / 3) and right_time = (next - time) / 3 in whole flicks toward zero, where the neighbours are the
+// nearest keys of the channel that the index reads strictly before and after it in time. So keys set to Bezier one
+// edit at a time end with the handles one edit of them all gives. A missing neighbour mirrors the other side, and a
+// key without either keeps zeros. The first of the keys at the next key's time, as the evaluator takes it, gets the
+// left handle -((next - time) / 3) when its left time and value are both zero. A side set to anything but zero is
+// kept, and a side at exactly zero is filled again. Only the segment after the key changes shape, and the
 // one before it when the previous key is a Bezier whose segment reads the new left handle. Costs the listed keys'
 // channels' keys, sorted once each.
 AnimationEdit set_key_interpolation(const Document& document, const std::vector<std::string>& keys,
@@ -114,10 +117,12 @@ AnimationEdit set_key_handles(const Document& document, const std::vector<std::s
         Time right_time, double left_value, double right_value);
 
 // The nearest key time of the sequence strictly after (forward) or before the time, in sequence time: each clip's
-// keys mapped through its start and offset, every unmuted animation track included. Only keys the index reads count,
-// on channels it reads, in clips it reads, and only inside their clip's window, so a key is never at or beyond the
+// keys mapped through its start and offset, every animation track included, muted ones too, as the timeline shows
+// them; tracks of another kind are not. Only keys the index reads count, on channels it reads, in clips it reads, and
+// only inside their clip's window, so a split's hidden copies are passed over and a key is never at or beyond the
 // clip's end and never at time_limit. Nothing when there is none, or when the ID names no root sequence. Costs the
-// sequence's tracks and clips, sorted once, and the keys of the clips that can hold a nearer key than one found.
+// sequence's tracks and clips, sorted once, and in the common case reads every key of the clips that start before the
+// key found (forward) or end after it (backward), so a caller that runs every frame should not use it.
 std::optional<Time> adjacent_key_time(const Document& document, std::string_view sequence, Time time, bool forward);
 
 }

@@ -183,12 +183,13 @@ AnimationEdit set_key_interpolation(const Document& document, const std::vector<
             std::optional<Time> before, after;
             if (first != sorted.begin()) before = key->time - std::prev(first)->time;
             if (next != sorted.end()) after = next->time - key->time;
-            const bool flat = key->left_time == Time{} && key->right_time == Time{} && key->left_value == 0 &&
-                    key->right_value == 0;
-            if (flat && (before || after)) {
-                auto& own = handles_of(id);
-                own.left = Time{-((before ? *before : *after).flicks / 3)};
-                own.right = Time{(after ? *after : *before).flicks / 3};
+            // Each side whose time and value are both zero gets its flat third, whatever the other side holds, so
+            // keys set one edit at a time end as keys set in one edit do.
+            if (before || after) {
+                if (key->left_time == Time{} && key->left_value == 0)
+                    handles_of(id).left = Time{-((before ? *before : *after).flicks / 3)};
+                if (key->right_time == Time{} && key->right_value == 0)
+                    handles_of(id).right = Time{(after ? *after : *before).flicks / 3};
             }
             if (!after) continue;
             const auto following = read_key(document, next->id);
@@ -222,8 +223,8 @@ AnimationEdit set_key_handles(const Document& document, const std::vector<std::s
 
 std::optional<Time> adjacent_key_time(const Document& document, std::string_view sequence, Time time, bool forward) {
     if (!is_at(document, sequence, sequence_level)) return {};
-    // The clips the index reads on the unmuted animation tracks whose windows reach the asked side of the time. A key
-    // shows only inside its clip's window, start <= t < end.
+    // The clips the index reads on the animation tracks, muted ones included, whose windows reach the asked side of
+    // the time. A key shows only inside its clip's window, start <= t < end.
     struct Reached {
         std::string_view clip;
         Window window;
@@ -231,8 +232,7 @@ std::optional<Time> adjacent_key_time(const Document& document, std::string_view
     std::vector<Reached> clips;
     for (const auto& track : document.children(sequence)) {
         if (document.type(track) != track_type ||
-                typed_or(document, track, kind_property, std::string(animation_track_kind)) != animation_track_kind ||
-                typed_or(document, track, mute_property, false))
+                typed_or(document, track, kind_property, std::string(animation_track_kind)) != animation_track_kind)
             continue;
         for (const auto& clip : document.children(track)) {
             if (document.type(clip) != clip_type) continue;

@@ -3337,6 +3337,40 @@ int main() {
                     double_of(document, k1, left_value_property) == 1 &&
                     double_of(document, k1, right_value_property) == -1, "linear cleared the handles");
         }},
+        {"bezier_handles_are_given_per_side", [] {
+            // keys k0, k1, k2 at content frames 0, 24 and 72, all linear with zero handles: k0 and then k1 in two
+            // edits give the document that one edit of both gives, though the first edit gives k1 a left handle.
+            KeyedChannel apart, together;
+            round_trip(apart.document, set_key_interpolation(apart.document, {apart.k0}, Interpolation::Bezier));
+            round_trip(apart.document, set_key_interpolation(apart.document, {apart.k1}, Interpolation::Bezier));
+            round_trip(together.document, set_key_interpolation(together.document, {together.k0, together.k1},
+                    Interpolation::Bezier));
+            check(same_document(apart.document, together.document), "two edits and one edit differ");
+            check(time_of(apart.document, apart.k1, left_time_property) == Time{-f(8).flicks} &&
+                    time_of(apart.document, apart.k1, right_time_property) == f(16), "k1's handles");
+            // Any order of the three keys in separate edits gives what one edit of all three gives.
+            KeyedChannel all;
+            round_trip(all.document, set_key_interpolation(all.document, {all.k0, all.k1, all.k2},
+                    Interpolation::Bezier));
+            std::vector<std::string> order = {all.k0, all.k1, all.k2};
+            std::sort(order.begin(), order.end());
+            int orders = 0;
+            do {
+                KeyedChannel each;
+                for (const auto& key : order)
+                    round_trip(each.document, set_key_interpolation(each.document, {key}, Interpolation::Bezier));
+                check(same_document(each.document, all.document), "separate edits in an order differ from one edit");
+                ++orders;
+            } while (std::next_permutation(order.begin(), order.end()));
+            check(orders == 6, "not every order was tried");
+            // A side the user set to non-zero is kept, and a side at exactly zero is refilled.
+            KeyedChannel sides;
+            sides.document.apply(set_key_handles(sides.document, {sides.k1}, Time{0}, Time{0}, 1, 0).change);
+            round_trip(sides.document, set_key_interpolation(sides.document, {sides.k1}, Interpolation::Bezier));
+            check(time_of(sides.document, sides.k1, left_time_property) == Time{} &&
+                    double_of(sides.document, sides.k1, left_value_property) == 1 &&
+                    time_of(sides.document, sides.k1, right_time_property) == f(16), "a side set to non-zero");
+        }},
         {"bezier_handles_at_the_ends_and_beside_equal_times", [] {
             // A first key mirrors its right segment and a last key its left one.
             KeyedChannel setup;
@@ -3656,7 +3690,7 @@ int main() {
             check(adjacent_key_time(document, sequence, f(0), true) == f(12) &&
                     !adjacent_key_time(document, sequence, f(12), true) &&
                     adjacent_key_time(document, sequence, f(40), false) == f(12), "the split's copies");
-            // Every unmuted animation track counts; a muted one, another kind and unreadable keys do not.
+            // Every animation track counts, and unreadable keys do not.
             document.apply(add_track(document, sequence).change);
             const auto second = document.children(sequence).back();
             document.apply(add_clip(document, second, f(-20), f(200)).change);
@@ -3669,16 +3703,50 @@ int main() {
             check(adjacent_key_time(document, sequence, f(12), true) == f(60) &&
                     adjacent_key_time(document, sequence, f(12), false) == f(-10) &&
                     adjacent_key_time(document, sequence, f(60), false) == f(12), "a second track");
-            document.apply(set_tracks_mute(document, {second}, true).change);
-            check(!adjacent_key_time(document, sequence, f(12), true), "a muted track counted");
-            document.apply(set_tracks_mute(document, {second}, false).change);
-            document.apply(Change().set(second, kind_property, std::string("video")));
-            check(!adjacent_key_time(document, sequence, f(12), true), "a video track counted");
-            document.apply(Change().set(second, kind_property, std::string(animation_track_kind))
-                    .unset("channel-2", channel_property_property));
+            document.apply(Change().unset("channel-2", channel_property_property));
             check(!adjacent_key_time(document, sequence, f(12), true), "a channel the index skips counted");
             check(!adjacent_key_time(document, "missing", f(0), true) &&
                     !adjacent_key_time(document, track, f(0), true), "no sequence");
+        }},
+        {"adjacent_key_times_step_to_what_the_timeline_shows", [] {
+            // A sequence from add_sequence() whose first track is muted and holds a key at frame 10, a video track
+            // with a key at frame 20, an unreadable key at frame 30, and a clip split at frame 50 whose right half then
+            // moves to frame 150 with its keys: the copy of the key at content frame 45 maps to frame 145, before the
+            // half's window, and the key at content frame 70 shows at frame 170.
+            Document document;
+            document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}}));
+            document.apply(add_sequence(document).change);
+            const auto sequence = first_sequence(document);
+            const auto muted = document.children(sequence)[0];
+            document.apply(add_track(document, sequence).change);
+            document.apply(add_track(document, sequence).change);
+            const auto video = document.children(sequence)[1], open = document.children(sequence)[2];
+            document.apply(Change().set(muted, mute_property, true).set(video, kind_property, std::string("video"))
+                    .create_child(muted, "muted-clip", clip_type, clip_at(0, f(100).flicks))
+                    .create_child("muted-clip", "muted-x", channel_type, channel_of("cube-1", "translation.x"))
+                    .create_child("muted-x", "muted-key", key_type, key_with(10, 1, "linear"))
+                    .create_child(video, "video-clip", clip_type, clip_at(0, f(100).flicks))
+                    .create_child("video-clip", "video-x", channel_type, channel_of("cube-1", "translation.x"))
+                    .create_child("video-x", "video-key", key_type, key_with(20, 1, "linear"))
+                    .create_child(open, "open-clip", clip_type, clip_at(0, f(100).flicks))
+                    .create_child("open-clip", "open-x", channel_type, channel_of("cube-1", "translation.y"))
+                    .create_child("open-x", "nan-key", key_type,
+                            {{time_property, f(30)}, {value_property, std::numeric_limits<double>::quiet_NaN()}})
+                    .create_child("open-x", "split-key", key_type, key_with(45, 2, "linear"))
+                    .create_child("open-x", "last-key", key_type, key_with(70, 3, "linear")));
+            document.apply(split_clip(document, "open-clip", f(50)).change);
+            const auto right = document.children(open)[1];
+            document.apply(set_clip_ranges(document, {{right, f(150), f(50)}}).change);
+            // A muted track's key is stepped to, as the timeline draws it greyed.
+            check(adjacent_key_time(document, sequence, f(0), true) == f(10) &&
+                    adjacent_key_time(document, sequence, f(15), false) == f(10), "a muted track's key");
+            // A video track's key is not.
+            check(adjacent_key_time(document, sequence, f(25), false) == f(10), "a video track's key");
+            // An unreadable key is not.
+            check(adjacent_key_time(document, sequence, f(25), true) == f(45), "an unreadable key");
+            // The split's copy of the key at content frame 45 lies outside the moved half's window.
+            check(adjacent_key_time(document, sequence, f(45), true) == f(170) &&
+                    adjacent_key_time(document, sequence, f(170), false) == f(45), "a hidden copy");
         }},
         {"state_cost_follows_the_pairs_channels", [] {
             // The state of one pair asked in a clip of n and of 8n channels: a bound of 3.
