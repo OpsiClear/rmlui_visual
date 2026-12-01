@@ -452,10 +452,13 @@ void check_menus(Studio& studio, GLFWwindow* window) {
     draw(studio);
     check(!workbench.quick_pick_open(), "Menus: Escape did not close the Command Palette");
 
-    // Exit only asks the window to close.
+    // Exit asks about the unsaved changes first, and Don't Save asks the window to close.
+    check(studio.undo.modified(), "Menus: the document has no unsaved changes");
     click(studio, workbench.bounds(menu_bar_title("file")));
     pick("studio.exit");
-    check(glfwWindowShouldClose(window), "Menus: Exit did not ask the window to close");
+    check(!glfwWindowShouldClose(window) && studio.prompt.active(), "Menus: Exit with unsaved changes did not ask");
+    pick("Don't Save");
+    check(glfwWindowShouldClose(window), "Menus: Don't Save did not ask the window to close");
     glfwSetWindowShouldClose(window, GLFW_FALSE);
 
     // A narrow bar collapses the titles into one menu, which opens the chosen menu in its place.
@@ -1620,10 +1623,15 @@ struct WorkingDirectory {
     }
 };
 
-// A new directory under the system's temporary directory, removed with everything in it when it goes.
-struct TemporaryDirectory {
+// A new directory under the system's temporary directory. When it goes, it waits for the studio's running file job,
+// so no job writes into it afterwards, and then removes it with everything in it.
+class TemporaryDirectory {
+    Studio& studio_;
+
+public:
     std::filesystem::path path;
-    TemporaryDirectory() {
+
+    explicit TemporaryDirectory(Studio& studio) : studio_(studio) {
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         path = std::filesystem::temp_directory_path() /
             ("rvis-studio-check-" + std::to_string(stamp) + "-" + std::to_string(std::random_device()()));
@@ -1631,6 +1639,7 @@ struct TemporaryDirectory {
         std::filesystem::create_directories(path);
     }
     ~TemporaryDirectory() {
+        if (studio_.file_operation != FileOperation::None) studio_.file_job.wait();
         std::error_code ignored;
         std::filesystem::remove_all(path, ignored);
     }
@@ -1645,6 +1654,245 @@ void ask_with(Studio& studio, int key, int mods, const char* failure) {
     draw(studio);
 }
 
+// Replaces the open question's query with a text, as Ctrl+A and typing do, and draws the frame that shows its rows.
+void replace_query(Studio& studio, const char32_t* text) {
+    QuickPickInput select;
+    select.pointer.ctrl = true;
+    select.keys = {QuickPickKey::A};
+    studio.workbench.input_quick_pick(select);
+    studio.workbench.input_quick_pick({{}, text});
+    draw(studio);
+}
+
+// The same, then Enter in the frame after.
+void retype(Studio& studio, const char32_t* text) {
+    replace_query(studio, text);
+    studio.workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+    draw(studio);
+}
+
+// The reason that disables the open question's accept row for its query, or empty while it is enabled.
+std::string accept_refusal(Studio& studio) {
+    const auto rows = studio.prompt.items(studio.workbench.quick_pick_query());
+    check(rows.size() == 1 && rows[0].id == "accept", "Files: the path question has no accept row");
+    return rows[0].enabled ? std::string() : std::string(rows[0].disabled_reason);
+}
+
+// Asks the window to close as GLFW does: it sets the flag, then calls the close callback.
+void request_close(GLFWwindow* window) {
+    const auto close = installed(window, glfwSetWindowCloseCallback);
+    glfwSetWindowShouldClose(window, GLFW_TRUE);
+    close(window);
+}
+
+bool has_temporary_file(const std::filesystem::path& directory) {
+    for (const auto& entry : std::filesystem::directory_iterator(directory))
+        if (entry.path().extension() == ".tmp") return true;
+    return false;
+}
+
+// Turns a saved file into a folder of the same name, so the next save to it fails.
+void block(const std::filesystem::path& file) {
+    std::filesystem::remove(file);
+    std::filesystem::create_directory(file);
+}
+
+// Exit. Exit and a request to close the window close an unmodified document at once. With unsaved changes they ask
+// Save, Don't Save or Cancel, once while the question is open: Save closes after the save succeeded, a failed save
+// keeps the window open, Don't Save closes, and Cancel or Escape keep it open. A request made while a file job runs
+// waits for the job's completion.
+void check_exit(Studio& studio, GLFWwindow* window, const std::filesystem::path& dir) {
+    auto& workbench = studio.workbench;
+    auto& actions = studio.actions;
+    const auto& undo = studio.undo;
+    const auto closing = [&] { return glfwWindowShouldClose(window) == GLFW_TRUE; };
+    const auto keep_open = [&] { glfwSetWindowShouldClose(window, GLFW_FALSE); };
+    check(!undo.modified() && !closing(), "Exit: the document has unsaved changes");
+    request_close(window);
+    check(closing() && !studio.prompt.active(), "Exit: closing an unmodified document asked or did not close");
+    keep_open();
+    check(actions.invoke("studio.exit") && closing() && !studio.prompt.active(),
+        "Exit: Exit of an unmodified document asked or did not close");
+    keep_open();
+    draw(studio);
+
+    check(actions.invoke(add_object_operator) && undo.modified(), "Exit: Add Cube did not run");
+    request_close(window);
+    check(!closing() && studio.prompt.active() && studio.prompt.prompt().placeholder == "Save changes to draft?",
+        "Exit: closing with unsaved changes did not ask about the named document");
+    draw(studio);
+    const auto session = workbench.quick_pick_session();
+    request_close(window);
+    draw(studio);
+    check(!closing() && studio.prompt.active() && workbench.quick_pick_session() == session,
+        "Exit: a second close request asked again or closed");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio);
+    check(!closing() && !studio.prompt.active() && undo.modified(), "Exit: Escape closed or changed the document");
+    request_close(window);
+    draw(studio);
+    choose(studio, "Cancel");
+    check(!closing() && !studio.prompt.active() && undo.modified(), "Exit: Cancel closed");
+    check(actions.invoke("studio.exit") && studio.prompt.active() && !closing(),
+        "Exit: Exit with unsaved changes did not ask");
+    draw(studio);
+    choose(studio, "Don't Save");
+    check(closing() && undo.modified(), "Exit: Don't Save did not close");
+    keep_open();
+    request_close(window);
+    draw(studio);
+    choose(studio, "Save");
+    check(!closing() && studio.file_operation == FileOperation::Save, "Exit: Save closed before the save completed");
+    finish_file_job(studio, "Exit: the save did not complete");
+    check(closing() && !undo.modified(), "Exit: the completed save did not close");
+    keep_open();
+    draw(studio);
+
+    // A failed save keeps the window open and says why.
+    const auto doomed = dir / "doomed-exit.rvis-project";
+    check(studio.save_as(doomed), "Exit: save_as() did not start");
+    finish_file_job(studio, "Exit: the save to doomed-exit did not complete");
+    block(doomed);
+    check(actions.invoke(add_object_operator) && undo.modified(), "Exit: Add Cube did not run again");
+    request_close(window);
+    draw(studio);
+    choose(studio, "Save");
+    finish_file_job(studio, "Exit: the failing save did not complete");
+    check(!closing() && undo.modified() && studio.alert.rfind("Could not save doomed-exit.rvis-project: ", 0) == 0,
+        "Exit: a failed save closed or did not say why");
+
+    // A close request while a save runs waits for its completion, which closes the saved document.
+    {
+        JobGate gate(studio.jobs);
+        check(studio.save_as(dir / "waiting"), "Exit: save_as() did not start the waiting save");
+        request_close(window);
+        check(!closing() && !studio.prompt.active() && studio.close_pending,
+            "Exit: a close during a save did not wait");
+        gate.release();
+        finish_file_job(studio, "Exit: the waiting save did not complete");
+    }
+    check(closing() && !undo.modified() && !studio.close_pending,
+        "Exit: the close that waited for the save did not close");
+    keep_open();
+    studio.alert.clear();
+    draw(studio);
+}
+
+// Loads that land while the user works. A load applies when the undo state did not change while the file loaded, and
+// nothing left over from before it then edits the new document. It is refused when the document changed meanwhile.
+void check_loads(Studio& studio, std::vector<std::string>& logged, const std::filesystem::path& saved,
+        const std::string& saved_text) {
+    auto& workbench = studio.workbench;
+    auto& operators = studio.operators;
+    const auto& document = studio.document;
+    const auto& undo = studio.undo;
+    const std::string refused = "Could not open Sz\xC3\xA8ne \xE9\x9B\xAA.rvis-project because the document changed "
+        "while it was loading.";
+    auto* view = studio.viewport.view();
+    check(view && view->shown(), "Load: the viewport does not show");
+    const auto load = [&](const char* failure) {
+        check(studio.open(saved), failure);
+        finish_file_job(studio, failure);
+    };
+    load("Load: the first load did not complete");
+    studio.selection.select("cube-1");
+    draw(studio);
+
+    // A Ctrl+press that has not passed the click slop changed nothing, so the load applies and ends it: the drag that
+    // follows neither moves the loaded cube-1 nor records a step.
+    const auto at = composited(studio, project(*view, {}));
+    Rml::Dictionary parameters;
+    parameters["ctrl_key"] = 1;
+    parameters["mouse_x"] = at[0];
+    parameters["mouse_y"] = at[1];
+    view->element()->DispatchEvent("dragstart", parameters);
+    const auto generation = studio.generation;
+    load("Load: the load during a Ctrl+press did not complete");
+    check(studio.generation == generation + 1, "Load: the load during a Ctrl+press was refused");
+    parameters["mouse_x"] = at[0] + 120;
+    view->element()->DispatchEvent("drag", parameters);
+    view->element()->DispatchEvent("dragend", parameters);
+    check(transform_of(studio, "cube-1") == Transform{} && !undo.can_undo() && !undo.modified(),
+        "Load: the Ctrl+drag moved the loaded cube-1 after the load");
+    draw(studio);
+    // A Ctrl+drag that moved cube-1 while the file loaded recorded a step, so the load is refused and the moved cube
+    // stays.
+    parameters["mouse_x"] = at[0];
+    view->element()->DispatchEvent("dragstart", parameters);
+    check(studio.open(saved), "Load: open() during a Ctrl+drag did not start");
+    parameters["mouse_x"] = at[0] + 60;
+    view->element()->DispatchEvent("drag", parameters);
+    const auto moved = transform_of(studio, "cube-1");
+    check(moved.translation.x > 0, "Load: the Ctrl+drag did not move cube-1");
+    finish_file_job(studio, "Load: the load during a Ctrl+drag did not complete");
+    view->element()->DispatchEvent("dragend", parameters);
+    check(studio.generation == generation + 1 && transform_of(studio, "cube-1") == moved &&
+        shows_alert(studio, refused),
+        "Load: a load that a Ctrl+drag overtook replaced the document or did not say why");
+    check(studio.actions.invoke("edit.undo") && transform_of(studio, "cube-1") == Transform{} && !undo.modified(),
+        "Load: undo did not bring cube-1 back");
+    draw(studio);
+
+    // A group opened before the load started has not changed the undo state since, so the load applies and discards
+    // the group.
+    operators.begin_group("Check group");
+    check(bool(operators.run(rename_object_operator, {{"object", std::string("cube-1")}, {"name", std::string("G")}})),
+        "Load: the rename in the group did not run");
+    load("Load: the load in the group did not complete");
+    operators.end_group();
+    check(name_of(studio, "cube-1") == "W\xC3\xBCrfel" && !undo.can_undo() && !undo.modified(),
+        "Load: the open undo group survived the load");
+    // A group opened while the file loads changed the undo state, so the load is refused.
+    const auto replaced = studio.generation;
+    check(studio.open(saved), "Load: open() before the group did not start");
+    operators.begin_group("Check group");
+    finish_file_job(studio, "Load: the load overtaken by a group did not complete");
+    check(studio.generation == replaced && shows_alert(studio, refused),
+        "Load: a load overtaken by a group replaced the document or did not say why");
+    operators.end_group();
+    check(!undo.can_undo() && !undo.modified(), "Load: the empty group left a step");
+    draw(studio);
+
+    // With a pending Properties draft, which the load drops.
+    auto* pending = field(studio, "inspector-location-x");
+    check(pending && pending->Focus(), "Load: Location X did not take focus");
+    pending->SetValue("7");
+    load("Load: the load with a draft did not complete");
+    auto* field_after = field(studio, "inspector-location-x");
+    check(field_after != nullptr, "Load: the pane has no Location X field");
+    Rml::Dictionary enter;
+    enter["value"] = field_after->GetValue();
+    enter["linebreak"] = true;
+    field_after->DispatchEvent("change", enter);
+    field_after->Blur();
+    check(transform_of(studio, "cube-1") == Transform{} && !undo.can_undo(),
+        "Load: the draft was committed after the load");
+    // With a parameter prompt open, which the load cancels.
+    run_from_palette(studio, U"Rename Object");
+    check(studio.prompt.active(), "Load: Rename Object did not ask");
+    load("Load: the load with a prompt did not complete");
+    check(!studio.prompt.active() && !workbench.quick_pick_open(), "Load: the prompt survived the load");
+    // A listener that throws during the load's replace shows as the alert and the log, and the frame goes on.
+    const auto token = document.subscribe([](const DocumentChange&) {
+        throw std::runtime_error("The check listener failed");
+    });
+    const auto loaded = studio.generation;
+    check(studio.open(saved), "Load: open() with a throwing listener did not start");
+    try {
+        finish_file_job(studio, "Load: the load with a throwing listener did not complete");
+    } catch (const std::exception&) {
+        document.unsubscribe(token);
+        throw;
+    }
+    document.unsubscribe(token);
+    check(write_project(document) == saved_text && studio.path == saved && studio.generation == loaded + 1 &&
+        shows_alert(studio, "The check listener failed. The change was made, and the undo history was cleared."),
+        "Load: a listener that threw during the load did not show as the alert");
+    expect_logged(logged, "A command failed: The check listener failed",
+        "Load: the listener's exception was not logged");
+    studio.alert.clear();
+}
+
 // 15. Files. New, Open, Save and Save As, from Studio::open() and Studio::save_as(), the shortcuts, the palette, the
 // File menu and their Quick Pick questions. Files go to a new temporary directory.
 void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& logged) {
@@ -1656,17 +1904,20 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
     const auto& undo = studio.undo;
     constexpr int ctrl = GLFW_MOD_CONTROL, ctrl_shift = GLFW_MOD_CONTROL | GLFW_MOD_SHIFT;
     using Objects = std::vector<std::string>;
-    TemporaryDirectory directory;
+    TemporaryDirectory directory(studio);
     const auto& dir = directory.path;
     studio.alert.clear();
     draw(studio);
 
-    // The commands are in the palette and the File menu.
+    // The commands are actions in the palette and the File menu. None of them, and none of their questions, is an
+    // operator.
     const auto palette = actions.actions_at("palette");
     const auto file_menu = actions.actions_at("menubar.file");
     for (const char* id : {new_action, open_action, save_action, save_as_action})
         check(palette_lists(palette, id) && palette_lists(file_menu, id),
             "Files: New, Open, Save and Save As are not all in the palette and the File menu");
+    for (const auto& described : operators.list())
+        check(described.id.rfind("studio.", 0) != 0, "Files: the studio registered an operator");
     click(studio, workbench.bounds(menu_bar_title("file")));
     check(studio.menu && workbench.quick_pick_bounds(open_action).height > 0 &&
         workbench.quick_pick_bounds(save_as_action).height > 0 && workbench.quick_pick_bounds("studio.exit").height > 0,
@@ -1674,15 +1925,16 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
     workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
     draw(studio);
 
-    // New with unsaved changes asks Save, Don't Save or Cancel. Escape and Cancel change nothing, and Don't Save
-    // empties the document.
+    // New with unsaved changes asks Save, Don't Save or Cancel about the named document. Escape and Cancel change
+    // nothing, and Don't Save empties the document.
     check(actions.invoke(add_object_operator) && undo.modified(), "Files: the document has no unsaved change");
     const auto objects = document.objects();
     const auto generation = studio.generation;
     ask_with(studio, GLFW_KEY_N, ctrl, "Files: Ctrl+N with unsaved changes did not ask");
-    check(workbench.quick_pick_bounds("Save").height > 0 && workbench.quick_pick_bounds("Don't Save").height > 0 &&
+    check(studio.prompt.prompt().placeholder == "Save changes to Untitled?" &&
+        workbench.quick_pick_bounds("Save").height > 0 && workbench.quick_pick_bounds("Don't Save").height > 0 &&
         workbench.quick_pick_bounds("Cancel").height > 0,
-        "Files: the question does not offer Save, Don't Save and Cancel");
+        "Files: the question does not name the document or offer Save, Don't Save and Cancel");
     workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
     draw(studio);
     check(!studio.prompt.active() && !workbench.quick_pick_open() && document.objects() == objects &&
@@ -1716,6 +1968,9 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
             studio.file_operation == FileOperation::Save, "Files: save_as() did not start a save");
         check(file_actions_disabled(studio), "Files: the file commands are not disabled while a save runs");
         check(!studio.open(saved) && !studio.save_as(saved), "Files: a second file job started while a save runs");
+        // Ctrl+S while the save runs says why it waits.
+        check(studio.shortcut(GLFW_KEY_S, GLFW_PRESS, ctrl) && studio.alert == "A file operation is in progress.",
+            "Files: Ctrl+S during a save did not say why it waits");
         draw(studio);
         check(workbench.bounds(status_control_id("studio.file-job")).width > 0,
             "Files: the status bar does not show the running save");
@@ -1725,6 +1980,10 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
     check(studio.path == saved && fs::is_regular_file(saved) && !undo.modified() &&
         workbench.bounds(status_control_id("studio.file-job")).width == 0,
         "Files: the save did not set the path, write the file and mark the document saved");
+    check(shows_alert(studio, "A file operation is in progress."),
+        "Files: the completed save cleared an alert that was not its own");
+    studio.alert.clear();
+    draw(studio);
     check(shows_title(studio, window, saved_title), "Files: the title does not show the saved file's name");
     check(studio.shortcut(GLFW_KEY_N, GLFW_PRESS, ctrl) && !studio.prompt.active() && document.objects().empty() &&
         studio.path.empty() && !undo.modified(), "Files: Ctrl+N without unsaved changes asked or did not run");
@@ -1789,19 +2048,24 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
     check(actions.invoke("edit.undo") && !undo.modified(), "Stale save: undo did not remove the cube");
     draw(studio);
 
-    // Open a newer file, or a damaged one. The alert says why, and the document, its undo state and title stay.
+    // Open a newer file, or a damaged one, with the marker showing and both undo and redo available. The alert says
+    // why, and the document, its undo and redo steps, its path and its title stay.
+    check(actions.invoke(add_object_operator) && actions.invoke(add_object_operator) && actions.invoke("edit.undo") &&
+        undo.can_undo() && undo.can_redo() && undo.modified(), "Open a newer file: no undo and redo steps");
     write_file(dir / "newer.rvis-project", R"({"format": "rmlui-visual-project", "version": 2, "objects": []})");
     write_file(dir / "damaged.rvis-project", R"({"format": "rmlui-visual-project", "version": )");
     for (const char* name : {"newer.rvis-project", "damaged.rvis-project"}) {
         const auto text = write_project(document);
         const auto state = undo.state();
+        const std::string undo_label(undo.undo_label()), redo_label(undo.redo_label());
         const auto title = studio.document_title();
         const auto replaced = studio.generation;
         check(studio.open(dir / name), "Open a newer file: open() did not start");
         finish_file_job(studio, "Open a newer file: the load did not complete");
-        check(write_project(document) == text && undo.state() == state && studio.document_title() == title &&
-            studio.generation == replaced && studio.path == stale,
-            "Open a newer file: the refused load changed the document");
+        check(write_project(document) == text && undo.state() == state && undo.undo_label() == undo_label &&
+            undo.redo_label() == redo_label && undo.can_redo() && studio.document_title() == title &&
+            title.rfind(unsaved_marker, 0) == 0 && studio.generation == replaced && studio.path == stale,
+            "Open a newer file: the refused load changed the document, its steps, its path or its title");
         draw(studio);
         check(shows_title(studio, window, title), "Open a newer file: the title changed");
     }
@@ -1812,8 +2076,10 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
     draw(studio);
     check(shows_alert(studio, "Could not open newer.rvis-project: The project needs a newer version: 2."),
         "Open a newer file: the alert does not say that the file needs a newer version");
+    check(actions.invoke("edit.undo") && !undo.modified(), "Open a newer file: undo did not reach the saved state");
 
-    // A save that fails leaves the path and the saved state, and says why.
+    // A save that fails leaves the path and the saved state, says why and leaves no temporary file. The next save
+    // that succeeds takes its alert away.
     fs::create_directories(dir / "blocked.rvis-project");
     check(actions.invoke(add_object_operator) && undo.modified(),
         "Files: Add Cube did not run before the failing save");
@@ -1822,31 +2088,66 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
     check(studio.path == stale && undo.modified() &&
         studio.alert.rfind("Could not save blocked.rvis-project: Cannot write the project file: ", 0) == 0,
         "Files: a failed save changed the path or the saved state, or did not say why");
+    check(!has_temporary_file(dir), "Files: a failed save left a temporary file");
     draw(studio);
 
-    // Save As from the Quick Pick resolves a relative path against the working directory and appends the extension.
     {
         WorkingDirectory working(dir);
+        // Save As starts from the document's path. A relative path resolves against the working directory, and the
+        // extension is appended.
         ask_with(studio, GLFW_KEY_S, ctrl_shift, "Save As: Ctrl+Shift+S did not ask for a path");
-        check(workbench.quick_pick_bounds("accept").height > 0, "Save As: the path question has no accept row");
-        answer(studio, U"relative");
+        check(workbench.quick_pick_query() == stale.u8string(), "Save As: the question does not start from the path");
+        retype(studio, U"relative");
         check(studio.file_operation == FileOperation::Save, "Save As: the answer did not start a save");
         finish_file_job(studio, "Save As: the save did not complete");
         check(studio.path == dir / "relative.rvis-project" && fs::is_regular_file(studio.path) && !undo.modified(),
             "Save As: the relative path did not resolve against the working directory");
+        check(studio.alert.empty(), "Save As: the successful save left the failed save's alert");
 
-        // An existing file asks Replace or Cancel. Escape writes nothing, and Replace writes it.
+        // A folder or a path without a file name keeps the question open with the reason on its accept row.
         ask_with(studio, GLFW_KEY_S, ctrl_shift, "Save As: Ctrl+Shift+S did not ask again");
-        answer(studio, U"stale");
-        check(studio.prompt.active() && workbench.quick_pick_bounds("Replace").height > 0 &&
-            workbench.quick_pick_bounds("Cancel").height > 0 && studio.file_operation == FileOperation::None,
-            "Save As: an existing file did not ask Replace or Cancel");
+        replace_query(studio, U"blocked");
+        check(accept_refusal(studio) == "blocked.rvis-project is a folder.", "Save As: a folder was not refused");
+        workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+        draw(studio);
+        check(studio.prompt.active() && studio.file_operation == FileOperation::None,
+            "Save As: Enter on a refused path ended the question or saved");
+        replace_query(studio, U"sub/");
+        check(accept_refusal(studio) == "Type a file name.", "Save As: a path without a file name was not refused");
+        replace_query(studio, U"\"\"");
+        check(accept_refusal(studio) == "Type a file name.", "Save As: an empty quoted path was not refused");
         workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
         draw(studio);
-        check(!studio.prompt.active() && studio.file_operation == FileOperation::None &&
-            studio.path == dir / "relative.rvis-project", "Save As: Escape on Replace or Cancel saved");
-        ask_with(studio, GLFW_KEY_S, ctrl_shift, "Save As: Ctrl+Shift+S did not ask a third time");
-        answer(studio, U"stale");
+
+        // An existing file asks Replace or Cancel, naming it. Escape, Cancel and another picker write nothing, and
+        // Replace writes it.
+        const auto relative = studio.path;
+        const auto ask_replace = [&](const char* failure) {
+            ask_with(studio, GLFW_KEY_S, ctrl_shift, failure);
+            retype(studio, U"stale");
+            check(studio.prompt.active() && studio.prompt.prompt().placeholder == "Do you want to replace "
+                "stale.rvis-project?" && workbench.quick_pick_bounds("Replace").height > 0 &&
+                workbench.quick_pick_bounds("Cancel").height > 0 && studio.file_operation == FileOperation::None,
+                failure);
+        };
+        ask_replace("Save As: an existing file did not ask Replace or Cancel");
+        workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+        draw(studio);
+        check(!studio.prompt.active() && studio.file_operation == FileOperation::None && studio.path == relative,
+            "Save As: Escape on Replace or Cancel saved");
+        ask_replace("Save As: an existing file did not ask again");
+        choose(studio, "Cancel");
+        check(!studio.prompt.active() && studio.file_operation == FileOperation::None && studio.path == relative,
+            "Save As: Cancel saved");
+        ask_replace("Save As: an existing file did not ask a third time");
+        studio.open_palette();
+        draw(studio);
+        check(!studio.prompt.active(), "Save As: the palette did not replace Replace or Cancel");
+        workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+        draw(studio);
+        check(studio.file_operation == FileOperation::None && studio.path == relative,
+            "Save As: the replaced question saved");
+        ask_replace("Save As: an existing file did not ask a fourth time");
         choose(studio, "Replace");
         finish_file_job(studio, "Save As: Replace did not save");
         check(studio.path == stale && write_project(load_project(stale)) == write_project(document),
@@ -1854,6 +2155,8 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
 
         // Escape on the path question, or another picker over it, opens nothing.
         ask_with(studio, GLFW_KEY_O, ctrl, "Open: Ctrl+O did not ask for a path");
+        replace_query(studio, U"blocked.rvis-project");
+        check(accept_refusal(studio) == "blocked.rvis-project is a folder.", "Open: a folder was not refused");
         workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
         draw(studio);
         check(!studio.prompt.active() && studio.file_operation == FileOperation::None, "Open: Escape started a load");
@@ -1866,14 +2169,28 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
         draw(studio);
         check(studio.file_operation == FileOperation::None, "Open: the replaced question started a load");
 
-        // Open from the Quick Pick with unsaved changes asks after the path. Save saves the open document first, then
-        // opens the file.
+        // Open with unsaved changes asks after the path. Another picker over the question opens nothing.
         check(actions.invoke(add_object_operator) && undo.modified(), "Open: Add Cube did not run");
         const auto changed = write_project(document);
-        ask_with(studio, GLFW_KEY_O, ctrl, "Open: Ctrl+O did not ask a third time");
-        answer(studio, U"Szène 雪.rvis-project");
-        check(studio.prompt.active() && workbench.quick_pick_bounds("Don't Save").height > 0,
-            "Open: unsaved changes did not ask Save, Don't Save or Cancel after the path");
+        const auto open_saved = [&](const char* failure) {
+            ask_with(studio, GLFW_KEY_O, ctrl, failure);
+            answer(studio, U"Szène 雪.rvis-project");
+            check(studio.prompt.active() && studio.prompt.prompt().placeholder == "Save changes to stale?" &&
+                workbench.quick_pick_bounds("Don't Save").height > 0, failure);
+        };
+        open_saved("Open: unsaved changes did not ask about the named document after the path");
+        studio.open_palette();
+        draw(studio);
+        check(!studio.prompt.active(), "Open: the palette did not replace Save, Don't Save or Cancel");
+        workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+        draw(studio);
+        check(studio.file_operation == FileOperation::None && write_project(document) == changed,
+            "Open: the replaced question saved or opened");
+        // The path resolved when it was answered, so a later change of the working directory does not move it. Save
+        // saves the open document first, then opens the file.
+        open_saved("Open: unsaved changes did not ask again");
+        fs::create_directories(dir / "sub");
+        fs::current_path(dir / "sub");
         choose(studio, "Save");
         check(studio.file_operation == FileOperation::Save, "Open: Save did not start a save");
         finish_file_job(studio, "Open: the save before the load did not complete");
@@ -1882,11 +2199,42 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
         check(write_project(load_project(stale)) == changed && studio.path == saved &&
             write_project(document) == saved_text && !undo.modified(),
             "Open: Save did not save the changes and then open the chosen file");
+        fs::current_path(dir);
+
+        // A failed save aborts the Open that waited for it.
+        const auto doomed = dir / "doomed.rvis-project";
+        check(studio.save_as(doomed), "Open: save_as() did not start");
+        finish_file_job(studio, "Open: the save to doomed did not complete");
+        block(doomed);
+        check(actions.invoke(add_object_operator) && undo.modified(), "Open: Add Cube did not run again");
+        const auto kept = write_project(document);
+        ask_with(studio, GLFW_KEY_O, ctrl, "Open: Ctrl+O did not ask a fourth time");
+        answer(studio, U"Szène 雪.rvis-project");
+        choose(studio, "Save");
+        finish_file_job(studio, "Open: the failing save did not complete");
+        check(studio.file_operation == FileOperation::None && studio.path == doomed && undo.modified() &&
+            write_project(document) == kept && studio.alert.rfind("Could not save doomed.rvis-project: ", 0) == 0,
+            "Open: a failed save did not abort the Open, or did not say why");
+        check(studio.open(saved), "Open: open() did not start after the failed save");
+        finish_file_job(studio, "Open: the load after the failed save did not complete");
+
+        // New → Save → Save As: an untitled document asks for a path, saves, and then starts the new document.
+        check(actions.invoke(new_action) && studio.path.empty() && actions.invoke(add_object_operator),
+            "New: New or Add Cube did not run");
+        ask_with(studio, GLFW_KEY_N, ctrl, "New: Ctrl+N with unsaved changes did not ask");
+        choose(studio, "Save");
+        check(studio.prompt.active() && workbench.quick_pick_query().empty() &&
+            workbench.quick_pick_bounds("accept").height > 0,
+            "New: Save of an untitled document did not ask for a path");
+        answer(studio, U"chain");
+        finish_file_job(studio, "New: the save before New did not complete");
+        check(document.objects().empty() && studio.path.empty() && !undo.modified() &&
+            load_project(dir / "chain.rvis-project").objects().size() == 1,
+            "New: the save did not continue with an empty untitled document");
     }
 
     // Save of an untitled document asks for a path, as Save As does.
-    check(actions.invoke(new_action) && studio.path.empty() && actions.invoke(add_object_operator),
-        "Save: New or Add Cube did not run");
+    check(actions.invoke(add_object_operator), "Save: Add Cube did not run");
     draw(studio);
     ask_with(studio, GLFW_KEY_S, ctrl, "Save: Ctrl+S on an untitled document did not ask for a path");
     workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
@@ -1912,81 +2260,34 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
     finish_file_job(studio, "Save: the save did not complete");
     check(!undo.modified() && shows_title(studio, window, "$(add) box"), "Save: Ctrl+S did not save");
 
-    // Loads that land while the user works. Each opens the saved file, whose cube-1 sits at the origin.
-    auto* view = studio.viewport.view();
-    check(view && view->shown(), "Load: the viewport does not show");
-    check(studio.open(saved), "Load: open() did not start");
-    finish_file_job(studio, "Load: the load did not complete");
+    // Save commits a focused field's draft first, and a refused draft aborts the save with its reason.
+    const auto draft = dir / "draft.rvis-project";
+    check(studio.open(saved), "Draft: open() did not start");
+    finish_file_job(studio, "Draft: the load did not complete");
+    check(studio.save_as(draft), "Draft: save_as() did not start");
+    finish_file_job(studio, "Draft: the save did not complete");
     studio.selection.select("cube-1");
     draw(studio);
-    // During a Ctrl+drag, which the load ends, so the loaded cube-1 does not move and no step is recorded.
-    const auto at = composited(studio, project(*view, {}));
-    Rml::Dictionary parameters;
-    parameters["ctrl_key"] = 1;
-    parameters["mouse_x"] = at[0];
-    parameters["mouse_y"] = at[1];
-    view->element()->DispatchEvent("dragstart", parameters);
-    parameters["mouse_x"] = at[0] + 60;
-    view->element()->DispatchEvent("drag", parameters);
-    check(transform_of(studio, "cube-1").translation.x > 0, "Load: the Ctrl+drag did not move cube-1");
-    check(studio.open(saved), "Load: open() during the Ctrl+drag did not start");
-    finish_file_job(studio, "Load: the load during the Ctrl+drag did not complete");
-    parameters["mouse_x"] = at[0] + 120;
-    view->element()->DispatchEvent("drag", parameters);
-    view->element()->DispatchEvent("dragend", parameters);
-    check(transform_of(studio, "cube-1") == Transform{} && !undo.can_undo() && !undo.modified(),
-        "Load: the Ctrl+drag moved the loaded cube-1 after the load");
-    draw(studio);
-    // While an undo group is open, which the load discards.
-    operators.begin_group("Check group");
-    check(bool(operators.run(rename_object_operator, {{"object", std::string("cube-1")}, {"name", std::string("G")}})),
-        "Load: the rename in the group did not run");
-    check(studio.open(saved), "Load: open() in the group did not start");
-    finish_file_job(studio, "Load: the load in the group did not complete");
-    operators.end_group();
-    check(name_of(studio, "cube-1") == "W\xC3\xBCrfel" && !undo.can_undo() && !undo.modified(),
-        "Load: the open undo group survived the load");
-    // With a pending Properties draft, which the load drops.
-    draw(studio);
-    auto* pending = field(studio, "inspector-location-x");
-    check(pending && pending->Focus(), "Load: Location X did not take focus");
-    pending->SetValue("7");
-    check(studio.open(saved), "Load: open() with a draft did not start");
-    finish_file_job(studio, "Load: the load with a draft did not complete");
-    auto* replaced = field(studio, "inspector-location-x");
-    check(replaced != nullptr, "Load: the pane has no Location X field");
-    Rml::Dictionary enter;
-    enter["value"] = replaced->GetValue();
-    enter["linebreak"] = true;
-    replaced->DispatchEvent("change", enter);
-    replaced->Blur();
-    check(transform_of(studio, "cube-1") == Transform{} && !undo.can_undo(),
-        "Load: the draft was committed after the load");
-    // With a parameter prompt open, which the load cancels.
-    run_from_palette(studio, U"Rename Object");
-    check(studio.prompt.active(), "Load: Rename Object did not ask");
-    check(studio.open(saved), "Load: open() with a prompt did not start");
-    finish_file_job(studio, "Load: the load with a prompt did not complete");
-    check(!studio.prompt.active() && !workbench.quick_pick_open(), "Load: the prompt survived the load");
-    // A listener that throws during the load's replace shows as the alert and the log, and the frame goes on.
-    const auto token = document.subscribe([](const DocumentChange&) {
-        throw std::runtime_error("The check listener failed");
-    });
-    const auto loaded = studio.generation;
-    check(studio.open(saved), "Load: open() with a throwing listener did not start");
-    try {
-        finish_file_job(studio, "Load: the load with a throwing listener did not complete");
-    } catch (const std::exception&) {
-        document.unsubscribe(token);
-        throw;
-    }
-    document.unsubscribe(token);
-    check(write_project(document) == saved_text && studio.path == saved && studio.generation == loaded + 1 &&
-        shows_alert(studio, "The check listener failed. The change was made, and the undo history was cleared."),
-        "Load: a listener that threw during the load did not show as the alert");
-    expect_logged(logged, "A command failed: The check listener failed",
-        "Load: the listener's exception was not logged");
+    auto* location = field(studio, "inspector-location-x");
+    check(location && location->Focus(), "Draft: Location X did not take focus");
+    location->SetValue("7");
+    check(studio.shortcut(GLFW_KEY_S, GLFW_PRESS, ctrl) && studio.file_operation == FileOperation::Save &&
+        transform_of(studio, "cube-1").translation.x == 7, "Draft: Ctrl+S did not commit the draft and save");
+    finish_file_job(studio, "Draft: the save with the draft did not complete");
+    const auto drafted = load_project(draft);
+    check(std::get<Transform>(*drafted.get("cube-1", object_transform_property)).translation.x == 7 &&
+        !undo.modified(), "Draft: the file does not hold the committed draft");
+    location = field(studio, "inspector-location-x");
+    check(location && location->Focus(), "Draft: Location X did not take focus again");
+    location->SetValue("abc");
+    check(studio.shortcut(GLFW_KEY_S, GLFW_PRESS, ctrl) && studio.file_operation == FileOperation::None &&
+        studio.alert == "Enter a finite number." && write_project(load_project(draft)) == write_project(drafted),
+        "Draft: a refused draft did not abort the save with its reason");
     studio.alert.clear();
+    draw(studio);
+
+    check_exit(studio, window, dir);
+    check_loads(studio, logged, saved, saved_text);
     expect_settles(studio, "Files: the studio did not idle after the file steps");
 }
 

@@ -38,10 +38,6 @@ inline constexpr auto new_action = "studio.new";          // Ctrl+N
 inline constexpr auto open_action = "studio.open";        // Ctrl+O, prompts for a path
 inline constexpr auto save_action = "studio.save";        // Ctrl+S, Save As without a path
 inline constexpr auto save_as_action = "studio.save_as";  // Ctrl+Shift+S, prompts for a path
-// The questions that New, Open and Save As ask in the Quick Pick: Save, Don't Save or Cancel for unsaved changes, and
-// Replace or Cancel for an existing file. They have no placements.
-inline constexpr auto unsaved_changes_action = "studio.unsaved_changes";
-inline constexpr auto replace_file_action = "studio.replace_file";
 
 // The file job that runs. There is at most one at a time.
 enum class FileOperation { None, Save, Open };
@@ -150,6 +146,12 @@ struct Studio {
     FileOperation file_operation = FileOperation::None;
     // The document title that the last frame showed in the command center and set as the window title.
     std::string caption;
+    // A close request made while a file job ran, which its completion makes again.
+    bool close_pending = false;
+    // Whether Exit's question about unsaved changes is open, so another close request does not ask again.
+    bool exit_question = false;
+    // The alert of the last failed save, which the next successful save clears while it still shows.
+    std::string file_alert;
     SceneModule scene;
     InspectorModule inspector;
     ViewportModule viewport;
@@ -189,17 +191,19 @@ struct Studio {
     LoopDecision next_step(bool drawn, bool empty) const;
     // The GlfwInputOptions::key handler. Ctrl+Z runs edit.undo, Ctrl+Shift+Z edit.redo, Ctrl+N New, Ctrl+O Open, Ctrl+S
     // Save and Ctrl+Shift+S Save As, and Ctrl+Shift+P opens the Command Palette. The actions run through the prompt's
-    // guard, so an exception shows as the alert. Returns true for those keys.
+    // guard, so an exception shows as the alert, and a file command that waits for a running file job shows why.
+    // Returns true for those keys.
     bool shortcut(int key, int action, int mods);
     // Captures the palette actions with the selected object as their item and opens them in Quick Pick.
     void open_palette();
-    // Start a load or a save of a file and return true, or return false and start nothing while a file job runs or for
-    // a path without a file name. A relative path resolves against the working directory, and save_as() appends project_extension
-    // to a path without it. Neither asks anything: the Open and Save As actions call them after their questions.
-    // The load's completion replaces the document, sets path, increments generation and prunes the selection. The
-    // save's completion sets path and marks the undo state that the save copied as saved, unless the document was
-    // replaced meanwhile. A failure shows "Could not open <file>: <reason>" or "Could not save <file>: <reason>" as the
-    // alert and changes nothing.
+    // Start a load or a save of a file and return true, or return false and start nothing while a file job runs, for a
+    // path without a file name, or, for save_as(), when the draft of a focused field is refused (its reason shows as
+    // the alert). A relative path resolves against the working directory, and save_as() appends project_extension to
+    // a path without it. Neither asks anything: the Open and Save As actions call them after their questions.
+    // The load's completion replaces the document, sets path, increments generation and prunes the selection, unless
+    // the document changed while the file loaded. The save's completion sets path and marks the undo state that the
+    // save copied as saved, unless the document was replaced meanwhile. A refused load or a failed one or save shows
+    // its reason as the alert and changes nothing.
     bool open(const std::filesystem::path& file);
     bool save_as(const std::filesystem::path& file);
     // The file's name without its extension, or "Untitled", after "● " while the document has unsaved changes.

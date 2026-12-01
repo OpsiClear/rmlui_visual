@@ -13,6 +13,7 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Factory.h>
 #include <RmlUi/Core/Log.h>
 #include <RmlUi/Core/StyleSheetContainer.h>
@@ -23,13 +24,17 @@
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <functional>
+#include <initializer_list>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace rmlui_visual {
 namespace {
@@ -126,6 +131,9 @@ std::unordered_map<GLFWwindow*, WindowWake>& window_wakes() {
     return wakes;
 }
 
+void request_exit(Studio& studio);
+void close_requested(GLFWwindow* window);
+
 // A window event asks for a frame and posts an empty event, so a loop that waits for events returns and draws it even
 // when GLFW reports the event from inside the wait.
 template <auto Previous, class... Args>
@@ -149,7 +157,7 @@ void install_window_wakes(Studio& studio) {
     wake.scale = glfwSetWindowContentScaleCallback(window, wake_on<&WindowWake::scale, float, float>);
     wake.focus = glfwSetWindowFocusCallback(window, wake_on<&WindowWake::focus, int>);
     // A close request that Windows sends as a message does not end a wait by itself.
-    wake.close = glfwSetWindowCloseCallback(window, wake_on<&WindowWake::close>);
+    wake.close = glfwSetWindowCloseCallback(window, close_requested);
 }
 
 void remove_window_wakes(Studio& studio) {
@@ -237,7 +245,7 @@ void add_studio_actions(Studio& studio) {
         return translate && *translate ? (*translate)(english) : std::string(english);
     };
     actions.add({exit_action, "Exit", "File", "", "", {{"menubar.file", 9, 0}}},
-        [&studio] { glfwSetWindowShouldClose(studio.window, GLFW_TRUE); });
+        [&studio] { request_exit(studio); });
     actions.add({commands_action, "Command Palette...", "View", "Ctrl+Shift+P", "", {{"menubar.view", 0, 0}}},
         [&studio] { studio.open_palette(); });
     const auto side_bar = [&](const char* id, const char* title, ViewArea area, int order) {
@@ -316,14 +324,21 @@ void report(Studio& studio, const OperatorResult& result) {
     ++studio.reports;
 }
 
+// Invokes a captured action through the prompt's guard and shows its outcome. An action that ran keeps a refusal that
+// it showed itself, as a file command does when a draft or a running job stops it.
+void invoke(Studio& studio, const ActionTarget& target) {
+    const auto reports = studio.reports;
+    const auto result = studio.prompt.invoke(studio.actions, target);
+    if (!result || studio.reports == reports) report(studio, result);
+}
+
 // Runs an action from a shortcut, the toolbar or the status bar through the prompt's guard, so an exception from it or
 // from a document listener becomes the alert instead of reaching the frame loop. An action that is not available, as
 // Undo is with nothing to undo, does nothing, as its key does in VS Code.
 void run_action(Studio& studio, std::string_view id) {
     const auto status = studio.actions.status(id);
     if (!status.visible || !status.enabled) return;
-    if (const auto target = studio.actions.capture_action(id))
-        report(studio, studio.prompt.invoke(studio.actions, *target));
+    if (const auto target = studio.actions.capture_action(id)) invoke(studio, *target);
 }
 
 // Runs the toolbar's and the title bar's commands before the controller's dispatch would run them unguarded. A command
@@ -365,6 +380,8 @@ void ask(Studio& studio) {
     studio.menu.reset();
     workbench.open_quick_pick(studio.prompt.prompt());
     if (workbench.quick_pick_open()) {
+        if (const auto query = studio.prompt.query(); !query.empty())
+            workbench.update_quick_pick(studio.prompt.prompt(), {}, query);
         studio.prompt_session = workbench.quick_pick_session();
     } else {
         studio.prompt.cancel();
@@ -386,6 +403,25 @@ OperatorResult done() {
     OperatorResult result;
     result.done = true;
     return result;
+}
+
+// Fills the {name} fields of a translated pattern in one pass, so a sentence is translated whole and a value that
+// holds a field's name is not filled again.
+std::string fill(std::string_view pattern,
+        std::initializer_list<std::pair<std::string_view, std::string_view>> values) {
+    std::string text;
+    for (std::size_t at = 0; at < pattern.size();) {
+        const auto field = std::find_if(values.begin(), values.end(), [&](const auto& value) {
+            return pattern.compare(at, value.first.size() + 2, "{" + std::string(value.first) + "}") == 0;
+        });
+        if (field == values.end()) {
+            text += pattern[at++];
+            continue;
+        }
+        text += field->second;
+        at += field->first.size() + 2;
+    }
+    return text;
 }
 
 // Shows a reason as the alert, as a refused run does.
@@ -412,10 +448,7 @@ ActionStatus file_status(const Studio& studio) {
     return status;
 }
 
-// The polls refuse a file job while one runs, so a run that passes them always starts its job.
-void started(bool job) {
-    if (!job) throw std::logic_error("A file job is already running");
-}
+void refuse_busy(Studio& studio) { refuse(studio, file_status(studio).disabled_reason); }
 
 // The path that a question's UTF-8 answer names. Blanks around it and one pair of double quotes, as a copied Windows
 // path has, are dropped.
@@ -458,30 +491,44 @@ bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
 
 std::string file_name(const std::filesystem::path& file) { return file.filename().u8string(); }
 
-// What a file command does once its question is answered or its save completes: New, or Open of open_path. A
-// question's context carries it, since the prompt hands its run the context that begin() captured: the scope names
-// the command, the document item the file to open and the document scope the file that Replace or Cancel asks about,
-// in UTF-8. A context from elsewhere, such as the palette's, carries nothing.
-struct FileRequest {
-    std::string then, open_path, save_path;
-};
-
-ActionContext carry(const FileRequest& request) {
-    ActionContext context;
-    context.scope = request.then;
-    context.document_item = request.open_path;
-    context.document_scope = request.save_path;
-    return context;
+// The name that a question gives the document: its file's name without the extension, or "Untitled".
+std::string document_name(const Studio& studio) {
+    return studio.path.empty() ? translated(studio, "Untitled") : studio.path.stem().u8string();
 }
 
-FileRequest carried(const ActionContext& context) {
-    FileRequest request;
-    if (context.scope == new_action || context.scope == open_action) {
-        request.then = context.scope;
-        request.open_path = context.document_item;
-    }
-    request.save_path = context.document_scope;
-    return request;
+// Why a typed path names no file to open, or to save as when save is set, or an empty string. The path question shows
+// it on its accept row, so the question stays open.
+std::string path_refusal(const Studio& studio, std::string_view text, bool save) {
+    const auto target = save ? project_path(typed_path(text)) : absolute_path(typed_path(text));
+    if (target.empty()) return translated(studio, "Type a file name.");
+    std::error_code error;
+    if (std::filesystem::is_directory(target, error))
+        return fill(translated(studio, "{file} is a folder."), {{"file", file_name(target)}});
+    return {};
+}
+
+PromptQuestion path_question(const Studio& studio, std::string description, std::string query, bool save) {
+    PromptQuestion question;
+    question.parameter = {"path", std::move(description), ParameterType::String, true};
+    question.query = std::move(query);
+    question.validate = [&studio, save](const DocumentValue& value) {
+        return path_refusal(studio, std::get<std::string>(value), save);
+    };
+    return question;
+}
+
+PromptQuestion choice_question(std::string description, std::vector<std::string> choices) {
+    PromptQuestion question;
+    question.parameter = {"choice", std::move(description), ParameterType::String, true, std::nullopt,
+        std::move(choices)};
+    return question;
+}
+
+// Asks questions in the Quick Pick in place of the palette or a menu. The answers go to accept, and cancel runs when
+// the question ends without them, as when Escape or another picker ends it.
+void put(Studio& studio, std::vector<PromptQuestion> questions, std::function<void(const OperatorParams&)> accept,
+        std::function<void()> cancel = {}) {
+    if (studio.prompt.ask(std::move(questions), std::move(accept), std::move(cancel))) ask(studio);
 }
 
 // Runs a file job's completion inside drain(), which no exception may leave: one becomes the alert and the log.
@@ -491,6 +538,11 @@ void complete(Studio& studio, const std::function<void()>& completion) {
         return done();
     }, studio.context.translate);
     if (!result) report(studio, result);
+}
+
+// After a file job's completion, a close requested while the job ran is made again.
+void after_file_job(Studio& studio) {
+    if (std::exchange(studio.close_pending, false)) complete(studio, [&] { request_exit(studio); });
 }
 
 // Replaces the document, as New and a completed load do. A listener that throws leaves the document replaced, which
@@ -508,17 +560,25 @@ void replace_document(Studio& studio, Document&& next, const std::filesystem::pa
     report(studio, result);
 }
 
-void request_new(Studio& studio);
-void request_open(Studio& studio, const std::filesystem::path& file);
-
-void continue_with(Studio& studio, const FileRequest& request) {
-    if (request.then == new_action) request_new(studio);
-    else if (request.then == open_action) request_open(studio, std::filesystem::u8path(request.open_path));
+// Commits the draft of a focused field in the content, such as a Properties field, as leaving the field does, so a
+// save holds what the field shows. Returns false, with the reason shown as the alert, when the draft was refused. A
+// refusal that was queued before and not shown yet aborts the save too.
+bool commit_focused_field(Studio& studio) {
+    auto* focused = studio.content ? studio.content->GetFocusElement() : nullptr;
+    if (!dynamic_cast<Rml::ElementFormControl*>(focused)) return true;
+    focused->Blur();
+    const auto refusal = studio.inspector.take_refusal();
+    if (!refusal) return true;
+    report(studio, *refusal);
+    return false;
 }
 
+using Then = std::function<void()>;
+
 // Starts a save job, which gets a copy of the document taken now on the UI thread. Its completion marks the state the
-// copy had as saved, so edits made while the job runs stay unsaved, and then continues with the request.
-bool save_to(Studio& studio, const std::filesystem::path& file, const FileRequest& then) {
+// copy had as saved, so edits made while the job runs stay unsaved, and then runs then. A failure shows its reason,
+// which the next successful save clears unless another alert replaced it.
+bool save_to(Studio& studio, const std::filesystem::path& file, Then then) {
     if (file_busy(studio) || file.empty()) return false;
     const auto snapshot = std::make_shared<const Document>(studio.document);
     const auto state = studio.undo.state();
@@ -531,8 +591,9 @@ bool save_to(Studio& studio, const std::filesystem::path& file, const FileReques
         if (result.cancelled) return;
         complete(studio, [&] {
             if (!result.value) {
-                refuse(studio, translated(studio, "Could not save") + " " + file_name(file) + ": " +
-                    sentence(result.error));
+                studio.file_alert = fill(translated(studio, "Could not save {file}: {reason}"),
+                    {{"file", file_name(file)}, {"reason", sentence(result.error)}});
+                refuse(studio, studio.file_alert);
                 return;
             }
             // File jobs run one at a time, so no load completes while a save runs. This guards against a replace that
@@ -540,109 +601,136 @@ bool save_to(Studio& studio, const std::filesystem::path& file, const FileReques
             if (studio.generation != generation) return;
             studio.path = file;
             studio.undo.mark_saved(state);
-            studio.alert.clear();
-            continue_with(studio, then);
+            if (!studio.file_alert.empty() && studio.alert == studio.file_alert) studio.alert.clear();
+            studio.file_alert.clear();
+            if (then) then();
         });
+        after_file_job(studio);
     });
     studio.file_operation = FileOperation::Save;
     return true;
 }
 
-void request_new(Studio& studio) {
-    if (studio.undo.modified()) return begin_prompt(studio, unsaved_changes_action, carry({new_action}));
-    replace_document(studio, Document(), {});
+// Saves to a file once a focused field's draft is committed, and runs then after the save succeeded.
+void save_now(Studio& studio, const std::filesystem::path& file, Then then) {
+    if (file_busy(studio)) return refuse_busy(studio);
+    if (!commit_focused_field(studio)) return;
+    save_to(studio, file, std::move(then));
 }
 
-void request_open(Studio& studio, const std::filesystem::path& file) {
-    if (studio.undo.modified())
-        return begin_prompt(studio, unsaved_changes_action, carry({open_action, file.u8string()}));
-    started(studio.open(file));
+void ask_replace(Studio& studio, const std::filesystem::path& file, Then then) {
+    const auto replace = translated(studio, "Replace"), cancel = translated(studio, "Cancel");
+    const auto question = fill(translated(studio, "Do you want to replace {file}?"), {{"file", file_name(file)}});
+    put(studio, {choice_question(question, {replace, cancel})}, [&studio, file, then, replace](
+            const OperatorParams& answers) {
+        if (std::get<std::string>(answers.at("choice")) == replace) save_now(studio, file, then);
+    });
+}
+
+// Save As asks for a path, starting from the document's own, and asks before it replaces another existing file. The
+// path resolves against the working directory when the user answers.
+void ask_save_as(Studio& studio, Then then) {
+    put(studio, {path_question(studio, translated(studio, "The project file to save to, relative to the working "
+        "directory."), studio.path.u8string(), true)}, [&studio, then](const OperatorParams& answers) {
+        const auto file = project_path(typed_path(std::get<std::string>(answers.at("path"))));
+        std::error_code error;
+        if (!same_file(file, studio.path) && std::filesystem::exists(file, error))
+            return ask_replace(studio, file, then);
+        save_now(studio, file, then);
+    });
 }
 
 // Save writes the document's file even without changes, and asks for a path as Save As does for an untitled one.
-void request_save(Studio& studio, const FileRequest& then) {
-    if (studio.path.empty()) return begin_prompt(studio, save_as_action, carry(then));
-    started(save_to(studio, studio.path, then));
+void request_save(Studio& studio, Then then) {
+    if (studio.path.empty()) return ask_save_as(studio, std::move(then));
+    save_now(studio, studio.path, std::move(then));
 }
 
-// Save As asks before it replaces a file other than the document's own.
-void request_save_as(Studio& studio, const std::filesystem::path& typed, FileRequest then) {
-    const auto target = project_path(typed);
-    std::error_code error;
-    if (!same_file(target, studio.path) && std::filesystem::exists(target, error)) {
-        then.save_path = target.u8string();
-        return begin_prompt(studio, replace_file_action, carry(then));
+// Asks Save, Don't Save or Cancel about the document's changes before proceed replaces or closes the document. Save
+// runs again after the save succeeded, which asks again when the document changed meanwhile. ended runs first
+// whenever the question ends, answered or not.
+void ask_unsaved(Studio& studio, Then proceed, Then again, Then ended = {}) {
+    const auto save = translated(studio, "Save"), dont_save = translated(studio, "Don't Save");
+    const auto question = choice_question(fill(translated(studio, "Save changes to {file}?"),
+        {{"file", document_name(studio)}}), {save, dont_save, translated(studio, "Cancel")});
+    put(studio, {question}, [&studio, save, dont_save, proceed, again, ended](const OperatorParams& answers) {
+        if (ended) ended();
+        const auto& choice = std::get<std::string>(answers.at("choice"));
+        if (choice == save) request_save(studio, again);
+        else if (choice == dont_save) proceed();
+    }, ended);
+}
+
+void new_document(Studio& studio) { replace_document(studio, Document(), {}); }
+
+void request_new(Studio& studio) {
+    if (!studio.undo.modified()) return new_document(studio);
+    ask_unsaved(studio, [&studio] { new_document(studio); }, [&studio] { request_new(studio); });
+}
+
+void start_open(Studio& studio, const std::filesystem::path& file) {
+    if (!studio.open(file)) refuse_busy(studio);
+}
+
+void request_open(Studio& studio, const std::filesystem::path& file) {
+    if (!studio.undo.modified()) return start_open(studio, file);
+    ask_unsaved(studio, [&studio, file] { start_open(studio, file); }, [&studio, file] { request_open(studio, file); });
+}
+
+// Open asks for a path, which resolves against the working directory when the user answers, and then asks about
+// unsaved changes.
+void ask_open(Studio& studio) {
+    put(studio, {path_question(studio, translated(studio, "The project file to open, relative to the working "
+        "directory."), {}, false)}, [&studio](const OperatorParams& answers) {
+        request_open(studio, absolute_path(typed_path(std::get<std::string>(answers.at("path")))));
+    });
+}
+
+// Exit and a request to close the window. An unmodified document closes at once. Unsaved changes ask Save, Don't Save
+// or Cancel, once while the question is open: Save closes after the save succeeded, Don't Save closes, and Cancel or
+// Escape keeps the window open. A request made while a file job runs waits for the job's completion.
+void request_exit(Studio& studio) {
+    if (studio.exit_question) return;
+    if (file_busy(studio)) {
+        studio.close_pending = true;
+        return;
     }
-    started(save_to(studio, target, then));
+    if (!studio.undo.modified()) return glfwSetWindowShouldClose(studio.window, GLFW_TRUE);
+    studio.exit_question = true;
+    ask_unsaved(studio, [&studio] { glfwSetWindowShouldClose(studio.window, GLFW_TRUE); },
+        [&studio] { request_exit(studio); }, [&studio] { studio.exit_question = false; });
 }
 
-// The studio's file commands. Open, Save As and the two questions are operators whose runs change nothing in the
-// document, so the parameter prompt asks for their path or choice in the Quick Pick; each run then starts a file job
-// or asks the next question. Their polls refuse while a file job runs, and a path without a file name.
+// A close request wakes the loop. While the document has unsaved changes or a file job runs, the window stays open and
+// the request goes on as Exit does. GLFW sets the close flag before it calls this.
+void close_requested(GLFWwindow* window) {
+    const auto found = window_wakes().find(window);
+    if (found == window_wakes().end()) return;
+    auto& studio = *found->second.studio;
+    studio.woken = true;
+    glfwPostEmptyEvent();
+    if (const auto previous = found->second.close) previous(window);
+    if (!glfwWindowShouldClose(window)) return;
+    glfwSetWindowShouldClose(window, GLFW_FALSE);
+    // An exception must not leave GLFW's callback, so it shows as the alert.
+    complete(studio, [&] { request_exit(studio); });
+}
+
+// The studio's file commands, which are actions only: nothing they do is an operator, and their questions keep what
+// follows an answer in their own callbacks.
 void add_file_actions(Studio& studio) {
     auto& actions = studio.actions;
-    auto& operators = studio.operators;
     const auto text = [&studio](std::string_view english) { return translated(studio, english); };
     const auto status = [&studio] { return file_status(studio); };
-    const auto poll = [&studio, text](const Document&, const OperatorParams& params, const ActionContext&) {
-        auto status = file_status(studio);
-        const auto path = params.find("path");
-        if (status.enabled && path != params.end() &&
-                absolute_path(typed_path(std::get<std::string>(path->second))).empty()) {
-            status.enabled = false;
-            status.disabled_reason = text("Type a file name.");
-        }
-        return status;
-    };
     const auto file = text("File");
     actions.add({new_action, text("New"), file, "Ctrl+N", "", {{"menubar.file", 0, 0}, {"palette", 3, 0}}},
         [&studio] { request_new(studio); }, status);
-    operators.add({{open_action, text("Open..."), file, "Ctrl+O", "", {{"menubar.file", 0, 1}, {"palette", 3, 1}}},
-        text("Opens a project file in place of the document."),
-        {{"path", text("The project file to open, relative to the working directory."), ParameterType::String,
-            true}}},
-        [&studio](const Document&, const OperatorParams& params, const ActionContext&) {
-            request_open(studio, typed_path(std::get<std::string>(params.at("path"))));
-            return Change();
-        }, poll);
+    actions.add({open_action, text("Open..."), file, "Ctrl+O", "", {{"menubar.file", 0, 1}, {"palette", 3, 1}}},
+        [&studio] { ask_open(studio); }, status);
     actions.add({save_action, text("Save"), file, "Ctrl+S", "", {{"menubar.file", 1, 0}, {"palette", 3, 2}}},
         [&studio] { request_save(studio, {}); }, status);
-    operators.add({{save_as_action, text("Save As..."), file, "Ctrl+Shift+S", "",
-            {{"menubar.file", 1, 1}, {"palette", 3, 3}}},
-        text("Saves the document to a project file, which it then belongs to."),
-        {{"path", text("The project file to save to, relative to the working directory."), ParameterType::String,
-            true}}},
-        [&studio](const Document&, const OperatorParams& params, const ActionContext& context) {
-            request_save_as(studio, typed_path(std::get<std::string>(params.at("path"))), carried(context));
-            return Change();
-        }, poll);
-    const auto save = text("Save"), dont_save = text("Don't Save"), replace = text("Replace"), cancel = text("Cancel");
-    operators.add({{unsaved_changes_action, text("Save Changes"), file, "", "", {}},
-        text("Asks whether to save the document's changes before New or Open replaces it."),
-        {{"choice", text("Do you want to save the changes to the document?"), ParameterType::String, true,
-            std::nullopt, {save, dont_save, cancel}}}},
-        [&studio, save, dont_save](const Document&, const OperatorParams& params, const ActionContext& context) {
-            const auto& choice = std::get<std::string>(params.at("choice"));
-            const auto request = carried(context);
-            if (choice == save) {
-                request_save(studio, request);
-            } else if (choice == dont_save) {
-                if (request.then == new_action) replace_document(studio, Document(), {});
-                else if (request.then == open_action) started(studio.open(std::filesystem::u8path(request.open_path)));
-            }
-            return Change();
-        }, poll);
-    operators.add({{replace_file_action, text("Replace File"), file, "", "", {}},
-        text("Asks whether Save As replaces an existing file."),
-        {{"choice", text("Do you want to replace the existing file?"), ParameterType::String, true, std::nullopt,
-            {replace, cancel}}}},
-        [&studio, replace](const Document&, const OperatorParams& params, const ActionContext& context) {
-            auto request = carried(context);
-            const auto file = std::filesystem::u8path(std::exchange(request.save_path, {}));
-            if (std::get<std::string>(params.at("choice")) == replace && !file.empty())
-                started(save_to(studio, file, request));
-            return Change();
-        }, poll);
+    actions.add({save_as_action, text("Save As..."), file, "Ctrl+Shift+S", "",
+        {{"menubar.file", 1, 1}, {"palette", 3, 3}}}, [&studio] { ask_save_as(studio, {}); }, status);
 }
 
 // The command center shows the document title where VS Code shows the workspace name. The compact caption is a glyph,
@@ -739,7 +827,7 @@ void dispatch(Studio& studio) {
         const auto chosen = std::find_if(menus.begin(), menus.end(),
             [&](const MenuBarMenu& candidate) { return candidate.id == picked->id; });
         if (!picked->dismissed() && target != targets.end()) {
-            report(studio, studio.prompt.invoke(studio.actions, *target));
+            invoke(studio, *target);
         } else if (!picked->dismissed() && !request && menu && menu->surface == menu_bar_surface &&
                 chosen != menus.end()) {
             // The collapsed menu bar opens the chosen menu in its place.
@@ -938,34 +1026,50 @@ bool Studio::shortcut(int key, int action, int mods) {
     else if (held == GLFW_MOD_CONTROL && key == GLFW_KEY_S) command = save_action;
     else if (held == (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT) && key == GLFW_KEY_S) command = save_as_action;
     if (!command) return false;
-    if (action == GLFW_PRESS) run_action(*this, command);
+    if (action != GLFW_PRESS) return true;
+    // A file command that waits for the running file job says so, where an unavailable Undo does nothing.
+    if (const auto status = actions.status(command); !status.enabled && !status.disabled_reason.empty())
+        refuse(*this, status.disabled_reason);
+    else
+        run_action(*this, command);
     return true;
 }
 
 bool Studio::open(const std::filesystem::path& file) {
     const auto target = absolute_path(file);
     if (file_busy(*this) || target.empty()) return false;
+    const auto state = undo.state();
     file_job = jobs.submit<Document>([target](JobProgress&) { return load_project(target); },
-        [this, target](JobResult<Document> result) {
+        [this, target, state](JobResult<Document> result) {
             file_operation = FileOperation::None;
             if (result.cancelled) return;
             complete(*this, [&] {
+                const auto name = file_name(target);
                 if (!result.value) {
-                    refuse(*this, translated(*this, "Could not open") + " " + file_name(target) + ": " +
-                        sentence(result.error));
-                    return;
+                    return refuse(*this, fill(translated(*this, "Could not open {file}: {reason}"),
+                        {{"file", name}, {"reason", sentence(result.error)}}));
+                }
+                // Replacing edits made while the file loaded would discard them without a question.
+                if (undo.state() != state && undo.modified()) {
+                    return refuse(*this, fill(translated(*this,
+                        "Could not open {file} because the document changed while it was loading."), {{"file", name}}));
                 }
                 replace_document(*this, std::move(*result.value), target);
             });
+            after_file_job(*this);
         });
     file_operation = FileOperation::Open;
     return true;
 }
 
-bool Studio::save_as(const std::filesystem::path& file) { return save_to(*this, project_path(file), {}); }
+bool Studio::save_as(const std::filesystem::path& file) {
+    const auto target = project_path(file);
+    if (file_busy(*this) || target.empty() || !commit_focused_field(*this)) return false;
+    return save_to(*this, target, {});
+}
 
 std::string Studio::document_title() const {
-    auto title = path.empty() ? translated(*this, "Untitled") : path.stem().u8string();
+    auto title = document_name(*this);
     return undo.modified() ? unsaved_marker + title : title;
 }
 
