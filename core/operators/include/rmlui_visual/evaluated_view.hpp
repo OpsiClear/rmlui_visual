@@ -37,7 +37,9 @@ struct EvaluationProvider {
     std::function<std::string(std::string_view property)> commit_operator;  // empty or "": edits refused
     std::string key_operator;
     // Changes whenever something outside the document and the time changes what evaluate() sets. Empty: the
-    // provider depends on the document and the time only.
+    // provider depends on the document and the time only. The view calls it on every read, so it must be O(1) and
+    // should not throw: a throw drops the provider's overrides until it answers again, and a callback that keeps
+    // throwing costs a throw per read.
     std::function<std::uint64_t()> revision;
 };
 

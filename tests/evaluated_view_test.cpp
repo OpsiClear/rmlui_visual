@@ -368,17 +368,20 @@ int main() {
         {"reference_overrides_are_refused", [] {
             // References are not animatable: an override could name a missing object past the document's check.
             Document document;
-            document.apply(Change().create("b", "x").create("c", "x").create("a", "x", {{"r", Ref{"b"}}}));
+            document.apply(Change().create("b", "x").create("c", "x").create("a", "x", {{"r", Ref{"b"}}})
+                    .create("d", "x", {{"r", Ref{"c"}}}));
             EvaluatedView view(document);
             EvaluationProvider retarget;
             retarget.id = "retarget";
             retarget.evaluate = [](const Document&, Time, OverrideSink& sink) {
                 sink.set("a", "r", Ref{"c"});
-                sink.set("b", "r", Ref{"missing"});
+                sink.set("d", "r", Ref{"missing"});
             };
             view.add_provider(std::move(retarget));
             check(std::get<Ref>(*view.get("a", "r")) == Ref{"b"} && !view.driver("a", "r"), "a Ref override");
-            check(!view.get("b", "r") && view.take_errors().empty(), "a Ref override created a pair");
+            check(std::get<Ref>(*view.get("d", "r")) == Ref{"c"} && !view.driver("d", "r")
+                    && view.state("d", "r") == PropertyState::Stored && view.take_errors().empty(),
+                "a Ref override naming a missing object");
         }},
         {"a_steady_evaluation_allocates_nothing", [] {
             // IDs longer than any small-string buffer, so a copied ID would allocate.
