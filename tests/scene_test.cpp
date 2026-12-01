@@ -522,8 +522,11 @@ void scene_operators_read_stored_values() {
     };
     view.add_provider(std::move(provider));
     f.context.evaluated = &view;
-    f.selection.replace({"cube-1", "cube-2"}, "cube-2");
+    // Each call reselects the same objects, so the selection's revision changes and every memoized poll recomputes:
+    // a poll that read driven values would answer differently at another time.
     const auto statuses = [&] {
+        f.selection.clear();
+        f.selection.replace({"cube-1", "cube-2"}, "cube-2");
         std::vector<std::string> found;
         for (const auto id : {add_object_operator, delete_object_operator, set_transform_operator,
                  rename_object_operator, set_parent_operator, clear_parent_operator, set_color_operator}) {

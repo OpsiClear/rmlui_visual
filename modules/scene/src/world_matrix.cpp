@@ -81,11 +81,14 @@ WorldMatrices::WorldMatrices(const EvaluatedView& view) : view_(view) {}
 const Matrix4& WorldMatrices::world(std::string_view object) const {
     // The view's revision is never 0, so the first call starts from an empty cache.
     const auto revision = view_.revision();
+    const auto& document = view_.document();
     if (revision != revision_) {
-        cache_.clear();
+        // A clear keeps the buckets, so a frame that reads the same objects refills without rehashing. A table built
+        // for a far larger document, such as one before a replace, is released instead.
+        if (cache_.bucket_count() > 4 * document.size() + 1024) cache_ = {};
+        else cache_.clear();
         revision_ = revision;
     }
-    const auto& document = view_.document();
     if (!document.contains(object)) return identity_matrix;
     // Up to the nearest cached ancestor, then down from it, so each object is computed once per revision.
     std::vector<std::string_view> missing;

@@ -49,7 +49,8 @@ struct ModuleContext {
     // The object types that modules register on attach and remove on detach, which the host may also change between
     // frames. Null lists and selects every object.
     ObjectTypes* types = nullptr;
-    // Values as shown at the host's time. Null: each module reads through a pass-through view of its own.
+    // Values as shown at the host's time. Null: each module reads through a pass-through view of its own. The host may
+    // change the pointer between frames, and modules read it each time they need it.
     EvaluatedView* evaluated = nullptr;
 };
 

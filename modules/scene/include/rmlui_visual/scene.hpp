@@ -49,7 +49,8 @@ Matrix4 object_world_matrix(const Document& document, std::string_view object);
 Matrix4 parent_world_matrix(const Document& document, std::string_view object);
 
 // World matrices cached until the view's revision changes, each computed once from its parent's. A time change
-// advances the revision as a document change does, so neither leaves a stale matrix. The view must outlive it.
+// advances the revision as a document change does, so neither leaves a stale matrix. It is bound to one view for life,
+// which must outlive it, so a consumer builds a new one when the context's view changes.
 class WorldMatrices {
     const EvaluatedView& view_;
     mutable std::uint64_t revision_ = 0;
