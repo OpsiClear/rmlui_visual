@@ -8,6 +8,26 @@ namespace rmlui_visual {
 UndoStack::UndoStack(Document& document, std::size_t limit) : document_(document), limit_(limit) {
     if (limit == 0) throw std::invalid_argument("The undo limit must be positive");
     base_ = saved_ = next_serial_++;
+    subscription_ = document_.subscribe([this](const DocumentChange& change) {
+        if (change.replaced) clear();
+    });
+}
+
+UndoStack::~UndoStack() { document_.unsubscribe(subscription_); }
+
+Change UndoStack::apply(const Change& change) {
+    const auto revision = document_.revision();
+    try {
+        return document_.apply(change);
+    } catch (...) {
+        // A listener threw after the change was made, so the steps no longer match the document. Serial 0 is
+        // never issued, so the document stays modified until the next save.
+        if (document_.revision() != revision) {
+            clear();
+            saved_ = 0;
+        }
+        throw;
+    }
 }
 
 void UndoStack::trim() {
@@ -19,8 +39,9 @@ void UndoStack::trim() {
 
 void UndoStack::commit(std::string label, const Change& change, std::string_view merge_key) {
     if (change.empty()) return;
-    auto inverse = document_.apply(change);
-    if (inverse.empty()) return;
+    const auto clears = clears_;
+    auto inverse = apply(change);
+    if (inverse.empty() || clears_ != clears) return;
     if (group_depth_ > 0) {
         // The group undoes in reverse order, so each new inverse goes in front.
         group_.forward.append(change);
@@ -78,8 +99,9 @@ bool UndoStack::undo() {
     if (group_depth_ > 0) throw std::logic_error("undo while a group is open");
     if (cursor_ == 0) return false;
     mergeable_ = false;
-    document_.apply(steps_[cursor_ - 1].inverse);
-    --cursor_;
+    const auto clears = clears_;
+    apply(steps_[cursor_ - 1].inverse);
+    if (clears_ == clears) --cursor_;
     return true;
 }
 
@@ -87,12 +109,14 @@ bool UndoStack::redo() {
     if (group_depth_ > 0) throw std::logic_error("redo while a group is open");
     if (cursor_ == steps_.size()) return false;
     mergeable_ = false;
-    document_.apply(steps_[cursor_].forward);
-    ++cursor_;
+    const auto clears = clears_;
+    apply(steps_[cursor_].forward);
+    if (clears_ == clears) ++cursor_;
     return true;
 }
 
 void UndoStack::clear() {
+    ++clears_;
     steps_.clear();
     cursor_ = 0;
     mergeable_ = false;

@@ -42,6 +42,10 @@ if(RMLUI_VISUAL_BUILD_MODULES)
   add_executable(inspector_test inspector_test.cpp)
   target_link_libraries(inspector_test PRIVATE rmlui_visual::inspector)
   add_test(NAME inspector COMMAND inspector_test)
+
+  add_executable(project_test project_test.cpp)
+  target_link_libraries(project_test PRIVATE rmlui_visual::project)
+  add_test(NAME project COMMAND project_test "${CMAKE_CURRENT_SOURCE_DIR}/project_fixtures")
 endif()
 
 add_executable(theme_loader_test theme_loader_test.cpp)

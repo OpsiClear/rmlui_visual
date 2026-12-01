@@ -12,6 +12,10 @@
 
 namespace rmlui_visual {
 
+// The deepest hierarchy a document holds, counting a root as depth 1. Document::apply refuses an edit that would
+// place an object deeper, so every document can be saved.
+inline constexpr std::size_t document_max_depth = 256;
+
 struct Vec3 {
     double x = 0, y = 0, z = 0;
     bool operator==(const Vec3& other) const { return x == other.x && y == other.y && z == other.z; }
@@ -26,7 +30,8 @@ struct Transform {
     bool operator!=(const Transform& other) const { return !(*this == other); }
 };
 
-// Straight-alpha RGBA, each channel from 0 to 1.
+// Straight-alpha RGBA, each channel nominally from 0 to 1. A value outside that range is kept as it is, in the
+// document and in project files; only format_color() clamps it.
 struct DocumentColor {
     double r = 0, g = 0, b = 0, a = 1;
     bool operator==(const DocumentColor& other) const;
@@ -60,7 +65,8 @@ struct DocumentChange {
     std::vector<ObjectChange> changes;
     // The document's revision after the change.
     std::uint64_t revision = 0;
-    // True when the whole content was swapped at once instead of edited.
+    // True when replace() swapped the whole content. The object and property lists are then empty, and any
+    // object may have changed or gone.
     bool replaced = false;
 };
 
@@ -112,14 +118,18 @@ class Document {
     std::uint64_t revision_ = 0;
     mutable std::map<std::size_t, std::function<void(const DocumentChange&)>> listeners_;
     mutable std::size_t next_token_ = 1;
+    bool notifying_ = false;
 
     void validate(const Change& change) const;
     std::vector<std::string>& siblings(const std::string& parent);
+    void notify(const DocumentChange& change);
 
 public:
     Document() = default;
     // Copies or moves the objects and the revision. Listeners stay with the original, and a moved-from
-    // document is empty. There is no assignment, because it would change an observed document silently.
+    // document is empty. There is no assignment, because it would change an observed document silently. Do not
+    // move from a document that has listeners, because they would see it empty without a notification; call
+    // replace() on the destination instead.
     Document(const Document& other);
     Document(Document&& other) noexcept;
     Document& operator=(const Document& other) = delete;
@@ -132,7 +142,7 @@ public:
     // Every ID in pre-order, roots first in their order.
     std::vector<std::string> objects() const;
     // Empty for a root. Throws for an unknown ID. What parent(), children() and roots() return stays valid
-    // until the next apply() that changes the document or a move from it.
+    // until the next apply() that changes the document, a replace() or a move from it.
     std::string_view parent(std::string_view id) const;
     // Throws for an unknown ID.
     const std::vector<std::string>& children(std::string_view id) const;
@@ -140,11 +150,24 @@ public:
     // False for unknown IDs and for an object and itself.
     bool is_ancestor(std::string_view ancestor, std::string_view id) const;
     const DocumentValue* get(std::string_view id, std::string_view property) const;
+    // Every property of the object, sorted by name. Throws for an unknown ID, and stays valid like children().
+    const Properties& properties(std::string_view id) const;
     // Validates every edit before changing anything, so a throw leaves the document untouched.
     Change apply(const Change& change);
-    // Observing is not editing, so a module holding the read-only document can subscribe.
+    // The one change that bypasses operators, for New and Open. Takes the other document's objects, keeps this
+    // document's listeners, increases the revision past both documents' revisions and notifies with
+    // DocumentChange::replaced set. The other document should have no listeners: it is left empty and is not
+    // notified. Replacing a document with itself keeps the content and still notifies, so an UndoStack clears
+    // and marks it saved. Throws std::logic_error while either document notifies its listeners.
+    void replace(Document&& other);
+    // Observing is not editing, so a module holding the read-only document can subscribe. A listener must not
+    // call apply() or replace() on the document that notifies it; both throw std::logic_error then. Every
+    // listener is called even when one throws, and the first exception then reaches the caller of apply() or
+    // replace(), whose change has already been made.
     std::size_t subscribe(std::function<void(const DocumentChange&)> listener) const;
     void unsubscribe(std::size_t token) const;
+    // Lets a host check that a document has no listeners before moving from it.
+    std::size_t listener_count() const { return listeners_.size(); }
 };
 
 }

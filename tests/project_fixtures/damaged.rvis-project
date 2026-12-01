@@ -1,0 +1,22 @@
+{
+  "format": "rmlui-visual-project",
+  "version": 1,
+  "objects": [
+    {
+      "id": "cube-1",
+      "type": "cube",
+      "properties": {
+        "name": {"string": "Cube 1"}
+      },
+      "children": []
+    },
+    {
+      "id": "cube-2",
+      "type": "cube",
+      "properties": {
+        "tint": {"vec4": [0, 0, 0, 0]}
+      },
+      "children": []
+    }
+  ]
+}

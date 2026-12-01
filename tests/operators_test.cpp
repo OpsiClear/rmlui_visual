@@ -4,6 +4,7 @@
 
 #include "check.hpp"
 
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -438,6 +439,127 @@ void trimmed_base_keeps_the_saved_state() {
     check(!undo.modified(), "the base after trimming is not the trimmed step's state");
 }
 
+void replace_clears_undo_and_marks_saved() {
+    Document document;
+    UndoStack undo(document);
+    undo.commit("Add", add_change());
+    document.replace(Document());
+    check(!undo.can_undo() && !undo.modified(), "undo survived a replace");
+    undo.commit("Add", add_change());
+    document.replace(std::move(document));
+    check(!undo.can_undo() && !undo.modified() && document.contains("cube"), "replacing with itself");
+}
+
+void replace_discards_an_open_group() {
+    Document document;
+    UndoStack undo(document);
+    undo.begin_group("Turn");
+    undo.commit("Add", add_change());
+    document.replace(Document());
+    undo.commit("Add", add_change());
+    bool threw = false;
+    try { undo.end_group(); } catch (const std::logic_error&) { threw = true; }
+    check(!threw && undo.undo_label() == "Add", "the pending end_group threw or recorded a step");
+    check(undo.can_undo() && undo.undo() && !undo.can_undo(), "the group stayed open after replace");
+}
+
+void destroyed_stack_has_unsubscribed() {
+    Document document;
+    {
+        UndoStack undo(document);
+        check(document.listener_count() == 1, "the stack did not subscribe");
+        undo.commit("Add", add_change());
+    }
+    check(document.listener_count() == 0, "the destroyed stack is still subscribed");
+    int calls = 0;
+    document.subscribe([&](const DocumentChange& change) { calls += change.replaced; });
+    document.replace(Document());
+    check(calls == 1 && document.listener_count() == 1 && document.size() == 0, "replace after the stack");
+}
+
+void throwing_listener_does_not_skip_the_replace() {
+    Document document;
+    bool fail = false;
+    int later = 0;
+    document.subscribe([&](const DocumentChange&) {
+        if (fail) throw std::runtime_error("first");
+    });
+    UndoStack undo(document);
+    document.subscribe([&](const DocumentChange&) { ++later; });
+    document.subscribe([&](const DocumentChange&) {
+        if (fail) throw std::logic_error("second");
+    });
+    undo.commit("Add", add_change());
+    fail = true;
+    std::string message;
+    try { document.replace(Document()); } catch (const std::runtime_error& error) { message = error.what(); }
+    check(message == "first", "the first listener's exception did not reach the caller");
+    check(later == 2 && !undo.can_undo() && document.size() == 0, "a throwing listener skipped the later ones");
+}
+
+void throwing_listener_leaves_the_edit_modified() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    undo.commit("Move", move_to(2));
+    undo.mark_saved(undo.state());
+    bool fail = true;
+    document.subscribe([&](const DocumentChange&) {
+        if (fail) throw std::runtime_error("listener");
+    });
+    const auto throws = [](const std::function<void()>& run) {
+        try { run(); } catch (const std::runtime_error&) { return true; }
+        return false;
+    };
+    check(throws([&] { undo.commit("Move", move_to(3)); }) && *transform_of(document) == moved(3), "commit");
+    check(undo.modified() && !undo.can_undo() && !undo.can_redo(), "a commit whose listener threw looked saved");
+    undo.begin_group("Nudge");
+    check(throws([&] { undo.commit("Move", move_to(4)); }), "commit in a group");
+    undo.end_group();
+    check(undo.modified() && !undo.can_undo(), "a group whose listener threw looked saved or recorded a step");
+    fail = false;
+    undo.commit("Move", move_to(5));
+    undo.mark_saved(undo.state());
+    fail = true;
+    check(throws([&] { undo.undo(); }) && *transform_of(document) == moved(4), "undo");
+    check(undo.modified() && !undo.can_undo() && !undo.can_redo(), "an undo whose listener threw looked saved");
+    fail = false;
+    undo.commit("Move", move_to(6));
+    undo.undo();
+    undo.mark_saved(undo.state());
+    fail = true;
+    check(throws([&] { undo.redo(); }) && *transform_of(document) == moved(6), "redo");
+    check(undo.modified() && !undo.can_undo() && !undo.can_redo(), "a redo whose listener threw looked saved");
+}
+
+void clear_during_apply_records_nothing() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    bool clear = true;
+    const auto token = document.subscribe([&](const DocumentChange&) {
+        if (clear) undo.clear();
+    });
+    undo.commit("Move", move_to(2));
+    check(!undo.can_undo() && !undo.modified(), "a commit recorded its step on the stack cleared during it");
+    undo.begin_group("Nudge");
+    undo.commit("Move", move_to(3));
+    undo.end_group();
+    check(!undo.can_undo() && !undo.modified(), "a group recorded a step on the stack cleared during it");
+    clear = false;
+    undo.commit("Move", move_to(4));
+    undo.commit("Move", move_to(5));
+    check(undo.undo(), "undo");
+    clear = true;
+    check(undo.redo() && !undo.can_undo() && !undo.can_redo() && !undo.modified(), "redo kept the cleared steps");
+    clear = false;
+    undo.commit("Move", move_to(6));
+    clear = true;
+    check(undo.undo() && !undo.can_undo() && !undo.can_redo() && !undo.modified(), "undo kept the cleared steps");
+    document.unsubscribe(token);
+    check(*transform_of(document) == moved(5), "the cleared undo did not apply");
+}
+
 void destructor_removes_actions() {
     Document document;
     UndoStack undo(document);
@@ -778,5 +900,11 @@ int main() {
         {"nested_and_empty_groups", nested_and_empty_groups},
         {"group_guard_ends_the_group_on_a_throw", group_guard_ends_the_group_on_a_throw},
         {"declared_operator_through_actions", declared_operator_through_actions},
+        {"replace_clears_undo_and_marks_saved", replace_clears_undo_and_marks_saved},
+        {"replace_discards_an_open_group", replace_discards_an_open_group},
+        {"clear_during_apply_records_nothing", clear_during_apply_records_nothing},
+        {"destroyed_stack_has_unsubscribed", destroyed_stack_has_unsubscribed},
+        {"throwing_listener_does_not_skip_the_replace", throwing_listener_does_not_skip_the_replace},
+        {"throwing_listener_leaves_the_edit_modified", throwing_listener_leaves_the_edit_modified},
     });
 }

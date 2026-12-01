@@ -1,0 +1,30 @@
+{
+  "format": "rmlui-visual-project",
+  "version": 1,
+  "objects": [
+    {
+      "id": "group-1",
+      "type": "group",
+      "properties": {
+        "name": {"string": "Group 1"}
+      },
+      "children": [
+        {
+          "id": "cube-1",
+          "type": "cube",
+          "properties": {
+            "color": {"color": [0.78, 0.78, 0.78, 1]},
+            "name": {"string": "Cube 1"},
+            "segments": {"int": 4},
+            "smooth": {"bool": true},
+            "size": {"double": 1.5},
+            "pivot": {"vec3": [0, 0.5, 0]},
+            "transform": {"transform": {"translation": [0, 0, 0], "rotation_degrees": [0, 45, 0],
+              "scale": [1, 1, 1]}}
+          },
+          "children": []
+        }
+      ]
+    }
+  ]
+}

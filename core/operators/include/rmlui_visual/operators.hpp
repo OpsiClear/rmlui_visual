@@ -16,7 +16,8 @@
 namespace rmlui_visual {
 
 // Undo belongs to the UI thread. commit() applies the change to the document and records its inverse, unless
-// the change left the document as it was.
+// the change left the document as it was. A replace of the document drops every step and any open group, and
+// the replaced content becomes the saved state.
 class UndoStack {
     struct Step {
         std::string label, merge_key;
@@ -34,11 +35,22 @@ class UndoStack {
     Step group_;
     // base_ identifies the state before the oldest step, and saved_ the state a save wrote.
     std::uint64_t next_serial_ = 1, base_ = 0, saved_ = 0;
+    std::size_t subscription_ = 0;
+    // Counts clear() calls, so an apply whose listener cleared the stack records nothing on it.
+    std::uint64_t clears_ = 0;
 
     void trim();
+    Change apply(const Change& change);
 
 public:
+    // Subscribes to the document, which must outlive the stack. Document::replace() clears the stack. Construct
+    // the stack right after its document, so it is notified before other listeners. When a listener throws
+    // during a commit, undo or redo, the change stays in the document, the stack drops every step and any open
+    // group, the document stays modified until the next save, and the exception reaches the caller.
     explicit UndoStack(Document& document, std::size_t limit = 256);
+    ~UndoStack();
+    UndoStack(const UndoStack&) = delete;
+    UndoStack& operator=(const UndoStack&) = delete;
     void commit(std::string label, const Change& change, std::string_view merge_key = {});
     void begin_group(std::string label);
     void end_group();
