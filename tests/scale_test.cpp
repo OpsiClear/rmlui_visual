@@ -97,12 +97,12 @@ int main() {
             linear("Select All is not linear", [](int n) {
                 auto f = std::make_shared<Fixture>(n);
                 return timed([] {}, [f] {
-                    for (int i = 0; i < 64; ++i) {
+                    for (int i = 0; i < 128; ++i) {
                         f->selection.clear();
                         f->actions.invoke(select_all_action);
                     }
                 });
-            }, 1000);
+            }, 500);
         }},
         {"select_all_of_shown_objects_is_linear", [] {
             // Half the objects are hidden children of the other half.
@@ -110,7 +110,8 @@ int main() {
                 auto f = std::make_shared<Fixture>(n, 2, true);
                 return timed([f] { f->selection.clear(); }, [f, n] {
                     f->actions.invoke(select_all_action);
-                    check(f->selection.size() == static_cast<std::size_t>(n / 2), "Select All selected a hidden object");
+                    check(f->selection.size() == static_cast<std::size_t>(n / 2),
+                        "Select All selected a hidden object");
                 });
             });
         }},
