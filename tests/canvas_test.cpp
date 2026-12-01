@@ -1,6 +1,8 @@
 #include <rmlui_visual/canvas.hpp>
 
 #include "canvas_harness.hpp"
+#include "canvas_scene.hpp"
+#include "canvas_text.hpp"
 #include "check.hpp"
 
 #include <algorithm>
@@ -920,8 +922,8 @@ void text_sizes_stay_bounded() {
         "twelve text sizes were not bounded to eight with four fallbacks");
     check(stats.strings_generated == 12, "every item did not generate its string");
     h.frame();
-    check(canvas.stats().strings_generated == 0 && canvas.stats().text_sizes == 8,
-        "a second frame generated strings or changed the sizes");
+    check(canvas.stats().strings_generated == 0 && canvas.stats().text_sizes == 8 &&
+        canvas.stats().text_size_fallbacks == 4, "a retained frame generated strings or changed the size counts");
     check(h.log.empty(), "RmlUi logged a message");
 }
 
@@ -1059,6 +1061,194 @@ void text_without_a_font_face_draws_nothing() {
     check(h.log.size() == 1, "the document's family logged a message");
 }
 
+bool valid_utf8(std::string_view text) {
+    for (std::size_t i = 0; i < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        const std::size_t length = lead < 0x80 ? 1 : (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 :
+            (lead & 0xF8) == 0xF0 ? 4 : 0;
+        if (length == 0 || i + length > text.size()) return false;
+        for (std::size_t k = 1; k < length; ++k)
+            if ((static_cast<unsigned char>(text[i + k]) & 0xC0) != 0x80) return false;
+        i += length;
+    }
+    return true;
+}
+
+std::size_t occurrences(std::string_view text, std::string_view part) {
+    std::size_t count = 0;
+    for (auto at = text.find(part); at != std::string_view::npos; at = text.find(part, at + part.size())) ++count;
+    return count;
+}
+
+// Elision cuts between code points and keeps a combining mark with its base, at every width from the ellipsis's to
+// the whole title's; the drawn runs stay inside their rectangles, and empty text generates nothing.
+void elision_keeps_code_points_and_marks() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    h.frame();
+    const auto before = h.pixels();
+    CanvasText text;
+    text.use(*canvas.element(), 1);
+    CanvasStats lookups;
+    const auto* size = text.size(12, 1, lookups);
+    check(size != nullptr, "the document's family has no 12 px face");
+    // U+00E9 as one code point, and e followed by U+0301 COMBINING ACUTE ACCENT.
+    const std::string acute{char(0xCC), char(0x81)};
+    std::string accents, marked;
+    for (int k = 0; k < 12; ++k) {
+        accents += {char(0xC3), char(0xA9)};
+        marked += "e" + acute;
+    }
+    for (const auto& title : {accents, marked}) {
+        const auto whole = text.width(*size, title);
+        std::size_t elided = 0;
+        for (float width = text.width(*size, ellipsis_text); width < whole; width += 1) {
+            const auto line = text.elide(*size, title, width);
+            check(valid_utf8(line), "elision cut a UTF-8 sequence");
+            check(line.size() >= ellipsis_text.size() &&
+                line.compare(line.size() - ellipsis_text.size(), ellipsis_text.size(), ellipsis_text) == 0,
+                "a title wider than its box was not elided");
+            check(text.width(*size, line) <= width, "the elided line is wider than its box");
+            check(occurrences(line, "e") == occurrences(line, acute), "elision separated a mark from its base");
+            ++elided;
+        }
+        check(elided > 20 && text.elide(*size, title, whole) == title, "the sweep did not cover the title");
+    }
+    canvas.set_layer("a", 0, layer_of({text_item("accents", 20, 20, 70, 40, accents, 12),
+        text_item("marked", 20, 60, 70, 80, marked, 12), text_item("empty", 20, 100, 140, 120, "", 12)}));
+    h.frame();
+    const auto pixels = h.pixels();
+    const auto background = h.theme_color("editor.background");
+    for (const int top : {20, 60}) {
+        const auto run = ink(pixels, 0, top - 10, 640, top + 30, background);
+        check(run.count > 20 && run.left >= 20 && run.right < 70, "an elided multi-byte run left its rectangle");
+    }
+    check(canvas.stats().strings_generated == 2, "empty text generated a string");
+    for (int y = 90; y < 130; ++y)
+        for (int x = 0; x < 640; ++x)
+            check(same_rgb(pixel_at(pixels, 640, x, y), pixel_at(before, 640, x, y)), "empty text drew");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// Once eight sizes from 40 px up are kept, an item asking for 8 dp draws at 40 px. Its glyphs then reach across the
+// tile boundary at content y = 512 further than its own size would, and must draw as the same item inside one tile.
+void fallback_text_reaches_across_tile_edges() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    std::vector<CanvasItem> big;
+    for (int k = 0; k < 8; ++k) big.push_back(text_item("big" + std::to_string(k), 400, 330, 620, 370, "A", 40.f + k));
+    canvas.set_layer("big", 0, layer_of(std::move(big)));
+    canvas.set_layer("small", 1, layer_of({text_item("small", 20, 495, 240, 495, "Clip gyp", 8)}));
+    canvas.set_view({{0, 300}, 1, 1});
+    h.frame();
+    check(canvas.stats().text_sizes == 8 && canvas.stats().text_size_fallbacks > 0, "the small item did not fall back");
+    const auto background = h.theme_color("editor.background");
+    check(ink(h.pixels(), 10, 213, 250, 240, background).count > 0, "the fallback text does not cross the boundary");
+    const auto crossing = crop(h.pixels(), 10, 150, 240, 90);
+    canvas.set_layer("small", 1, layer_of({text_item("small", 20, 295, 240, 295, "Clip gyp", 8)}));
+    canvas.set_view({{0, 100}, 1, 1});
+    h.frame();
+    check(crop(h.pixels(), 10, 150, 240, 90) == crossing, "the fallback text was cut at the tile boundary");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+std::size_t items_built_beside_text(CanvasHarness& h, float size_dp) {
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto items = *grid_layer("r", 100, 50);
+    items.push_back(text_item("t", 10, 10, 200, 40, "Clip", size_dp));
+    canvas.set_layer("a", 0, layer_of(std::move(items)));
+    h.frame();
+    return canvas.stats().items_built;
+}
+
+// A huge size_dp draws at canvas_max_text_px, so it widens its layer's tile queries no more than 96 px does.
+void huge_text_keeps_tile_queries_small() {
+    CanvasHarness h(1, 640, 400);
+    const auto clamped = items_built_beside_text(h, 96);
+    check(clamped > 0 && items_built_beside_text(h, 1e5f) == clamped, "a huge text size widened the tile queries");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// Limits the scene's build passes for one test.
+struct BuildPasses {
+    int saved = canvas_build_passes;
+    explicit BuildPasses(int passes) { canvas_build_passes = passes; }
+    ~BuildPasses() { canvas_build_passes = saved; }
+    BuildPasses(const BuildPasses&) = delete;
+    BuildPasses& operator=(const BuildPasses&) = delete;
+};
+
+// With one build pass, the tile whose atlas changed during the frame is left for the next frame, which the canvas asks
+// its context for; that frame draws it as a fresh canvas does.
+void stale_tiles_ask_for_another_frame() {
+    CanvasHarness h(1, 640, 400);
+    const BuildPasses passes(1);
+    const auto first = layer_of({text_item("abc", 20, 20, 140, 40, "abc", 12)});
+    const auto second = layer_of({text_item("new", 540, 20, 620, 40, latin_text, 12)});
+    std::vector<std::uint8_t> settled;
+    {
+        Canvas canvas(h.body(), "c");
+        fill_frame(h, canvas);
+        canvas.set_layer("a", 0, first);
+        h.frame();
+        check(canvas.stats().deferred_tiles == 0 && h.context().GetNextUpdateDelay() > 0,
+            "a settled frame asked for another");
+        canvas.set_layer("b", 1, second);
+        h.frame();
+        check(canvas.stats().deferred_tiles == 1, "the stale tile was not left for the next frame");
+        check(h.context().GetNextUpdateDelay() == 0, "the canvas did not ask for another frame");
+        h.frame();
+        check(canvas.stats().deferred_tiles == 0 && canvas.stats().tiles_built == 1,
+            "the next frame did not build the deferred tile");
+        settled = h.pixels();
+    }
+    Canvas fresh(h.body(), "fresh");
+    fill_frame(h, fresh);
+    fresh.set_layer("a", 0, first);
+    fresh.set_layer("b", 1, second);
+    h.frame();
+    h.frame();
+    check(h.pixels() == settled, "the deferred tile differs from a fresh canvas");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// Glyphs added to the face from outside the canvas, between frames, regenerate its atlas; the next frame rebuilds the
+// tile and draws as a fresh canvas does.
+void outside_glyphs_refresh_built_tiles() {
+    CanvasHarness h(1, 640, 400);
+    const auto layer = layer_of({text_item("abc", 20, 20, 140, 40, "abc", 12)});
+    std::vector<std::uint8_t> refreshed;
+    {
+        Canvas canvas(h.body(), "c");
+        fill_frame(h, canvas);
+        canvas.set_layer("a", 0, layer);
+        h.frame();
+        auto* engine = Rml::GetFontEngineInterface();
+        const auto face = face_at(h, 12);
+        const auto version = engine->GetVersion(face);
+        const Rml::String language;
+        engine->GetStringWidth(face, latin_text, Rml::TextShapingContext{language});
+        Rml::TexturedMeshList meshes;
+        engine->GenerateString(h.context().GetRenderManager(), face, engine->PrepareFontEffects(face, {}), latin_text,
+            {0, 0}, Rml::ColourbPremultiplied(255, 255), 1, Rml::TextShapingContext{language}, meshes);
+        check(engine->GetVersion(face) != version, "the outside glyphs did not change the face's version");
+        h.frame();
+        check(canvas.stats().tiles_built == 1, "the tile built against the old atlas was not rebuilt");
+        refreshed = h.pixels();
+        check(ink(refreshed, 20, 20, 140, 40, h.theme_color("editor.background")).count > 10,
+            "the rebuilt tile drew no glyphs");
+    }
+    Canvas fresh(h.body(), "fresh");
+    fill_frame(h, fresh);
+    fresh.set_layer("a", 0, layer);
+    h.frame();
+    check(h.pixels() == refreshed, "the rebuilt tile differs from a fresh canvas");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
 }
 
 int main() {
@@ -1099,6 +1289,11 @@ int main() {
         {"new_glyphs_refresh_built_tiles", new_glyphs_refresh_built_tiles},
         {"text_crosses_tile_edges_without_seams", text_crosses_tile_edges_without_seams},
         {"dense_text_stops_at_the_vertex_cap", dense_text_stops_at_the_vertex_cap},
+        {"elision_keeps_code_points_and_marks", elision_keeps_code_points_and_marks},
+        {"fallback_text_reaches_across_tile_edges", fallback_text_reaches_across_tile_edges},
+        {"huge_text_keeps_tile_queries_small", huge_text_keeps_tile_queries_small},
+        {"stale_tiles_ask_for_another_frame", stale_tiles_ask_for_another_frame},
+        {"outside_glyphs_refresh_built_tiles", outside_glyphs_refresh_built_tiles},
         {"text_without_a_font_face_draws_nothing", text_without_a_font_face_draws_nothing},
     });
 }

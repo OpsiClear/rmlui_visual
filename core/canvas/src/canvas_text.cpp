@@ -60,6 +60,12 @@ bool CanvasText::use(Rml::Element& element, float ratio) {
 
 void CanvasText::clear() { sizes_.clear(); }
 
+int CanvasText::largest_px() const {
+    int largest = 0;
+    for (const auto& s : sizes_) largest = std::max(largest, s.px);
+    return largest;
+}
+
 const CanvasText::Size* CanvasText::size(float size_dp, float ratio, CanvasStats& stats) {
     // Clamped before rounding, so a huge size cannot overflow the integer.
     const double scaled = std::clamp(double(size_dp) * ratio, 0.0, double(canvas_max_text_px));

@@ -67,6 +67,8 @@ if(TARGET rmlui_visual::workbench)
 
   add_executable(canvas_test canvas_test.cpp)
   target_link_libraries(canvas_test PRIVATE rmlui_visual::canvas rmlui_visual::workbench glfw OpenGL::GL RmlUi::Core)
+  # The elision tests call the private CanvasText, and one test limits the scene's build passes through its hook.
+  target_include_directories(canvas_test PRIVATE "${PROJECT_SOURCE_DIR}/core/canvas/src")
   target_compile_definitions(canvas_test PRIVATE
     "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
   add_test(NAME canvas COMMAND canvas_test)

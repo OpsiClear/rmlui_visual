@@ -26,8 +26,8 @@ void add_feathered_fill(Rml::Mesh& mesh, const std::vector<Rml::Vector2f>& outli
 // edge normals scaled by 1 / cos(half angle), clamped to 4x, so the band keeps its width at corners.
 std::vector<Rml::Vector2f> offset_outline(const std::vector<Rml::Vector2f>& outline, float distance);
 // A stroke of width px along points, with a miter at each joint (clamped to 4x). For a width of at least 1 px the core
-// is at ±(width / 2 - 0.5) in the full color and the fringe at ±(width / 2 + 0.5) transparent; a thinner stroke has its
-// core on the centre line, with the color scaled by the width. An open stroke's ends fade over half a pixel.
+// is at ±(width / 2 - 0.5) in the full color and the fringe at ±(width / 2 + 0.5) transparent; a thinner stroke has
+// its core on the centre line, with the color scaled by the width. An open stroke's ends fade over half a pixel.
 void add_feathered_polyline(Rml::Mesh& mesh, const std::vector<Rml::Vector2f>& points, float width,
         Rml::ColourbPremultiplied color, bool closed = false);
 // Flattens a cubic Bezier into std::clamp(int(std::ceil(control_polygon_length / 6)), 4, 64) segments, appending

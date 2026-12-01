@@ -59,6 +59,10 @@ struct Tile {
     std::vector<std::pair<int, int>> uses;
     // The items past canvas_max_mesh_vertices, reported each frame the tile is drawn.
     std::size_t dropped = 0;
+    // The text lookups of the build that took the nearest kept size, reported each frame the tile is drawn.
+    std::size_t fallbacks = 0;
+    // How far past the tile its item query reached, in device pixels.
+    double grow = 0;
 };
 
 struct TileKey {
@@ -80,11 +84,15 @@ struct SceneLayer {
     std::unordered_map<std::string_view, std::size_t> positions;
     // The largest extent in dp that an item draws past its points: half a marker, a stroke's miter.
     double extent_dp = 0;
-    // Whether the layer holds Text items, whose tiles a font change drops.
+    // Whether the layer holds Text items, whose tiles a font change drops, and their largest size_dp.
     bool text = false;
+    double text_dp = 0;
     bool warned = false;
     std::unordered_map<TileKey, Tile, TileKeyHash> tiles;
 };
+
+// Test hook: the build passes a frame runs before it leaves tiles whose font atlas keeps changing to the next frame.
+inline int canvas_build_passes = 3;
 
 // The layers of one canvas and their retained tiles.
 class CanvasScene {
@@ -106,6 +114,8 @@ class CanvasScene {
     double grow_px(const SceneLayer& layer) const;
     void drop_item_tiles(SceneLayer& layer, std::size_t position);
     void drop_text_tiles();
+    // Drops the text tiles whose item query reached less far than their layer now needs.
+    void drop_short_text_tiles();
     // Drops the tiles whose text belongs to an atlas that changed since they were built; false when none changed.
     bool drop_stale_text();
     void build(Rml::Element& element, Rml::RenderManager& manager, SceneLayer& layer, TileKey key, Tile& tile,

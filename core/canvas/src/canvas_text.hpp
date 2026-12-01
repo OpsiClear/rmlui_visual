@@ -49,13 +49,15 @@ public:
     bool use(Rml::Element& element, float ratio);
     // Forgets every size, as after RmlUi released its font faces.
     void clear();
-    const std::string& family() const { return family_; }
     std::size_t sizes() const { return sizes_.size(); }
+    // Once the set is full, an item may draw at any kept size, up to the largest.
+    bool full() const { return sizes_.size() == canvas_max_text_sizes; }
+    int largest_px() const;
     // The kept size for size_dp (Decision 1); counts a fallback when the set is full. Null when the family has no face.
     const Size* size(float size_dp, float ratio, CanvasStats& stats);
     float width(const Size& size, std::string_view text) const;
-    // The longest prefix (by UTF-8 code point, never before a combining mark) that fits with "…", or the whole text
-    // when it fits, or "…" alone, or empty when not even that fits.
+    // The longest prefix (by UTF-8 code point, never before a combining mark) that fits with an ellipsis (U+2026), or
+    // the whole text when it fits, or the ellipsis alone, or empty when not even that fits.
     std::string elide(const Size& size, std::string_view text, float max_width) const;
     // Appends glyph meshes for one line whose baseline starts at origin (tile-local px), merging per texture.
     void generate(Rml::RenderManager& rm, const Size& size, std::string_view text, Rml::Vector2f origin,

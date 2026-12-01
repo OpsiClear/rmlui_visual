@@ -61,9 +61,10 @@ struct CanvasItem {
     // selected fill while selected; the stroke is not used). The run starts at the rectangle's left edge and its line,
     // ascent plus descent, is centred on the rectangle's height, both rounded to whole device pixels. A run wider than
     // the rectangle is elided with an ellipsis (U+2026) at a code point (never before a combining mark); a rectangle
-    // narrower than the ellipsis draws nothing. The font engine draws one glyph per code point without shaping, so right-to-left text draws in
-    // logical order, left to right. A canvas keeps at most eight pixel sizes per dp ratio, and an item needing a ninth
-    // uses the nearest kept size. A family without a face draws no text and logs one warning.
+    // narrower than the ellipsis draws nothing. The font engine draws one glyph per code point without shaping, so
+    // right-to-left text draws in logical order, left to right. A canvas keeps at most eight pixel sizes per dp ratio,
+    // and an item needing a ninth uses the nearest kept size. A family without a face draws no text and logs one
+    // warning.
     std::string text;
     // Published as a host control, and reachable with the arrow keys, when not empty.
     std::string accessible_name;
@@ -78,11 +79,14 @@ inline constexpr std::size_t canvas_max_mesh_vertices = std::size_t(1) << 20;
 inline constexpr float canvas_cull_margin = 64; // dp
 inline constexpr float canvas_tile_px = 512;
 
-// strings_generated counts the text runs generated in the frame's tile builds, text_sizes the pixel sizes the canvas
-// keeps, and text_size_fallbacks the lookups in the frame that wanted a size past the bound and took the nearest.
+// strings_generated counts the text runs generated in the frame's tile builds and text_sizes the pixel sizes the canvas
+// keeps. text_size_fallbacks, like dropped_items, is summed over the drawn tiles: the text lookups each tile's build
+// made that wanted a size past the bound and took the nearest. deferred_tiles counts visible tiles left undrawn because
+// a font atlas changed while the frame built them; the canvas then asks its context for another update.
 struct CanvasStats {
     std::size_t visible_tiles = 0, tiles_built = 0, items_built = 0, vertices_built = 0, draws = 0;
     std::size_t strings_generated = 0, text_sizes = 0, text_size_fallbacks = 0, dropped_items = 0, widgets = 0;
+    std::size_t deferred_tiles = 0;
 };
 
 // The canvas draws its tiles under scissors in framebuffer pixels, so a CSS transform on the canvas or an ancestor is
