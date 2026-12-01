@@ -1,5 +1,6 @@
 add_library(rmlui_visual_canvas STATIC
   src/canvas.cpp
+  src/canvas_diagnostics.cpp
   src/canvas_element.cpp
   src/canvas_input.cpp
   src/canvas_mesh.cpp

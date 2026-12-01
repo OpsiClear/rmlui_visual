@@ -1,4 +1,5 @@
 #include <rmlui_visual/canvas.hpp>
+#include <rmlui_visual/canvas_diagnostics.hpp>
 
 #include "canvas_harness.hpp"
 #include "canvas_scene.hpp"
@@ -2960,6 +2961,194 @@ void blurring_the_content_context_ends_the_focus_claim() {
     check(focused().empty(), "the canvas kept its focus claim after the content context was blurred");
     check(h.log.empty(), "RmlUi logged a message");
 }
+
+bool meets(const ContentRect& a, const ContentRect& b) {
+    return a.left <= b.right && b.left <= a.right && a.top <= b.bottom && b.top <= a.bottom;
+}
+
+template <typename Body>
+bool refuses(Body body) {
+    try {
+        body();
+    } catch (const std::invalid_argument&) {
+        return true;
+    }
+    return false;
+}
+
+// The diagnostics' clip n as canvas_diagnostics.hpp places it, in content coordinates.
+ContentRect diagnostic_clip(std::size_t n, double f) {
+    const double x = static_cast<double>(n % 40) * f, y = 32 + 34.0 * static_cast<double>(n / 40);
+    return {x + 1, y, x + f - 1, y + 28};
+}
+
+bool view_rect_is(const std::optional<Rect>& box, double x0, double y0, double x1, double y1) {
+    return box && close(box->x, x0) && close(box->y, y0) && close(box->x + box->width, x1) &&
+        close(box->y + box->height, y1);
+}
+
+void diagnostics_scene_follows_its_contract() {
+    CanvasHarness h(1, 900, 600);
+    Canvas canvas(h.body(), "diagnostics");
+    fill_frame(h, canvas);
+    std::vector<std::string> built;
+    canvas.set_widget_builder([&](const CanvasItem& item, Rml::Element&) { built.push_back(item.id); });
+    show_canvas_diagnostics(canvas);
+    canvas.set_view({{0, 0}, 4, 1});
+    h.frame();
+    h.frame();
+    // f = 24 at 4 dp per frame: clip 41 is row 1, slot 1.
+    check(view_rect_is(canvas.item_bounds("clip.41"), 100, 66, 188, 94) &&
+        view_rect_is(canvas.item_bounds("label.41"), 104, 78, 188, 92), "clip 41 is not where the header puts it");
+    check(view_rect_is(canvas.item_bounds("key.41.0"), 116, 68, 124, 76) &&
+        view_rect_is(canvas.item_bounds("key.41.1"), 164, 68, 172, 76), "clip 41's keys are not on its top band");
+    check(view_rect_is(canvas.item_bounds("ruler.label.3"), 292, 0, 336, 14) && canvas.item_bounds("ruler.major.39") &&
+        canvas.item_bounds("ruler.minor.39.3") && canvas.item_bounds("link") && canvas.item_bounds("widget") &&
+        !canvas.item_bounds("clip.1000") && canvas.item_bounds("clip.999"), "the scene lacks an item it documents");
+    check(canvas.stats().text_sizes == 1, "the scene uses more than one text size");
+    check(built == std::vector<std::string>{"widget"}, "the widget builder did not run for the widget item alone");
+    check(canvas.hit({144, 85}) == std::optional<std::string>("clip.41"), "a label took a hit from its clip");
+    check(canvas.hit({120, 72}) == std::optional<std::string>("key.41.0"), "a key did not take a hit over its clip");
+    check(!canvas.hit({20, 20}) && canvas.hit({240, 40}) == std::optional<std::string>("clip.2"),
+        "the ruler or the playhead took a hit");
+    const auto at = [&](double x, double y) { return h.pixel(static_cast<int>(x), static_cast<int>(y)); };
+    check(same_rgb(at(180, 70), h.theme_color("charts.blue")), "a clip does not draw in charts.blue");
+    check(same_rgb(at(120, 72), h.theme_color("charts.green")), "a key does not draw in charts.green");
+    check(same_rgb(at(96, 20), h.theme_color("editorRuler.foreground")), "a major tick does not draw its color");
+    // focusBorder and list.activeSelectionBackground are translucent in Dark 2026.
+    const auto background = h.theme_color("editor.background");
+    check(close_rgb(at(240, 10), over(h.theme_color("focusBorder"), background)),
+        "the playhead does not draw in focusBorder");
+    canvas.set_selection({"clip.41"});
+    h.frame();
+    check(close_rgb(at(180, 70), over(h.theme_color("list.activeSelectionBackground"), background)),
+        "a selected clip did not draw in list.activeSelectionBackground");
+    set_diagnostic_playhead(canvas, 30);
+    h.frame();
+    check(canvas.stats().tiles_built == canvas.stats().visible_tiles &&
+        close_rgb(at(120, 10), over(h.theme_color("focusBorder"), background)) && close_rgb(at(240, 10), background),
+        "moving the playhead rebuilt more than its layer or did not draw it");
+    check(refuses([&] { show_canvas_diagnostics(canvas, {10, 0}); }) &&
+        refuses([&] { set_diagnostic_playhead(canvas, std::nan("")); }),
+        "a bad frame count or playhead frame was accepted");
+    CanvasDiagnostics empty;
+    empty.clips = 0;
+    show_canvas_diagnostics(canvas, empty);
+    h.frame();
+    check(!canvas.item_bounds("clip.0") && !canvas.item_bounds("link") && canvas.item_bounds("ruler.label.0"),
+        "a scene without clips kept clips or lost its ruler");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// The clips meeting the view's visible area, the canvas grown by canvas_cull_margin on each side, as tiles see it.
+std::size_t visible_clips(const CanvasView& view, CanvasPoint size, std::size_t clips, double f) {
+    const double m = canvas_cull_margin;
+    const ContentRect area{view.origin.x - m / view.scale_x, view.origin.y - m / view.scale_y,
+        view.origin.x + (size.x + m) / view.scale_x, view.origin.y + (size.y + m) / view.scale_y};
+    std::size_t count = 0;
+    for (std::size_t n = 0; n < clips; ++n) count += meets(diagnostic_clip(n, f), area) ? 1 : 0;
+    return count;
+}
+
+// What the canvas builds for the clips, labels and keys in the tiles at ratio 1: each tile queries its layer's items
+// meeting its rectangle grown by the layer's extent, the clips layer by its 11 px text and the keys layer by half a key.
+std::size_t tile_items(const CanvasView& view, std::int64_t i, std::int64_t j, std::size_t clips, double f) {
+    const double tile = canvas_tile_px, sx = view.scale_x, sy = view.scale_y;
+    const auto grown = [&](double grow) {
+        return ContentRect{(i * tile - grow) / sx, (j * tile - grow) / sy, ((i + 1) * tile + grow) / sx,
+            ((j + 1) * tile + grow) / sy};
+    };
+    const auto text_area = grown(11 + canvas_fixed_extent_px), key_area = grown(4 + canvas_fixed_extent_px);
+    std::size_t count = 0;
+    for (std::size_t n = 0; n < clips; ++n) {
+        const auto clip = diagnostic_clip(n, f);
+        if (meets(clip, text_area)) ++count;
+        if (meets({clip.left + 1, clip.top + 12, clip.right, clip.top + 26}, text_area)) ++count;
+        for (const double x : {clip.left - 1 + f / 4, clip.left - 1 + 3 * f / 4})
+            if (meets({x, clip.top + 6, x, clip.top + 6}, key_area)) ++count;
+    }
+    return count;
+}
+
+// The visible tiles' indices for a view of the canvas at (0, 0) in the frame, at ratio 1.
+std::array<std::int64_t, 4> tile_range(const CanvasView& view, CanvasPoint size) {
+    const double m = canvas_cull_margin, tile = canvas_tile_px;
+    const double ox = view.origin.x * view.scale_x, oy = view.origin.y * view.scale_y;
+    const auto first = [tile](double at) { return static_cast<std::int64_t>(std::floor(at / tile)); };
+    return {first(ox - m), first(ox + size.x + m), first(oy - m), first(oy + size.y + m)};
+}
+
+// 10,000 clips with about 500 in view. The view sits at row 31, past the ruler, the link and the playhead, with its
+// top-left 64 dp into a tile, so a pan of 40 dp stays in the built tiles.
+void scale_10000_items() {
+    CanvasHarness h(1, 900, 900);
+    fill_body(h);
+    const CanvasPoint size{855, 855};
+    const double f = 24;
+    const auto make = [&](std::size_t clips) {
+        auto canvas = std::make_unique<Canvas>(h.body(), "scale");
+        canvas->element()->SetProperty("width", "855px");
+        canvas->element()->SetProperty("height", "855px");
+        CanvasDiagnostics diagnostics;
+        diagnostics.clips = clips;
+        show_canvas_diagnostics(*canvas, diagnostics);
+        return canvas;
+    };
+    const CanvasView start{{(512 + canvas_cull_margin) / 2.8, 2 * 512 + canvas_cull_margin}, 2.8, 1};
+    auto canvas = make(10000);
+    canvas->set_view(start);
+    h.frame();
+    const auto first = canvas->stats();
+    const auto visible = visible_clips(start, size, 10000, f);
+    check(visible >= 400 && visible <= 600, "the view does not show about 500 clips");
+    check(first.items_built > 0 && first.items_built <= 2 * 4 * visible,
+        "the first frame built more than twice the visible clips' items");
+
+    auto view = start;
+    view.pan(-40, 0);
+    canvas->set_view(view);
+    h.frame();
+    check(canvas->stats().tiles_built == 0 && canvas->stats().strings_generated == 0,
+        "a pan inside the built tiles built tiles or text");
+
+    const auto before = tile_range(view, size);
+    view.pan(-512, 0);
+    canvas->set_view(view);
+    h.frame();
+    const auto after = tile_range(view, size);
+    std::size_t fresh = 0;
+    for (auto j = after[2]; j <= after[3]; ++j)
+        for (auto i = after[0]; i <= after[1]; ++i)
+            if (i < before[0] || i > before[1] || j < before[2] || j > before[3]) fresh += tile_items(view, i, j, 10000, f);
+    check(canvas->stats().tiles_built > 0 && canvas->stats().items_built <= fresh,
+        "a pan into new tiles built more than the new tiles' items");
+    canvas.reset();
+
+    auto doubled = make(20000);
+    doubled->set_view(start);
+    h.frame();
+    check(doubled->stats().items_built == first.items_built && doubled->stats().vertices_built == first.vertices_built,
+        "20,000 clips built more than 10,000 for the same view");
+    doubled.reset();
+
+    // Continuous zoom at the view's centre: text keeps its one size and each frame builds what it shows.
+    canvas = make(10000);
+    view = start;
+    view.scale_x = 1;
+    canvas->set_view(view);
+    for (int k = 0; k < 60; ++k) {
+        view.zoom_x_at(size.x / 2, 1.03);
+        canvas->set_view(view);
+        h.frame();
+        const auto& stats = canvas->stats();
+        const auto shown = visible_clips(view, size, 10000, f);
+        check(stats.text_sizes == 1, "zooming created a text size");
+        check(stats.tiles_built > 0 && stats.items_built <= 2 * 4 * shown,
+            "a zoom frame built more than twice the visible items");
+        check(stats.draws <= 5 * stats.visible_tiles * (1 + stats.text_sizes), "a zoom frame drew more than its tiles");
+    }
+    check(h.log.empty(), "RmlUi logged a message");
+}
 }
 
 int main() {
@@ -3046,5 +3235,7 @@ int main() {
         {"list_focus_request_focuses_the_canvas", list_focus_request_focuses_the_canvas},
         {"canvas_ids_cannot_collide", canvas_ids_cannot_collide},
         {"blurring_the_content_context_ends_the_focus_claim", blurring_the_content_context_ends_the_focus_claim},
+        {"diagnostics_scene_follows_its_contract", diagnostics_scene_follows_its_contract},
+        {"scale_10000_items", scale_10000_items},
     });
 }
