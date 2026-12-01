@@ -17,9 +17,10 @@ struct ObjectTypeInfo {
     bool outliner = true;
 };
 
-// The object types that modules declare, which decide what the Outliner lists and Select All selects. Nothing else
-// reads them: the selection takes any ID, the operators act on any object, Delete removes hidden descendants with
-// their parent, Properties shows any selected object, and a viewport picks what its renderer draws.
+// The object types that modules declare, which decide what the Outliner lists and Select All selects, and which
+// parents Set Parent refuses: one whose type or an ancestor's type is hidden. Nothing else reads them: the selection
+// takes any ID, the other operators act on any object, Delete removes hidden descendants with their parent, Properties
+// shows any selected object, and a viewport picks what its renderer draws.
 class ObjectTypes {
     std::map<std::string, ObjectTypeInfo, std::less<>> types_;
     std::uint64_t revision_ = 0;

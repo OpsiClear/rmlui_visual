@@ -2565,7 +2565,8 @@ void check_animation(Studio& studio, std::vector<std::string>& logged) {
     const auto keyed_text = write_project(document);
     // Set Parent refuses the hidden track as a parent, as a palette run would meet it, and changes nothing.
     const auto tracks = document.children(sequence);
-    check(tracks.size() == 1 && document.type(tracks[0]) == track_type, "Animation: the sequence does not hold one track");
+    check(tracks.size() == 1 && document.type(tracks[0]) == track_type,
+        "Animation: the sequence does not hold one track");
     const auto parented =
         operators.run(set_parent_operator, {{"object", std::string("cube-1")}, {"parent", tracks[0]}});
     check(!parented && parented.reason == "An object cannot go under a parent that the Outliner hides." &&

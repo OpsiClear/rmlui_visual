@@ -63,7 +63,8 @@ struct Time {
 };
 
 inline constexpr std::int64_t flicks_per_second = 705'600'000;
-// Operators refuse a time beyond it; the evaluator ignores one. 2^52 flicks is about 74 days.
+// An operator that takes a time must refuse one beyond it, as key_property() does; the evaluator ignores one. 2^52
+// flicks is about 74 days.
 inline constexpr std::int64_t time_limit = std::int64_t(1) << 52;
 // True from -time_limit to time_limit, both included.
 bool within_time_limit(Time time);
