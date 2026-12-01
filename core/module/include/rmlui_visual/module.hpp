@@ -107,8 +107,9 @@ public:
     virtual std::string_view id() const = 0;
     virtual void attach(ModuleContext& context) = 0;
     virtual void detach(ModuleContext& context) = 0;
-    // Called once per frame after the host dispatched input. Returns true to ask for another frame.
-    virtual bool tick(ModuleContext& context) { return false; }
+    // Hosts call it on attached modules only, once per frame after dispatching input. Inside it a module may change
+    // the selection, run operators, publish context keys and request another frame by returning true.
+    virtual bool tick(ModuleContext&) { return false; }
 };
 
 }

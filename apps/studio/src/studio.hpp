@@ -69,6 +69,8 @@ struct Studio {
     SceneModule scene;
     InspectorModule inspector;
     ViewportModule viewport;
+    // The attached modules in the order of attachment. Only these are ticked.
+    std::vector<Module*> attached;
     std::unique_ptr<GlfwInput> input;
     // Whether a module's tick in the last frame asked for another frame.
     bool frame_requested = false;
@@ -87,6 +89,10 @@ struct Studio {
     bool shortcut(int key, int action, int mods);
     // Captures the palette actions with the selected object as their item and opens them in Quick Pick.
     void open_palette();
+    // Attaches a module of the studio and records it as attached. Attaching an attached module throws.
+    void attach(Module& module);
+    // Detaches a module and forgets it. A module that is not attached is left alone.
+    void detach(Module& module);
 };
 
 // Runs the studio's --check scenario in the window, drawing offscreen. Returns 0 when it passes, 1 when it fails and

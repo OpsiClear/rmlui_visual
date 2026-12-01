@@ -18,7 +18,6 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
-#include <array>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -100,13 +99,10 @@ void follow_theme(Studio& studio) {
     studio.theme_sheet = sheet;
 }
 
-// The input router goes first, then the modules in reverse order of attachment, then the content context. Detaching a
-// module that is not attached does nothing.
+// The input router goes first, then the modules in reverse order of attachment, then the content context.
 void shut_down(Studio& studio) {
     studio.input.reset();
-    studio.viewport.detach(studio.context);
-    studio.inspector.detach(studio.context);
-    studio.scene.detach(studio.context);
+    while (!studio.attached.empty()) studio.detach(*studio.attached.back());
     studio.context.content = nullptr;
     if (studio.content) Rml::RemoveContext(content_name);
     studio.content = nullptr;
@@ -246,9 +242,9 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
         if (!body) throw std::runtime_error("The studio content document did not load");
         body->Show();
         context.content = body->GetElementById("studio-panes");
-        scene.attach(context);
-        inspector.attach(context);
-        viewport.attach(context);
+        attach(scene);
+        attach(inspector);
+        attach(viewport);
         use_editor_background(*this);
         GlfwInputOptions routing;
         routing.key = [this](int key, int action, int mods) { return shortcut(key, action, mods); };
@@ -306,8 +302,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     controller.dispatch(workbench);
     dispatch(*this);
     frame_requested = false;
-    for (Module* module : std::array<Module*, 3>{&scene, &inspector, &viewport})
-        frame_requested = module->tick(context) || frame_requested;
+    for (Module* module : attached) frame_requested = module->tick(context) || frame_requested;
     // The Outliner highlights the selection that this frame's input and ticks left, in the frame that changed it.
     workbench.select_collection_rows(selection.primary,
         [this](std::string_view id) { return selection.contains(id); }, outliner_view);
@@ -338,6 +333,18 @@ bool Studio::shortcut(int key, int action, int mods) {
         return true;
     }
     return false;
+}
+
+void Studio::attach(Module& module) {
+    module.attach(context);
+    attached.push_back(&module);
+}
+
+void Studio::detach(Module& module) {
+    const auto found = std::find(attached.begin(), attached.end(), &module);
+    if (found == attached.end()) return;
+    attached.erase(found);
+    module.detach(context);
 }
 
 void Studio::open_palette() {
