@@ -80,7 +80,7 @@ void InspectorModule::attach(ModuleContext& context) {
     anchor_.clear();
     outliner_selection_ = context.selection;
     outliner_changed_ = false;
-    if (context.content) pane_ = std::make_unique<PropertiesPane>(context);
+    if (context.content) pane_ = std::make_unique<PropertiesPane>(context, fallback_view_);
     subscription_ = context.document.subscribe([this](const DocumentChange& change) {
         const auto& document = context_->document;
         if (change.replaced) {
@@ -151,6 +151,7 @@ void InspectorModule::detach(ModuleContext& context) {
     }
     if (pane_) pane_->clear();
     pane_.reset();
+    fallback_view_.reset();
     outliner_.reset();
     anchor_.clear();
     outliner_selection_.clear();
@@ -174,7 +175,8 @@ bool InspectorModule::tick(ModuleContext&) {
     if (!context_) return false;
     const bool retyped = follow_types();
     const bool committed = pane_ && pane_->take_placed_commit();
-    return std::exchange(outliner_changed_, false) || retyped || committed;
+    const bool moved = pane_ && pane_->take_view_moved();
+    return std::exchange(outliner_changed_, false) || retyped || committed || moved;
 }
 
 std::shared_ptr<const CollectionSnapshot> InspectorModule::outliner() {

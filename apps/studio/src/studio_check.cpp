@@ -21,6 +21,7 @@
 #include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
@@ -237,11 +238,13 @@ bool visible_field(Studio& studio, const char* id, std::string_view value) {
     return control && control->IsVisible(true) && control->GetValue() == value;
 }
 
-// The text that the Properties form for one object gives one of its controls.
+// The text that the Properties form for one object gives one of its controls, through the view the studio lends.
 std::string draft_of(const Studio& studio, std::string_view object, std::string_view id) {
     Selection one;
     one.select(std::string(object));
-    for (const auto& candidate : property_fields(studio.document, one)) {
+    const EvaluatedView stored(studio.document);
+    const auto* lent = studio.context.evaluated;
+    for (const auto& candidate : property_fields(lent ? *lent : stored, one)) {
         if (candidate.id == id) return candidate.draft;
         for (const auto& component : candidate.components)
             if (candidate.id + "-" + component.suffix == id) return component.draft;
@@ -662,6 +665,105 @@ void check_unchanged_selection_keeps_the_draft(Studio& studio) {
     location->Blur();
     draw(studio);
     check(studio.undo.state() == state, "Unchanged selection: the blur of the restored text committed it");
+}
+
+bool shows_alert(Studio& studio, std::string_view reason);
+
+// Lends a view to the studio's modules for one step and takes it back, even when the step fails.
+struct LentView {
+    Studio& studio;
+    LentView(Studio& studio, EvaluatedView& view) : studio(studio) { studio.context.evaluated = &view; }
+    ~LentView() { studio.context.evaluated = nullptr; }
+};
+
+// Evaluated values. With a view lent through the context, Properties shows the view's values at its time. A time
+// change alone refreshes them in the same fields, and one that comes after the pane was placed asks for one frame
+// through the inspector's tick, after which the studio idles. A focused field without an edit follows the values and
+// keeps its focus and caret; one with an edit keeps the user's text. A driven draft is refused whatever the time, and
+// a stored draft commits the stored value. Without the view, the same fields show the stored values again.
+void check_evaluated_properties(Studio& studio) {
+    add_four_cubes(studio, "Evaluated: the document did not hold cube-1 to cube-4");
+    studio.selection.select("cube-1");
+    draw(studio);
+    auto* location_x = dynamic_cast<Rml::ElementFormControlInput*>(field(studio, "inspector-location-x"));
+    check(location_x && location_x->GetValue() == "0", "Evaluated: Location X does not show cube-1's stored x");
+    double x = 3;
+    EvaluatedView view(studio.document);
+    EvaluationProvider provider;
+    provider.id = "check.drive";
+    provider.evaluate = [&x](const Document& document, Time, OverrideSink& sink) {
+        const auto* stored = document.get("cube-1", object_transform_property);
+        auto transform = stored && std::holds_alternative<Transform>(*stored) ? std::get<Transform>(*stored) :
+            Transform();
+        transform.translation.x = x;
+        sink.set("cube-1", object_transform_property, transform);
+    };
+    view.add_provider(provider);
+    const LentView lent(studio, view);
+    const auto showing = [&](const char* value) {
+        return field(studio, "inspector-location-x") == location_x && location_x->GetValue() == value;
+    };
+    draw(studio);
+    check(showing("3"), "Evaluated: the lent view's value is not shown in the same field");
+    expect_idle(studio, "Evaluated: the frame that showed the lent view left another frame to draw");
+
+    x = 10;
+    view.set_time(Time{10});
+    check(studio.inspector.tick(studio.context), "Evaluated: a time change after the pane was placed asked no frame");
+    check(!studio.inspector.tick(studio.context), "Evaluated: one time change asked for a second frame");
+    draw(studio);
+    check(showing("10"), "Evaluated: a time change did not refresh the value in the same field");
+    expect_idle(studio, "Evaluated: the frame after the time change left another frame to draw");
+
+    auto& context = *content_document(studio).GetContext();
+    check(location_x->Focus(), "Evaluated: Location X did not take focus");
+    location_x->SetSelectionRange(1, 1);
+    x = 20;
+    view.set_time(Time{20});
+    draw(studio);
+    int start = -1, end = -1;
+    location_x->GetSelection(&start, &end, nullptr);
+    check(showing("20") && context.GetFocusElement() == location_x && start == 1 && end == 1,
+        "Evaluated: a focused field without an edit did not follow the time with its focus and caret");
+
+    location_x->SetValue("8");
+    x = 30;
+    view.set_time(Time{30});
+    draw(studio);
+    check(showing("8") && context.GetFocusElement() == location_x,
+        "Evaluated: a time change replaced the focused field's edit");
+    const auto state = studio.undo.state();
+    press_enter(*location_x, "8");
+    draw(studio);
+    draw(studio);
+    check(shows_alert(studio, "The property is animated. Edit its keys instead.") && studio.undo.state() == state &&
+        transform_of(studio, "cube-1").translation.x == 0, "Evaluated: a driven draft was not refused unchanged");
+    // Leaving the field with its draft is refused the same way, and the field then shows the time's value.
+    location_x->Blur();
+    for (int frames = 0; frames < 3; ++frames) draw(studio);
+    check(showing("30") && studio.undo.state() == state, "Evaluated: the refused field did not show the value again");
+
+    studio.selection.select("cube-2");
+    draw(studio);
+    location_x = dynamic_cast<Rml::ElementFormControlInput*>(field(studio, "inspector-location-x"));
+    check(location_x && location_x->GetValue() == "0" && location_x->Focus(),
+        "Evaluated: cube-2's Location X does not show its stored x or take focus");
+    location_x->SetValue("2");
+    view.set_time(Time{40});
+    draw(studio);
+    press_enter(*location_x, "2");
+    check(transform_of(studio, "cube-2").translation.x == 2 && studio.undo.undo_label() == "Set Transform",
+        "Evaluated: a stored draft did not commit after the time changed");
+    location_x->Blur();
+
+    studio.selection.select("cube-1");
+    draw(studio);
+    location_x = dynamic_cast<Rml::ElementFormControlInput*>(field(studio, "inspector-location-x"));
+    check(location_x && location_x->GetValue() == "30", "Evaluated: cube-1 does not show the view's x");
+    studio.context.evaluated = nullptr;
+    draw(studio);
+    check(showing("0"), "Evaluated: without the view, the same field does not show the stored x");
+    expect_idle(studio, "Evaluated: the frame without the view left another frame to draw");
 }
 
 // Hierarchy. Set Parent from the palette parents the other selected cube to the primary. The Outliner shows the
@@ -3052,6 +3154,7 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     check_anchor_after_delete(studio);
     check_anchor_with_a_foreign_id(studio);
     check_unchanged_selection_keeps_the_draft(studio);
+    check_evaluated_properties(studio);
     check_hierarchy(studio);
     check_replace(studio);
     check_prompt(studio, logged);

@@ -5,6 +5,8 @@
 
 #include <RmlUi/Core/EventListener.h>
 
+#include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -18,10 +20,14 @@ namespace rmlui_visual {
 // The Properties form for the selection, mounted under the host's content element. A control commits on Enter, when
 // it loses focus, or when the selection changes while it has focus, and only when its text differs from what the pane
 // last showed in it. A commit goes to the selection the form was built for, so a draft never reaches objects selected
-// after it was typed. Controls follow the document, except a focused control while it holds an edit. A replaced
-// document can reuse the IDs, so the form is built again at once, and its drafts are dropped without a commit.
+// after it was typed. Controls show the values of the context's view, or of the module's fallback view, and follow
+// them in place when the view or its revision moves, as when the time changes, without building the form again. A
+// focused control that holds an edit keeps the user's text; a focused control without one follows the values and
+// keeps its focus and caret. A replaced document can reuse the IDs, so the form is built again at once, and its drafts
+// are dropped without a commit.
 class InspectorModule::PropertiesPane final : private Rml::EventListener {
     ModuleContext& context_;
+    std::unique_ptr<EvaluatedView>& fallback_;
     RmlPanes panes_;
     Rml::Element* element_ = nullptr;
     // The selection the form shows, and the IDs and enabled states of its fields, which a refresh keeps.
@@ -31,12 +37,23 @@ class InspectorModule::PropertiesPane final : private Rml::EventListener {
     std::unordered_map<std::string, std::string> shown_;
     std::string swatch_;
     bool built_ = false, dirty_ = true, updating_ = false;
+    // Whether the host places the pane, from place() until hide().
+    bool placed_ = false;
+    // The view and its revision that the controls show, and the ones that take_view_moved() last reported. A view is
+    // compared by address, because the host may lend another one between frames.
+    const EvaluatedView* shown_view_ = nullptr;
+    std::uint64_t shown_revision_ = 0;
+    const EvaluatedView* asked_view_ = nullptr;
+    std::uint64_t asked_revision_ = 0;
     // Set when place() committed or refused a draft, which the host placed other parts before.
     bool placed_commit_ = false;
     // The refused or failed commits, until each is taken. A commit that applies drops the refusals without an error,
     // whose reasons it outdates.
     RefusalQueue refusals_;
 
+    const EvaluatedView& view() const;
+    bool shows_view() const;
+    void remember_view();
     std::vector<PropertyField> fields(const Selection& selection) const;
     void rebuild();
     void refresh_values();
@@ -51,13 +68,15 @@ class InspectorModule::PropertiesPane final : private Rml::EventListener {
     void ProcessEvent(Rml::Event& event) override;
 
 public:
-    explicit PropertiesPane(ModuleContext& context);
+    PropertiesPane(ModuleContext& context, std::unique_ptr<EvaluatedView>& fallback);
     ~PropertiesPane() override;
     void place(const Rect& box);
     void hide();
     void mark_dirty() { dirty_ = true; }
     // Whether place() committed or refused a draft since the last call.
     bool take_placed_commit() { return std::exchange(placed_commit_, false); }
+    // Whether the placed pane's view or its revision moved since the pane showed it, once per move.
+    bool take_view_moved();
     // Builds the form again now, dropping every draft without committing it. For a DocumentChange::replaced.
     void drop_drafts();
     void clear();

@@ -54,7 +54,8 @@ std::string swatch_of(const std::vector<PropertyField>& fields) {
 
 }
 
-InspectorModule::PropertiesPane::PropertiesPane(ModuleContext& context) : context_(context) {
+InspectorModule::PropertiesPane::PropertiesPane(ModuleContext& context, std::unique_ptr<EvaluatedView>& fallback)
+        : context_(context), fallback_(fallback) {
     element_ = panes_.create(pane_id, *context.content);
     if (!element_) return;
     panes_.set_visible(pane_id, false);
@@ -68,15 +69,43 @@ void InspectorModule::PropertiesPane::clear() {
     panes_.clear();
     element_ = nullptr;
     shown_.clear();
-    built_ = false;
+    built_ = placed_ = false;
+    shown_view_ = asked_view_ = nullptr;
 }
 
-void InspectorModule::PropertiesPane::hide() { panes_.set_visible(pane_id, false); }
+void InspectorModule::PropertiesPane::hide() {
+    panes_.set_visible(pane_id, false);
+    placed_ = false;
+}
+
+const EvaluatedView& InspectorModule::PropertiesPane::view() const { return evaluated_view(context_, fallback_); }
+
+bool InspectorModule::PropertiesPane::shows_view() const {
+    const auto& current = view();
+    return &current == shown_view_ && current.revision() == shown_revision_;
+}
+
+void InspectorModule::PropertiesPane::remember_view() {
+    const auto& current = view();
+    shown_view_ = &current;
+    shown_revision_ = current.revision();
+}
+
+bool InspectorModule::PropertiesPane::take_view_moved() {
+    if (!placed_ || !built_ || shows_view()) return false;
+    const auto& current = view();
+    const auto revision = current.revision();
+    if (&current == asked_view_ && revision == asked_revision_) return false;
+    asked_view_ = &current;
+    asked_revision_ = revision;
+    return true;
+}
 
 void InspectorModule::PropertiesPane::place(const Rect& box) {
     if (!element_) return;
     panes_.place(pane_id, box, context_.frame ? context_.frame->framebuffer_scale : 1.f);
     panes_.set_visible(pane_id, true);
+    placed_ = true;
     const auto& selection = context_.selection;
     // A selection changed and changed back selects what the form shows, so the form and its draft stay.
     if (built_ && rendered_.revision() != selection.revision() && rendered_ == selection) rendered_ = selection;
@@ -86,7 +115,7 @@ void InspectorModule::PropertiesPane::place(const Rect& box) {
         // after the host placed other parts for this frame, so the module asks for another frame.
         if (built_ && commit_focused()) placed_commit_ = true;
         rebuild();
-    } else if (dirty_) {
+    } else if (dirty_ || !shows_view()) {
         refresh_values();
     }
     dirty_ = false;
@@ -99,7 +128,7 @@ void InspectorModule::PropertiesPane::drop_drafts() {
 }
 
 std::vector<PropertyField> InspectorModule::PropertiesPane::fields(const Selection& selection) const {
-    return property_fields(context_.document, selection, context_.translate);
+    return property_fields(view(), selection, context_.translate);
 }
 
 void InspectorModule::PropertiesPane::rebuild() {
@@ -117,6 +146,7 @@ void InspectorModule::PropertiesPane::rebuild() {
     form_ = form_of(shown_fields);
     swatch_ = swatch_of(shown_fields);
     built_ = true;
+    remember_view();
 }
 
 void InspectorModule::PropertiesPane::refresh_values() {
@@ -127,13 +157,15 @@ void InspectorModule::PropertiesPane::refresh_values() {
     updating_ = true;
     for (const auto& control : controls_of(shown_fields)) {
         auto* found = control_of(element_->GetElementById(control.id));
-        // A focused control with an edit keeps it. Without one it follows the document, as after an undo.
+        // A focused control with an edit keeps it. Without one it follows the values, as after an undo or a time
+        // change, and keeps its focus and caret.
         if (!found || (found == focused && found->GetValue() != shown_[control.id])) continue;
         show(*found, control.id, control.draft, control.placeholder);
     }
     const auto color = swatch_of(shown_fields);
     if (color != swatch_) show_swatch(color);
     updating_ = false;
+    remember_view();
 }
 
 void InspectorModule::PropertiesPane::show(Rml::ElementFormControl& control, const std::string& id,
@@ -186,8 +218,7 @@ bool InspectorModule::PropertiesPane::commit(const std::string& id, const std::s
     // The commit runs inside RmlUi's input processing or the host's layout, which an exception must not cross, so a
     // commit that throws anything is reported as a refusal, which says when a listener threw after the change was made.
     auto result = run_guarded(context_.operators, [&] {
-        return commit_property(context_.operators, context_.document, rendered_, shown->first, draft,
-            context_.translate);
+        return commit_property(context_.operators, view(), rendered_, shown->first, draft, context_.translate);
     }, context_.translate);
     if (result) {
         shown->second = draft;

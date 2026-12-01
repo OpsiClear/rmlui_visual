@@ -20,7 +20,8 @@ inline constexpr auto properties_view = "inspector.properties";
 
 // One row per object whose type and every ancestor's type are shown (shown_objects()), in the document's pre-order,
 // titled with its name, detailed with its type and naming its parent, ready for CollectionTree::replace(). Null types
-// list every object. A hidden type cuts its whole subtree, so the parent of a row always has a row.
+// list every object. A hidden type cuts its whole subtree, so the parent of a row always has a row. Names are not
+// animatable, so the rows read the stored names and ignore the time.
 std::vector<CollectionRow> outliner_rows(const Document& document, const ObjectTypes* types = nullptr);
 // The Outliner as the tree projects it: a multi-select tree labelled "Outliner" whose rows start expanded and whose
 // collapsed rows hide their descendants. An empty tree shows "No objects yet." with an "Add Cube" empty action that
@@ -28,15 +29,15 @@ std::vector<CollectionRow> outliner_rows(const Document& document, const ObjectT
 std::shared_ptr<const CollectionSnapshot> outliner_snapshot(CollectionTree& tree);
 // The Outliner of the document with every row expanded.
 CollectionSnapshot outliner_snapshot(const Document& document);
-// The form for the selection: name, location, rotation and scale as Vector fields with X, Y and Z, then color.
-// Empty for an empty selection. A value that differs across the objects shows an empty draft with the placeholder
-// "Mixed", where colors compare as their #RRGGBBAA text. Several objects disable the name, with the placeholder
-// "Multiple objects".
+// The form for the selection: name, location, rotation and scale as Vector fields with X, Y and Z, then color, with
+// the values that the view shows at its time. Empty for an empty selection. A value that differs across the objects
+// shows an empty draft with the placeholder "Mixed", where colors compare as their #RRGGBBAA text. Several objects
+// disable the name, with the placeholder "Multiple objects".
 // The form covers the selected objects that the document holds, so a stale selection shows the remaining ones, and
 // it shows the primary's values (local to its parent), or the last remaining object's when the primary is gone.
 // An object without a transform shows the identity, and one without a color default_object_color. The labels and
 // placeholders go through translate when it is set.
-std::vector<PropertyField> property_fields(const Document& document, const Selection& selection,
+std::vector<PropertyField> property_fields(const EvaluatedView& view, const Selection& selection,
     const Translate* translate = nullptr);
 // Applies one committed control ("inspector-name", "inspector-location-x", ..., "inspector-color") to every
 // selected object that still exists, as one undo step. Refuses, changing nothing, an invalid draft, an unknown
@@ -48,7 +49,13 @@ std::vector<PropertyField> property_fields(const Document& document, const Selec
 // selected parent and its selected child each get the value relative to their own parent. A color goes through
 // object.set_color, and the name through object.rename, which only one object enables. A commit equal to the
 // stored values records no undo step.
-OperatorResult commit_property(OperatorRegistry& operators, const Document& document, const Selection& selection,
+// An edit writes stored values, so a stored property commits the same at any time. When a selected object's property
+// is driven, the commit runs the driver's commit operator for that property instead, with "object", the property's
+// parameter ("transform", "color" or "name") holding the whole value the view shows with the edit applied, and
+// "time" holding view.time(); when the driver has none, nothing changes and the reason is "The property is animated.
+// Edit its keys instead." The step is named after the first object's operator. An exception from an operator or from
+// a driver's commit_operator reaches the caller.
+OperatorResult commit_property(OperatorRegistry& operators, const EvaluatedView& view, const Selection& selection,
     std::string_view control, std::string_view draft, const Translate* translate = nullptr);
 // Applies an Outliner row selection, as VS Code's lists do, to the rows that the outliner snapshot shows. A selection
 // without Shift (a plain click selects the row, Ctrl toggles it) makes the row the anchor. Shift selects the rows
@@ -65,12 +72,15 @@ void select_outliner_row(Selection& selection, std::string& anchor, const Collec
 // object chosen last.
 // The Outliner lists the objects of ModuleContext::types' shown types. Its clicks, Shift ranges and anchor act on the
 // rows it shows, so an anchor whose type is hidden acts as no anchor, and a row that a hidden type removes loses its
-// collapse state. Properties shows every selected object, whatever its type.
+// collapse state. Properties shows every selected object, whatever its type, with the values that
+// ModuleContext::evaluated shows at its time, or that the module's own pass-through view shows without one.
 class InspectorModule final : public Module {
     class PropertiesPane;
 
     ModuleContext* context_ = nullptr;
     std::unique_ptr<PropertiesPane> pane_;
+    // The view that Properties reads while the host lends none, created on first use and dropped on detach.
+    std::unique_ptr<EvaluatedView> fallback_view_;
     // The Outliner's rows and collapse state. Replacing the rows drops the collapse state of an object that
     // disappeared or lost its last child.
     CollectionTree tree_{outliner_view};
@@ -100,7 +110,9 @@ public:
     // Asks for another frame after a disclosure collapsed or expanded a row, after a change of ModuleContext::types
     // rebuilt the Outliner, and after Properties committed or refused a draft while it was placed, as when the
     // selection changed while a field held an edit, because the host placed other parts, such as the title or the
-    // Outliner, before that change.
+    // Outliner, before that change. It also asks once when the shown Properties pane's view, or its revision, moved
+    // since the pane was placed, as after a time change that came after the side bars, and not again until the next
+    // move, so an idle host stays idle.
     bool tick(ModuleContext& context) override;
     // The next refused or failed Properties commit, or else the Outliner's next refused or failed Add Cube, once,
     // in the order they happened. Each call takes one, so a host that takes one per frame shows each in turn, and
