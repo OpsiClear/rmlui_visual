@@ -511,6 +511,55 @@ void clear_parent_moves_to_the_roots() {
         "Clear Parent by parameter did not move cube-2 to the roots");
 }
 
+std::size_t depth_of(const Document& document, std::string_view object) {
+    std::size_t depth = 1;
+    for (auto at = document.parent(object); !at.empty(); at = document.parent(at)) ++depth;
+    return depth;
+}
+
+// A move that would nest an object past document_max_depth is refused through the poll and the run, counting the
+// moved subtree's height, so Document::apply never throws from a palette or menu run.
+void set_parent_stops_at_the_depth_cap() {
+    Fixture f;
+    f.add(3);
+    f.parent("cube-3", "cube-2");
+    const auto link = [](std::size_t depth) { return "link-" + std::to_string(depth); };
+    // link-1 > link-2 > ... > link-255, one level short of the cap.
+    Change chain;
+    chain.create(link(1), cube_object_type);
+    for (std::size_t depth = 2; depth < document_max_depth; ++depth)
+        chain.create_child(link(depth - 1), link(depth), cube_object_type);
+    f.document.apply(chain);
+    f.undo.clear();
+    const auto deepest = link(document_max_depth - 1);
+    const auto reason = "The hierarchy cannot be deeper than " + std::to_string(document_max_depth) + " levels.";
+    const auto revision = f.document.revision();
+    // cube-2 itself would land at the cap, but its child cube-3 one past it.
+    const auto refused = f.parent("cube-2", deepest);
+    check(!refused && refused.reason == reason, "a move past the depth cap is not refused with its reason");
+    check(f.document.revision() == revision && f.document.parent("cube-2").empty() && !f.undo.can_undo(),
+        "a refused move past the depth cap changed the document or recorded an undo step");
+    // Without parameters: cube-2 first, then the deepest link as the primary.
+    f.selection.select("cube-2");
+    f.selection.add(deepest);
+    const auto status = f.actions.status(set_parent_operator);
+    check(!status.enabled && status.disabled_reason == reason,
+        "Set Parent past the depth cap is not disabled with its reason");
+    check(!f.actions.invoke(set_parent_operator) && f.document.revision() == revision && !f.undo.can_undo(),
+        "Set Parent past the depth cap ran from the palette");
+    // Exactly at the cap succeeds: cube-1 under the deepest link, and cube-3 at the cap under cube-2.
+    check(f.parent("cube-1", deepest) && depth_of(f.document, "cube-1") == document_max_depth,
+        "a move to exactly the depth cap was refused");
+    check(f.parent("cube-2", link(document_max_depth - 2)) && depth_of(f.document, "cube-3") == document_max_depth,
+        "a subtree that reaches exactly the depth cap was refused");
+    check(f.undo.undo_label() == "Set Parent", "a move to the depth cap is not a Set Parent step");
+    // Nothing goes below an object at the cap.
+    f.undo.clear();
+    const auto below = f.parent("cube-3", "cube-1");
+    check(!below && below.reason == reason && f.document.parent("cube-3") == "cube-2" && !f.undo.can_undo(),
+        "a move under an object at the depth cap is not refused with its reason");
+}
+
 struct Declared {
     std::string name;
     ParameterType type;
@@ -590,5 +639,6 @@ int main() {
         {"parenting_carries_selected_descendants", parenting_carries_selected_descendants},
         {"unknown_ids_are_refused_with_reasons", unknown_ids_are_refused_with_reasons},
         {"world_matrices_compose_the_ancestors", world_matrices_compose_the_ancestors},
+        {"set_parent_stops_at_the_depth_cap", set_parent_stops_at_the_depth_cap},
     });
 }

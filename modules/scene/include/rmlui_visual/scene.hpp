@@ -58,8 +58,10 @@ Matrix4 parent_world_matrix(const Document& document, std::string_view object);
 //                         Without parameters it moves the selected objects other than the primary under the
 //                         primary, in document order, skipping those that already are its descendants. Disabled
 //                         with "Select the children, then the parent last." without a child or a parent, with "An
-//                         object cannot become a child of its own descendant." for a cycle, and with "The objects
-//                         are already under the parent." when the run would change nothing.
+//                         object cannot become a child of its own descendant." for a cycle, with "The objects
+//                         are already under the parent." when the run would change nothing, and with "The
+//                         hierarchy cannot be deeper than 256 levels." (document_max_depth) when a moved object or
+//                         one of its descendants would land deeper than the cap.
 //   object.clear_parent   Moves each target that has a parent to the end of the roots. Disabled with "Select an
 //                         object that has a parent." when none has one.
 // A transform or name equal to the stored one changes nothing, so it adds no undo step and keeps the redo steps.

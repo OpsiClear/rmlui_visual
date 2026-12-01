@@ -88,11 +88,37 @@ std::vector<std::string> deletions(const Document& document, const OperatorParam
     return topmost(document, targets(document, params, context, selection));
 }
 
+// The depth an object has, counting a root as depth 1.
+std::size_t depth_of(const Document& document, std::string_view object) {
+    std::size_t depth = 1;
+    for (auto at = document.parent(object); !at.empty(); at = document.parent(at)) ++depth;
+    return depth;
+}
+
+// How many levels of descendants lie below the object.
+std::size_t height_below(const Document& document, std::string_view object) {
+    std::size_t height = 0;
+    std::vector<std::string_view> level{object};
+    for (;;) {
+        std::vector<std::string_view> next;
+        for (const auto id : level)
+            for (const auto& child : document.children(id)) next.push_back(child);
+        if (next.empty()) return height;
+        ++height;
+        level = std::move(next);
+    }
+}
+
+std::string too_deep_reason() {
+    return "The hierarchy cannot be deeper than " + std::to_string(document_max_depth) + " levels.";
+}
+
 struct Parenting {
     std::string parent;
     // In document order, without the moves that would change nothing.
     std::vector<std::string> children;
-    const char* refusal = nullptr;
+    // Empty unless the run is refused.
+    std::string refusal;
 };
 
 // Without parameters the selected objects other than the primary go under the primary, except those that already
@@ -143,7 +169,18 @@ Parenting parenting(const Document& document, const OperatorParams& params, cons
         moving.push_back(child);
     }
     plan.children = topmost(document, moving);
-    if (plan.children.empty()) plan.refusal = unchanged_reason;
+    if (plan.children.empty()) {
+        plan.refusal = unchanged_reason;
+        return plan;
+    }
+    // Document::apply would throw for a move that nests any object of the moved subtree past the cap.
+    const auto child_depth = depth_of(document, plan.parent) + 1;
+    for (const auto& child : plan.children) {
+        if (child_depth + height_below(document, child) > document_max_depth) {
+            plan.refusal = too_deep_reason();
+            return plan;
+        }
+    }
     return plan;
 }
 
@@ -286,13 +323,13 @@ void SceneModule::attach(ModuleContext& context) {
             [&selection](const Document& document, const OperatorParams& params, const ActionContext&) {
                 Change change;
                 const auto plan = parenting(document, params, selection);
-                if (plan.refusal) return change;
+                if (!plan.refusal.empty()) return change;
                 for (const auto& child : plan.children) change.move(child, plan.parent);
                 return change;
             },
             [&selection, text](const Document& document, const OperatorParams& params, const ActionContext&) {
                 const auto plan = parenting(document, params, selection);
-                return plan.refusal ? disabled(text(plan.refusal)) : ActionStatus();
+                return plan.refusal.empty() ? ActionStatus() : disabled(text(plan.refusal));
             });
         add({clear_parent_operator, text("Clear Parent"), category, "", "", {{"palette", 1, 3}}},
             "Moves objects to the end of the roots, keeping their transforms.",
