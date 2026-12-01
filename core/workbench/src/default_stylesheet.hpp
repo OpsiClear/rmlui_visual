@@ -12,6 +12,8 @@ inline constexpr char icon_stylesheet[] = R"rcss(
 /* A control whose glyph is one icon centers the icon box, so the result never depends on the text font's metrics. */
 body button.has-icon { display: flex; align-items: center; justify-content: center; }
 .activity .icon { font-size: var(--size-icon-l); line-height: var(--size-icon-l); width: var(--size-icon-l); height: var(--size-icon-l); }
+/* A property field's key button is the target of a click on its glyph. */
+.property-key .icon { pointer-events: none; }
 )rcss";
 
 inline constexpr char view_header_stylesheet[] = R"rcss(

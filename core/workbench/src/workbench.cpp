@@ -1153,7 +1153,8 @@ struct Workbench::Impl final : Rml::EventListener {
     ColorCustomizations color_customizations;
     ResolvedColors theme_colors;
     ColorThemeType theme_type = ColorThemeType::Dark;
-    std::string theme_sheet;
+    // The design tokens, and what hosts put first in their content documents: the tokens and the icon rule.
+    std::string theme_sheet, content_sheet;
     unsigned picker_generation = 0;
     Rml::Element* hover = nullptr;
     Rect rail, toolbar;
@@ -1282,6 +1283,7 @@ struct Workbench::Impl final : Rml::EventListener {
         theme_colors = std::move(active.colors);
         if (!changed) return false;
         theme_sheet = std::move(sheet);
+        content_sheet = theme_sheet + icon_stylesheet;
         theme_type = active.type;
         if (!document) return true;
         apply_theme_type(*document, theme_type);
@@ -3704,7 +3706,7 @@ std::optional<ThemeColor> Workbench::theme_color(std::string_view id) const {
     return found->second;
 }
 
-const std::string& Workbench::theme_stylesheet() const { return impl_->theme_sheet; }
+const std::string& Workbench::theme_stylesheet() const { return impl_->content_sheet; }
 
 const std::string& Workbench::error() const { return impl_->error; }
 unsigned Workbench::generation() const { return impl_->generation; }

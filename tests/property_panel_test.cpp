@@ -233,8 +233,8 @@ int main() {
             PropertyField color{"inspector-color", "Color", "#FF0000FF", PropertyKind::Color};
             color.key = PropertyKeyState::Keyed;
             const auto markup = property_field_markup(color);
-            const auto button = markup.find("<button id=\"inspector-color-key\" class=\"property-key property-keyed\" "
-                "title=\"Key Color\" aria-label=\"Key Color\">");
+            const auto button = markup.find("<button id=\"inspector-color-key\" "
+                "class=\"property-key property-keyed has-icon\" title=\"Key Color\" aria-label=\"Key Color\">");
             check(button != std::string::npos, "the keyed button's markup");
             check(markup.find("id=\"inspector-color\"") < button, "the button comes before its input");
             check(markup.find("&#xEAD5;", button) != std::string::npos, "the button does not show the key glyph");
@@ -247,8 +247,8 @@ int main() {
             const auto x = vector.find("id=\"inspector-location-x\""), y = vector.find("id=\"inspector-location-y\"");
             const auto z = vector.find("id=\"inspector-location-z\"");
             const auto x_key = vector.find("<button id=\"inspector-location-x-key\" class=\"property-key "
-                "property-animated\" title=\"Key Location X\" aria-label=\"Key Location X\">");
-            const auto z_key = vector.find("<button id=\"inspector-location-z-key\" class=\"property-key\" "
+                "property-animated has-icon\" title=\"Key Location X\" aria-label=\"Key Location X\">");
+            const auto z_key = vector.find("<button id=\"inspector-location-z-key\" class=\"property-key has-icon\" "
                 "title=\"Key Location Z\" aria-label=\"Key Location Z\">");
             check(x < x_key && x_key < y && z < z_key, "component buttons follow their inputs");
             check(vector.find("inspector-location-y-key") == std::string::npos, "a component without a key state");
@@ -260,7 +260,7 @@ int main() {
             check(timed.find("<div class=\"property\"><label for=\"key-time\">Time &lt;s&gt;</label>"
                 "<div class=\"property-controls\"><input id=\"key-time\" type=\"text\" value=\"12.5\"") !=
                 std::string::npos, "a keyed time field's input");
-            check(timed.find("<button id=\"key-time-key\" class=\"property-key\" title=\"Key Time &lt;s&gt;\" "
+            check(timed.find("<button id=\"key-time-key\" class=\"property-key has-icon\" title=\"Key Time &lt;s&gt;\" "
                 "aria-label=\"Key Time &lt;s&gt;\" disabled=\"disabled\" aria-disabled=\"true\">") !=
                 std::string::npos, "a disabled field's button");
 

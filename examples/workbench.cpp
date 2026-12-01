@@ -4128,7 +4128,7 @@ void verify_scrubber(GLFWwindow* window, const std::vector<unsigned char>& font)
 }
 
 // A host's sheet for the property panel, as a Properties pane would style it: the key button is a row-high square
-// whose glyph takes the color of its key state.
+// whose glyph takes the color of its key state. The glyph's font and centering come from the theme sheet.
 constexpr char property_host_stylesheet[] = R"rcss(
 .property { display: block; padding: var(--space-2) var(--space-4); }
 .property label { display: block; font-size: var(--font-small); line-height: var(--line-tight);
@@ -4138,10 +4138,8 @@ constexpr char property_host_stylesheet[] = R"rcss(
     background-color: var(--vscode-input-background); color: var(--vscode-input-foreground); tab-index: auto; }
 .property-controls { display: flex; flex-direction: row; align-items: center; }
 .property-controls input { flex: 1; min-width: 0; }
-.property-key { display: flex; flex: none; align-items: center; justify-content: center; width: var(--size-row);
-    height: var(--size-row); color: var(--vscode-icon-foreground); cursor: pointer; tab-index: auto; }
-.property-key .icon { display: block; font-family: "Material Symbols"; font-size: var(--size-icon-s);
-    line-height: var(--size-icon-s); width: var(--size-icon-s); height: var(--size-icon-s); text-align: center; }
+.property-key { flex: none; width: var(--size-row); height: var(--size-row); color: var(--vscode-icon-foreground);
+    tab-index: auto; }
 .property-key.property-animated { color: var(--vscode-charts-green); }
 .property-key.property-keyed { color: var(--vscode-charts-yellow); }
 )rcss";
@@ -4185,13 +4183,11 @@ void verify_property_fields(GLFWwindow* window, const std::vector<unsigned char>
     pane->SetInnerRML(property_panel_markup({time, location, name}));
 
     // Clicks wait in a queue that the host drains after the frame, as change events do in a Properties pane. A click
-    // on the glyph targets the glyph, so the listener takes the button around it.
+    // on the glyph targets the button.
     struct ClickQueue final : Rml::EventListener {
         std::vector<std::string> clicked;
         void ProcessEvent(Rml::Event& event) override {
-            auto* target = event.GetTargetElement();
-            while (target && target->GetTagName() != "button") target = target->GetParentNode();
-            if (target) clicked.push_back(target->GetId());
+            if (auto* target = event.GetTargetElement()) clicked.push_back(target->GetId());
         }
     } clicks;
     pane->AddEventListener(Rml::EventId::Click, &clicks);
@@ -4288,6 +4284,11 @@ void verify_property_fields(GLFWwindow* window, const std::vector<unsigned char>
             std::pair{BuiltinTheme::HighContrastDark, "Dark High Contrast"},
             std::pair{BuiltinTheme::HighContrastLight, "Light High Contrast"}}) {
         workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(theme)));
+        // The new sheet still ends with the icon rule, so the content document that takes it keeps its glyphs.
+        const auto& sheet = workbench.theme_stylesheet();
+        check(sheet.rfind("font-family: \"Material Symbols\"") != std::string::npos &&
+            sheet.rfind("font-family: \"Material Symbols\"") > sheet.rfind("--vscode-"),
+            "Property fields: the theme sheet does not end with the icon rule");
         draw();
         check_buttons(theme_name);
     }

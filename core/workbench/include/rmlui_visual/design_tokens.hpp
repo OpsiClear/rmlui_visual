@@ -16,7 +16,8 @@ namespace rmlui_visual {
 // tokens, which are filter values, are none, because RmlUi draws a filtered element into a layer. Every embedded
 // stylesheet reads these instead of writing literals, and the workbench puts its theme's sheet first in every document,
 // so a host stylesheet can restyle the workbench by redefining them. Workbench::theme_stylesheet() returns the sheet of
-// the active theme; put it first in a host content document too, so that module panes there use the same tokens.
+// the active theme followed by the icon rule; put it first in a host content document too, so that module panes there
+// use the same tokens and icons.
 std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeType type, bool layers = true);
 
 // RmlUi recomputes dp lengths after a density change only for properties

@@ -73,13 +73,13 @@ struct PropertyValidation {
 // .property-color, and their inputs sit in a .property-controls row. A Color
 // field starts that row with a .property-swatch filled with the draft's
 // color, which has no size until the host's sheet gives it one.
-// A key state other than None adds a <button> with the classes .property-key and .property-animated or
-// .property-keyed after its input, named "Key <label>" (with the component's label for a component), and puts any
+// A key state other than None adds a <button> with the classes .property-key, .property-animated or .property-keyed,
+// and .has-icon after its input, named "Key <label>" (with the component's label for a component), and puts any
 // other field's input and button in a .property-controls row; a field without key states writes the markup it wrote
-// before key states. The button holds only the key glyph and has no size, color or tab index until the host's sheet
-// gives it them. A click reaches the host's listeners like any other control's event; one on the glyph targets the
-// glyph, so a host takes the nearest button among the target and its ancestors. The button of a disabled field
-// carries disabled="disabled", and the host ignores its clicks.
+// before key states. The button holds only the key glyph, which Workbench::theme_stylesheet() styles and centers; the
+// button has no size, color or tab index until the host's sheet gives it them. A click reaches the host's listeners
+// like any other control's event, and one on the glyph targets the button. The button of a disabled field carries
+// disabled="disabled", and the host ignores its clicks.
 std::string property_panel_markup(const std::vector<PropertyField>& fields);
 std::string property_field_markup(const PropertyField& field);
 

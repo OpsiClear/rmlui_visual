@@ -288,9 +288,9 @@ std::string key_button_markup(const std::string& id, const std::string& label, P
     const char* state = key == PropertyKeyState::Animated ? " property-animated" :
         key == PropertyKeyState::Keyed ? " property-keyed" : "";
     const auto name = escaped(accessible_icon_name(property_key_icon, "Key " + label));
-    return "<button id=\"" + escaped(id + "-key") + "\" class=\"property-key" + state + "\" title=\"" + name +
-        "\" aria-label=\"" + name + "\"" + (enabled ? "" : " disabled=\"disabled\" aria-disabled=\"true\"") + ">" +
-        glyph_markup(property_key_icon) + "</button>";
+    return "<button id=\"" + escaped(id + "-key") + "\" class=\"property-key" + state + " has-icon\" title=\"" +
+        name + "\" aria-label=\"" + name + "\"" + (enabled ? "" : " disabled=\"disabled\" aria-disabled=\"true\"") +
+        ">" + glyph_markup(property_key_icon) + "</button>";
 }
 
 }
