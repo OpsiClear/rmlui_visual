@@ -2159,12 +2159,15 @@ void check_version2_fixture(Studio& studio, std::vector<std::string>& logged, co
     draw(studio);
     check(studio.path == copy && studio.alert.empty() && !undo.modified() && document.size() == 7 &&
         write_project(document) == fixture, "Version 2: the fixture did not open as it is");
+    // No module registers these types, and ObjectTypes shows a type nobody registered, so every object has a row.
+    for (const char* type : {"camera", "sequence", "track", "clip", "channel", "key"})
+        check(!studio.types.find(type) && studio.types.shown(type), "Version 2: a fixture type is registered");
     for (const char* object : {"camera-1", "cube-1", "sequence-1", "track-1", "clip-1", "channel-1", "key-1"})
         check(outliner_bounds(studio, object).height > 0, "Version 2: the Outliner does not show every object");
     for (const char* object : {"key-1", "camera-1", "channel-1", "clip-1"}) {
         click_row(studio, outliner_bounds(studio, object));
         draw(studio);
-        check(studio.selection.objects == std::vector<std::string>{object} &&
+        check(studio.selection.objects() == std::vector<std::string>{object} &&
             field(studio, "inspector-location-x") != nullptr && field(studio, "inspector-name") != nullptr,
             "Version 2: an object of an unknown type is not selected in Properties");
         check(studio.alert.empty() && !undo.modified() && write_project(document) == fixture,
