@@ -4,8 +4,11 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -67,20 +70,32 @@ ActionStatus disabled(std::string reason) {
 
 // The IDs the document holds, in its pre-order.
 std::vector<std::string> in_document_order(const Document& document, const std::vector<std::string>& ids) {
+    const std::unordered_set<std::string_view> wanted(ids.begin(), ids.end());
     std::vector<std::string> ordered;
-    for (const auto& id : document.objects())
-        if (std::find(ids.begin(), ids.end(), id) != ids.end()) ordered.push_back(id);
+    for (auto& id : document.objects())
+        if (wanted.count(id)) ordered.push_back(std::move(id));
     return ordered;
+}
+
+// The one ID, when the document holds it.
+std::vector<std::string> held(const Document& document, const std::string& id) {
+    if (!document.contains(id)) return {};
+    return {id};
 }
 
 // The objects whose ancestors are not among them. A moved or removed object carries its descendants, so they are
 // left out.
 std::vector<std::string> topmost(const Document& document, const std::vector<std::string>& objects) {
+    const std::unordered_set<std::string_view> among(objects.begin(), objects.end());
     std::vector<std::string> kept;
     for (const auto& object : objects) {
-        if (std::none_of(objects.begin(), objects.end(),
-                [&](const std::string& other) { return document.is_ancestor(other, object); }))
+        if (!document.contains(object)) {
             kept.push_back(object);
+            continue;
+        }
+        auto at = document.parent(object);
+        while (!at.empty() && !among.count(at)) at = document.parent(at);
+        if (at.empty()) kept.push_back(object);
     }
     return kept;
 }
@@ -89,15 +104,53 @@ std::vector<std::string> topmost(const Document& document, const std::vector<std
 // alone, as a VS Code list acts on an unselected row.
 std::vector<std::string> targets(const Document& document, const OperatorParams& params, const ActionContext& context,
         const Selection& selection) {
-    if (const auto* object = string_parameter(params, "object")) return in_document_order(document, {*object});
-    if (!context.item.empty() && !selection.contains(context.item))
-        return in_document_order(document, {context.item});
+    if (const auto* object = string_parameter(params, "object")) return held(document, *object);
+    if (!context.item.empty() && !selection.contains(context.item)) return held(document, context.item);
     return in_document_order(document, selection.objects());
 }
 
 std::vector<std::string> deletions(const Document& document, const OperatorParams& params,
         const ActionContext& context, const Selection& selection) {
     return topmost(document, targets(document, params, context, selection));
+}
+
+// What one operator's poll without parameters found, for the document revision, selection revision and context item
+// it found it at. A palette, menu or toolbar asks every frame, and equal revisions imply equal contents.
+struct PollMemo {
+    std::uint64_t document = 0, selection = 0;
+    std::string item;
+    std::vector<std::string> targets;
+    // Set Parent's refusal, which depends on more than its targets.
+    std::string refusal;
+    bool valid = false;
+};
+
+template <typename Compute>
+const PollMemo& remembered(PollMemo& memo, const Document& document, const Selection& selection,
+        const ActionContext& context, Compute compute) {
+    if (memo.valid && memo.document == document.revision() && memo.selection == selection.revision() &&
+            memo.item == context.item)
+        return memo;
+    // A throw leaves the memo invalid rather than half computed.
+    memo.valid = false;
+    compute(memo);
+    memo.document = document.revision();
+    memo.selection = selection.revision();
+    memo.item = context.item;
+    memo.valid = true;
+    return memo;
+}
+
+using Find = std::vector<std::string> (*)(const Document&, const OperatorParams&, const ActionContext&,
+    const Selection&);
+
+// Whether a poll finds nothing to act on. A poll with parameters always computes.
+bool finds_none(PollMemo& memo, Find find, const Document& document, const OperatorParams& params,
+        const ActionContext& context, const Selection& selection) {
+    if (!params.empty()) return find(document, params, context, selection).empty();
+    return remembered(memo, document, selection, context, [&](PollMemo& fresh) {
+        fresh.targets = find(document, params, context, selection);
+    }).targets.empty();
 }
 
 // The depth an object has, counting a root as depth 1.
@@ -331,10 +384,11 @@ void SceneModule::attach(ModuleContext& context) {
                 for (const auto& object : deletions(document, params, run, selection)) change.remove(object);
                 return change;
             },
-            [&selection, text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+            [&selection, text, memo = std::make_shared<PollMemo>()](const Document& document,
+                    const OperatorParams& params, const ActionContext& run) {
                 if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
-                return deletions(document, params, run, selection).empty() ? disabled(text(delete_reason))
-                                                                           : ActionStatus();
+                return finds_none(*memo, deletions, document, params, run, selection) ? disabled(text(delete_reason))
+                                                                                      : ActionStatus();
             });
         add({set_transform_operator, text("Set Transform"), category},
             "Sets an object's transform, which is relative to its parent.",
@@ -375,9 +429,16 @@ void SceneModule::attach(ModuleContext& context) {
                 for (const auto& child : plan.children) change.move(child, plan.parent);
                 return change;
             },
-            [&selection, text](const Document& document, const OperatorParams& params, const ActionContext&) {
-                const auto plan = parenting(document, params, selection);
-                return plan.refusal.empty() ? ActionStatus() : disabled(text(plan.refusal));
+            [&selection, text, memo = std::make_shared<PollMemo>()](const Document& document,
+                    const OperatorParams& params, const ActionContext& run) {
+                if (!params.empty()) {
+                    const auto refusal = parenting(document, params, selection).refusal;
+                    return refusal.empty() ? ActionStatus() : disabled(text(refusal));
+                }
+                const auto& refusal = remembered(*memo, document, selection, run, [&](PollMemo& fresh) {
+                    fresh.refusal = parenting(document, params, selection).refusal;
+                }).refusal;
+                return refusal.empty() ? ActionStatus() : disabled(text(refusal));
             });
         add({clear_parent_operator, text("Clear Parent"), category, "", "", {{"palette", 1, 3}}},
             "Moves objects to the end of the roots, keeping their transforms.",
@@ -389,10 +450,11 @@ void SceneModule::attach(ModuleContext& context) {
                 for (const auto& object : parented(document, params, run, selection)) change.move(object, {});
                 return change;
             },
-            [&selection, text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+            [&selection, text, memo = std::make_shared<PollMemo>()](const Document& document,
+                    const OperatorParams& params, const ActionContext& run) {
                 if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
-                return parented(document, params, run, selection).empty() ? disabled(text(clear_parent_reason))
-                                                                          : ActionStatus();
+                return finds_none(*memo, parented, document, params, run, selection) ?
+                    disabled(text(clear_parent_reason)) : ActionStatus();
             });
         add({set_color_operator, text("Set Color"), category, "", "", {{"palette", 1, 5}}},
             "Sets the color of objects as one undo step, where a child does not inherit its parent's color.",
@@ -403,12 +465,13 @@ void SceneModule::attach(ModuleContext& context) {
                 return set_color(document, params, run, selection);
             },
             // The registry refuses a run without a color, and the palette polls without one before it asks for it.
-            [&selection, text](const Document& document, const OperatorParams& params, const ActionContext& run) {
+            [&selection, text, memo = std::make_shared<PollMemo>()](const Document& document,
+                    const OperatorParams& params, const ActionContext& run) {
                 if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
                 const auto* color = color_of(params);
                 if (color && !finite(*color)) return disabled(text(non_finite_color_reason));
-                return targets(document, params, run, selection).empty() ? disabled(text("Select an object."))
-                                                                         : ActionStatus();
+                return finds_none(*memo, targets, document, params, run, selection) ?
+                    disabled(text("Select an object.")) : ActionStatus();
             });
 
         if (auto* actions = context.actions) {
