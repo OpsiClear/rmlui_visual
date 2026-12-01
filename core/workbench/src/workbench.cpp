@@ -1300,6 +1300,9 @@ struct Workbench::Impl final : Rml::EventListener {
     }
 
     ~Impl() {
+        // Restoring the native frame resizes the window, and GLFW's size callbacks must not reach a half-destroyed
+        // workbench.
+        title_frame.reset();
         quick_pick.reset();
         if (initialized) Rml::Shutdown();
         backend.reset();
