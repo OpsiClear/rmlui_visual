@@ -14,6 +14,21 @@
 
 namespace rmlui_visual {
 
+namespace {
+
+// Whether the change alters the Outliner's rows: their set, order, parents or names.
+bool shows_rows(const DocumentChange& change) {
+    if (change.replaced) return true;
+    for (const auto& object : change.changes) {
+        if (object.created || object.removed || object.moved) return true;
+        const auto& names = object.properties;
+        if (std::find(names.begin(), names.end(), object_name_property) != names.end()) return true;
+    }
+    return false;
+}
+
+}
+
 void select_outliner_row(Selection& selection, std::string& anchor, const CollectionSnapshot& outliner,
         const CollectionInteraction& interaction) {
     const auto& rows = outliner.rows;
@@ -53,8 +68,16 @@ void InspectorModule::attach(ModuleContext& context) {
     if (context.content) pane_ = std::make_unique<PropertiesPane>(context);
     subscription_ = context.document.subscribe([this](const DocumentChange& change) {
         const auto& document = context_->document;
-        tree_.replace(outliner_rows(document));
-        outliner_.reset();
+        if (change.replaced) {
+            // The new document can reuse IDs, so the Outliner's view state starts over with it.
+            tree_ = CollectionTree(outliner_view);
+            anchor_.clear();
+            outliner_selection_.clear();
+        }
+        if (shows_rows(change)) {
+            tree_.replace(outliner_rows(document));
+            outliner_.reset();
+        }
         if (!document.contains(anchor_)) anchor_.clear();
         outliner_selection_.prune(document);
         if (!pane_) return;
@@ -66,10 +89,7 @@ void InspectorModule::attach(ModuleContext& context) {
     outliner.id = outliner_view;
     outliner.title = "Outliner";
     outliner.default_area = ViewArea::PrimarySideBar;
-    outliner.collection = [this] {
-        if (!outliner_) outliner_ = outliner_snapshot(tree_);
-        return outliner_;
-    };
+    outliner.collection = [this] { return this->outliner(); };
     outliner.on_interaction = [this](const CollectionInteraction& interaction) {
         if (interaction.action == CollectionAction::Select) {
             if (!outliner_) outliner_ = outliner_snapshot(tree_);
@@ -122,6 +142,12 @@ void InspectorModule::detach(ModuleContext& context) {
 
 bool InspectorModule::tick(ModuleContext&) {
     return std::exchange(outliner_changed_, false);
+}
+
+std::shared_ptr<const CollectionSnapshot> InspectorModule::outliner() {
+    if (!context_) return {};
+    if (!outliner_) outliner_ = outliner_snapshot(tree_);
+    return outliner_;
 }
 
 std::optional<OperatorResult> InspectorModule::take_refusal() {

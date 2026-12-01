@@ -599,6 +599,41 @@ void attach_without_content_contributes_only_the_outliner() {
     inspector.detach(f.context);
 }
 
+// A change that only moves or recolors objects keeps the Outliner's snapshot, and one that changes its rows renews it.
+void outliner_rebuilds_only_when_its_rows_change() {
+    Fixture f;
+    InspectorModule inspector;
+    inspector.attach(f.context);
+    for (int i = 0; i < 3; ++i) f.operators.run(add_object_operator);
+    auto shown = inspector.outliner();
+    const auto kept = [&](const char* failure) { check(inspector.outliner() == shown, failure); };
+    const auto renewed = [&](const char* failure) {
+        const auto next = inspector.outliner();
+        check(next && next != shown, failure);
+        shown = next;
+    };
+    Transform transform;
+    transform.translation.x = 2;
+    check(bool(f.operators.run(set_transform_operator, {{"object", std::string("cube-1")}, {"transform", transform}})),
+        "object.set_transform did not run");
+    kept("a transform change rebuilt the Outliner");
+    check(bool(f.operators.run(set_color_operator,
+        {{"object", std::string("cube-1")}, {"color", DocumentColor{1, 0, 0, 1}}})), "object.set_color did not run");
+    kept("a color change rebuilt the Outliner");
+    check(bool(f.operators.run(rename_object_operator, {{"object", std::string("cube-1")}, {"name", std::string("A")}})),
+        "object.rename did not run");
+    renewed("a rename kept the Outliner");
+    f.operators.run(add_object_operator);
+    renewed("an add kept the Outliner");
+    parent(f, "cube-2", "cube-1");
+    renewed("a reparent kept the Outliner");
+    f.operators.run(delete_object_operator, {{"object", std::string("cube-3")}});
+    renewed("a delete kept the Outliner");
+    f.document.replace(Document(f.document));
+    renewed("a replace kept the Outliner");
+    inspector.detach(f.context);
+}
+
 }
 
 int main() {
@@ -635,5 +670,6 @@ int main() {
             a_removed_primary_falls_back_to_the_last_remaining_object},
         {"a_parent_and_its_child_each_get_the_local_value", a_parent_and_its_child_each_get_the_local_value},
         {"an_unchanged_color_commit_records_no_step", an_unchanged_color_commit_records_no_step},
+        {"outliner_rebuilds_only_when_its_rows_change", outliner_rebuilds_only_when_its_rows_change},
     });
 }

@@ -96,6 +96,9 @@ public:
     // which a host shows, as the studio does in its status bar, and its error is the message of the exception that
     // the module caught, for the host's log. Exceptions from these runs never leave the module.
     std::optional<OperatorResult> take_refusal();
+    // The Outliner's snapshot as its view shows it. It stays the same object until the rows change: a replace, an
+    // object created, removed or moved, a rename or a disclosure. Empty while detached.
+    std::shared_ptr<const CollectionSnapshot> outliner();
 };
 
 }
