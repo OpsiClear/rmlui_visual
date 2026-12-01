@@ -1157,7 +1157,8 @@ void elision_cuts_keep_attached_code_points() {
     const auto cuts = elision_cuts(text);
     check(std::is_sorted(cuts.begin(), cuts.end()) && !cuts.empty() && cuts.front() == 0, "the cuts do not start at 0");
     for (const auto cut : cuts) {
-        check(std::find(starts.begin(), starts.end(), cut) != starts.end(), "a cut is not at the start of a code point");
+        check(std::find(starts.begin(), starts.end(), cut) != starts.end(),
+            "a cut is not at the start of a code point");
         check(!attached.count(cut), "a cut sits before U+0301, U+FE0F or U+200D");
     }
     for (const auto start : starts)
@@ -1284,6 +1285,314 @@ void outside_glyphs_refresh_built_tiles() {
     check(h.log.empty(), "RmlUi logged a message");
 }
 
+// The source color drawn over the background, as the premultiplied blend gives it.
+Rgba over(const Rgba& source, const Rgba& background) {
+    Rgba out{};
+    for (int c = 0; c < 3; ++c)
+        out[c] = static_cast<std::uint8_t>(std::lround(source[c] * (source[3] / 255.0) +
+            background[c] * (1 - source[3] / 255.0)));
+    out[3] = 255;
+    return out;
+}
+
+bool close_rgb(const Rgba& a, const Rgba& b, int tolerance = 1) {
+    for (int c = 0; c < 3; ++c)
+        if (std::abs(int(a[c]) - int(b[c])) > tolerance) return false;
+    return true;
+}
+
+// A Rect in a tile that was built, then left the view but stayed retained, takes the new theme's color in the first
+// frame that shows it again; the swap rebuilds every visible tile once and nothing on the frames after it.
+void theme_change_reaches_offscreen_tiles() {
+    CanvasHarness h(1, 1600, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    h.set_theme(BuiltinTheme::Dark2026);
+    // The far Rect lies in tile 5 alone, which stays retained while the view at origin 0 shows tiles -1 to 3.
+    canvas.set_layer("a", 0, layer_of({rect("near", 10, 10, 110, 50, "charts.blue"),
+        rect("far", 3010, 10, 3060, 50, "charts.blue")}));
+    h.frame();
+    const auto dark = h.theme_color("charts.blue");
+    check(same_rgb(h.pixel(60, 30), dark), "the near Rect did not draw");
+    CanvasView there;
+    there.origin.x = 2500;
+    canvas.set_view(there);
+    h.frame();
+    check(same_rgb(h.pixel(535, 30), dark), "the far Rect did not draw");
+    canvas.set_view({});
+    h.frame();
+    h.frame();
+    check(canvas.stats().tiles_built == 0, "a frame without a change rebuilt tiles");
+    h.set_theme(BuiltinTheme::Light2026);
+    const auto light = h.theme_color("charts.blue");
+    check(!same_rgb(light, dark), "the fixture themes share charts.blue");
+    h.frame();
+    const auto near = h.pixel(60, 30);
+    const auto swap = canvas.stats();
+    h.frame();
+    const auto idle = canvas.stats();
+    canvas.set_view(there);
+    h.frame();
+    check(same_rgb(h.pixel(535, 30), light), "the off-screen tile kept the previous theme's color");
+    check(same_rgb(near, light), "the visible Rect kept the previous theme's color");
+    check(swap.tiles_built == swap.visible_tiles && swap.colors_resolved == 3,
+        "the theme change did not rebuild each visible tile once");
+    check(idle.tiles_built == 0 && idle.colors_resolved == 3, "a frame after the theme change rebuilt tiles");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// A filled item draws a 1 dp contrastBorder outline inside its edge, and a selected one contrastActiveBorder, only when
+// the theme gives those colors, which no built-in theme without high contrast does.
+void high_contrast_outlines_items() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto rounded = shape("round", CanvasShape::RoundedRect, {{410, 10}, {510, 50}}, "charts.blue");
+    rounded.radius_dp = 6;
+    canvas.set_layer("a", 0, layer_of({rect("plain", 10, 10, 110, 50, "charts.blue"),
+        rect("chosen", 210, 10, 310, 50, "charts.blue"), rounded}));
+    canvas.set_selection({"chosen"});
+    for (const auto theme : {BuiltinTheme::Dark2026, BuiltinTheme::Light2026}) {
+        h.set_theme(theme);
+        check(h.theme_color("contrastBorder")[3] == 0 && h.theme_color("contrastActiveBorder")[3] == 0,
+            "a theme without high contrast sets a contrast border");
+        h.frame();
+        const auto blue = h.theme_color("charts.blue");
+        for (const auto& [x, y] : {std::pair<int, int>{10, 30}, {109, 30}, {60, 10}, {60, 49}, {210, 30}, {309, 30},
+                 {260, 10}, {11, 30}, {411, 30}})
+            check(same_rgb(h.pixel(x, y), blue), "an item without high contrast is outlined");
+    }
+    h.set_theme(BuiltinTheme::HighContrastDark);
+    h.frame();
+    const auto blue = h.theme_color("charts.blue"), border = h.theme_color("contrastBorder");
+    const auto active = h.theme_color("contrastActiveBorder");
+    check(border[3] == 255 && active[3] == 255 && !same_rgb(border, blue) && !same_rgb(active, blue) &&
+        !same_rgb(border, active), "the high contrast fixture colors do not differ");
+    for (const auto& [x, y] : {std::pair<int, int>{10, 30}, {109, 30}, {60, 10}, {60, 49}})
+        check(same_rgb(h.pixel(x, y), border), "a filled Rect has no contrastBorder outline");
+    for (const auto& [x, y] : {std::pair<int, int>{210, 30}, {309, 30}, {260, 10}, {260, 49}})
+        check(same_rgb(h.pixel(x, y), active), "a selected Rect has no contrastActiveBorder outline");
+    check(same_rgb(h.pixel(11, 30), blue) && same_rgb(h.pixel(60, 11), blue) && same_rgb(h.pixel(211, 30), blue),
+        "the outline is wider than 1 dp");
+    check(close_rgb(h.pixel(410, 30), border, 8) && same_rgb(h.pixel(412, 30), blue),
+        "a filled RoundedRect has no contrastBorder outline");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// A selected Rect draws in its selected fill in the next frame, and only its tile rebuilds.
+void selection_uses_selected_colors() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    h.set_theme(BuiltinTheme::Dark2026);
+    auto chosen = rect("r", 10, 10, 110, 50, "charts.blue");
+    chosen.style.selected_fill = "list.activeSelectionBackground";
+    canvas.set_layer("a", 0, layer_of({chosen, rect("other", 540, 10, 600, 50, "charts.blue")}));
+    h.frame();
+    const auto blue = h.theme_color("charts.blue"), background = h.theme_color("editor.background");
+    const auto selected = over(h.theme_color("list.activeSelectionBackground"), background);
+    check(same_rgb(h.pixel(60, 30), blue) && !close_rgb(selected, blue, 8), "the fixture colors do not differ");
+    canvas.set_selection({"r"});
+    h.frame();
+    check(close_rgb(h.pixel(60, 30), selected), "the selected Rect did not take its selected fill");
+    check(same_rgb(h.pixel(570, 30), blue), "the other Rect changed");
+    check(canvas.stats().tiles_built == 1, "the selection did not rebuild exactly its tile");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+std::vector<CanvasItem> ratio_scene() {
+    auto rounded = shape("round", CanvasShape::RoundedRect, {{150, 20}, {260, 60}}, "charts.green", "charts.red", 2);
+    rounded.radius_dp = 8;
+    auto marker = shape("key", CanvasShape::Marker, {{300, 40}}, "charts.yellow");
+    marker.size_dp = 14;
+    return {rect("box", 20.25, 20.5, 120.75, 60, "charts.blue"), rounded, marker,
+        shape("line", CanvasShape::Polyline, {{20, 100}, {200, 130}, {300, 90}}, {}, "charts.orange", 1.5f),
+        text_item("label", 20, 150, 300, 180, "Clip 12", 12)};
+}
+
+// A canvas drawn at ratio 1 and then switched to 2 draws what a canvas created at 2 draws, and keeps only the sizes
+// the new ratio uses.
+void dp_change_matches_a_fresh_canvas() {
+    const auto draw = [](bool switched) {
+        CanvasHarness h(switched ? 1.f : 2.f, 640, 400);
+        Canvas canvas(h.body(), "c");
+        fill_frame(h, canvas);
+        canvas.set_layer("a", 0, layer_of(ratio_scene()));
+        h.frame();
+        if (switched) {
+            check(canvas.stats().text_sizes == 1, "the first ratio did not draw the text");
+            h.set_dp_ratio(2);
+            h.frame();
+        }
+        check(canvas.stats().text_sizes == 1, "the new ratio kept the previous ratio's text sizes");
+        check(canvas.stats().strings_generated == 1, "the text was not generated at the new ratio");
+        auto pixels = h.pixels();
+        check(h.log.empty(), "RmlUi logged a message");
+        return pixels;
+    };
+    const auto switched = draw(true);
+    const auto fresh = draw(false);
+    check(switched == fresh, "a ratio change differs from a canvas created at the new ratio");
+}
+
+// Zooming x through 100 scales never creates a text size, and each frame builds at most twice the items its visible
+// tiles show: an item counts once in every visible tile whose own rectangle it meets, and the tiles' queries, grown by
+// the text's size, may add the items next to them. The items start 20 dp right of and below content 0, beyond the
+// reach of the tiles left of and above them.
+void zooming_creates_no_text_sizes() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    std::vector<CanvasItem> items;
+    for (int row = 0; row < 10; ++row)
+        for (int column = 0; column < 50; ++column) {
+            const auto id = std::to_string(row) + "-" + std::to_string(column);
+            const double x0 = 20 + 40.0 * column, y0 = 20 + 36.0 * row;
+            auto clip = shape("clip" + id, CanvasShape::RoundedRect, {{x0, y0}, {x0 + 30, y0 + 30}}, "charts.blue");
+            clip.radius_dp = 4;
+            items.push_back(std::move(clip));
+            items.push_back(text_item("label" + id, x0 + 2, y0, x0 + 30, y0 + 30, "Clip " + id, 11));
+        }
+    const auto layer = layer_of(items);
+    canvas.set_layer("a", 0, layer);
+    CanvasView view;
+    const double tile = canvas_tile_px, margin = canvas_cull_margin;
+    for (int frame = 0; frame <= 100; ++frame) {
+        if (frame > 0) view.zoom_x_at(20, 1.05);
+        canvas.set_view(view);
+        h.frame();
+        const auto& stats = canvas.stats();
+        check(stats.text_sizes == 1 && stats.text_size_fallbacks == 0, "zooming created a text size");
+        // The visible tiles as the canvas finds them at ratio 1, with its content box at the frame's origin.
+        const double base_x = std::round(-view.origin.x * view.scale_x);
+        const double base_y = std::round(-view.origin.y * view.scale_y);
+        const auto i0 = std::floor((-base_x - margin) / tile), i1 = std::floor((640 - base_x + margin) / tile);
+        const auto j0 = std::floor((-base_y - margin) / tile), j1 = std::floor((400 - base_y + margin) / tile);
+        check(stats.visible_tiles == static_cast<std::size_t>((i1 - i0 + 1) * (j1 - j0 + 1)),
+            "the fixture does not find the canvas's visible tiles");
+        std::size_t shown = 0;
+        for (auto i = i0; i <= i1; ++i)
+            for (auto j = j0; j <= j1; ++j) {
+                const ContentRect cell{i * tile / view.scale_x, j * tile / view.scale_y, (i + 1) * tile / view.scale_x,
+                    (j + 1) * tile / view.scale_y};
+                for (const auto& item : *layer)
+                    if (item.points[0].x < cell.right && item.points[1].x > cell.left &&
+                            item.points[0].y < cell.bottom && item.points[1].y > cell.top)
+                        ++shown;
+            }
+        check(shown > 0 && stats.items_built <= 2 * shown, "a zoom frame built more than twice the items it shows");
+        check(stats.items_built < layer->size(), "a zoom frame built every item");
+    }
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// The string a variable holds on the body, as written.
+std::string variable_text(CanvasHarness& h, const std::string& id) {
+    std::string name = "--vscode-";
+    for (const char c : id) name += c == '.' ? '-' : c;
+    const auto* property = h.body().GetProperty(name);
+    return property ? property->ToString() : std::string();
+}
+
+// An ID the theme leaves unset, a variable whose value is not a color and a document without the theme's variables
+// draw nothing and log nothing; a host's own value for a variable draws in the frame that sets it.
+void theme_colors_fall_back_to_transparent() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    h.set_theme(BuiltinTheme::Dark2026);
+    h.frame();
+    std::string unset;
+    for (const auto& id : vscode_color_registry().ids())
+        if (variable_text(h, id) == "#00000000") {
+            unset = id;
+            break;
+        }
+    check(!unset.empty(), "the theme sets every color");
+    canvas.set_layer("a", 0, layer_of({rect("unset", 10, 10, 110, 50, unset), rect("odd", 210, 10, 310, 50,
+        "charts.red")}));
+    h.body().SetProperty("--vscode-charts-red", "12px");
+    h.frame();
+    const auto background = h.theme_color("editor.background");
+    check(same_rgb(h.pixel(60, 30), background), "an unset color drew");
+    check(same_rgb(h.pixel(260, 30), background), "a value that is not a color drew");
+    check(canvas.stats().vertices_built == 0, "transparent items built vertices");
+    check(canvas.stats().colors_resolved == 4, "the frame did not read each color in use once");
+    h.body().SetProperty("--vscode-charts-red", "rgb(10, 200, 30)");
+    h.frame();
+    check(same_rgb(h.pixel(260, 30), Rgba{10, 200, 30, 255}), "the host's value for a variable did not draw");
+    h.body().RemoveProperty("--vscode-charts-red");
+    h.frame();
+    check(same_rgb(h.pixel(260, 30), h.theme_color("charts.red")), "removing the host's value kept it");
+    auto* bare = h.context().LoadDocumentFromMemory("<rml><body></body></rml>");
+    check(bare != nullptr, "the bare document did not load");
+    bare->Show();
+    {
+        Canvas outside(*bare, "bare");
+        outside.element()->SetProperty("width", "200px");
+        outside.element()->SetProperty("height", "100px");
+        outside.set_layer("a", 0, layer_of({rect("r", 10, 10, 110, 50, "charts.blue")}));
+        h.frame();
+        check(outside.stats().tiles_built > 0 && outside.stats().vertices_built == 0,
+            "a document without the theme's variables drew a color");
+        check(outside.stats().colors_resolved == 3, "the bare canvas did not read each color in use once");
+    }
+    bare->Close();
+    h.frame();
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// A theme sheet swap that changes no color in use rebuilds nothing; one that changes a used color rebuilds every
+// visible tile once, shapes and text alike, in the frame of the swap.
+void theme_swaps_rebuild_only_for_used_colors() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    h.set_theme(BuiltinTheme::Dark2026);
+    canvas.set_layer("a", 0, layer_of({rect("r", 10, 10, 110, 50, "charts.blue"),
+        text_item("t", 10, 60, 300, 90, "Clip", 14, "charts.blue")}));
+    h.frame();
+    const auto before = h.pixels();
+    h.workbench().set_color_customizations({{"charts.purple", ThemeColor{10, 20, 30, 1}}});
+    h.frame();
+    check(canvas.stats().tiles_built == 0 && canvas.stats().strings_generated == 0,
+        "a swap that changes no used color rebuilt tiles");
+    check(canvas.stats().colors_resolved == 3, "the frame did not read each color in use once");
+    check(h.pixels() == before, "a swap that changes no used color changed the canvas");
+    h.workbench().set_color_customizations({{"charts.blue", ThemeColor{200, 40, 60, 1}}});
+    h.frame();
+    const auto& stats = canvas.stats();
+    check(stats.tiles_built == stats.visible_tiles && stats.strings_generated == 1,
+        "a swap that changes a used color did not rebuild every visible tile once");
+    const auto pixels = h.pixels();
+    check(same_rgb(pixel_at(pixels, 640, 60, 30), Rgba{200, 40, 60, 255}), "the Rect kept the previous color");
+    // The glyphs' edges blend with the background, so every pixel of the run clearly off the background is red where
+    // it was blue.
+    const auto background = h.theme_color("editor.background");
+    std::size_t inked = 0, recolored = 0;
+    for (int y = 60; y < 90; ++y)
+        for (int x = 10; x < 300; ++x) {
+            const auto p = pixel_at(pixels, 640, x, y);
+            if (close_rgb(p, background, 8)) continue;
+            ++inked;
+            if (p[0] > p[1] && p[0] > p[2]) ++recolored;
+        }
+    check(inked > 20 && recolored == inked, "the text kept the previous color");
+    h.frame();
+    check(canvas.stats().tiles_built == 0, "a frame after the swap rebuilt tiles");
+    // A color that comes into use with a new layer is read without counting as a change, so the other layer keeps its
+    // tiles; one that leaves use with its layer is no longer read.
+    canvas.set_layer("playhead", 1, layer_of({rect("p", 200, 0, 202, 400, "charts.orange")}));
+    h.frame();
+    check(canvas.stats().tiles_built == canvas.stats().visible_tiles && canvas.stats().colors_resolved == 4,
+        "a new layer's color rebuilt the other layer's tiles");
+    check(canvas.remove_layer("playhead"), "the playhead layer was not removed");
+    h.frame();
+    check(canvas.stats().tiles_built == 0 && canvas.stats().colors_resolved == 3,
+        "a removed layer's color is still read");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
 }
 
 int main() {
@@ -1326,6 +1635,13 @@ int main() {
         {"dense_text_stops_at_the_vertex_cap", dense_text_stops_at_the_vertex_cap},
         {"elision_keeps_code_points_and_marks", elision_keeps_code_points_and_marks},
         {"elision_cuts_keep_attached_code_points", elision_cuts_keep_attached_code_points},
+        {"theme_change_reaches_offscreen_tiles", theme_change_reaches_offscreen_tiles},
+        {"high_contrast_outlines_items", high_contrast_outlines_items},
+        {"selection_uses_selected_colors", selection_uses_selected_colors},
+        {"dp_change_matches_a_fresh_canvas", dp_change_matches_a_fresh_canvas},
+        {"zooming_creates_no_text_sizes", zooming_creates_no_text_sizes},
+        {"theme_colors_fall_back_to_transparent", theme_colors_fall_back_to_transparent},
+        {"theme_swaps_rebuild_only_for_used_colors", theme_swaps_rebuild_only_for_used_colors},
         {"fallback_text_reaches_across_tile_edges", fallback_text_reaches_across_tile_edges},
         {"huge_text_keeps_tile_queries_small", huge_text_keeps_tile_queries_small},
         {"stale_tiles_ask_for_another_frame", stale_tiles_ask_for_another_frame},

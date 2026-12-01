@@ -1,15 +1,11 @@
 #include "canvas_scene.hpp"
 
-#include <rmlui_visual/color_theme.hpp>
-
 #include "canvas_mesh.hpp"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Log.h>
-#include <RmlUi/Core/PropertyDictionary.h>
 #include <RmlUi/Core/RenderManager.h>
-#include <RmlUi/Core/StyleSheetSpecification.h>
 
 #include <algorithm>
 #include <cmath>
@@ -56,10 +52,6 @@ void validate(const CanvasItem& item) {
         if (!std::isfinite(size)) throw std::invalid_argument("Non-finite value in canvas item: " + item.id);
         if (size < 0) throw std::invalid_argument("Negative size in canvas item: " + item.id);
     }
-    const auto& registry = vscode_color_registry();
-    const auto& style = item.style;
-    for (const auto* id : {&style.fill, &style.stroke, &style.selected_fill, &style.selected_stroke})
-        if (!id->empty() && !registry.contains(*id)) throw std::invalid_argument("Unknown color ID: " + *id);
 }
 
 ContentRect item_bounds(const CanvasItem& item) {
@@ -97,16 +89,9 @@ int cell(double v, double low, double high, int g) {
     return at > g - 1 ? g - 1 : static_cast<int>(at);
 }
 
-std::optional<Rml::Colourb> resolve_color(Rml::Element& element, std::string_view id) {
-    std::string name = "--vscode-";
-    for (const char c : id) name += c == '.' ? '-' : c;
-    const auto* property = element.GetProperty(name);
-    if (!property) return {};
-    Rml::PropertyDictionary dictionary;
-    if (!Rml::StyleSheetSpecification::ParsePropertyDeclaration(dictionary, "color", property->ToString())) return {};
-    const auto* color = dictionary.GetProperty(Rml::PropertyId::Color);
-    if (!color) return {};
-    return color->Get<Rml::Colourb>();
+Paint paint(Premultiplied color) {
+    if (color.alpha == 0) return {};
+    return color;
 }
 
 // Maps content to the pixels of one tile: S(p) minus the tile's origin, in doubles.
@@ -185,14 +170,15 @@ void add_snapped_box(Rml::Mesh& mesh, CanvasPoint a, CanvasPoint b, double strok
     if (stroke && stroke_px > 0) add_snapped_rect_stroke(mesh, rect, static_cast<float>(width), *stroke);
 }
 
-void add_rect(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, Paint fill, Paint stroke) {
-    add_snapped_box(mesh, space.px(item.points[0]), space.px(item.points[1]), item.style.stroke_dp * space.ratio, fill,
-        stroke);
+void add_rect(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, Paint fill, Paint stroke,
+        double stroke_dp) {
+    add_snapped_box(mesh, space.px(item.points[0]), space.px(item.points[1]), stroke_dp * space.ratio, fill, stroke);
 }
 
-void add_rounded_rect(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, Paint fill, Paint stroke) {
+void add_rounded_rect(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, Paint fill, Paint stroke,
+        double stroke_dp) {
     const auto a = space.px(item.points[0]), b = space.px(item.points[1]);
-    const double width = stroke ? item.style.stroke_dp * space.ratio : 0;
+    const double width = stroke ? stroke_dp * space.ratio : 0;
     const double left = std::min(a.x, b.x), right = std::max(a.x, b.x);
     const double top = std::min(a.y, b.y), bottom = std::max(a.y, b.y);
     const double smaller = std::min(right - left, bottom - top);
@@ -221,9 +207,10 @@ void add_rounded_rect(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem&
         static_cast<float>(width), *stroke, true);
 }
 
-void add_marker(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, Paint fill, Paint stroke) {
+void add_marker(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, Paint fill, Paint stroke,
+        double stroke_dp) {
     const auto centre = space.px(item.points[0]);
-    const double half = std::min(item.size_dp * space.ratio / 2, 1e6), width = item.style.stroke_dp * space.ratio;
+    const double half = std::min(item.size_dp * space.ratio / 2, 1e6), width = stroke_dp * space.ratio;
     if (!finite(centre) || !(half > 0)) return;
     // The diamond's inradius is half its width over the square root of 2, and a square of side twice the inradius has
     // the diamond's area. Under the feather's half width that square is under a pixel, so the marker draws as a
@@ -361,6 +348,8 @@ void CanvasScene::set_layer(std::string_view name, int order, CanvasLayer items)
             layer.text_dp = std::max(layer.text_dp, static_cast<double>(item.size_dp));
         }
     }
+    layer.colors = CanvasTheme::ids(*items);
+    theme_.use(layer.colors, existing != layers_.end() ? existing->second.colors : std::vector<std::string>());
     layer.index.build(*items);
     layer.items = std::move(items);
     if (existing != layers_.end()) existing->second = std::move(layer);
@@ -370,6 +359,7 @@ void CanvasScene::set_layer(std::string_view name, int order, CanvasLayer items)
 bool CanvasScene::remove_layer(std::string_view name) {
     const auto found = layers_.find(name);
     if (found == layers_.end()) return false;
+    theme_.use({}, found->second.colors);
     layers_.erase(found);
     return true;
 }
@@ -455,17 +445,8 @@ void CanvasScene::drop_tiles() {
     manager_ = nullptr;
 }
 
-std::optional<Rml::ColourbPremultiplied> CanvasScene::color(Rml::Element& element, const std::string& id) {
-    if (id.empty()) return {};
-    const auto [found, inserted] = colors_.try_emplace(id);
-    if (inserted)
-        if (const auto resolved = resolve_color(element, id); resolved && resolved->alpha > 0)
-            found->second = resolved->ToPremultiplied();
-    return found->second;
-}
-
-void CanvasScene::build(Rml::Element& element, Rml::RenderManager& manager, SceneLayer& layer, TileKey key,
-        Tile& tile, CanvasStats& stats, const std::string& canvas_id) {
+void CanvasScene::build(Rml::RenderManager& manager, SceneLayer& layer, TileKey key, Tile& tile, CanvasStats& stats,
+        const std::string& canvas_id) {
     const TileSpace space{scale_x_ * ratio_, scale_y_ * ratio_, static_cast<double>(key.i) * canvas_tile_px,
         static_cast<double>(key.j) * canvas_tile_px, ratio_};
     const double grow = grow_px(layer);
@@ -482,16 +463,32 @@ void CanvasScene::build(Rml::Element& element, Rml::RenderManager& manager, Scen
         const auto& item = items[found_[k]];
         const bool selected = std::binary_search(selection_.begin(), selection_.end(), item.id);
         const auto& style = item.style;
-        const auto fill = color(element, selected && !style.selected_fill.empty() ? style.selected_fill : style.fill);
-        const auto stroke = color(element,
-            selected && !style.selected_stroke.empty() ? style.selected_stroke : style.stroke);
+        const auto& fill_id = selected && !style.selected_fill.empty() ? style.selected_fill : style.fill;
+        const auto& stroke_id = selected && !style.selected_stroke.empty() ? style.selected_stroke : style.stroke;
+        const auto fill = paint(theme_.color(fill_id)), stroke = paint(theme_.color(stroke_id));
+        // High contrast (Decision 7): a filled shape takes the contrastBorder outline, a selected one the
+        // contrastActiveBorder outline, inside its edge and over its own stroke.
+        const bool outlined = item.shape == CanvasShape::Rect || item.shape == CanvasShape::RoundedRect ||
+            item.shape == CanvasShape::Marker;
+        Paint outline;
+        if (outlined && selected) outline = theme_.contrast_active_border();
+        if (outlined && !outline && fill) outline = theme_.contrast_border();
         const auto vertices = mesh.vertices.size(), indices = mesh.indices.size();
         text_sizes.clear();
         for (const auto& [texture, part] : text) text_sizes.emplace_back(part.vertices.size(), part.indices.size());
         switch (item.shape) {
-        case CanvasShape::Rect: add_rect(mesh, space, item, fill, stroke); break;
-        case CanvasShape::RoundedRect: add_rounded_rect(mesh, space, item, fill, stroke); break;
-        case CanvasShape::Marker: add_marker(mesh, space, item, fill, stroke); break;
+        case CanvasShape::Rect:
+            add_rect(mesh, space, item, fill, stroke, style.stroke_dp);
+            if (outline) add_rect(mesh, space, item, {}, outline, canvas_contrast_outline);
+            break;
+        case CanvasShape::RoundedRect:
+            add_rounded_rect(mesh, space, item, fill, stroke, style.stroke_dp);
+            if (outline) add_rounded_rect(mesh, space, item, {}, outline, canvas_contrast_outline);
+            break;
+        case CanvasShape::Marker:
+            add_marker(mesh, space, item, fill, stroke, style.stroke_dp);
+            if (outline) add_marker(mesh, space, item, {}, outline, canvas_contrast_outline);
+            break;
         case CanvasShape::Polyline:
         case CanvasShape::Bezier: add_line(mesh, space, item, stroke); break;
         case CanvasShape::Text:
@@ -546,6 +543,10 @@ void CanvasScene::render(Rml::Element& element, const CanvasView& view, CanvasSt
         scale_x_ = view.scale_x;
         scale_y_ = view.scale_y;
     }
+    // Every color in use is read each frame, from the element as the frame styled it, so a theme sheet swap, a
+    // customization or a host's own variable reaches every tile, built or not, before any draws (Decision 7).
+    if (theme_.refresh(element, stats.colors_resolved))
+        for (auto& [name, layer] : layers_) layer.tiles.clear();
     // RmlUi releases its font faces only after dirtying every element's font size, so a font change also covers a
     // face handle that no longer exists.
     if (new_manager || fonts_changed_) text_.clear();
@@ -577,7 +578,6 @@ void CanvasScene::render(Rml::Element& element, const CanvasView& view, CanvasSt
     const auto i0 = first(clip.Left() - base_x - margin), i1 = first(clip.Right() - base_x + margin);
     const auto j0 = first(clip.Top() - base_y - margin), j1 = first(clip.Bottom() - base_y + margin);
     stats.visible_tiles = static_cast<std::size_t>((i1 - i0 + 1) * (j1 - j0 + 1));
-    colors_.clear();
     std::vector<SceneLayer*> order;
     for (auto& [name, layer] : layers_) order.push_back(&layer);
     std::stable_sort(order.begin(), order.end(), [](const SceneLayer* a, const SceneLayer* b) {
@@ -593,7 +593,7 @@ void CanvasScene::render(Rml::Element& element, const CanvasView& view, CanvasSt
             for (auto j = j0; j <= j1; ++j)
                 for (auto i = i0; i <= i1; ++i) {
                     const auto [found, inserted] = layer->tiles.try_emplace(TileKey{i, j});
-                    if (inserted) build(element, manager, *layer, found->first, found->second, stats, canvas_id);
+                    if (inserted) build(manager, *layer, found->first, found->second, stats, canvas_id);
                 }
         bool again = drop_stale_text();
         // Tiles built before the sizes filled up reached only as far as their items' own sizes.

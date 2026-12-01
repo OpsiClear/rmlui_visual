@@ -55,7 +55,15 @@ endforeach()
 
 # Sources that build markup with inline styles are scanned whole, so a layout length or a color cannot move from the
 # sheets into a style attribute. A swatch's color is host data, formatted at run time, so it is never a literal here.
+# The canvas sources are scanned whole too: canvas items name theme color IDs, which the canvas reads from the
+# element's --vscode-* variables, so no color value belongs in them.
 set(markup_sources
+  core/canvas/src/canvas.cpp
+  core/canvas/src/canvas_element.cpp
+  core/canvas/src/canvas_mesh.cpp
+  core/canvas/src/canvas_scene.cpp
+  core/canvas/src/canvas_text.cpp
+  core/canvas/src/canvas_theme.cpp
   core/workbench/src/collection_view.cpp)
 # A dp unit appended to a computed number is a literal length too.
 set(markup_patterns ${patterns} "\"dp[\";]")
@@ -65,11 +73,11 @@ foreach(source IN LISTS markup_sources)
     string(REGEX MATCH "${pattern}" hit "${text}")
     if(hit)
       string(STRIP "${hit}" hit)
-      message(SEND_ERROR "${source}: literal in generated markup: ${hit}")
+      message(SEND_ERROR "${source}: literal in a scanned source: ${hit}")
     endif()
   endforeach()
   string(REGEX MATCH "var\\(--color-[0-9a-zA-Z_-]*" hit "${text}")
   if(hit)
-    message(SEND_ERROR "${source}: role token in generated markup, read a --vscode-* color instead: ${hit}")
+    message(SEND_ERROR "${source}: role token in a scanned source, read a --vscode-* color instead: ${hit}")
   endif()
 endforeach()

@@ -39,8 +39,14 @@ struct CanvasView {
 
 enum class CanvasShape { Rect, RoundedRect, Polyline, Bezier, Marker, Text };
 
-// Colors are VS Code color IDs such as "charts.blue", read from the element's --vscode-* variables. An empty ID draws
-// nothing. The selected colors apply while the item is selected; empty keeps the plain ones.
+// Colors are VS Code color IDs such as "charts.blue", read from the element's --vscode-* variables (the ID with '.'
+// replaced by '-') on every rendered frame, so a theme change, a customization or a host's own value for a variable
+// draws in the frame it takes effect. A change rebuilds every tile; a frame without one rebuilds none. An empty ID, an
+// ID the theme leaves unset, a variable the element does not have and a value that is not a color draw nothing; a
+// color's alpha is kept, premultiplied. The selected colors apply while the item is selected; empty keeps the plain
+// ones. When the theme gives contrastBorder a color, as only high contrast themes do, a filled Rect, RoundedRect or
+// Marker draws a 1 dp outline in it inside its edge; a selected one draws contrastActiveBorder instead when that has a
+// color.
 struct CanvasStyle {
     std::string fill, stroke, selected_fill, selected_stroke;
     float stroke_dp = 1;
@@ -83,10 +89,11 @@ inline constexpr float canvas_tile_px = 512;
 // keeps. text_size_fallbacks, like dropped_items, is summed over the drawn tiles: the text lookups each tile's build
 // made that wanted a size past the bound and took the nearest. deferred_tiles counts visible tiles left undrawn because
 // a font atlas changed while the frame built them; the canvas then asks its context for another update.
+// colors_resolved counts the --vscode-* variables the frame read: every color ID in use and the two contrast borders.
 struct CanvasStats {
     std::size_t visible_tiles = 0, tiles_built = 0, items_built = 0, vertices_built = 0, draws = 0;
     std::size_t strings_generated = 0, text_sizes = 0, text_size_fallbacks = 0, dropped_items = 0, widgets = 0;
-    std::size_t deferred_tiles = 0;
+    std::size_t deferred_tiles = 0, colors_resolved = 0;
 };
 
 // The canvas draws its tiles under scissors in framebuffer pixels, so a CSS transform on the canvas or an ancestor is

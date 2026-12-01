@@ -3,6 +3,7 @@
 #include <rmlui_visual/canvas.hpp>
 
 #include "canvas_text.hpp"
+#include "canvas_theme.hpp"
 
 #include <RmlUi/Core/Colour.h>
 #include <RmlUi/Core/Geometry.h>
@@ -84,6 +85,8 @@ struct SceneLayer {
     std::unordered_map<std::string_view, std::size_t> positions;
     // The largest extent in dp that an item draws past its points: half a marker, a stroke's miter.
     double extent_dp = 0;
+    // The distinct color IDs of its items.
+    std::vector<std::string> colors;
     // Whether the layer holds Text items, whose tiles a font change drops, and their largest size_dp.
     bool text = false;
     double text_dp = 0;
@@ -101,15 +104,13 @@ class CanvasScene {
     // The state the built tiles belong to; a change drops them all.
     Rml::RenderManager* manager_ = nullptr;
     double ratio_ = 0, scale_x_ = 0, scale_y_ = 0;
-    std::unordered_map<std::string, std::optional<Rml::ColourbPremultiplied>> colors_;
+    CanvasTheme theme_;
     std::vector<std::size_t> found_;
     CanvasText text_;
     // Set when the element's font properties changed, which also follows RmlUi releasing its font faces.
     bool fonts_changed_ = false;
     bool font_warned_ = false;
 
-    // The theme color of an ID, premultiplied, resolved once per frame; none for an empty ID or a transparent color.
-    std::optional<Rml::ColourbPremultiplied> color(Rml::Element& element, const std::string& id);
     // How far past a tile its item query reaches, in device pixels.
     double grow_px(const SceneLayer& layer) const;
     void drop_item_tiles(SceneLayer& layer, std::size_t position);
@@ -118,8 +119,8 @@ class CanvasScene {
     void drop_short_text_tiles();
     // Drops the tiles whose text belongs to an atlas that changed since they were built; false when none changed.
     bool drop_stale_text();
-    void build(Rml::Element& element, Rml::RenderManager& manager, SceneLayer& layer, TileKey key, Tile& tile,
-            CanvasStats& stats, const std::string& canvas_id);
+    void build(Rml::RenderManager& manager, SceneLayer& layer, TileKey key, Tile& tile, CanvasStats& stats,
+            const std::string& canvas_id);
 
 public:
     void set_layer(std::string_view name, int order, CanvasLayer items);

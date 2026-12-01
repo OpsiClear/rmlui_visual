@@ -3,7 +3,8 @@ add_library(rmlui_visual_canvas STATIC
   src/canvas_element.cpp
   src/canvas_mesh.cpp
   src/canvas_scene.cpp
-  src/canvas_text.cpp)
+  src/canvas_text.cpp
+  src/canvas_theme.cpp)
 add_library(rmlui_visual::canvas ALIAS rmlui_visual_canvas)
 set_target_properties(rmlui_visual_canvas PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME canvas)
 target_compile_features(rmlui_visual_canvas PUBLIC cxx_std_17)
