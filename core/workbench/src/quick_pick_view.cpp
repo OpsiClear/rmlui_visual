@@ -542,10 +542,14 @@ Rect QuickPickView::present(const Frame& frame, std::string_view theme_sheet, Co
         if (set_px(surface_, "top", std::clamp(y, limits.y, std::max(limits.y, limits.y + limits.height - height)) * ratio_))
             context_->Update();
     }
-    if (search_visible() && std::find(buttons_.begin(), buttons_.end(), context_->GetFocusElement()) == buttons_.end() &&
+    const bool refocus = search_visible() &&
+            std::find(buttons_.begin(), buttons_.end(), context_->GetFocusElement()) == buttons_.end() &&
             context_->GetFocusElement() != search_ &&
-            !(multiple() && !model_.checked().empty() && context_->GetFocusElement() == submit_)) search_->Focus(true);
+            !(multiple() && !model_.checked().empty() && context_->GetFocusElement() == submit_);
+    if (refocus) search_->Focus(true);
+    // An update after the focus change requests the caret's blink, so next_update_delay() sees it this frame.
     if (changed) highlight();
+    else if (refocus) context_->Update();
     return element_rect(surface_, ratio_);
 }
 

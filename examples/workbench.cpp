@@ -3391,10 +3391,25 @@ void verify(Workbench& workbench, std::vector<ControlState> states) {
     frame.contrast.reset();
 
     // Update delay: a focused text field blinks its caret, and an idle workbench needs no update.
+    const std::vector<CommandContribution> blink_items{{"resume", "Resume", "Docs", ""}};
+    // RmlUi toggles the caret every 0.7 s (CURSOR_BLINK_TIME in WidgetTextInput.cpp).
+    const auto blinks = [&] {
+        const auto delay = workbench.next_update_delay();
+        return 0 < delay && delay <= 0.7;
+    };
     workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
-    workbench.place_quick_pick({{"resume", "Resume", "Docs", ""}}, {0, 0, 900, 600});
+    workbench.place_quick_pick(blink_items, {0, 0, 900, 600});
     check(workbench.quick_pick_caret().has_value(), "The Quick Pick search field is not focused");
-    check(std::isfinite(workbench.next_update_delay()), "A focused Quick Pick field asks for no caret blink update");
+    check(blinks(), "A focused Quick Pick field asks for no caret blink update");
+    // A click in the surface padding moves focus off the field, and the next unchanged placement focuses it again.
+    const auto field = workbench.quick_pick_bounds();
+    const float padding_x = field.x + field.width / 2, padding_y = field.y - 3;
+    workbench.input_quick_pick({{padding_x, padding_y, 0, true}});
+    workbench.input_quick_pick({{padding_x, padding_y, 0, false, true}});
+    check(workbench.quick_pick_open() && std::isinf(workbench.next_update_delay()),
+        "A click in the Quick Pick padding closed it or left its field blinking");
+    workbench.place_quick_pick(blink_items, {0, 0, 900, 600});
+    check(blinks(), "Placing the Quick Pick focused its field without asking for a caret blink update");
     workbench.close_quick_pick();
     for (int drawn = 0; drawn < 2; ++drawn) {
         workbench.update(frame, states);
