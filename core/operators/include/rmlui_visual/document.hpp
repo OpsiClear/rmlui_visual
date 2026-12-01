@@ -29,14 +29,17 @@ using DocumentValue = std::variant<bool, std::int64_t, double, std::string, Vec3
 using Properties = std::map<std::string, DocumentValue, std::less<>>;
 
 // One touched object: the properties set or unset on it, in first-touch order, and what happened to it. A
-// created or removed object lists every property it came or went with.
+// created or removed object lists every property it came or went with. One change can remove and re-create an
+// ID, or create and remove it, so both flags can be set; check Document::contains() for the outcome.
 struct ObjectChange {
     std::string id;
     std::vector<std::string> properties;
     bool created = false, removed = false, moved = false;
 };
 
-// The objects and property names one apply() touched, each listed once.
+// The objects and property names one apply() touched, each listed once. A Set to the value already there and
+// an Unset of an absent property touch nothing. The parents whose children lists changed are not listed
+// unless an edit touched them too.
 struct DocumentChange {
     std::vector<std::string> objects, properties;
     // Each touched object once, in first-touch order.
@@ -101,10 +104,11 @@ class Document {
 
 public:
     Document() = default;
-    // Copies the objects and the revision. Listeners stay with the original, and assignment keeps this
-    // document's own listeners without notifying them.
+    // Copies or moves the objects and the revision. Listeners stay with the original, and a moved-from
+    // document is empty. There is no assignment, because it would change an observed document silently.
     Document(const Document& other);
-    Document& operator=(const Document& other);
+    Document(Document&& other) noexcept;
+    Document& operator=(const Document& other) = delete;
 
     // Increases on every apply that touched something.
     std::uint64_t revision() const { return revision_; }
@@ -114,7 +118,7 @@ public:
     // Every ID in pre-order, roots first in their order.
     std::vector<std::string> objects() const;
     // Empty for a root. Throws for an unknown ID. What parent(), children() and roots() return stays valid
-    // until the next successful apply() or an assignment to the document.
+    // until the next apply() that changes the document or a move from it.
     std::string_view parent(std::string_view id) const;
     // Throws for an unknown ID.
     const std::vector<std::string>& children(std::string_view id) const;

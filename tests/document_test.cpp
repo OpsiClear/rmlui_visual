@@ -3,10 +3,12 @@
 
 #include "check.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace rmlui_visual;
@@ -75,6 +77,62 @@ void round_trips(const Change& change) {
     check(snapshot(document) == before, "second undo is not exact");
 }
 
+// The cost tests compare two sizes instead of wall-clock bounds, so a slow machine or a Debug build passes.
+using Seconds = std::chrono::duration<double>;
+
+// The fastest of three runs, so a pause on a busy machine does not count.
+template <typename Run>
+Seconds fastest(Run run) {
+    auto best = run();
+    for (int i = 0; i < 2; ++i) best = std::min(best, run());
+    return best;
+}
+
+std::string numbered(int i) { return "o" + std::to_string(i); }
+
+// 4 000 applies of one Set each, on a document of n roots.
+Seconds small_applies(int n) {
+    Document document;
+    Change create;
+    for (int i = 0; i < n; ++i) create.create(numbered(i), "cube");
+    document.apply(create);
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 4000; ++i) {
+        Change set;
+        set.set(numbered(i % n), "x", double(i));
+        document.apply(set);
+    }
+    return std::chrono::steady_clock::now() - start;
+}
+
+// 4 000 applies of one Set each on a parent of n children.
+Seconds parent_sets(int n) {
+    Document document;
+    Change create;
+    create.create("parent", "group");
+    for (int i = 0; i < n; ++i) create.create_child("parent", numbered(i), "cube");
+    document.apply(create);
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 4000; ++i) {
+        Change set;
+        set.set("parent", "x", double(i));
+        document.apply(set);
+    }
+    return std::chrono::steady_clock::now() - start;
+}
+
+// One apply of k Sets, each on another of k roots.
+Seconds one_apply(int k) {
+    Document document;
+    Change create, set;
+    for (int i = 0; i < k; ++i) create.create(numbered(i), "cube");
+    document.apply(create);
+    for (int i = 0; i < k; ++i) set.set(numbered(i), "x", double(i));
+    const auto start = std::chrono::steady_clock::now();
+    document.apply(set);
+    return std::chrono::steady_clock::now() - start;
+}
+
 }
 
 int main() {
@@ -126,18 +184,36 @@ int main() {
         }},
         {"observers_receive_each_object_with_its_properties", [] {
             auto document = tree();
+            Change name;
+            name.set("c", "name", std::string("C"));
+            document.apply(name);
             std::vector<ObjectChange> seen;
+            std::vector<std::string> properties;
             std::uint64_t revision = 0;
             const auto token = document.subscribe([&](const DocumentChange& change) {
                 seen = change.changes;
+                properties = change.properties;
                 revision = change.revision;
             });
+            // d gets two properties, e moves, b goes with its child c, and f is new.
             Change change;
-            change.set("c", "name", std::string("C")).set("c", "size", 2.0).move("d", "").remove("e");
+            change.set("d", "name", std::string("D")).set("d", "size", 2.0).move("e", "a").remove("b")
+                .create("f", "cube", {{"size", 1.0}});
             document.apply(change);
             document.unsubscribe(token);
-            check(seen.size() == 3 && seen[0].id == "c" && seen[0].properties.size() == 2, "c detail");
-            check(seen[1].id == "d" && seen[1].moved && seen[2].id == "e" && seen[2].removed, "d and e detail");
+            const auto flags = [](const ObjectChange& entry, bool created, bool removed, bool moved) {
+                return entry.created == created && entry.removed == removed && entry.moved == moved;
+            };
+            check(seen.size() == 5, "touched objects");
+            check(seen[0].id == "d" && seen[0].properties == std::vector<std::string>{"name", "size"} &&
+                flags(seen[0], false, false, false), "d detail");
+            check(seen[1].id == "e" && seen[1].properties.empty() && flags(seen[1], false, false, true), "e detail");
+            check(seen[2].id == "b" && seen[2].properties.empty() && flags(seen[2], false, true, false), "b detail");
+            check(seen[3].id == "c" && seen[3].properties == std::vector<std::string>{"name"} &&
+                flags(seen[3], false, true, false), "c detail");
+            check(seen[4].id == "f" && seen[4].properties == std::vector<std::string>{"size"} &&
+                flags(seen[4], true, false, false), "f detail");
+            check(properties == std::vector<std::string>{"name", "size"}, "property names");
             check(revision == document.revision() && revision > 0, "revision");
         }},
         {"copies_do_not_carry_listeners", [] {
@@ -150,34 +226,12 @@ int main() {
             copy.apply(change);
             check(calls == 0 && copy.size() == 6 && document.size() == 5, "copy shared listeners or data");
         }},
-        {"assignment_copies_data_and_keeps_own_listeners", [] {
-            auto source = tree();
-            int source_calls = 0, target_calls = 0;
-            source.subscribe([&](const DocumentChange&) { ++source_calls; });
-            Document target;
-            target.subscribe([&](const DocumentChange&) { ++target_calls; });
-            target = source;
-            check(target.size() == 5 && target.revision() == source.revision(), "objects or revision not copied");
-            check(snapshot(target) == snapshot(source), "copy differs");
-            Change change;
-            change.create("f", "cube");
-            target.apply(change);
-            check(source_calls == 0 && target_calls == 1 && source.size() == 5, "listeners moved with the data");
-        }},
         {"many_small_applies_stay_fast", [] {
-            // 20 000 roots, then 4 000 single-property sets. Copying the root list on each apply would be about
-            // 80 million string copies. The bound allows a slow machine 10x headroom over the indexed apply.
-            Document document;
-            Change create;
-            for (int i = 0; i < 20000; ++i) create.create("o" + std::to_string(i), "cube");
-            document.apply(create);
-            const auto start = std::chrono::steady_clock::now();
-            for (int i = 0; i < 4000; ++i) {
-                Change set;
-                set.set("o" + std::to_string(i), "x", double(i));
-                document.apply(set);
-            }
-            check(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(500), "apply scales with n");
+            // The same 4 000 single-property sets on 2 500 and on 20 000 roots. Their cost must not grow with
+            // the document, as it would if each apply copied the root list.
+            const auto ratio = fastest([] { return small_applies(20000); }) /
+                fastest([] { return small_applies(2500); });
+            check(ratio < 3, "apply scales with n");
         }},
         {"preorder_is_neither_alphabetical_nor_creation_order", [] {
             auto document = tree();
@@ -230,12 +284,14 @@ int main() {
         {"failed_apply_notifies_nobody_and_changes_nothing", [] {
             auto document = tree();
             const auto before = snapshot(document);
+            const auto revision = document.revision();
             int calls = 0;
             document.subscribe([&](const DocumentChange&) { ++calls; });
             Change change;
             change.set("e", "name", std::string("E")).create_child("e", "f", "cube").remove("b").move("a", "c");
             check(throws(document, change), "a move under a removed object was accepted");
             check(calls == 0 && snapshot(document) == before, "a failed apply changed something");
+            check(document.revision() == revision, "a failed apply bumped the revision");
         }},
         {"refusals_name_the_offending_id", [] {
             auto document = tree();
@@ -248,31 +304,59 @@ int main() {
             check(message_of(document, cycle) == "Cannot move an object under itself: a", "cycle");
         }},
         {"sets_on_a_large_parent_stay_fast", [] {
-            // One parent with 20 000 children. A set on it must not copy its children list.
-            Document document;
-            Change create;
-            create.create("parent", "group");
-            for (int i = 0; i < 20000; ++i) create.create_child("parent", "o" + std::to_string(i), "cube");
-            document.apply(create);
-            const auto start = std::chrono::steady_clock::now();
-            for (int i = 0; i < 4000; ++i) {
-                Change set;
-                set.set("parent", "x", double(i));
-                document.apply(set);
-            }
-            check(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(100), "apply copies children");
+            // The same 4 000 sets on a parent of 2 500 and of 20 000 children. A set must not copy the list.
+            const auto ratio = fastest([] { return parent_sets(20000); }) / fastest([] { return parent_sets(2500); });
+            check(ratio < 3, "apply copies children");
         }},
         {"one_large_apply_reports_in_linear_time", [] {
-            // 50 000 sets in one apply. A linear search per reported ID is over a billion comparisons.
-            Document document;
-            Change create;
-            for (int i = 0; i < 50000; ++i) create.create("o" + std::to_string(i), "cube");
-            document.apply(create);
-            Change set;
-            for (int i = 0; i < 50000; ++i) set.set("o" + std::to_string(i), "x", double(i));
-            const auto start = std::chrono::steady_clock::now();
-            document.apply(set);
-            check(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(500), "report is quadratic");
+            // One apply of 10 000 sets against one of 40 000. Linear reporting costs about 4 times as much, and a
+            // linear search per reported ID about 16 times.
+            const auto ratio = fastest([] { return one_apply(40000); }) / fastest([] { return one_apply(10000); });
+            check(ratio < 8, "report is quadratic");
+        }},
+        {"noop_edits_touch_nothing", [] {
+            auto document = tree();
+            Change name;
+            name.set("c", "name", std::string("C"));
+            document.apply(name);
+            const auto revision = document.revision();
+            int calls = 0;
+            DocumentChange seen;
+            document.subscribe([&](const DocumentChange& change) {
+                ++calls;
+                seen = change;
+            });
+            Change same, absent;
+            same.set("c", "name", std::string("C"));
+            absent.unset("c", "size");
+            check(document.apply(same).empty() && document.apply(absent).empty(), "a no-op has an inverse");
+            check(calls == 0 && document.revision() == revision, "a no-op notified or bumped the revision");
+            Change mixed;
+            mixed.set("c", "name", std::string("C")).unset("d", "size").set("e", "size", 1.0);
+            document.apply(mixed);
+            check(calls == 1 && document.revision() == revision + 1, "one notification for the real edit");
+            check(seen.objects == std::vector<std::string>{"e"} &&
+                seen.properties == std::vector<std::string>{"size"} && seen.changes.size() == 1 &&
+                seen.changes[0].id == "e", "a no-op was reported");
+        }},
+        {"move_takes_the_content_and_leaves_the_listeners", [] {
+            auto source = tree();
+            Change name;
+            name.set("c", "name", std::string("C"));
+            source.apply(name);
+            const auto content = snapshot(source);
+            const auto revision = source.revision();
+            int calls = 0;
+            source.subscribe([&](const DocumentChange&) { ++calls; });
+            Document moved(std::move(source));
+            check(snapshot(moved) == content && moved.revision() == revision, "content or revision not moved");
+            check(source.size() == 0 && source.roots().empty(), "the moved-from document kept objects");
+            Change change;
+            change.create("f", "cube");
+            moved.apply(change);
+            check(calls == 0, "the source's listener followed the content");
+            source.apply(change);
+            check(calls == 1, "the source lost its listener");
         }},
     });
 }

@@ -70,14 +70,10 @@ Change& Change::append(const Change& other) {
 Document::Document(const Document& other)
         : objects_(other.objects_), roots_(other.roots_), revision_(other.revision_) {}
 
-Document& Document::operator=(const Document& other) {
-    if (this == &other) return *this;
-    auto objects = other.objects_;
-    auto roots = other.roots_;
-    objects_.swap(objects);
-    roots_.swap(roots);
-    revision_ = other.revision_;
-    return *this;
+Document::Document(Document&& other) noexcept
+        : objects_(std::move(other.objects_)), roots_(std::move(other.roots_)), revision_(other.revision_) {
+    other.objects_.clear();
+    other.roots_.clear();
 }
 
 bool Document::contains(std::string_view id) const { return objects_.find(id) != objects_.end(); }
@@ -269,16 +265,17 @@ Change Document::apply(const Change& change) {
     };
 
     for (const auto& edit : change.edits()) {
-        const auto touched = note_object(edit.id);
         Change segment;
         switch (edit.kind) {
-        case Change::Kind::Create:
+        case Change::Kind::Create: {
             objects_.emplace(edit.id, Object{edit.type, edit.properties, edit.parent, {}});
             insert(edit.id, edit.parent, edit.position);
-            report.changes[touched].created = true;
-            for (const auto& entry : edit.properties) note_property(touched, entry.first);
+            const auto created = note_object(edit.id);
+            report.changes[created].created = true;
+            for (const auto& entry : edit.properties) note_property(created, entry.first);
             segment.remove(edit.id);
             break;
+        }
         case Change::Kind::Remove: {
             // The inverse recreates the subtree in pre-order, each object at its original position.
             const auto parent = objects_.find(edit.id)->second.parent;
@@ -301,9 +298,10 @@ Change Document::apply(const Change& change) {
             auto& object = objects_.find(edit.id)->second;
             const auto old = object.properties.find(edit.property);
             if (old == object.properties.end()) segment.unset(edit.id, edit.property);
+            else if (old->second == edit.value) break;
             else segment.set(edit.id, edit.property, old->second);
             object.properties.insert_or_assign(edit.property, edit.value);
-            note_property(touched, edit.property);
+            note_property(note_object(edit.id), edit.property);
             break;
         }
         case Change::Kind::Unset: {
@@ -312,7 +310,7 @@ Change Document::apply(const Change& change) {
             if (old == object.properties.end()) break;
             segment.set(edit.id, edit.property, std::move(old->second));
             object.properties.erase(old);
-            note_property(touched, edit.property);
+            note_property(note_object(edit.id), edit.property);
             break;
         }
         case Change::Kind::Move: {
@@ -321,7 +319,7 @@ Change Document::apply(const Change& change) {
             const auto old_position = detach(edit.id, old_parent);
             object.parent = edit.parent;
             insert(edit.id, edit.parent, edit.position);
-            report.changes[touched].moved = true;
+            report.changes[note_object(edit.id)].moved = true;
             segment.move(edit.id, std::move(old_parent), old_position);
             break;
         }

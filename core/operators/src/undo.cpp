@@ -20,6 +20,7 @@ void UndoStack::trim() {
 void UndoStack::commit(std::string label, const Change& change, std::string_view merge_key) {
     if (change.empty()) return;
     auto inverse = document_.apply(change);
+    if (inverse.empty()) return;
     if (group_depth_ > 0) {
         // The group undoes in reverse order, so each new inverse goes in front.
         group_.forward.append(change);
@@ -48,7 +49,11 @@ void UndoStack::begin_group(std::string label) {
 }
 
 void UndoStack::end_group() {
-    if (group_depth_ == 0) throw std::logic_error("end_group without begin_group");
+    if (group_depth_ == 0) {
+        if (discarded_groups_ == 0) throw std::logic_error("end_group without begin_group");
+        --discarded_groups_;
+        return;
+    }
     if (--group_depth_ > 0) return;
     mergeable_ = false;
     if (group_.forward.empty()) return;
@@ -91,6 +96,9 @@ void UndoStack::clear() {
     steps_.clear();
     cursor_ = 0;
     mergeable_ = false;
+    discarded_groups_ += group_depth_;
+    group_depth_ = 0;
+    group_ = Step();
     base_ = saved_ = next_serial_++;
 }
 

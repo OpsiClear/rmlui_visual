@@ -362,7 +362,7 @@ void open_group_has_its_own_state() {
     UndoStack undo(document);
     const auto before = undo.state();
     undo.begin_group("Nudge");
-    check(undo.state() != before, "an open group reports the state before it");
+    check(undo.state() != before, "an open group kept the state before it");
     undo.commit("A", move_to(2));
     undo.mark_saved(undo.state());
     undo.commit("B", move_to(3));
@@ -372,6 +372,55 @@ void open_group_has_its_own_state() {
     undo.end_group();
     undo.mark_saved(undo.state());
     check(!undo.modified(), "an empty group changed the state");
+}
+
+void clear_discards_an_open_group() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    undo.begin_group("Nudge");
+    undo.commit("A", move_to(2));
+    undo.clear();
+    undo.end_group();
+    check(!undo.can_undo() && !undo.modified(), "the discarded group became a step");
+    check(!undo.undo() && *transform_of(document) == moved(2), "undo reverted the cleared state");
+    bool threw = false;
+    try { undo.end_group(); } catch (const std::logic_error&) { threw = true; }
+    check(threw, "an unmatched end_group after the discarded one was accepted");
+    undo.begin_group("Outer");
+    undo.clear();
+    undo.begin_group("Inner");
+    undo.commit("B", move_to(3));
+    undo.end_group();
+    undo.end_group();
+    check(undo.undo_label() == "Inner" && undo.undo() && !undo.can_undo(), "the group after clear");
+}
+
+void noop_commits_record_nothing() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    ActionRegistry actions;
+    OperatorRegistry operators(document, undo, actions);
+    const auto fresh = undo.state();
+    undo.commit("Same", move_to(1));
+    Change absent;
+    absent.unset("cube", "color");
+    undo.commit("Absent", absent);
+    check(!undo.can_undo() && undo.state() == fresh, "a no-op commit recorded a step");
+    undo.begin_group("Nothing");
+    undo.commit("Same", move_to(1));
+    undo.end_group();
+    check(!undo.can_undo() && !undo.modified(), "a group of no-ops recorded a step");
+    undo.commit("Move", move_to(2), "drag:cube");
+    undo.mark_saved(undo.state());
+    undo.commit("Move", move_to(2), "drag:cube");
+    check(!undo.modified(), "a no-op merge renewed the saved step");
+    operators.add({"scene.same", "Same", "Scene"}, [](const Document&, const OperatorParams&, const ActionContext&) {
+        return move_to(2);
+    });
+    check(operators.run("scene.same") && undo.undo_label() == "Move" && !undo.modified(), "a no-op operator");
+    check(undo.undo() && !undo.can_undo(), "one step");
 }
 
 void trimmed_base_keeps_the_saved_state() {
@@ -429,5 +478,7 @@ int main() {
         {"saved_marker_follows_the_cursor", saved_marker_follows_the_cursor},
         {"open_group_has_its_own_state", open_group_has_its_own_state},
         {"trimmed_base_keeps_the_saved_state", trimmed_base_keeps_the_saved_state},
+        {"clear_discards_an_open_group", clear_discards_an_open_group},
+        {"noop_commits_record_nothing", noop_commits_record_nothing},
     });
 }

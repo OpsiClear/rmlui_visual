@@ -13,7 +13,8 @@
 
 namespace rmlui_visual {
 
-// Undo belongs to the UI thread. commit() applies the change to the document and records its inverse.
+// Undo belongs to the UI thread. commit() applies the change to the document and records its inverse, unless
+// the change left the document as it was.
 class UndoStack {
     struct Step {
         std::string label, merge_key;
@@ -26,6 +27,8 @@ class UndoStack {
     std::size_t cursor_ = 0;
     bool mergeable_ = false;
     int group_depth_ = 0;
+    // Groups that clear() discarded while open. Their end_group() calls do nothing.
+    int discarded_groups_ = 0;
     Step group_;
     // base_ identifies the state before the oldest step, and saved_ the state a save wrote.
     std::uint64_t next_serial_ = 1, base_ = 0, saved_ = 0;
@@ -43,10 +46,11 @@ public:
     std::string_view redo_label() const;
     bool undo();
     bool redo();
-    // Drops every step. The current document state becomes the saved one.
+    // Drops every step and any open group. The current document state becomes the saved one. The end_group()
+    // calls that would have closed a discarded group do nothing.
     void clear();
-    // Identifies the document state at the cursor, or the open group's state while a group is open. A commit,
-    // including one that merges into a step, always gives a new state.
+    // Identifies the document state at the cursor, or the open group's state while a group is open. A commit
+    // that changes the document, including one that merges into a step, always gives a new state.
     std::uint64_t state() const;
     // Records the state a save wrote. Pass the state() taken when the save copied the document, so edits
     // made while the save ran stay modified.
