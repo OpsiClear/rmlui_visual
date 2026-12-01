@@ -481,7 +481,9 @@ struct HeaderMount {
         const float editor_tab_label = (design_metric(*root, "--size-editor-tab") - design_metric(*root, "--size-tab-close")) * scale;
         const float close_slot = design_metric(*root, "--size-tab-close") * scale;
         const float control = design_metric(*root, "--size-control") * scale;
-        const float available = root->GetBox().GetSize(Rml::BoxArea::Content).x;
+        // A row's own padding, such as a title row's, narrows the room its items share.
+        auto* first_row = root->GetFirstChild();
+        const float available = (first_row ? first_row : root)->GetBox().GetSize(Rml::BoxArea::Content).x;
         const auto width = [&](std::size_t i) {
             auto* button = buttons[i];
             const auto& box = button->GetBox();
