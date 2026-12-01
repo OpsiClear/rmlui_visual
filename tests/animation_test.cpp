@@ -3,6 +3,7 @@
 #include <rmlui_visual/evaluated_view.hpp>
 
 #include "check.hpp"
+#include "cost.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -106,8 +107,6 @@ std::vector<Key> random_keys(std::mt19937& random, int count) {
     return keys;
 }
 
-using Seconds = std::chrono::duration<double>;
-
 // The same queries among n keys, so a lookup that walks the keys shows as a cost that grows with n.
 Seconds lookups(int n, int queries) {
     std::mt19937 random(1);
@@ -121,17 +120,6 @@ Seconds lookups(int n, int queries) {
     const auto elapsed = std::chrono::steady_clock::now() - start;
     check(std::isfinite(sum), "a lookup gave a non-finite value");
     return elapsed;
-}
-
-// The fastest of three runs at each size, or of five for a linear case, the sizes interleaved so a busy moment slows
-// both alike.
-double cost_ratio(const std::function<Seconds()>& small, const std::function<Seconds()>& large, int runs = 3) {
-    auto best_small = small(), best_large = large();
-    for (int i = 1; i < runs; ++i) {
-        best_small = std::min(best_small, small());
-        best_large = std::min(best_large, large());
-    }
-    return best_large / best_small;
 }
 
 // cube-1 with a transform, and sequence-1 > track-1 > clip-1 (start 0, duration 1000, offset 0) > channel-1, which
@@ -980,8 +968,8 @@ int main() {
         }},
         {"lookup_cost_is_logarithmic", [] {
             // The same 50,000 lookups among 1,024 and 8,192 keys; a walk over the keys would cost eight times more.
-            const auto ratio = cost_ratio([] { return lookups(1024, 50'000); }, [] { return lookups(8192, 50'000); });
-            check(ratio < 3, "a lookup grows with the number of keys");
+            check(constant_cost([] { return lookups(1024, 50'000); }, [] { return lookups(8192, 50'000); }),
+                    "a lookup grows with the number of keys");
         }},
         {"a_channel_drives_one_component", [] {
             auto document = build();
@@ -1925,7 +1913,7 @@ int main() {
                 check(keyed == 40000, "a key was not reported");
                 return Seconds(elapsed);
             };
-            check(cost_ratio([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }) < 3,
+            check(constant_cost([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }),
                     "a state walks every channel of the clip");
         }},
         {"keying_costs_the_objects_own_channels", [] {
@@ -1940,7 +1928,7 @@ int main() {
                 check(edits == 2000, "a key was not built");
                 return Seconds(elapsed);
             };
-            check(cost_ratio([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }) < 3,
+            check(constant_cost([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }),
                     "keying walks every channel of the clip");
         }},
         {"steady_evaluation_does_not_allocate", [] {
@@ -1975,8 +1963,9 @@ int main() {
                 check(out.sets > 0, "nothing was evaluated");
                 return Seconds(elapsed);
             };
-            check(cost_ratio([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }, 5) < 32,
-                    "evaluation is not linear in the channels");
+            const auto ratio = cost_ratio([&] { return run(channel_clip(false)); },
+                    [&] { return run(channel_clip(true)); }, linear_runs);
+            check(ratio < 32, "evaluation is not linear in the channels");
         }},
         {"evaluation_cost_ignores_unrelated_objects", [] {
             // The same 100 channels in a document with n and with 8n unrelated objects: a bound of 3.
@@ -1996,7 +1985,7 @@ int main() {
                 }
             };
             Setup small(10000), large(80000);
-            check(cost_ratio([&] { return small.run(); }, [&] { return large.run(); }) < 3,
+            check(constant_cost([&] { return small.run(); }, [&] { return large.run(); }),
                     "evaluation grows with the document");
         }},
         {"a_key_edit_costs_its_clip", [] {
@@ -2021,7 +2010,7 @@ int main() {
                 }
             };
             Setup small(1000), large(8000);
-            check(cost_ratio([&] { return small.run(); }, [&] { return large.run(); }) < 3,
+            check(constant_cost([&] { return small.run(); }, [&] { return large.run(); }),
                     "a key edit rebuilds more than its clip");
         }},
         {"creating_and_removing_keys_costs_their_clip", [] {
@@ -2061,7 +2050,7 @@ int main() {
                 }
             };
             Setup small(1000), large(8000);
-            check(cost_ratio([&] { return small.run(); }, [&] { return large.run(); }) < 3,
+            check(constant_cost([&] { return small.run(); }, [&] { return large.run(); }),
                     "creating or removing a key rebuilds more than its clip");
         }},
     });

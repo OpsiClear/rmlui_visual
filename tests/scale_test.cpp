@@ -2,9 +2,8 @@
 #include <rmlui_visual/scene.hpp>
 
 #include "check.hpp"
+#include "cost.hpp"
 
-#include <algorithm>
-#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -13,29 +12,6 @@
 using namespace rmlui_visual;
 
 namespace {
-
-// One timed run of a case, in seconds, which prepares its state before it starts the clock.
-using Trial = std::function<double()>;
-
-Trial timed(std::function<void()> setup, std::function<void()> run) {
-    return [setup = std::move(setup), run = std::move(run)] {
-        setup();
-        const auto start = std::chrono::steady_clock::now();
-        run();
-        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    };
-}
-
-// The fastest of the given number of runs of large over the fastest of as many of small, with the runs interleaved so
-// a busy moment of the machine slows both. Cases are sized so the small run takes at least 2 ms in Release.
-double ratio(const Trial& small, const Trial& large, int runs = 3) {
-    double best_small = 1e9, best_large = 1e9;
-    for (int i = 0; i < runs; ++i) {
-        best_small = std::min(best_small, small());
-        best_large = std::min(best_large, large());
-    }
-    return best_large / best_small;
-}
 
 // The members of tests/scene_test.cpp's Fixture, with count cubes made directly. With a group of g, every g-th cube
 // from cube-1 on is a root and the cubes after it are its children. With hidden children, the children are of a type
@@ -76,16 +52,13 @@ struct Fixture {
     ~Fixture() { scene.detach(context); }
 };
 
-// Eight times the size may cost at most 24 times as long, in the best of five runs: linear work takes about 8, or 10
-// to 14 as the larger size outgrows the caches, and quadratic work about 64. A trial keeps what it prepares alive, so
-// both sizes exist while their runs interleave.
+// Each prepare(n) builds its own state, so both sizes exist while their runs interleave.
 void linear(const char* what, const std::function<Trial(int)>& prepare, int size = 10000) {
-    check(ratio(prepare(size), prepare(8 * size), 5) < 24, what);
+    check(linear_cost(prepare(size), prepare(8 * size)), what);
 }
 
-// Eight times the size may cost at most three times as long: constant work takes about 1, linear about 8.
 void constant(const char* what, const std::function<Trial(int)>& prepare) {
-    check(ratio(prepare(2500), prepare(20000)) < 3, what);
+    check(constant_cost(prepare(2500), prepare(20000)), what);
 }
 
 }
@@ -149,7 +122,7 @@ int main() {
             });
             // A memo keyed on revisions costs about one computation, and one that compared the selection's members
             // would cost several.
-            check(ratio(one, many) < 4, "a thousand polls cost more than a few computations");
+            check(cost_ratio(one, many) < 4, "a thousand polls cost more than a few computations");
         }},
         {"a_transform_change_does_not_walk_the_selection", [] {
             // Neither the scene's selection nor the inspector's copy of it is pruned by a change that removes nothing.

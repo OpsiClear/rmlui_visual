@@ -2,6 +2,7 @@
 #include <rmlui_visual/operators.hpp>
 
 #include "check.hpp"
+#include "cost.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -86,17 +87,6 @@ void round_trips(const Change& change) {
     check(snapshot(document) == before, "second undo is not exact");
 }
 
-// The cost tests compare two sizes instead of wall-clock bounds, so a slow machine or a Debug build passes.
-using Seconds = std::chrono::duration<double>;
-
-// The fastest of three runs, so a pause on a busy machine does not count.
-template <typename Run>
-Seconds fastest(Run run) {
-    auto best = run();
-    for (int i = 0; i < 2; ++i) best = std::min(best, run());
-    return best;
-}
-
 std::string numbered(int i) { return "o" + std::to_string(i); }
 
 // 4 000 applies of one Set each, on a document of n roots.
@@ -156,43 +146,6 @@ Seconds root_reorders(int n) {
         document.apply(move);
     }
     return std::chrono::steady_clock::now() - start;
-}
-
-// One timed run of a case, in seconds, which prepares its state before it starts the clock. A trial keeps what it
-// prepares alive, so both sizes exist while their runs interleave.
-using Trial = std::function<double()>;
-
-Trial timed(std::function<void()> setup, std::function<void()> run) {
-    return [setup = std::move(setup), run = std::move(run)] {
-        setup();
-        const auto start = std::chrono::steady_clock::now();
-        run();
-        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    };
-}
-
-// Eight times the size may cost at most 24 times as long, in the best of five runs, with the sizes taking turns so a
-// busy moment of the machine slows both: linear work takes about 8, or 10 to 14 as the larger size outgrows the
-// caches, and quadratic work about 64. Cases are sized so the small run takes at least 2 ms in Release.
-bool linear(const Trial& small, const Trial& large) {
-    double best_small = 1e9, best_large = 1e9;
-    for (int i = 0; i < 5; ++i) {
-        best_small = std::min(best_small, small());
-        best_large = std::min(best_large, large());
-    }
-    return best_large / best_small < 24;
-}
-
-// The fastest of three runs, in seconds. Sizes are chosen so the small run takes at least 2 ms in Release.
-double fastest(const std::function<void()>& setup, const std::function<void()>& run) {
-    double best = 1e9;
-    for (int i = 0; i < 3; ++i) {
-        setup();
-        const auto start = std::chrono::steady_clock::now();
-        run();
-        best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
-    }
-    return best;
 }
 
 // A removal of every tenth of n objects, which are roots or children of one parent, timed from a copy of the
@@ -523,9 +476,8 @@ int main() {
         {"many_small_applies_stay_fast", [] {
             // The same 4 000 single-property sets on 2 500 and on 20 000 roots. Their cost must not grow with
             // the document, as it would if each apply copied the root list.
-            const auto ratio = fastest([] { return small_applies(20000); }) /
-                fastest([] { return small_applies(2500); });
-            check(ratio < 3, "apply scales with n");
+            check(constant_cost([] { return small_applies(2500); }, [] { return small_applies(20000); }),
+                "apply scales with n");
         }},
         {"preorder_is_neither_alphabetical_nor_creation_order", [] {
             auto document = tree();
@@ -599,20 +551,19 @@ int main() {
         }},
         {"sets_on_a_large_parent_stay_fast", [] {
             // The same 4 000 sets on a parent of 2 500 and of 20 000 children. A set must not copy the list.
-            const auto ratio = fastest([] { return parent_sets(20000); }) / fastest([] { return parent_sets(2500); });
-            check(ratio < 3, "apply copies children");
+            check(constant_cost([] { return parent_sets(2500); }, [] { return parent_sets(20000); }),
+                "apply copies children");
         }},
         {"one_large_apply_reports_in_linear_time", [] {
             // One apply of 10 000 sets against one of 80 000, where a linear search per reported ID is quadratic.
-            check(linear([] { return one_apply(10000).count(); }, [] { return one_apply(80000).count(); }),
+            check(linear_cost([] { return one_apply(10000); }, [] { return one_apply(80000); }),
                 "report is quadratic");
         }},
         {"a_reorder_does_not_walk_the_moved_subtree", [] {
             // The same 4 000 reorders of an object with 2 500 and with 20 000 children. A move that cannot deepen
             // the object must not measure the subtree below it.
-            const auto ratio = fastest([] { return root_reorders(20000); }) /
-                fastest([] { return root_reorders(2500); });
-            check(ratio < 3, "a reorder walks the moved subtree");
+            check(constant_cost([] { return root_reorders(2500); }, [] { return root_reorders(20000); }),
+                "a reorder walks the moved subtree");
         }},
         {"noop_edits_touch_nothing", [] {
             auto document = tree();
@@ -872,12 +823,12 @@ int main() {
         {"removing_a_tenth_of_many_siblings_is_linear", [] {
             // n against 8n. Each run starts from a copy of the prebuilt document, because undoing a large removal
             // costs more than the removal.
-            check(linear(removing_a_tenth(10000, false), removing_a_tenth(80000, false)),
+            check(linear_cost(removing_a_tenth(10000, false), removing_a_tenth(80000, false)),
                 "removing siblings is quadratic");
         }},
         {"removing_a_tenth_of_many_children_is_linear", [] {
             // As above, under one parent, whose list validation also replays.
-            check(linear(removing_a_tenth(10000, true), removing_a_tenth(80000, true)),
+            check(linear_cost(removing_a_tenth(10000, true), removing_a_tenth(80000, true)),
                 "removing children is quadratic");
         }},
         {"batched_and_one_at_a_time_removal_agree", [] {
@@ -1078,12 +1029,12 @@ int main() {
                 make.create("hub", "x").create("other", "x");
                 for (int i = 0; i < n; ++i) make.create("r" + std::to_string(i), "x", {{"to", Ref{"hub"}}});
                 document.apply(make);
-                return fastest([] {}, [&] {
+                return fastest(timed([] {}, [&] {
                     for (int i = 0; i < 4000; ++i)
                         document.apply(Change().set("r0", "to", Ref{i % 2 ? "hub" : "other"}));
-                });
+                }));
             };
-            check(cost(40000) / cost(5000) < 3, "a reference edit scans the referrers");
+            check(cost(40000) / cost(5000) < constant_bound, "a reference edit scans the referrers");
         }},
         {"references_are_judged_on_the_final_state", [] {
             // t is the target, r refers to it, u is another object.
@@ -1443,7 +1394,7 @@ int main() {
                 auto document = std::make_shared<std::optional<Document>>();
                 return timed([=] { document->emplace(*prebuilt); }, [=] { (*document)->apply(*remove); });
             };
-            check(linear(cost(10000), cost(80000)), "removing referrers is quadratic");
+            check(linear_cost(cost(10000), cost(80000)), "removing referrers is quadratic");
         }},
         {"removing_a_referenced_object_does_not_scan_the_document", [] {
             // The same 2 000 removals of a target with its referrer, each undone, among n and 8n other objects.
@@ -1455,11 +1406,11 @@ int main() {
                 for (int i = 0; i < n; ++i) make.create(numbered(i), "x", {{"to", Ref{numbered(n - 1 - i)}}});
                 document.apply(make);
                 const auto remove = Change().remove("hub").remove("ref");
-                return fastest([] {}, [&] {
+                return fastest(timed([] {}, [&] {
                     for (int i = 0; i < 2000; ++i) document.apply(document.apply(remove));
-                });
+                }));
             };
-            check(cost(40000) / cost(5000) < 3, "removing a referenced object scans the document");
+            check(cost(40000) / cost(5000) < constant_bound, "removing a referenced object scans the document");
         }},
         {"remove_with_referrers_takes_chains", [] {
             Document document;
@@ -1565,11 +1516,11 @@ int main() {
                 for (int i = 0; i < 10; ++i) make.create("r" + std::to_string(i), "x", {{"to", Ref{"hub"}}});
                 for (int i = 0; i < n; ++i) make.create(numbered(i), "x", {{"to", Ref{numbered(n - 1 - i)}}});
                 document.apply(make);
-                return fastest([] {}, [&] {
+                return fastest(timed([] {}, [&] {
                     for (int i = 0; i < 2000; ++i) remove_with_referrers(document, {"hub"});
-                });
+                }));
             };
-            check(among(40000) / among(5000) < 3, "remove_with_referrers scans the document");
+            check(among(40000) / among(5000) < constant_bound, "remove_with_referrers scans the document");
             // A chain of n and 8n objects, each referring to the one before, where rescanning what each step
             // removed is quadratic.
             const auto chain = [](int n) {
@@ -1583,7 +1534,7 @@ int main() {
                     check(size == static_cast<std::size_t>(n), "the chain was not removed whole");
                 });
             };
-            check(linear(chain(10000), chain(80000)), "remove_with_referrers is not linear");
+            check(linear_cost(chain(10000), chain(80000)), "remove_with_referrers is not linear");
         }},
     });
 }

@@ -558,6 +558,22 @@ void evaluated_view_falls_back_to_the_document() {
     check(&evaluated_view(f.context, fallback) == &lent, "the fallback won over a lent view");
 }
 
+// The modules read the context's document and the lent view together, so a view of another document is refused.
+void a_view_of_another_document_is_refused() {
+    Fixture f;
+    std::unique_ptr<EvaluatedView> fallback;
+    Document other;
+    EvaluatedView foreign(other);
+    f.context.evaluated = &foreign;
+    bool refused = false;
+    try {
+        evaluated_view(f.context, fallback);
+    } catch (const std::logic_error& error) {
+        refused = std::string_view(error.what()) == "The evaluated view reads another document";
+    }
+    check(refused && !fallback, "a view of another document was lent");
+}
+
 }
 
 int main() {
@@ -837,5 +853,6 @@ int main() {
         {"object_types_carry_their_revision", object_types_carry_their_revision},
         {"shown_objects_cut_hidden_subtrees", shown_objects_cut_hidden_subtrees},
         {"evaluated_view_falls_back_to_the_document", evaluated_view_falls_back_to_the_document},
+        {"a_view_of_another_document_is_refused", a_view_of_another_document_is_refused},
     });
 }

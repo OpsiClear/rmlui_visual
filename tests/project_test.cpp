@@ -331,7 +331,8 @@ int main(int argc, char** argv) {
                 "a second save differs or the index was lost");
         }},
         {"a_dangling_reference_refuses_the_load", [] {
-            check(fails_with_text(R"({"format": "rmlui-visual-project", "version": 2, "objects": [{"id": "c", "type": "x",
+            check(fails_with_text(
+                R"({"format": "rmlui-visual-project", "version": 2, "objects": [{"id": "c", "type": "x",
                 "properties": {"to": {"ref": "gone"}}, "children": []}]})", "Dangling reference: c.to"), "loaded");
             check(read_message(project_with("[" + object_text("c", R"("to":{"ref":""})") + "]", 2)) ==
                 "Dangling reference: c.to", "an empty reference loaded");

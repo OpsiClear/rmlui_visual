@@ -1416,7 +1416,8 @@ outlives every attached module:
   returns the context's view, or else `fallback`, created over the document on
   first use, which the module keeps as a member and resets on detach. The host
   may change the pointer between frames, and modules read it each time they
-  need it.
+  need it. Lend a view of the context's document: `evaluated_view()` throws
+  `std::logic_error` for a view of another one.
 
 The module functions that show values read them through a view:
 `property_fields()`, `commit_property()`, `object_world_matrix()`,
@@ -2470,6 +2471,33 @@ These changes can affect a host that worked with the previous release:
 - An exception from an operator's poll no longer reaches the caller. The
   operator is disabled with "The operator is not available." (see
   [Running operators](#running-operators)).
+- `Selection` is a class in `selection.hpp`, which `module.hpp` includes.
+  `objects()` and `primary()` are functions where they were fields, and
+  `primary()` returns a `std::string_view`. Read `selection.objects()` and
+  `std::string(selection.primary())`. Replace `selection.objects = ids` and
+  a brace-initialized selection with `replace(ids, primary)`, a
+  `push_back()` with `add()` and a write of `primary` with `add()` or
+  `replace()`.
+- `property_fields()` and `commit_property()` take a `const EvaluatedView&`
+  where they took the `Document`. Pass the context's view, or an
+  `EvaluatedView` over the document for stored values. `outliner_rows()`
+  takes an optional `const ObjectTypes*`.
+- `object_world_matrix()` and `parent_world_matrix()` take a
+  `const EvaluatedView&`. The `Document` overloads are gone.
+- The `TestSceneRenderer` constructor takes a `const EvaluatedView&` where
+  it took the `Document`. `use_view()` rebinds it.
+- A `ViewportRenderer::pick_rect()` returns each ID once, in the document's
+  pre-order.
+- `DocumentValue` has two new alternatives, `Ref` and `Time`, and
+  `ParameterType` the matching `Ref` and `Time`. Add the new cases to an
+  exhaustive `std::visit` or `switch`. `Ref`, `Time` and `Referrer` are new
+  names in the `rmlui_visual` namespace.
+- Project files are written as format version 2, which earlier releases
+  refuse to open. Version 1 files still open.
+- The scene's Delete also removes every object that refers to a deleted
+  one, in the same undo step.
+- `module.hpp` no longer includes `<algorithm>`, `<utility>` and
+  `<vector>`. Include what you use.
 
 ## Source and licenses
 
