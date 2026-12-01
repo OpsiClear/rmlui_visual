@@ -199,6 +199,49 @@ void empty_group_adds_nothing() {
     check(!undo.can_undo(), "no step");
 }
 
+// A gesture whose every move is a group with the gesture's key, and whose moves edit through different operators,
+// stays one step. Another key, an undo between or a commit between starts a new one.
+void groups_with_one_merge_key_are_one_step() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    const auto other = [&document] {
+        const auto* value = document.get("cube", "other");
+        return value ? std::get<double>(*value) : 0.0;
+    };
+    for (int i = 2; i <= 4; ++i) {
+        undo.begin_group("Drag", "drag:1");
+        undo.commit("Move", move_to(i), "move:1");
+        undo.commit("Key", Change().set("cube", "other", double(i)));
+        undo.end_group();
+    }
+    check(undo.undo_label() == "Drag" && *transform_of(document) == moved(4) && other() == 4, "the moves");
+    const auto state = undo.state();
+    undo.begin_group("Drag", "drag:1");
+    undo.end_group();
+    check(undo.state() == state, "an empty group with the key changed the state");
+    check(undo.undo() && *transform_of(document) == moved(1) && other() == 0 && !undo.can_undo(),
+        "the groups with one key were not one step");
+    check(undo.redo() && *transform_of(document) == moved(4) && other() == 4, "redo");
+    undo.begin_group("Drag", "drag:2");
+    undo.commit("Move", move_to(5));
+    undo.end_group();
+    undo.begin_group("Drag", "drag:3");
+    undo.commit("Move", move_to(6));
+    undo.end_group();
+    check(undo.undo() && *transform_of(document) == moved(5), "a group with another key merged");
+    undo.begin_group("Drag", "drag:2");
+    undo.commit("Move", move_to(7));
+    undo.end_group();
+    check(undo.undo() && *transform_of(document) == moved(5), "a group after an undo merged");
+    undo.commit("Move", move_to(8));
+    undo.begin_group("Drag", "drag:2");
+    undo.commit("Move", move_to(9));
+    undo.end_group();
+    check(undo.undo() && *transform_of(document) == moved(8), "a group after a plain commit merged");
+    check(undo.undo() && *transform_of(document) == moved(5), "the plain commit");
+}
+
 void undo_inside_open_group_throws() {
     Document document;
     add_cube(document);
@@ -1251,6 +1294,7 @@ int main() {
         {"undo_restores_creation_order", undo_restores_creation_order},
         {"group_is_one_step", group_is_one_step},
         {"empty_group_adds_nothing", empty_group_adds_nothing},
+        {"groups_with_one_merge_key_are_one_step", groups_with_one_merge_key_are_one_step},
         {"undo_inside_open_group_throws", undo_inside_open_group_throws},
         {"limit_drops_oldest", limit_drops_oldest},
         {"operator_registers_action", operator_registers_action},

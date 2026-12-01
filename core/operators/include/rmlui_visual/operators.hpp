@@ -75,7 +75,10 @@ public:
     UndoStack(const UndoStack&) = delete;
     UndoStack& operator=(const UndoStack&) = delete;
     void commit(std::string label, const Change& change, std::string_view merge_key = {});
-    void begin_group(std::string label);
+    // Commits until the matching end_group() form one step, and their own merge keys are ignored. A group with a merge
+    // key continues the last step instead when that step has the same key and nothing came between, as consecutive
+    // commits with one key merge, so a gesture whose every move is a group stays one step.
+    void begin_group(std::string label, std::string_view merge_key = {});
     void end_group();
     bool can_undo() const;
     bool can_redo() const;
@@ -218,7 +221,7 @@ public:
     // Forward to the UndoStack, so a module holding only the registry can make several runs one undo step.
     // Prefer OperatorGroup, which also ends the group when a run throws. end_group() throws std::logic_error
     // when no group is open.
-    void begin_group(std::string label);
+    void begin_group(std::string label, std::string_view merge_key = {});
     void end_group();
 };
 
@@ -227,7 +230,7 @@ class OperatorGroup {
     OperatorRegistry& operators_;
 
 public:
-    OperatorGroup(OperatorRegistry& operators, std::string label);
+    OperatorGroup(OperatorRegistry& operators, std::string label, std::string_view merge_key = {});
     ~OperatorGroup();
     OperatorGroup(const OperatorGroup&) = delete;
     OperatorGroup& operator=(const OperatorGroup&) = delete;

@@ -270,12 +270,15 @@ OperatorResult OperatorRegistry::run(std::string_view id, const OperatorParams& 
     return result;
 }
 
-void OperatorRegistry::begin_group(std::string label) { undo_.begin_group(std::move(label)); }
+void OperatorRegistry::begin_group(std::string label, std::string_view merge_key) {
+    undo_.begin_group(std::move(label), merge_key);
+}
 
 void OperatorRegistry::end_group() { undo_.end_group(); }
 
-OperatorGroup::OperatorGroup(OperatorRegistry& operators, std::string label) : operators_(operators) {
-    operators_.begin_group(std::move(label));
+OperatorGroup::OperatorGroup(OperatorRegistry& operators, std::string label, std::string_view merge_key)
+        : operators_(operators) {
+    operators_.begin_group(std::move(label), merge_key);
 }
 
 OperatorGroup::~OperatorGroup() {
