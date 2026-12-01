@@ -3,17 +3,18 @@
 #include <rmlui_visual/actions.hpp>
 #include <rmlui_visual/context_keys.hpp>
 #include <rmlui_visual/document.hpp>
+#include <rmlui_visual/evaluated_view.hpp>
+#include <rmlui_visual/object_types.hpp>
 #include <rmlui_visual/operators.hpp>
+#include <rmlui_visual/selection.hpp>
 #include <rmlui_visual/views.hpp>
 #include <rmlui_visual/widget_manager.hpp>
 #include <rmlui_visual/workbench.hpp>
 
-#include <algorithm>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
-#include <utility>
-#include <vector>
 
 namespace Rml { class Element; }
 
@@ -23,57 +24,6 @@ class DawnBackend;
 class GpuDevice;
 
 using Translate = std::function<std::string(std::string_view)>;
-
-// View state that modules share. It is never undoable and never stored in the Document.
-struct Selection {
-    std::vector<std::string> objects;   // each ID once, in the order chosen
-    std::string primary;                // empty, or the last-chosen member of objects
-
-    bool contains(std::string_view id) const {
-        return std::find(objects.begin(), objects.end(), id) != objects.end();
-    }
-    bool empty() const { return objects.empty(); }
-    // Just this one. An empty ID clears.
-    void select(std::string id) {
-        clear();
-        add(std::move(id));
-    }
-    // Ctrl+click. A removed primary passes to the last remaining ID.
-    void toggle(std::string id) {
-        if (id.empty()) return;
-        const auto found = std::find(objects.begin(), objects.end(), id);
-        if (found == objects.end()) return add(std::move(id));
-        objects.erase(found);
-        if (primary == id) primary = objects.empty() ? std::string() : objects.back();
-    }
-    // The ID becomes the primary and moves to the end of the order chosen.
-    void add(std::string id) {
-        if (id.empty()) return;
-        const auto found = std::find(objects.begin(), objects.end(), id);
-        if (found != objects.end()) objects.erase(found);
-        objects.push_back(id);
-        primary = std::move(id);
-    }
-    void clear() {
-        objects.clear();
-        primary.clear();
-    }
-    // Drops IDs the document no longer holds. A removed or missing primary passes to the last remaining ID.
-    // Returns whether anything changed.
-    bool prune(const Document& document) {
-        const auto before = objects.size();
-        objects.erase(std::remove_if(objects.begin(), objects.end(),
-            [&](const std::string& id) { return !document.contains(id); }), objects.end());
-        bool changed = objects.size() != before;
-        if (primary.empty() ? !objects.empty() : !contains(primary)) {
-            primary = objects.empty() ? std::string() : objects.back();
-            changed = true;
-        }
-        return changed;
-    }
-    bool operator==(const Selection& other) const { return objects == other.objects && primary == other.primary; }
-    bool operator!=(const Selection& other) const { return !(*this == other); }
-};
 
 // What the host lends its modules. Everything referenced outlives every attached module.
 struct ModuleContext {
@@ -96,7 +46,21 @@ struct ModuleContext {
     ContextKeyService* keys = nullptr;
     // Translates built-in English labels. Null leaves them in English.
     const Translate* translate = nullptr;
+    // The object types that modules register on attach and remove on detach, which the host may also change between
+    // frames. Null lists and selects every object.
+    ObjectTypes* types = nullptr;
+    // Values as shown at the host's time. Null: each module reads through a pass-through view of its own. The host may
+    // change the pointer between frames, and modules read it each time they need it.
+    EvaluatedView* evaluated = nullptr;
 };
+
+// The context's view, or else fallback, created over context.document on first use. A module keeps fallback as a
+// member and resets it on detach.
+inline const EvaluatedView& evaluated_view(const ModuleContext& context, std::unique_ptr<EvaluatedView>& fallback) {
+    if (context.evaluated) return *context.evaluated;
+    if (!fallback) fallback = std::make_unique<EvaluatedView>(context.document);
+    return *fallback;
+}
 
 // A linked feature. attach() registers its contributions and detach() removes every one of them, so a module
 // can attach again. Hosts attach modules after creating the workbench and detach them in reverse order before

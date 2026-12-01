@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <functional>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -90,6 +91,8 @@ struct Fixture {
     ViewLayout layout{{}};
     WorkbenchController views{layout, actions, keys};
     Selection selection;
+    // Not lent by default, so the module reads through its own view; the renderers of the renderer cases read it.
+    EvaluatedView view{document};
     ModuleContext context{operators, document, selection, views, layout};
     SceneModule scene;
 
@@ -320,6 +323,72 @@ ViewportView& placed_view_at(ViewportModule& viewport, HostContent& content, int
     return *view;
 }
 
+// A provider that drives the object's x translation to *x and keeps the rest of its stored transform. With a commit
+// operator, the provider names it for every property.
+EvaluationProvider drive_x(std::string object, const double* x, std::string commit = {}) {
+    EvaluationProvider provider;
+    provider.id = "test.drive." + object;
+    provider.evaluate = [object, x](const Document& document, Time, OverrideSink& sink) {
+        const auto* stored = document.get(object, object_transform_property);
+        auto transform = stored && std::holds_alternative<Transform>(*stored) ? std::get<Transform>(*stored) :
+            Transform();
+        transform.translation.x = *x;
+        sink.set(object, object_transform_property, transform);
+    };
+    if (!commit.empty()) provider.commit_operator = [commit](std::string_view) { return commit; };
+    return provider;
+}
+
+// A declared commit operator for a driven transform, as a timeline's would be: it records the time of each run, and
+// the transform when transforms is given, and keys the whole transform into the object's "keyed" property, unless
+// refuse is set.
+constexpr auto key_transform_operator = "test.key_transform";
+
+void add_key_transform(Fixture& f, std::vector<Time>& times, const bool& refuse,
+        std::vector<Transform>* transforms = nullptr) {
+    f.operators.add(OperatorDefinition({key_transform_operator, "Key Transform", "Test"},
+            "Keys an object's transform at a time.",
+            {{"object", "The object.", ParameterType::String, true},
+                {"transform", "The transform.", ParameterType::Transform, true},
+                {"time", "The time.", ParameterType::Time, true},
+                {"gesture", "The drag.", ParameterType::Integer, false}}),
+        [&times, transforms](const Document&, const OperatorParams& params, const ActionContext&) {
+            times.push_back(std::get<Time>(params.at("time")));
+            if (transforms) transforms->push_back(std::get<Transform>(params.at("transform")));
+            Change change;
+            change.set(std::get<std::string>(params.at("object")), "keyed", params.at("transform"));
+            return change;
+        },
+        [&refuse](const Document&, const OperatorParams&, const ActionContext&) {
+            ActionStatus status;
+            status.enabled = !refuse;
+            if (refuse) status.disabled_reason = "Keying is off.";
+            return status;
+        });
+}
+
+// The centre of the target's tinted pixels, or nothing when none is tinted.
+std::optional<std::array<double, 2>> tint_centre(const Target& target) {
+    const auto pixels = gpu().read_pixels(target.texture, 0, 0, target_width, target_height);
+    double x = 0, y = 0;
+    int count = 0;
+    for (int row = 0; row < target_height; ++row) {
+        for (int column = 0; column < target_width; ++column) {
+            const auto at = std::size_t(row * target_width + column) * 4;
+            if (pixels[at + 2] <= pixels[at] + 30) continue;
+            x += column;
+            y += row;
+            ++count;
+        }
+    }
+    if (count == 0) return {};
+    return std::array<double, 2>{x / count, y / count};
+}
+
+double distance(const std::array<double, 2>& point, const Position& pixel) {
+    return std::hypot(point[0] - pixel[0], point[1] - pixel[1]);
+}
+
 }
 
 int main() {
@@ -364,7 +433,7 @@ int main() {
         }},
         {"test_scene_draws_cubes_where_they_project", [] {
             Fixture f;
-            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            TestSceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             ViewportCamera camera;
             renderer.render(target.texture, camera, target_width, target_height);
@@ -383,7 +452,7 @@ int main() {
             mirrored.scale = {-1, 1, 1};
             check(bool(f.operators.run(set_transform_operator,
                 {{"object", std::string("cube-1")}, {"transform", mirrored}})), "object.set_transform did not run");
-            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            TestSceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             const auto front = face_on();
             renderer.render(target.texture, front, target_width, target_height);
@@ -392,7 +461,7 @@ int main() {
         }},
         {"moving_a_cube_moves_its_pixels", [] {
             Fixture f;
-            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            TestSceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             ViewportCamera camera;
             const auto old_centre = project(camera, {0, 0, 0});
@@ -404,7 +473,7 @@ int main() {
         }},
         {"selection_tints_the_cube", [] {
             Fixture f;
-            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            TestSceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             ViewportCamera camera;
             const auto centre = project(camera, {0, 0, 0});
@@ -423,7 +492,7 @@ int main() {
             const DocumentColor red{1, 0, 0, 1};
             check(bool(f.operators.run(set_color_operator, {{"object", std::string("cube-1")}, {"color", red}})),
                 "object.set_color did not run");
-            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            TestSceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             ViewportCamera camera;
             const auto centre = project(camera, {0, 0, 0});
@@ -455,7 +524,7 @@ int main() {
         {"two_selected_objects_are_both_tinted", [] {
             Fixture f;
             check(f.operators.run(add_object_operator) && f.move("cube-2", {2, 0, 0}), "cube-2 was not added");
-            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            TestSceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             ViewportCamera camera;
             const auto first = project(camera, {0, 0, 0}), second = project(camera, {2, 0, 0});
@@ -477,7 +546,7 @@ int main() {
             check(f.operators.run(add_object_operator) && f.move("cube-2", {2, 0, 0}), "cube-2 was not added");
             check(bool(f.operators.run(set_parent_operator,
                 {{"object", std::string("cube-2")}, {"parent", std::string("cube-1")}})), "cube-2 was not parented");
-            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            TestSceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             ViewportCamera camera;
             check(f.move("cube-1", {-2, 0, 0}), "cube-1 did not move");
@@ -526,7 +595,7 @@ int main() {
             const auto centre = project(view->camera(), {0, 0, 0});
             const Position dropped{centre[0] + 30, centre[1] - 20};
             const auto world = [&] {
-                const auto m = object_world_matrix(f.document, "cube-2");
+                const auto m = object_world_matrix(f.view, "cube-2");
                 return Vec3{m[12], m[13], m[14]};
             };
             f.selection.select("cube-2");
@@ -610,7 +679,7 @@ int main() {
             // cube-2 lies on the view axis in front of cube-1, then behind it.
             Fixture f;
             check(f.operators.run(add_object_operator) && f.move("cube-2", {0, 0, 3}), "cube-2 was not added");
-            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            TestSceneRenderer renderer(gpu(), f.view, f.selection);
             const auto front = face_on();
             const auto centre = project(front, {0, 0, 0});
             const auto pick = [&](const Position& at) {
@@ -648,7 +717,7 @@ int main() {
             set("cube-3", {1.5, -1.5, 0}, {0, 0, 0}, {-1, 1, 1});
             check(bool(f.operators.run(set_parent_operator,
                 {{"object", std::string("cube-2")}, {"parent", std::string("cube-1")}})), "cube-2 was not parented");
-            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            TestSceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             ViewportCamera camera;
             renderer.render(target.texture, camera, target_width, target_height);
@@ -679,7 +748,7 @@ int main() {
                 f.operators.run(add_object_operator) && f.move("cube-3", {0, 2, 0}) &&
                 f.operators.run(set_parent_operator,
                     {{"object", std::string("cube-3")}, {"parent", std::string("cube-2")}}), "the cubes were not set up");
-            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            TestSceneRenderer renderer(gpu(), f.view, f.selection);
             const auto front = face_on();
             const auto around = [&](const Vec3& point) {
                 const auto at = project(front, point);
@@ -771,7 +840,7 @@ int main() {
             const auto first = project(view.camera(), {0, 0, 0}), second = project(view.camera(), {2, 0, 0});
             const Position empty{4, 4};
             const auto selected = [&](const Objects& objects, const char* primary) {
-                return f.selection.objects == objects && f.selection.primary == primary;
+                return f.selection.objects() == objects && f.selection.primary() == primary;
             };
             click(element, first);
             check(selected({"cube-1"}, "cube-1"), "A click did not select cube-1");
@@ -802,6 +871,17 @@ int main() {
             box({std::min(first[0], second[0]) - 5, std::min(first[1], second[1]) - 5},
                 {std::max(first[0], second[0]) + 5, std::max(first[1], second[1]) + 5});
             check(selected({"cube-1", "cube-2"}, "cube-2"), "A box around both did not select both");
+            // A box over the selected set leaves the selection's revision, so the view needs no render.
+            const auto revision = f.selection.revision();
+            viewport.tick(f.context);
+            view.place({0, 0, target_width, target_height}, 1);
+            check(!view.needs_render() && !viewport.tick(f.context), "The view needs a render after it was placed");
+            box({std::min(first[0], second[0]) - 5, std::min(first[1], second[1]) - 5},
+                {std::max(first[0], second[0]) + 5, std::max(first[1], second[1]) + 5});
+            check(selected({"cube-1", "cube-2"}, "cube-2") && f.selection.revision() == revision,
+                "A box over the selected set changed the selection's revision");
+            check(!view.needs_render(), "A box over the selected set invalidated the view");
+            check(!viewport.tick(f.context), "A box over the selected set asked for a frame");
             box(empty, {empty[0] + 3, empty[1] + 3});
             check(f.selection.empty(), "A box around nothing did not clear the selection");
             check(!f.undo.can_undo(), "Selecting changed the document");
@@ -834,7 +914,7 @@ int main() {
             dispatch(element, "drag", parameters);
             check(f.transform("cube-1").translation != Vec3{}, "The Ctrl+drag did not move cube-1");
             f.document.replace(loaded());
-            check(f.selection.objects == Objects{"cube-1"} && f.selection.primary == "cube-1",
+            check(f.selection.objects() == Objects{"cube-1"} && f.selection.primary() == "cube-1",
                 "The replace did not prune the selection to cube-1");
             parameters["mouse_x"] = centre[0] + 40;
             dispatch(element, "drag", parameters);
@@ -858,7 +938,7 @@ int main() {
             f.document.replace(loaded());
             dispatch(element, "mouseup", parameters);
             dispatch(element, "dragend", parameters);
-            check(f.selection.objects == Objects{"cube-1"} && f.transform("cube-1") == Transform{},
+            check(f.selection.objects() == Objects{"cube-1"} && f.transform("cube-1") == Transform{},
                 "A Ctrl+press that began before the replace toggled or moved the new cube-1");
             // The next drag moves the new cube-1.
             drag(element, centre, {centre[0] + 30, centre[1]}, "ctrl_key");
@@ -911,7 +991,7 @@ int main() {
             view->camera() = face_on();
             placed_view(viewport, content);
             const auto world = [&](const char* object) {
-                const auto m = object_world_matrix(f.document, object);
+                const auto m = object_world_matrix(f.view, object);
                 return Vec3{m[12], m[13], m[14]};
             };
             const auto follows = [&](const char* object) {
@@ -952,14 +1032,14 @@ int main() {
                 const auto camera = view.camera();
                 const auto first = project(camera, {0, 0, 0}), second = project(camera, {2, 0, 0});
                 jittery_click(element, first);
-                check(f.selection.objects == Objects{"cube-1"} && view.camera() == camera,
+                check(f.selection.objects() == Objects{"cube-1"} && view.camera() == camera,
                     "A click that moved one pixel did not select cube-1, or it orbited");
                 jittery_click(element, second, "ctrl_key");
-                check(f.selection.objects == Objects{"cube-1", "cube-2"} && !f.undo.can_undo() &&
+                check(f.selection.objects() == Objects{"cube-1", "cube-2"} && !f.undo.can_undo() &&
                     f.transform("cube-1") == Transform{}, "A Ctrl+click that moved one pixel dragged instead of toggling");
                 press(element, Rml::Input::KI_B);
                 jittery_click(element, first);
-                check(f.selection.objects == Objects{"cube-1"} && f.selection.primary == "cube-1",
+                check(f.selection.objects() == Objects{"cube-1"} && f.selection.primary() == "cube-1",
                     "With B armed, a click that moved one pixel did not select cube-1");
                 press(element, Rml::Input::KI_ESCAPE);
                 // At scale 2 the slop is 6 pixels, so a 5 pixel travel is still a click.
@@ -977,7 +1057,7 @@ int main() {
                 f.selection.select("cube-2");
                 const Position dropped{second[0] + 30, second[1] - 20};
                 drag_through(element, {second, {second[0] + 1, second[1]}, dropped}, "ctrl_key");
-                const auto m = object_world_matrix(f.document, "cube-2");
+                const auto m = object_world_matrix(f.view, "cube-2");
                 const auto landed = project(camera, {m[12], m[13], m[14]});
                 check(std::abs(landed[0] - dropped[0]) <= 1 && std::abs(landed[1] - dropped[1]) <= 1 &&
                     f.undo.undo() && !f.undo.can_undo(), "A Ctrl+drag past the slop did not follow the pointer");
@@ -985,7 +1065,7 @@ int main() {
                 press(element, Rml::Input::KI_B);
                 drag_through(element, {{first[0] - 8, first[1] - 8}, {first[0] - 7, first[1] - 8},
                     {first[0] + 8, first[1] + 8}});
-                check(f.selection.objects == Objects{"cube-1"}, "A box past the slop did not select cube-1");
+                check(f.selection.objects() == Objects{"cube-1"}, "A box past the slop did not select cube-1");
                 viewport.detach(f.context);
                 check_no_device_errors();
                 check(content.messages.empty(), "RmlUi logged a message");
@@ -1029,7 +1109,7 @@ int main() {
             dispatch(element, "dragend", parameters);
             content.render();
             check(!armed() && !marquee(element)->IsVisible(true), "Escape did not end the box drag");
-            check(f.selection.objects == Objects{"cube-1"} && view.camera() == camera,
+            check(f.selection.objects() == Objects{"cube-1"} && view.camera() == camera,
                 "A cancelled box changed the selection or orbited");
             viewport.detach(f.context);
             check(content.messages.empty(), "RmlUi logged a message");
@@ -1559,6 +1639,343 @@ int main() {
             // The next gesture moves the new cube-1.
             drag(element, centre, {centre[0] + 30, centre[1]}, "ctrl_key");
             check(f.transform("cube-1").translation.x > 0, "A drag after the replace did not move cube-1");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"the_renderer_draws_evaluated_transforms", [] {
+            Fixture f;
+            double x = 3;
+            f.view.add_provider(drive_x("cube-1", &x));
+            TestSceneRenderer renderer(gpu(), f.view, f.selection);
+            Target target;
+            const auto front = face_on();
+            f.selection.select("cube-1");
+            renderer.render(target.texture, front, target_width, target_height);
+            const auto centre = tint_centre(target);
+            const auto driven = project(front, {3, 0, 0}), stored = project(front, {0, 0, 0});
+            check(centre && distance(*centre, driven) < 6 && distance(*centre, stored) > 30,
+                "The tint's centre is not where x = 3 projects");
+            check(renderer.pick(front, target_width, target_height, float(driven[0]), float(driven[1])) == "cube-1" &&
+                !renderer.pick(front, target_width, target_height, float(stored[0]), float(stored[1])),
+                "The pick did not find cube-1 where the view places it");
+            check_no_device_errors();
+        }},
+        {"picks_use_the_matrices_of_the_drawn_frame", [] {
+            Fixture f;
+            double x = 3;
+            f.view.add_provider(drive_x("cube-1", &x));
+            TestSceneRenderer renderer(gpu(), f.view, f.selection);
+            Target target;
+            const auto front = face_on();
+            const auto right = project(front, {3, 0, 0}), left = project(front, {-3, 0, 0});
+            const auto pick = [&](const Position& at) {
+                return renderer.pick(front, target_width, target_height, float(at[0]), float(at[1]));
+            };
+            const auto boxed = [&](const Position& at) {
+                return renderer.pick_rect(front, target_width, target_height,
+                    {float(at[0] - 4), float(at[1] - 4), 8, 8});
+            };
+            renderer.render(target.texture, front, target_width, target_height);
+            x = -3;
+            f.view.set_time(Time{1});
+            check(pick(right) == "cube-1" && !pick(left) && boxed(right) == Objects{"cube-1"} && boxed(left).empty(),
+                "A pick after a time change that no frame drew yet did not find cube-1 where the frame shows it");
+            renderer.render(target.texture, front, target_width, target_height);
+            check(pick(left) == "cube-1" && !pick(right) && boxed(left) == Objects{"cube-1"},
+                "A pick after the frame was drawn did not find cube-1 where it now shows");
+            // After a document change the drawn frame is outdated, so the pick reads where the view places the cube.
+            check(f.move("cube-1", {0, 1, 0}), "cube-1 was not moved");
+            const auto moved = project(front, {-3, 1, 0});
+            check(pick(moved) == "cube-1" && !pick(left), "A pick after a document change read the drawn frame");
+            check_no_device_errors();
+        }},
+        {"the_module_renders_when_the_view_changes", [] {
+            Fixture f;
+            double x = 0;
+            f.view.add_provider(drive_x("cube-1", &x));
+            f.context.evaluated = &f.view;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            const auto place = [&] { view.place({0, 0, target_width, target_height}, 1); };
+            const auto renders = [&] { return viewport.renderer()->render_count(); };
+            const auto shows_at = [&](const Vec3& point) {
+                const auto at = project(view.camera(), point);
+                return viewport.renderer()->pick(view.camera(), target_width, target_height, float(at[0]),
+                    float(at[1])) == "cube-1";
+            };
+            const auto rendered = renders();
+            for (int i = 0; i < 3; ++i) {
+                check(!viewport.tick(f.context), "An unchanged view asked for a frame");
+                place();
+            }
+            check(renders() == rendered, "An unchanged view rendered");
+            x = 2;
+            f.view.set_time(Time{1});
+            check(viewport.tick(f.context), "A time change did not ask for a frame");
+            place();
+            check(renders() == rendered + 1 && !viewport.tick(f.context) && shows_at({2, 0, 0}),
+                "A time change was not rendered once at the view's value");
+            // Another view lent between frames, and then none, which leaves the module its own view.
+            EvaluatedView other(f.document);
+            f.context.evaluated = &other;
+            check(viewport.tick(f.context), "Lending another view did not ask for a frame");
+            place();
+            check(renders() == rendered + 2 && shows_at({0, 0, 0}) && !viewport.tick(f.context),
+                "The module did not draw through the newly lent view");
+            f.context.evaluated = &f.view;
+            check(viewport.tick(f.context), "Lending the first view again did not ask for a frame");
+            place();
+            check(shows_at({2, 0, 0}), "The module did not draw through the view lent again");
+            f.context.evaluated = nullptr;
+            check(viewport.tick(f.context), "Lending no view did not ask for a frame");
+            place();
+            check(shows_at({0, 0, 0}) && !viewport.tick(f.context), "The module did not draw through its own view");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"a_drag_leaves_out_an_object_driven_without_a_commit_operator", [] {
+            Fixture f;
+            check(f.operators.run(add_object_operator) && f.move("cube-2", {2, 0, 0}), "cube-2 was not added");
+            f.undo.clear();
+            double x = 0;
+            f.view.add_provider(drive_x("cube-1", &x));
+            f.context.evaluated = &f.view;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            f.selection.select("cube-1");
+            f.selection.add("cube-2");
+            const auto from = project(view.camera(), {2, 0, 0});
+            drag(*view.element(), from, {from[0] + 30, from[1]}, "ctrl_key");
+            check(f.transform("cube-1") == Transform{} && f.transform("cube-2").translation.x > 2,
+                "The drag moved the driven cube-1 or did not move cube-2");
+            const auto refusal = viewport.take_refusal();
+            check(refusal && refusal->reason == "The property is animated. Edit its keys instead." &&
+                !viewport.take_refusal(), "The drag did not report the driven object once");
+            check(f.undo.undo() && !f.undo.can_undo() && f.transform("cube-2").translation.x == 2,
+                "The drag was not one undo step");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"a_mixed_drag_commits_through_the_driver_as_one_step", [] {
+            Fixture f;
+            check(f.operators.run(add_object_operator) && f.move("cube-2", {2, 0, 0}), "cube-2 was not added");
+            f.undo.clear();
+            std::vector<Time> times;
+            bool refuse = false;
+            add_key_transform(f, times, refuse);
+            double x = 0;
+            f.view.add_provider(drive_x("cube-1", &x, key_transform_operator));
+            f.view.set_time(Time{5});
+            f.context.evaluated = &f.view;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            f.selection.select("cube-1");
+            f.selection.add("cube-2");
+            const auto from = project(view.camera(), {2, 0, 0});
+            const auto keyed = [&] {
+                const auto* value = f.document.get("cube-1", "keyed");
+                return value ? std::get_if<Transform>(value) : nullptr;
+            };
+            // The polls refuse the driver's commit, so nothing moves.
+            refuse = true;
+            drag(*view.element(), from, {from[0] + 30, from[1]}, "ctrl_key");
+            const auto refusal = viewport.take_refusal();
+            check(!keyed() && f.transform("cube-2").translation.x == 2 && !f.undo.can_undo() && refusal &&
+                refusal->reason == "Keying is off." && !viewport.take_refusal(),
+                "A drag whose driver commit was refused moved something or did not report it once");
+            refuse = false;
+            drag(*view.element(), from, {from[0] + 30, from[1]}, "ctrl_key");
+            const auto moved_by = f.transform("cube-2").translation.x - 2;
+            check(keyed() && moved_by > 0 && std::abs(keyed()->translation.x - moved_by) < 1e-9 &&
+                f.transform("cube-1") == Transform{} && !viewport.take_refusal(),
+                "The drag did not key cube-1 by the offset that moved cube-2, or it wrote cube-1's stored transform");
+            check(!times.empty() && std::all_of(times.begin(), times.end(), [](Time time) { return time == Time{5}; }),
+                "The driver's commit operator did not get the view's time");
+            check(f.undo.undo() && !f.undo.can_undo() && !keyed() && f.transform("cube-2").translation.x == 2,
+                "The mixed drag was not one undo step");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"a_child_of_a_driven_parent_follows_the_pointer", [] {
+            // cube-1 is turned in the document and driven to x = 3, and its child cube-2 is not driven. The drag
+            // starts from the evaluated world matrix and writes the child's stored transform.
+            Fixture f;
+            Transform turned;
+            turned.rotation_degrees = {0, 0, 90};
+            check(f.operators.run(add_object_operator) && f.operators.run(set_parent_operator,
+                {{"object", std::string("cube-2")}, {"parent", std::string("cube-1")}}) &&
+                f.operators.run(set_transform_operator, {{"object", std::string("cube-1")}, {"transform", turned}}),
+                "cube-2 was not parented under a turned cube-1");
+            f.undo.clear();
+            double x = 3;
+            f.view.add_provider(drive_x("cube-1", &x));
+            f.context.evaluated = &f.view;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            const auto world = [&] {
+                const auto m = object_world_matrix(f.view, "cube-2");
+                return Vec3{m[12], m[13], m[14]};
+            };
+            f.selection.select("cube-2");
+            const auto from = project(view.camera(), world());
+            const Position dropped{from[0] + 30, from[1] - 20};
+            drag(*view.element(), from, dropped, "ctrl_key");
+            const auto landed = project(view.camera(), world());
+            check(std::abs(landed[0] - dropped[0]) <= 1 && std::abs(landed[1] - dropped[1]) <= 1,
+                "The child of a driven parent did not follow the pointer");
+            check(f.transform("cube-1") == turned && f.transform("cube-2").translation != Vec3{} &&
+                !viewport.take_refusal() && f.undo.undo() && !f.undo.can_undo(),
+                "The drag changed the parent or was not one step of the child's stored transform");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"a_drag_keys_the_time_it_began_at", [] {
+            // The provider turns cube-1 about Z by 90 degrees per second and lifts it by one unit per second. The time
+            // moves to half a second between two moves of the drag, and every commit still keys the drag-start pose
+            // plus the offset at the drag-start time.
+            Fixture f;
+            f.undo.clear();
+            std::vector<Time> times;
+            std::vector<Transform> keyed;
+            const bool refuse = false;
+            add_key_transform(f, times, refuse, &keyed);
+            EvaluationProvider provider;
+            provider.id = "test.turn";
+            provider.evaluate = [](const Document& document, Time time, OverrideSink& sink) {
+                const auto* stored = document.get("cube-1", object_transform_property);
+                auto transform = stored && std::holds_alternative<Transform>(*stored) ? std::get<Transform>(*stored) :
+                    Transform();
+                const double seconds = double(time.flicks) / flicks_per_second;
+                transform.rotation_degrees.z = 90 * seconds;
+                transform.translation.y = seconds;
+                sink.set("cube-1", object_transform_property, transform);
+            };
+            provider.commit_operator = [](std::string_view) { return std::string(key_transform_operator); };
+            f.view.add_provider(provider);
+            f.context.evaluated = &f.view;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            f.selection.select("cube-1");
+            const auto from = project(view.camera(), {0, 0, 0});
+            Rml::Dictionary parameters;
+            parameters["ctrl_key"] = 1;
+            parameters["mouse_x"] = from[0];
+            parameters["mouse_y"] = from[1];
+            dispatch(*view.element(), "dragstart", parameters);
+            parameters["mouse_x"] = from[0] + 15;
+            dispatch(*view.element(), "drag", parameters);
+            f.view.set_time(Time{flicks_per_second / 2});
+            parameters["mouse_x"] = from[0] + 30;
+            dispatch(*view.element(), "drag", parameters);
+            dispatch(*view.element(), "dragend", parameters);
+            check(times.size() >= 2 && keyed.size() == times.size(), "The drag did not commit on both moves");
+            check(std::all_of(times.begin(), times.end(), [](Time time) { return time == Time{0}; }),
+                "A move after the time changed keyed at the view's new time instead of the drag's");
+            check(std::all_of(keyed.begin(), keyed.end(), [](const Transform& transform) {
+                    return transform.rotation_degrees == Vec3{} && transform.scale == Vec3{1, 1, 1} &&
+                        transform.translation.y != 0.5;
+                }), "A move keyed a pose other than the drag-start pose plus the offset");
+            check(keyed.back().translation != keyed.front().translation && !viewport.take_refusal(),
+                "The second move did not move further, or the drag was refused");
+            check(f.undo.undo() && !f.undo.can_undo() && !f.document.get("cube-1", "keyed"),
+                "The drag across a time change was not one undo step");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"a_driven_move_equal_to_the_value_now_still_commits", [] {
+            // A drag of the undriven cube-1 finds x2, the x that the second of two moves gives it. Then a provider
+            // drives x from 0 at t = 0 to x2 at t = 1 s, and the same drag starts at t = 0 with the time moved to 1 s
+            // between its moves. The second move's pose equals the view's value at 1 s, but the drag keys at 0, where
+            // the key still holds the first move's x, so the move must reach the commit operator.
+            Fixture f;
+            f.undo.clear();
+            std::vector<Time> times;
+            std::vector<Transform> keyed;
+            const bool refuse = false;
+            add_key_transform(f, times, refuse, &keyed);
+            f.context.evaluated = &f.view;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            view.camera() = face_on();
+            placed_view(viewport, content);
+            f.selection.select("cube-1");
+            const auto from = project(view.camera(), {0, 0, 0});
+            const auto two_moves = [&](const std::function<void()>& between) {
+                Rml::Dictionary parameters;
+                parameters["ctrl_key"] = 1;
+                parameters["mouse_x"] = from[0];
+                parameters["mouse_y"] = from[1];
+                dispatch(*view.element(), "dragstart", parameters);
+                parameters["mouse_x"] = from[0] + 15;
+                dispatch(*view.element(), "drag", parameters);
+                between();
+                parameters["mouse_x"] = from[0] + 30;
+                dispatch(*view.element(), "drag", parameters);
+                dispatch(*view.element(), "dragend", parameters);
+            };
+            two_moves([] {});
+            const double x2 = f.transform("cube-1").translation.x;
+            check(x2 > 0 && f.undo.undo() && f.transform("cube-1") == Transform{} && !f.undo.can_undo(),
+                "The undriven drag did not move cube-1 in one step");
+            EvaluationProvider provider;
+            provider.id = "test.slide";
+            provider.evaluate = [x2](const Document& document, Time time, OverrideSink& sink) {
+                const auto* stored = document.get("cube-1", object_transform_property);
+                auto transform = stored && std::holds_alternative<Transform>(*stored) ? std::get<Transform>(*stored) :
+                    Transform();
+                transform.translation.x = double(time.flicks) / flicks_per_second * x2;
+                sink.set("cube-1", object_transform_property, transform);
+            };
+            provider.commit_operator = [](std::string_view) { return std::string(key_transform_operator); };
+            f.view.add_provider(provider);
+            two_moves([&] { f.view.set_time(Time{flicks_per_second}); });
+            const auto* shown = f.view.get("cube-1", object_transform_property);
+            check(shown && std::get<Transform>(*shown).translation.x == x2,
+                "At 1 s the view does not show the second move's x");
+            check(keyed.size() == 2 && times == std::vector<Time>{Time{0}, Time{0}} && keyed[0].translation.x > 0 &&
+                keyed[0].translation.x < x2 && keyed[1].translation.x == x2,
+                "The second move, equal to the view's value at its time, did not key x2 at the drag's time");
+            check(f.undo.undo() && !f.undo.can_undo() && !f.document.get("cube-1", "keyed") && !viewport.take_refusal(),
+                "The driven drag was not one undo step");
+            // A move back to the drag-start pose differs from the pose the drag last sent, so it is keyed too.
+            f.view.set_time(Time{0});
+            keyed.clear();
+            Rml::Dictionary parameters;
+            parameters["ctrl_key"] = 1;
+            parameters["mouse_x"] = from[0];
+            parameters["mouse_y"] = from[1];
+            dispatch(*view.element(), "dragstart", parameters);
+            parameters["mouse_x"] = from[0] + 15;
+            dispatch(*view.element(), "drag", parameters);
+            parameters["mouse_x"] = from[0];
+            dispatch(*view.element(), "drag", parameters);
+            dispatch(*view.element(), "dragend", parameters);
+            check(keyed.size() == 2 && keyed[0].translation.x > 0 && keyed[1].translation.x == 0,
+                "A driven move back to the drag-start pose was not keyed");
             viewport.detach(f.context);
             check_no_device_errors();
             check(content.messages.empty(), "RmlUi logged a message");

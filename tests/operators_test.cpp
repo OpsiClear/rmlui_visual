@@ -199,6 +199,82 @@ void empty_group_adds_nothing() {
     check(!undo.can_undo(), "no step");
 }
 
+// A gesture whose every move is a group with the gesture's key, and whose moves edit through different operators,
+// stays one step. Another key, an undo between or a commit between starts a new one.
+void groups_with_one_merge_key_are_one_step() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    const auto other = [&document] {
+        const auto* value = document.get("cube", "other");
+        return value ? std::get<double>(*value) : 0.0;
+    };
+    for (int i = 2; i <= 4; ++i) {
+        undo.begin_group("Drag", "drag:1");
+        undo.commit("Move", move_to(i), "move:1");
+        undo.commit("Key", Change().set("cube", "other", double(i)));
+        undo.end_group();
+    }
+    check(undo.undo_label() == "Drag" && *transform_of(document) == moved(4) && other() == 4, "the moves");
+    const auto state = undo.state();
+    undo.begin_group("Drag", "drag:1");
+    undo.end_group();
+    check(undo.state() == state, "an empty group with the key changed the state");
+    check(undo.undo() && *transform_of(document) == moved(1) && other() == 0 && !undo.can_undo(),
+        "the groups with one key were not one step");
+    check(undo.redo() && *transform_of(document) == moved(4) && other() == 4, "redo");
+    undo.begin_group("Drag", "drag:2");
+    undo.commit("Move", move_to(5));
+    undo.end_group();
+    undo.begin_group("Drag", "drag:3");
+    undo.commit("Move", move_to(6));
+    undo.end_group();
+    check(undo.undo() && *transform_of(document) == moved(5), "a group with another key merged");
+    undo.begin_group("Drag", "drag:2");
+    undo.commit("Move", move_to(7));
+    undo.end_group();
+    check(undo.undo() && *transform_of(document) == moved(5), "a group after an undo merged");
+    undo.commit("Move", move_to(8));
+    undo.begin_group("Drag", "drag:2");
+    undo.commit("Move", move_to(9));
+    undo.end_group();
+    check(undo.undo() && *transform_of(document) == moved(8), "a group after a plain commit merged");
+    check(undo.undo() && *transform_of(document) == moved(5), "the plain commit");
+}
+
+// A keyed group that continues the saved step changes the saved state only when it commits.
+void a_keyed_group_continuing_a_saved_step_keeps_the_saved_marker() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    undo.begin_group("Drag", "drag:1");
+    undo.commit("Move", move_to(2));
+    undo.end_group();
+    undo.mark_saved(undo.state());
+    undo.begin_group("Drag", "drag:1");
+    undo.end_group();
+    check(!undo.modified(), "an empty keyed group continuing the saved step left the document modified");
+    undo.begin_group("Drag", "drag:1");
+    undo.commit("Move", move_to(3));
+    check(undo.modified(), "a commit in a keyed group continuing the saved step left the document saved");
+    undo.end_group();
+    check(undo.modified(), "the keyed group's end marked the document saved");
+    check(undo.undo() && *transform_of(document) == moved(1) && !undo.can_undo(), "the moves were not one step");
+}
+
+// A plain commit with a keyed group's key merges into the group's step, as consecutive commits with one key do.
+void a_commit_with_a_keyed_group_s_key_merges_into_it() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    undo.begin_group("Drag", "drag:1");
+    undo.commit("Move", move_to(2));
+    undo.end_group();
+    undo.commit("Move", move_to(3), "drag:1");
+    check(undo.undo_label() == "Drag" && undo.undo() && *transform_of(document) == moved(1) && !undo.can_undo(),
+        "the commit with the group's key did not merge into the group's step");
+}
+
 void undo_inside_open_group_throws() {
     Document document;
     add_cube(document);
@@ -1033,14 +1109,6 @@ std::string numbered(int i) { return "o" + std::to_string(i); }
 
 using Seconds = std::chrono::duration<double>;
 
-// The fastest of three runs, so a pause on a busy machine does not count.
-template <typename Run>
-Seconds fastest(Run run) {
-    auto best = run();
-    for (int i = 0; i < 2; ++i) best = std::min(best, run());
-    return best;
-}
-
 // m merged commits that each move all k objects, as a Ctrl+drag of k objects over m pointer events.
 Seconds merged_drag(int k, int m) {
     Document document;
@@ -1075,15 +1143,28 @@ Seconds grouped_edit(int k) {
     return std::chrono::steady_clock::now() - start;
 }
 
+// Eight times the size may cost at most 24 times as long, in the best of five runs, with the sizes taking turns so a
+// busy moment of the machine slows both: linear work takes about 8, or 10 to 14 as the larger size outgrows the
+// caches, and quadratic work about 64. Cases are sized so the small run takes at least 2 ms in Release.
+template <typename Small, typename Large>
+bool linear(Small small, Large large) {
+    auto best_small = small(), best_large = large();
+    for (int i = 0; i < 4; ++i) {
+        best_small = std::min(best_small, small());
+        best_large = std::min(best_large, large());
+    }
+    return best_large / best_small < 24;
+}
+
 void merged_drag_cost_is_linear() {
-    // Linear work grows about 4 times from m to 4m, and copying the accumulated inverse on each commit about 16 times.
-    const auto ratio = fastest([] { return merged_drag(4, 1000); }) / fastest([] { return merged_drag(4, 250); });
-    check(ratio < 8, "merged commits copy the whole step on each commit");
+    // m against 8m commits, where copying the accumulated inverse on each commit is quadratic.
+    check(linear([] { return merged_drag(4, 750); }, [] { return merged_drag(4, 6000); }),
+        "merged commits copy the whole step on each commit");
 }
 
 void group_cost_is_linear() {
-    const auto ratio = fastest([] { return grouped_edit(2000); }) / fastest([] { return grouped_edit(500); });
-    check(ratio < 8, "grouped commits copy the whole group on each commit");
+    check(linear([] { return grouped_edit(1500); }, [] { return grouped_edit(12000); }),
+        "grouped commits copy the whole group on each commit");
 }
 
 void merged_drag_of_several_objects_undoes_exactly() {
@@ -1246,6 +1327,10 @@ int main() {
         {"undo_restores_creation_order", undo_restores_creation_order},
         {"group_is_one_step", group_is_one_step},
         {"empty_group_adds_nothing", empty_group_adds_nothing},
+        {"groups_with_one_merge_key_are_one_step", groups_with_one_merge_key_are_one_step},
+        {"a_keyed_group_continuing_a_saved_step_keeps_the_saved_marker",
+            a_keyed_group_continuing_a_saved_step_keeps_the_saved_marker},
+        {"a_commit_with_a_keyed_group_s_key_merges_into_it", a_commit_with_a_keyed_group_s_key_merges_into_it},
         {"undo_inside_open_group_throws", undo_inside_open_group_throws},
         {"limit_drops_oldest", limit_drops_oldest},
         {"operator_registers_action", operator_registers_action},
@@ -1289,5 +1374,43 @@ int main() {
         {"merged_drag_keeps_the_saved_marker_rules", merged_drag_keeps_the_saved_marker_rules},
         {"clear_keeps_the_document_modified", clear_keeps_the_document_modified},
         {"throwing_poll_disables_and_refuses", throwing_poll_disables_and_refuses},
+        {"ref_and_time_parameters_are_typed", [] {
+            Fixture f;
+            f.document.apply(Change().create("cube", "cube"));
+            f.operators.add(OperatorDefinition({"check.at", "At", "Check"}, "Sets a time and a target.",
+                    {{"at", "The time.", ParameterType::Time, true},
+                        {"target", "The target.", ParameterType::Ref, true}}),
+                [](const Document&, const OperatorParams& params, const ActionContext&) {
+                    Change change;
+                    change.set("cube", "at", params.at("at")).set("cube", "target", params.at("target"));
+                    return change;
+                });
+            check(!f.operators.run("check.at", {{"at", std::int64_t(5)}, {"target", Ref{"cube"}}}),
+                "an int passed as Time");
+            check(!f.operators.run("check.at", {{"at", Time{5}}, {"target", std::string("cube")}}),
+                "a string passed as Ref");
+            check(bool(f.operators.run("check.at", {{"at", Time{5}}, {"target", Ref{"cube"}}})), "a Time was refused");
+            check(std::get<Time>(*f.document.get("cube", "at")) == Time{5}, "time not stored");
+            check(std::get<Ref>(*f.document.get("cube", "target")) == Ref{"cube"}, "reference not stored");
+            check(!is_promptable(ParameterType::Time) && !is_promptable(ParameterType::Ref), "promptable");
+            const auto described = f.operators.describe("check.at");
+            check(described && described->parameters.size() == 2 &&
+                described->parameters[0].type == ParameterType::Time &&
+                described->parameters[1].type == ParameterType::Ref, "describe() lost the Time or Ref type");
+            f.operators.add(OperatorDefinition({"check.to", "To", "Check"}, "Sets a target.",
+                    {{"target", "The target.", ParameterType::Ref, true}}),
+                [](const Document&, const OperatorParams& params, const ActionContext&) {
+                    return Change().set("cube", "target", params.at("target"));
+                });
+            int asked = 0;
+            f.operators.set_prompt([&](std::string_view, const ActionContext&) { ++asked; });
+            const auto at = f.actions.status("check.at"), to = f.actions.status("check.to");
+            check(!at.enabled && at.disabled_reason == "The parameter at is required.",
+                "a required Time did not disable the action with its reason");
+            check(!to.enabled && to.disabled_reason == "The parameter target is required.",
+                "a required Ref did not disable the action with its reason");
+            check(!f.actions.invoke("check.at") && !f.actions.invoke("check.to") && asked == 0,
+                "a required Time or Ref prompted");
+        }},
     });
 }

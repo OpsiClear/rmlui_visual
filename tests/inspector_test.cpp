@@ -1,8 +1,16 @@
 #include <rmlui_visual/inspector.hpp>
+#include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/refusal_queue.hpp>
 #include <rmlui_visual/scene.hpp>
 
 #include "check.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
+#include <string>
 
 using namespace rmlui_visual;
 
@@ -11,6 +19,7 @@ namespace {
 struct Fixture {
     Document document;
     UndoStack undo{document};
+    EvaluatedView view{document};
     ActionRegistry actions;
     OperatorRegistry operators{document, undo, actions};
     ContextKeyService keys;
@@ -20,8 +29,18 @@ struct Fixture {
     ModuleContext context{operators, document, selection, views, layout};
     SceneModule scene;
 
-    Fixture() { scene.attach(context); }
+    // A lent registry must outlive the fixture, which detaches the scene last.
+    explicit Fixture(ObjectTypes* types = nullptr) {
+        context.types = types;
+        scene.attach(context);
+    }
     ~Fixture() { scene.detach(context); }
+
+    // Adds cube-1 to cube-<count> with object.add and leaves no undo step, as for a document just opened.
+    void add(int count) {
+        for (int i = 0; i < count; ++i) check(bool(operators.run(add_object_operator)), "object.add failed");
+        undo.clear();
+    }
 
     Transform transform(std::string_view object) const {
         return std::get<Transform>(*document.get(object, object_transform_property));
@@ -85,7 +104,7 @@ void fields_show_the_object_transform() {
     moved.rotation_degrees = {0, 90, 0};
     moved.scale = {2, 2, 2};
     f.operators.run(set_transform_operator, {{"object", std::string("cube-1")}, {"transform", moved}});
-    const auto fields = property_fields(f.document, selected({"cube-1"}));
+    const auto fields = property_fields(f.view, selected({"cube-1"}));
     check(fields.size() == 5, "form does not have five fields");
     check(fields[0].id == "inspector-name" && fields[0].label == "Name" && fields[0].kind == PropertyKind::Text &&
             fields[0].draft == "Cube 1" && fields[0].enabled,
@@ -111,8 +130,8 @@ void fields_show_the_object_transform() {
 
 void fields_for_a_missing_object_are_empty() {
     Fixture f;
-    check(property_fields(f.document, selected({"cube-9"})).empty(), "A missing object produced fields");
-    check(property_fields(f.document, Selection()).empty(), "An empty selection produced fields");
+    check(property_fields(f.view, selected({"cube-9"})).empty(), "A missing object produced fields");
+    check(property_fields(f.view, Selection()).empty(), "An empty selection produced fields");
 }
 
 void commit_renames_and_moves() {
@@ -121,9 +140,9 @@ void commit_renames_and_moves() {
     f.operators.run(set_transform_operator,
         {{"object", std::string("cube-1")}, {"transform", Transform{{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}}});
     const auto one = selected({"cube-1"});
-    check(bool(commit_property(f.operators, f.document, one, "inspector-name", "Box")), "rename failed");
+    check(bool(commit_property(f.operators, f.view, one, "inspector-name", "Box")), "rename failed");
     check(f.name("cube-1") == "Box", "name did not change");
-    check(bool(commit_property(f.operators, f.document, one, "inspector-location-x", "2.5")), "move failed");
+    check(bool(commit_property(f.operators, f.view, one, "inspector-location-x", "2.5")), "move failed");
     const auto moved = f.transform("cube-1");
     check(moved.translation == Vec3{2.5, 2, 3} && moved.rotation_degrees == Vec3{4, 5, 6} &&
             moved.scale == Vec3{7, 8, 9},
@@ -137,15 +156,15 @@ void commit_rejects_invalid_drafts() {
     f.operators.run(add_object_operator);
     const auto before = f.transform("cube-1");
     const auto one = selected({"cube-1"});
-    check(!commit_property(f.operators, f.document, one, "inspector-location-x", "abc"), "abc was accepted");
-    check(!commit_property(f.operators, f.document, one, "inspector-scale-x", "0"), "zero scale was accepted");
-    check(!commit_property(f.operators, f.document, one, "inspector-unknown", "1"), "unknown field was accepted");
-    check(!commit_property(f.operators, f.document, one, "inspector-location", "1"), "a whole vector was accepted");
-    check(!commit_property(f.operators, f.document, one, "inspector-color", "red"), "a color name was accepted");
-    check(!commit_property(f.operators, f.document, one, "inspector-name", "  "), "a blank name was accepted");
-    check(!commit_property(f.operators, f.document, selected({"cube-9"}), "inspector-location-x", "1"),
+    check(!commit_property(f.operators, f.view, one, "inspector-location-x", "abc"), "abc was accepted");
+    check(!commit_property(f.operators, f.view, one, "inspector-scale-x", "0"), "zero scale was accepted");
+    check(!commit_property(f.operators, f.view, one, "inspector-unknown", "1"), "unknown field was accepted");
+    check(!commit_property(f.operators, f.view, one, "inspector-location", "1"), "a whole vector was accepted");
+    check(!commit_property(f.operators, f.view, one, "inspector-color", "red"), "a color name was accepted");
+    check(!commit_property(f.operators, f.view, one, "inspector-name", "  "), "a blank name was accepted");
+    check(!commit_property(f.operators, f.view, selected({"cube-9"}), "inspector-location-x", "1"),
         "missing object accepted");
-    check(!commit_property(f.operators, f.document, Selection(), "inspector-location-x", "1"),
+    check(!commit_property(f.operators, f.view, Selection(), "inspector-location-x", "1"),
         "empty selection accepted");
     check(f.transform("cube-1") == before && f.name("cube-1") == "Cube 1", "document changed");
 }
@@ -156,7 +175,7 @@ void refused_commits_give_their_reason() {
     f.operators.run(add_object_operator);
     const auto one = selected({"cube-1"});
     const auto reason = [&](const Selection& selection, std::string_view control, std::string_view draft) {
-        const auto result = commit_property(f.operators, f.document, selection, control, draft);
+        const auto result = commit_property(f.operators, f.view, selection, control, draft);
         check(!result, "the commit was not refused");
         return result.reason;
     };
@@ -178,7 +197,7 @@ void refused_commits_give_their_reason() {
         });
     check(reason(one, "inspector-name", "Box") == "The object is locked.", "the operator's reason was dropped");
     const Translate translate = [](std::string_view english) { return "~" + std::string(english); };
-    check(commit_property(f.operators, f.document, Selection(), "inspector-name", "Box", &translate).reason ==
+    check(commit_property(f.operators, f.view, Selection(), "inspector-name", "Box", &translate).reason ==
         "~Select an object.", "the reason was not translated");
 }
 
@@ -196,7 +215,7 @@ void add_two_apart(Fixture& f) {
 void mixed_values_show_the_placeholder() {
     Fixture f;
     add_two_apart(f);
-    const auto fields = property_fields(f.document, f.selection);
+    const auto fields = property_fields(f.view, f.selection);
     const auto* x = find_component(fields, "inspector-location", "x");
     const auto* y = find_component(fields, "inspector-location", "y");
     check(x && x->draft.empty() && x->placeholder == "Mixed", "differing x values do not show Mixed");
@@ -204,7 +223,7 @@ void mixed_values_show_the_placeholder() {
     const auto* color = find_field(fields, "inspector-color");
     check(color && color->draft == "#C7C7C7FF" && color->placeholder.empty(), "a shared color is not shown");
     f.operators.run(set_color_operator, {{"object", std::string("cube-1")}, {"color", DocumentColor{1, 0, 0, 1}}});
-    const auto recolored = property_fields(f.document, f.selection);
+    const auto recolored = property_fields(f.view, f.selection);
     const auto* mixed = find_field(recolored, "inspector-color");
     check(mixed && mixed->draft.empty() && mixed->placeholder == "Mixed", "differing colors do not show Mixed");
 }
@@ -213,13 +232,13 @@ void one_commit_edits_every_selected_object_in_one_step() {
     Fixture f;
     add_two_apart(f);
     const auto first = f.transform("cube-1"), second = f.transform("cube-2");
-    check(bool(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "5")), "commit failed");
+    check(bool(commit_property(f.operators, f.view, f.selection, "inspector-location-x", "5")), "commit failed");
     check(f.transform("cube-1") == Transform{{5, 0, 3}, {10, 0, 0}, {1, 1, 1}} &&
         f.transform("cube-2") == Transform{{5, 0, 4}, {20, 0, 0}, {2, 2, 2}},
         "the commit did not set x on both objects alone");
     check(f.undo.undo_label() == "Set Transform", "the step is not labelled Set Transform");
     // The same value again changes nothing and records no step.
-    check(bool(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "5")), "a repeat failed");
+    check(bool(commit_property(f.operators, f.view, f.selection, "inspector-location-x", "5")), "a repeat failed");
     check(f.undo.undo() && f.transform("cube-1") == first && f.transform("cube-2") == second,
         "one undo did not restore both objects");
     check(f.undo.redo() && f.transform("cube-1").translation.x == 5 && f.transform("cube-2").translation.x == 5,
@@ -232,11 +251,11 @@ void commit_skips_a_removed_member() {
     const auto stale = f.selection;
     check(bool(f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}})) &&
         !f.document.contains("cube-2"), "cube-2 was not deleted");
-    check(bool(commit_property(f.operators, f.document, stale, "inspector-location-x", "5")),
+    check(bool(commit_property(f.operators, f.view, stale, "inspector-location-x", "5")),
         "the commit on a stale selection failed");
     check(f.transform("cube-1").translation.x == 5 && !f.document.contains("cube-2"),
         "the commit did not change cube-1 alone");
-    check(property_fields(f.document, stale)[0].enabled, "a stale selection of one object disables the name");
+    check(property_fields(f.view, stale)[0].enabled, "a stale selection of one object disables the name");
     check(f.undo.undo() && f.transform("cube-1").translation.x == 1 && !f.document.contains("cube-2"),
         "undo did not restore cube-1 alone");
 }
@@ -244,12 +263,12 @@ void commit_skips_a_removed_member() {
 void name_is_disabled_for_several_objects() {
     Fixture f;
     add_two_apart(f);
-    const auto fields = property_fields(f.document, f.selection);
+    const auto fields = property_fields(f.view, f.selection);
     check(fields[0].id == "inspector-name" && !fields[0].enabled && fields[0].draft.empty() &&
         fields[0].placeholder == "Multiple objects", "the name is not disabled with Multiple objects");
-    check(!commit_property(f.operators, f.document, f.selection, "inspector-name", "Box") &&
+    check(!commit_property(f.operators, f.view, f.selection, "inspector-name", "Box") &&
         f.name("cube-1") == "Cube 1" && f.name("cube-2") == "Cube 2", "the disabled name renamed an object");
-    const auto one = property_fields(f.document, selected({"cube-2"}));
+    const auto one = property_fields(f.view, selected({"cube-2"}));
     check(one[0].enabled && one[0].draft == "Cube 2" && one[0].placeholder.empty(), "one object disables the name");
 }
 
@@ -259,10 +278,10 @@ void color_commit_sets_every_selected_object() {
     const auto color = [&](std::string_view object) {
         return std::get<DocumentColor>(*f.document.get(object, object_color_property));
     };
-    check(bool(commit_property(f.operators, f.document, f.selection, "inspector-color", "#ff000080")), "commit failed");
+    check(bool(commit_property(f.operators, f.view, f.selection, "inspector-color", "#ff000080")), "commit failed");
     const DocumentColor expected{1, 0, 0, 128 / 255.0};
     check(color("cube-1") == expected && color("cube-2") == expected, "the color is not on both objects");
-    check(find_field(property_fields(f.document, f.selection), "inspector-color")->draft == "#FF000080",
+    check(find_field(property_fields(f.view, f.selection), "inspector-color")->draft == "#FF000080",
         "the field does not show the committed color");
     check(f.undo.undo_label() == "Set Color", "the step is not labelled Set Color");
     check(f.undo.undo() && color("cube-1") == default_object_color && color("cube-2") == default_object_color,
@@ -283,7 +302,7 @@ void colors_that_read_the_same_are_not_mixed() {
     check(bool(f.operators.run(set_color_operator,
         {{"object", std::string("cube-1")}, {"color", *parse_color("#C7C7C7FF")}})), "recolor failed");
     check(stored_color(f, "cube-1") != stored_color(f, "cube-2"), "the stored colors do not differ");
-    const auto fields = property_fields(f.document, f.selection);
+    const auto fields = property_fields(f.view, f.selection);
     const auto* color = find_field(fields, "inspector-color");
     check(color && color->draft == "#C7C7C7FF" && color->placeholder.empty(),
         "colors that read the same show Mixed");
@@ -307,7 +326,7 @@ void a_refused_member_changes_nothing() {
             return status;
         });
     const auto state = f.undo.state();
-    check(!commit_property(f.operators, f.document, f.selection, "inspector-color", "#FF0000FF"),
+    check(!commit_property(f.operators, f.view, f.selection, "inspector-color", "#FF0000FF"),
         "a commit with a refusing member succeeded");
     check(stored_color(f, "cube-1") == default_object_color && stored_color(f, "cube-2") == default_object_color &&
         f.undo.state() == state, "a commit with a refusing member changed the document or the undo state");
@@ -317,7 +336,7 @@ void a_value_shared_with_one_member_changes_the_others() {
     Fixture f;
     add_two_apart(f);
     const auto state = f.undo.state();
-    check(bool(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "1")), "commit failed");
+    check(bool(commit_property(f.operators, f.view, f.selection, "inspector-location-x", "1")), "commit failed");
     check(f.transform("cube-1").translation.x == 1 && f.transform("cube-2").translation == Vec3{1, 0, 4},
         "x = 1 did not reach cube-2");
     check(f.undo.undo() && f.undo.state() == state && f.transform("cube-2").translation.x == 2,
@@ -334,11 +353,11 @@ void a_removed_primary_falls_back_to_the_last_remaining_object() {
     f.selection = selected({"cube-1", "cube-3", "cube-2"});
     const auto stale = f.selection;
     check(bool(f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}})), "delete failed");
-    const auto fields = property_fields(f.document, stale);
+    const auto fields = property_fields(f.view, stale);
     check(!fields.empty() && !fields[0].enabled && find_component(fields, "inspector-location", "x")->placeholder ==
         "Mixed", "the remaining two objects do not show their differing x");
     check(bool(f.operators.run(delete_object_operator, {{"object", std::string("cube-3")}})), "delete failed");
-    const auto one = property_fields(f.document, stale);
+    const auto one = property_fields(f.view, stale);
     check(one[0].enabled && one[0].draft == "Cube 1" && find_component(one, "inspector-location", "x")->draft == "1",
         "the form does not show cube-1, the last remaining object");
 }
@@ -347,18 +366,18 @@ void a_parent_and_its_child_each_get_the_local_value() {
     Fixture f;
     add_two_apart(f);
     parent(f, "cube-2", "cube-1");
-    check(bool(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "5")), "commit failed");
+    check(bool(commit_property(f.operators, f.view, f.selection, "inspector-location-x", "5")), "commit failed");
     check(f.transform("cube-1").translation.x == 5 && f.transform("cube-2").translation.x == 5 &&
         f.document.parent("cube-2") == "cube-1", "the parent and the child do not both hold the local x = 5");
-    check(object_world_matrix(f.document, "cube-2")[12] == 10, "the child's world x is not its parent's plus its own");
+    check(object_world_matrix(f.view, "cube-2")[12] == 10, "the child's world x is not its parent's plus its own");
 }
 
 void an_unchanged_color_commit_records_no_step() {
     Fixture f;
     add_two_apart(f);
-    check(bool(commit_property(f.operators, f.document, f.selection, "inspector-color", "#FF0000FF")), "commit failed");
+    check(bool(commit_property(f.operators, f.view, f.selection, "inspector-color", "#FF0000FF")), "commit failed");
     const auto state = f.undo.state();
-    check(bool(commit_property(f.operators, f.document, f.selection, "inspector-color", "#ff0000")), "a repeat failed");
+    check(bool(commit_property(f.operators, f.view, f.selection, "inspector-color", "#ff0000")), "a repeat failed");
     check(f.undo.state() == state, "an unchanged color recorded a step");
     check(f.undo.undo() && stored_color(f, "cube-1") == default_object_color &&
         stored_color(f, "cube-2") == default_object_color, "one undo did not restore both default colors");
@@ -373,12 +392,180 @@ void translate_reaches_the_new_labels() {
             if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
         return text;
     };
-    const auto fields = property_fields(f.document, f.selection, &upper);
+    const auto fields = property_fields(f.view, f.selection, &upper);
     check(find_component(fields, "inspector-location", "x")->placeholder == "MIXED", "Mixed was not translated");
     check(fields[0].placeholder == "MULTIPLE OBJECTS" && fields[0].label == "NAME",
         "the name's labels were not translated");
     check(find_field(fields, "inspector-location")->label == "LOCATION" &&
         find_field(fields, "inspector-color")->label == "COLOR", "the field labels were not translated");
+}
+
+void driven_edits_refuse_at_any_time() {
+    Fixture f;
+    f.add(1);
+    double x = 3;
+    EvaluationProvider provider;
+    provider.id = "drive";
+    provider.evaluate = [&x](const Document&, Time, OverrideSink& sink) {
+        Transform t;
+        t.translation.x = x;
+        sink.set("cube-1", object_transform_property, t);
+    };
+    f.view.add_provider(provider);
+    f.selection.select("cube-1");
+    check(property_fields(f.view, f.selection)[1].components[0].draft == "3",
+        "the field does not show the evaluated value");
+    for (const std::int64_t t : {0, 10, -10}) {
+        f.view.set_time(Time{t});
+        x = double(t);
+        const auto result = commit_property(f.operators, f.view, f.selection, "inspector-location-x", "8");
+        check(!result && result.reason == "The property is animated. Edit its keys instead.", "a driven edit ran");
+    }
+    check(!f.undo.can_undo(), "a refused edit left a step");
+}
+
+void an_undriven_commit_ignores_the_time() {
+    Fixture f;
+    f.add(1);
+    f.selection.select("cube-1");
+    const auto shown = property_fields(f.view, f.selection);
+    f.view.set_time(Time{1000});                          // the time moves between showing and committing
+    check(bool(commit_property(f.operators, f.view, f.selection, "inspector-location-x", "2")), "refused");
+    check(f.transform("cube-1").translation.x == 2 && f.transform("cube-1").scale == Vec3{1, 1, 1}, "value");
+}
+
+// Drives cube-1's location x to x and its location y to 9, building the transform from the stored one, as channels of
+// two components do, and its color to red. Its commit operator for the transform is commit; it has none for the color.
+EvaluationProvider driving_cube_1(const double& x, std::string commit = {}) {
+    EvaluationProvider provider;
+    provider.id = "drive";
+    provider.evaluate = [&x](const Document& document, Time, OverrideSink& sink) {
+        auto transform = std::get<Transform>(*document.get("cube-1", object_transform_property));
+        transform.translation.x = x;
+        transform.translation.y = 9;
+        sink.set("cube-1", object_transform_property, transform);
+        sink.set("cube-1", object_color_property, DocumentColor{1, 0, 0, 1});
+    };
+    if (!commit.empty()) {
+        provider.commit_operator = [commit](std::string_view property) {
+            return property == object_transform_property ? commit : std::string();
+        };
+    }
+    return provider;
+}
+
+void fields_show_the_evaluated_values() {
+    Fixture f;
+    add_two_apart(f);
+    double x = 2;
+    f.view.add_provider(driving_cube_1(x));
+    auto fields = property_fields(f.view, f.selection);
+    check(find_component(fields, "inspector-location", "x")->draft == "2",
+        "an x that the view shows equal on both objects is not shared");
+    check(find_component(fields, "inspector-location", "y")->placeholder == "Mixed" &&
+        find_field(fields, "inspector-color")->placeholder == "Mixed", "a driven y or color is not Mixed");
+    x = 7;
+    f.view.set_time(Time{1});
+    fields = property_fields(f.view, f.selection);
+    check(find_component(fields, "inspector-location", "x")->placeholder == "Mixed",
+        "the fields did not follow the view to its new time");
+    const auto one = property_fields(f.view, selected({"cube-1"}));
+    check(find_component(one, "inspector-location", "x")->draft == "7" &&
+        find_component(one, "inspector-location", "y")->draft == "9" &&
+        find_component(one, "inspector-location", "z")->draft == "3" &&
+        find_field(one, "inspector-color")->draft == "#FF0000FF", "cube-1 does not show its evaluated values");
+    check(f.transform("cube-1").translation == Vec3{1, 0, 3}, "showing evaluated values changed the document");
+}
+
+// A driven property's edit goes to the driver's commit operator with the whole value the field shows, the typed
+// component replaced, and the view's time; a stored property's edit sets the typed component of the stored value and
+// keeps its other stored components. Both are one step.
+void a_driven_commit_runs_the_drivers_commit_operator() {
+    Fixture f;
+    add_two_apart(f);
+    double x = 5;
+    f.view.add_provider(driving_cube_1(x, "check.key_transform"));
+    f.view.set_time(Time{42});
+    std::vector<OperatorParams> keyed;
+    f.operators.add(OperatorDefinition({"check.key_transform", "Key Transform", "Object"}, "Keys a transform.",
+            {{"object", "The object.", ParameterType::String, true},
+                {"transform", "The transform.", ParameterType::Transform, true},
+                {"time", "The time.", ParameterType::Time, true}}),
+        [&keyed](const Document&, const OperatorParams& params, const ActionContext&) {
+            keyed.push_back(params);
+            Change change;
+            change.set(std::get<std::string>(params.at("object")), object_transform_property, params.at("transform"));
+            return change;
+        });
+    const auto state = f.undo.state();
+    check(bool(commit_property(f.operators, f.view, f.selection, "inspector-location-x", "8")), "the commit failed");
+    check(keyed.size() == 1 && std::get<std::string>(keyed[0].at("object")) == "cube-1" &&
+        std::get<Transform>(keyed[0].at("transform")) == Transform{{8, 9, 3}, {10, 0, 0}, {1, 1, 1}} &&
+        std::get<Time>(keyed[0].at("time")) == Time{42},
+        "the commit operator did not get the typed x, the shown y and z, and the time");
+    check(f.transform("cube-2") == Transform{{8, 0, 4}, {20, 0, 0}, {2, 2, 2}},
+        "the stored object did not keep its stored y and z");
+    check(f.undo.undo() && f.undo.state() == state && f.transform("cube-1").translation == Vec3{1, 0, 3} &&
+        f.transform("cube-2").translation == Vec3{2, 0, 4}, "the commit was not one undo step");
+    const auto color = commit_property(f.operators, f.view, f.selection, "inspector-color", "#00FF00");
+    check(!color && color.reason == "The property is animated. Edit its keys instead." && f.undo.state() == state &&
+        stored_color(f, "cube-2") == default_object_color,
+        "a color without a commit operator was not refused for every object");
+}
+
+// The driver's commit operator may throw. The exception reaches the caller, which guards it as the pane does, and
+// nothing changes.
+void a_throwing_commit_operator_changes_nothing() {
+    Fixture f;
+    f.add(1);
+    f.selection.select("cube-1");
+    double x = 0;
+    auto provider = driving_cube_1(x);
+    provider.commit_operator = [](std::string_view) -> std::string { throw std::runtime_error("No keys here"); };
+    f.view.add_provider(std::move(provider));
+    const auto state = f.undo.state();
+    const auto result = run_guarded(f.operators,
+        [&] { return commit_property(f.operators, f.view, f.selection, "inspector-location-x", "4"); });
+    check(!result && result.error == "No keys here" && f.undo.state() == state &&
+        f.transform("cube-1").translation.x == 0, "a throwing commit operator was not refused unchanged");
+}
+
+// Properties refreshes after every time change while the time plays, so a refresh costs what the selected objects
+// hold, not the document: one selected cube among n and among 8n objects, constant against linear, a bound of 3. The
+// sizes take turns, so both see the same machine; each keeps its fastest of five runs.
+void fields_cost_what_the_selection_holds() {
+    using Seconds = std::chrono::duration<double>;
+    struct Setup {
+        Fixture f;
+        std::int64_t time = 0;
+        explicit Setup(int n) {
+            Change change;
+            for (int i = 1; i <= n; ++i) {
+                change.create("cube-" + std::to_string(i), "cube",
+                    {{object_name_property, "Cube " + std::to_string(i)}, {object_transform_property, Transform()},
+                        {object_color_property, default_object_color}});
+            }
+            f.document.apply(change);
+            f.selection.select("cube-" + std::to_string(n / 2));
+        }
+        Seconds run(int refreshes) {
+            const auto start = std::chrono::steady_clock::now();
+            for (int i = 0; i < refreshes; ++i) {
+                f.view.set_time(Time{++time});
+                check(property_fields(f.view, f.selection).size() == 5, "the form lost a field");
+            }
+            return Seconds(std::chrono::steady_clock::now() - start);
+        }
+    };
+    constexpr int n = 2000, refreshes = 5000;
+    auto small = std::make_unique<Setup>(n), large = std::make_unique<Setup>(8 * n);
+    auto fast_small = small->run(refreshes), fast_large = large->run(refreshes);
+    for (int i = 0; i < 4; ++i) {
+        fast_small = std::min(fast_small, small->run(refreshes));
+        fast_large = std::min(fast_large, large->run(refreshes));
+    }
+    check(fast_small.count() >= 0.002, "the small run is too short to time");
+    check(fast_large / fast_small < 3, "a refresh grows with the document");
 }
 
 using Objects = std::vector<std::string>;
@@ -403,13 +590,13 @@ void shift_click_extends_from_a_fixed_anchor() {
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-1"));
     check(anchor == "cube-1", "a plain click did not set the anchor");
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-3", false, true));
-    check(f.selection.objects == Objects({"cube-1", "cube-2", "cube-3"}) && f.selection.primary == "cube-3" &&
+    check(f.selection.objects() == Objects({"cube-1", "cube-2", "cube-3"}) && f.selection.primary() == "cube-3" &&
         anchor == "cube-1", "Shift+click on cube-3 did not select cube-1 to cube-3");
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-4", false, true));
-    check(f.selection.objects == Objects({"cube-1", "cube-2", "cube-3", "cube-4"}) &&
-        f.selection.primary == "cube-4" && anchor == "cube-1", "Shift+click on cube-4 did not extend from cube-1");
+    check(f.selection.objects() == Objects({"cube-1", "cube-2", "cube-3", "cube-4"}) &&
+        f.selection.primary() == "cube-4" && anchor == "cube-1", "Shift+click on cube-4 did not extend from cube-1");
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-2", false, true));
-    check(f.selection.objects == Objects({"cube-1", "cube-2"}) && f.selection.primary == "cube-2" &&
+    check(f.selection.objects() == Objects({"cube-1", "cube-2"}) && f.selection.primary() == "cube-2" &&
         anchor == "cube-1", "Shift+click on cube-2 did not shrink the range to cube-1 and cube-2");
 }
 
@@ -419,7 +606,7 @@ void shift_click_toward_an_earlier_row() {
     std::string anchor;
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-3"));
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-1", false, true));
-    check(f.selection.objects == Objects({"cube-3", "cube-2", "cube-1"}) && f.selection.primary == "cube-1" &&
+    check(f.selection.objects() == Objects({"cube-3", "cube-2", "cube-1"}) && f.selection.primary() == "cube-1" &&
         anchor == "cube-3", "Shift+click toward cube-1 did not select cube-3 to cube-1 with cube-1 as the primary");
 }
 
@@ -430,10 +617,10 @@ void ctrl_click_removes_a_row_and_moves_the_anchor() {
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-1"));
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-3", false, true));
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-2", true));
-    check(f.selection.objects == Objects({"cube-1", "cube-3"}) && f.selection.primary == "cube-3" &&
+    check(f.selection.objects() == Objects({"cube-1", "cube-3"}) && f.selection.primary() == "cube-3" &&
         anchor == "cube-2", "Ctrl+click did not remove cube-2 and make it the anchor");
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-4", false, true));
-    check(f.selection.objects == Objects({"cube-2", "cube-3", "cube-4"}) && f.selection.primary == "cube-4" &&
+    check(f.selection.objects() == Objects({"cube-2", "cube-3", "cube-4"}) && f.selection.primary() == "cube-4" &&
         anchor == "cube-2", "Shift+click after a Ctrl+click did not extend from cube-2");
 }
 
@@ -442,11 +629,11 @@ void shift_click_without_an_anchor_is_a_plain_click() {
     add_four(f);
     std::string anchor;
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-2", false, true));
-    check(f.selection.objects == Objects({"cube-2"}) && f.selection.primary == "cube-2" && anchor == "cube-2",
+    check(f.selection.objects() == Objects({"cube-2"}) && f.selection.primary() == "cube-2" && anchor == "cube-2",
         "Shift+click without an anchor did not select cube-2 alone");
     f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}});
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-4", false, true));
-    check(f.selection.objects == Objects({"cube-4"}) && anchor == "cube-4",
+    check(f.selection.objects() == Objects({"cube-4"}) && anchor == "cube-4",
         "Shift+click from a removed anchor did not select cube-4 alone");
 }
 
@@ -475,7 +662,9 @@ void outliner_shows_the_tree() {
 // The Outliner as the module projects it, through a CollectionTree that keeps the collapse state.
 struct Outliner {
     CollectionTree tree{outliner_view};
-    explicit Outliner(const Document& document) { tree.replace(outliner_rows(document)); }
+    explicit Outliner(const Document& document, const ObjectTypes* types = nullptr) {
+        tree.replace(outliner_rows(document, types));
+    }
     CollectionSnapshot snapshot() { return *outliner_snapshot(tree); }
 };
 
@@ -530,17 +719,18 @@ void shift_range_covers_only_visible_rows() {
     std::string anchor;
     select_outliner_row(f.selection, anchor, collapsed, row_click("cube-1"));
     select_outliner_row(f.selection, anchor, collapsed, row_click("cube-4", false, true));
-    check(f.selection.objects == Objects({"cube-1", "cube-3", "cube-4"}) && f.selection.primary == "cube-4",
+    check(f.selection.objects() == Objects({"cube-1", "cube-3", "cube-4"}) && f.selection.primary() == "cube-4",
         "Shift+click selected a row hidden inside the collapsed cube-1");
     select_outliner_row(f.selection, anchor, outliner_snapshot(f.document), row_click("cube-4", false, true));
-    check(f.selection.objects == Objects({"cube-1", "cube-2", "cube-3", "cube-4"}),
+    check(f.selection.objects() == Objects({"cube-1", "cube-2", "cube-3", "cube-4"}),
         "Shift+click over the expanded cube-1 did not select its child");
     // A hidden anchor acts as no anchor, and a hidden row changes nothing.
     std::string hidden = "cube-2";
     select_outliner_row(f.selection, hidden, collapsed, row_click("cube-4", false, true));
-    check(f.selection.objects == Objects({"cube-4"}) && hidden == "cube-4", "Shift+click ranged from a hidden anchor");
+    check(f.selection.objects() == Objects({"cube-4"}) && hidden == "cube-4",
+        "Shift+click ranged from a hidden anchor");
     select_outliner_row(f.selection, hidden, collapsed, row_click("cube-2"));
-    check(f.selection.objects == Objects({"cube-4"}) && hidden == "cube-4", "a click on a hidden row selected it");
+    check(f.selection.objects() == Objects({"cube-4"}) && hidden == "cube-4", "a click on a hidden row selected it");
 }
 
 OperatorResult refusal(std::string reason, std::string error = {}) {
@@ -634,6 +824,103 @@ void outliner_rebuilds_only_when_its_rows_change() {
     inspector.detach(f.context);
 }
 
+void hidden_types_and_their_subtrees_leave_the_outliner() {
+    Document document;
+    Change change;
+    change.create("cube-1", "cube").create("seq-1", "sequence").create_child("seq-1", "track-1", "track")
+        .create_child("track-1", "cube-2", "cube");
+    document.apply(change);
+    ObjectTypes types;
+    types.add("sequence", {"Sequence", true});
+    types.add("track", {"Track", false});
+    std::vector<std::string> ids;
+    for (const auto& row : outliner_rows(document, &types)) ids.push_back(row.id);
+    check(ids == std::vector<std::string>{"cube-1", "seq-1"}, "a hidden type or its subtree was listed");
+    check(outliner_rows(document).size() == 4, "no registry must list every object");
+}
+
+// The ids of the rows that the module's Outliner shows.
+Objects shown_rows(InspectorModule& inspector) {
+    Objects ids;
+    for (const auto& row : inspector.outliner()->rows) ids.push_back(row.id);
+    return ids;
+}
+
+// A change of the registry rebuilds the Outliner in the next tick, which asks for a frame to show it. Document changes
+// and a replace rebuild it with the registry's current types.
+void outliner_follows_the_object_types() {
+    ObjectTypes types;
+    Fixture f(&types);
+    Change change;
+    change.create("cube-1", cube_object_type).create("seq-1", "sequence").create_child("seq-1", "track-1", "track");
+    f.document.apply(change);
+    InspectorModule inspector;
+    inspector.attach(f.context);
+    check(!inspector.tick(f.context), "an unchanged registry asked for a frame");
+    check(shown_rows(inspector) == Objects({"cube-1", "seq-1", "track-1"}), "an unregistered type was not listed");
+    auto shown = inspector.outliner();
+    types.add("track", {"Track", false});
+    check(inspector.tick(f.context), "registering a hidden type did not ask for a frame");
+    check(inspector.outliner() != shown && shown_rows(inspector) == Objects({"cube-1", "seq-1"}),
+        "the Outliner kept the rows of a hidden type");
+    check(!inspector.outliner()->rows[1].expanded, "seq-1 kept a disclosure for its hidden child");
+    check(!inspector.tick(f.context), "the tick asked for a frame again without a change");
+    f.document.apply(Change().create_child("seq-1", "track-2", "track").create("cube-2", cube_object_type));
+    check(shown_rows(inspector) == Objects({"cube-1", "seq-1", "cube-2"}), "an added hidden object was listed");
+    f.document.replace(Document(f.document));
+    check(shown_rows(inspector) == Objects({"cube-1", "seq-1", "cube-2"}), "a replace listed the hidden objects");
+    check(types.remove("track") && inspector.tick(f.context), "removing a type did not ask for a frame");
+    check(shown_rows(inspector) == Objects({"cube-1", "seq-1", "track-1", "track-2", "cube-2"}),
+        "the Outliner did not list the objects of a removed type");
+    inspector.detach(f.context);
+    types.add("sequence", {"Sequence", false});
+    inspector.attach(f.context);
+    check(!inspector.tick(f.context) && shown_rows(inspector) == Objects({"cube-1", "cube-2"}),
+        "attach did not build the Outliner with the registry's types");
+    inspector.detach(f.context);
+}
+
+// Shift ranges and the anchor use the rows that show, so a hidden object is never selected from the Outliner.
+void shift_range_and_anchor_skip_hidden_types() {
+    ObjectTypes types;
+    Fixture f(&types);
+    Change change;
+    change.create("cube-1", cube_object_type).create("key-1", "key").create("cube-2", cube_object_type);
+    f.document.apply(change);
+    types.add("key", {"Key", false});
+    const auto rows = Outliner(f.document, &types).snapshot();
+    std::string anchor;
+    select_outliner_row(f.selection, anchor, rows, row_click("cube-1"));
+    select_outliner_row(f.selection, anchor, rows, row_click("cube-2", false, true));
+    check(f.selection.objects() == Objects({"cube-1", "cube-2"}) && f.selection.primary() == "cube-2",
+        "a Shift range selected the hidden key-1");
+    select_outliner_row(f.selection, anchor, rows, row_click("key-1"));
+    check(f.selection.objects() == Objects({"cube-1", "cube-2"}) && anchor == "cube-1",
+        "a click on the hidden key-1 changed the selection or the anchor");
+    std::string hidden = "key-1";
+    select_outliner_row(f.selection, hidden, rows, row_click("cube-2", false, true));
+    check(f.selection.objects() == Objects({"cube-2"}) && hidden == "cube-2",
+        "a Shift+click ranged from the hidden anchor key-1");
+}
+
+// A row that a hidden type removes loses its collapse state, as a row whose object disappears does.
+void collapse_state_drops_while_a_type_is_hidden() {
+    ObjectTypes types;
+    Fixture f(&types);
+    Change change;
+    change.create("group-1", "group").create_child("group-1", "cube-1", cube_object_type);
+    f.document.apply(change);
+    Outliner outliner(f.document, &types);
+    check(outliner.tree.toggle("group-1") && outliner.snapshot().rows.size() == 1, "group-1 did not collapse");
+    types.add("group", {"Group", false});
+    outliner.tree.replace(outliner_rows(f.document, &types));
+    check(outliner.snapshot().state == CollectionState::Empty, "the hidden group-1 or its child was listed");
+    types.remove("group");
+    outliner.tree.replace(outliner_rows(f.document, &types));
+    check(outliner.snapshot().rows.size() == 2 && outliner.snapshot().rows[0].expanded,
+        "group-1 stayed collapsed while its type was hidden");
+}
+
 }
 
 int main() {
@@ -670,6 +957,16 @@ int main() {
             a_removed_primary_falls_back_to_the_last_remaining_object},
         {"a_parent_and_its_child_each_get_the_local_value", a_parent_and_its_child_each_get_the_local_value},
         {"an_unchanged_color_commit_records_no_step", an_unchanged_color_commit_records_no_step},
+        {"driven_edits_refuse_at_any_time", driven_edits_refuse_at_any_time},
+        {"an_undriven_commit_ignores_the_time", an_undriven_commit_ignores_the_time},
+        {"fields_show_the_evaluated_values", fields_show_the_evaluated_values},
+        {"a_driven_commit_runs_the_drivers_commit_operator", a_driven_commit_runs_the_drivers_commit_operator},
+        {"a_throwing_commit_operator_changes_nothing", a_throwing_commit_operator_changes_nothing},
+        {"fields_cost_what_the_selection_holds", fields_cost_what_the_selection_holds},
         {"outliner_rebuilds_only_when_its_rows_change", outliner_rebuilds_only_when_its_rows_change},
+        {"hidden_types_and_their_subtrees_leave_the_outliner", hidden_types_and_their_subtrees_leave_the_outliner},
+        {"outliner_follows_the_object_types", outliner_follows_the_object_types},
+        {"shift_range_and_anchor_skip_hidden_types", shift_range_and_anchor_skip_hidden_types},
+        {"collapse_state_drops_while_a_type_is_hidden", collapse_state_drops_while_a_type_is_hidden},
     });
 }

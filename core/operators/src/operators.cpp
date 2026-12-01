@@ -12,7 +12,7 @@ namespace rmlui_visual {
 
 namespace {
 
-static_assert(std::variant_size_v<DocumentValue> == 7,
+static_assert(std::variant_size_v<DocumentValue> == 9,
     "A new DocumentValue alternative needs a ParameterType value and a case in has_type");
 
 bool has_type(ParameterType type, const DocumentValue& value) {
@@ -24,6 +24,8 @@ bool has_type(ParameterType type, const DocumentValue& value) {
     case ParameterType::Vec3: return std::holds_alternative<Vec3>(value);
     case ParameterType::Transform: return std::holds_alternative<Transform>(value);
     case ParameterType::Color: return std::holds_alternative<DocumentColor>(value);
+    case ParameterType::Ref: return std::holds_alternative<Ref>(value);
+    case ParameterType::Time: return std::holds_alternative<Time>(value);
     }
     return false;
 }
@@ -268,12 +270,15 @@ OperatorResult OperatorRegistry::run(std::string_view id, const OperatorParams& 
     return result;
 }
 
-void OperatorRegistry::begin_group(std::string label) { undo_.begin_group(std::move(label)); }
+void OperatorRegistry::begin_group(std::string label, std::string_view merge_key) {
+    undo_.begin_group(std::move(label), merge_key);
+}
 
 void OperatorRegistry::end_group() { undo_.end_group(); }
 
-OperatorGroup::OperatorGroup(OperatorRegistry& operators, std::string label) : operators_(operators) {
-    operators_.begin_group(std::move(label));
+OperatorGroup::OperatorGroup(OperatorRegistry& operators, std::string label, std::string_view merge_key)
+        : operators_(operators) {
+    operators_.begin_group(std::move(label), merge_key);
 }
 
 OperatorGroup::~OperatorGroup() {

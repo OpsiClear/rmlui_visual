@@ -1,0 +1,532 @@
+#include <rmlui_visual/animation.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <map>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace rmlui_visual {
+namespace {
+
+struct Channel {
+    std::string object, property, component;
+    // The working-copy slot of the object and property.
+    std::size_t pair = 0;
+    std::vector<Key> keys;
+};
+
+struct Clip {
+    std::string id;
+    std::size_t track = 0;
+    Time start, end, offset;
+    std::size_t sibling = 0;
+    std::vector<Channel> channels;
+    // (pair slot, channel index) for every channel, sorted, so a state query finds a pair's channels by search.
+    std::vector<std::pair<std::size_t, std::size_t>> by_pair;
+    // The IDs of every channel and key under the clip, so a change to one that is gone still finds its clip.
+    std::vector<std::string> members;
+};
+
+struct Track {
+    std::string id;
+    bool mute = false;
+    // Sorted by start, then by sibling order.
+    std::vector<Clip*> clips;
+    // Whether two clips share a moment, so the active clip needs a walk instead of one search.
+    bool overlapping = false;
+    bool resync = false;
+};
+
+struct Pair {
+    std::string object, property;
+    std::size_t users = 0;
+};
+
+template <typename Value>
+const Value* typed(const Document& document, std::string_view id, std::string_view property) {
+    const auto* value = document.get(id, property);
+    return value ? std::get_if<Value>(value) : nullptr;
+}
+
+template <typename Value>
+Value typed_or(const Document& document, std::string_view id, std::string_view property, Value fallback) {
+    const auto* value = typed<Value>(document, id, property);
+    return value ? *value : fallback;
+}
+
+// The types a component address can name; copying one never allocates.
+bool animatable(const DocumentValue& value) {
+    return std::holds_alternative<double>(value) || std::holds_alternative<Vec3>(value) ||
+            std::holds_alternative<Transform>(value) || std::holds_alternative<DocumentColor>(value);
+}
+
+bool is_type(const Document& document, std::string_view id, const char* type) {
+    return document.contains(id) && document.type(id) == type;
+}
+
+// The key as the evaluator takes it, or nothing when the index leaves it out.
+std::optional<Key> read_key(const Document& document, const std::string& id) {
+    const auto* time = typed<Time>(document, id, time_property);
+    const auto* value = typed<double>(document, id, value_property);
+    if (!time || !value || !within_time_limit(*time)) return {};
+    Key key;
+    key.time = *time;
+    key.value = *value;
+    if (const auto* name = typed<std::string>(document, id, interpolation_property))
+        key.interpolation = parse_interpolation(*name).value_or(Interpolation::Linear);
+    key.left_time = typed_or(document, id, left_time_property, Time{});
+    key.right_time = typed_or(document, id, right_time_property, Time{});
+    key.left_value = typed_or(document, id, left_value_property, 0.0);
+    key.right_value = typed_or(document, id, right_value_property, 0.0);
+    if (!std::isfinite(key.value) || !std::isfinite(key.left_value) || !std::isfinite(key.right_value)) return {};
+    return key;
+}
+
+}
+
+struct AnimationIndex::Impl {
+    const Document& document;
+    std::string sequence;
+    std::size_t token = 0;
+    std::uint64_t revision = 1;
+    // The document revision the index reflects, or that its listener has queued as dirty clips, and the document size
+    // those changes lead to. A size that differs at that revision means the document changed without notifying, as a
+    // move from it does, so the incremental path cannot be trusted.
+    std::uint64_t seen = 0;
+    std::size_t seen_size = 0;
+    bool full = true;
+    std::vector<Track> tracks;
+    std::unordered_map<std::string, std::size_t> track_index;
+    std::unordered_map<std::string, std::unique_ptr<Clip>> clips;
+    // Channel or key ID -> its clip's ID.
+    std::unordered_map<std::string, std::string> owner;
+    // Clip ID -> whether the clip itself was created, removed or moved, which reorders its track.
+    std::unordered_map<std::string, bool> dirty;
+    // Object -> property -> pair slot, searchable by string views.
+    std::map<std::string, std::map<std::string, std::size_t, std::less<>>, std::less<>> pair_slots;
+    std::vector<Pair> pairs;
+    std::vector<std::size_t> free_pairs;
+    // The working copies of one evaluation, a slot per pair: a slot is in use when its stamp is the evaluation's.
+    mutable std::vector<DocumentValue> work;
+    mutable std::vector<std::uint64_t> stamps;
+    mutable std::vector<std::size_t> touched;
+    mutable std::uint64_t stamp = 0;
+    // A copy of each pair's stored value when it is a number, a vector, a transform or a color, so a steady
+    // evaluation reads no document. A copy counts only while its generation is current. The generation advances on
+    // every rebuild and whenever the document's revision or size differs from the one it was taken at: a change or a
+    // replace() advances the revision, and a move from the document empties it.
+    mutable std::vector<DocumentValue> stored_copies;
+    mutable std::vector<char> stored_animatable;
+    mutable std::vector<std::uint64_t> stored_generation;
+    mutable std::uint64_t generation = 1, generation_revision = 0;
+    mutable std::size_t generation_size = 0;
+
+    Impl(const Document& document, std::string sequence) : document(document), sequence(std::move(sequence)) {}
+
+    std::size_t acquire(const std::string& object, const std::string& property) {
+        auto [found, inserted] = pair_slots[object].emplace(property, 0);
+        if (inserted) {
+            if (free_pairs.empty()) {
+                found->second = pairs.size();
+                pairs.emplace_back();
+            } else {
+                found->second = free_pairs.back();
+                free_pairs.pop_back();
+            }
+            pairs[found->second] = {object, property, 0};
+        }
+        ++pairs[found->second].users;
+        return found->second;
+    }
+
+    void release(std::size_t slot) {
+        auto& pair = pairs[slot];
+        if (--pair.users != 0) return;
+        const auto object = pair_slots.find(pair.object);
+        object->second.erase(pair.property);
+        if (object->second.empty()) pair_slots.erase(object);
+        pair = Pair();
+        free_pairs.push_back(slot);
+    }
+
+    std::optional<std::size_t> find_pair(std::string_view object, std::string_view property) const {
+        const auto properties = pair_slots.find(object);
+        if (properties == pair_slots.end()) return {};
+        const auto found = properties->second.find(property);
+        if (found == properties->second.end()) return {};
+        return found->second;
+    }
+
+    void forget(Clip& clip) {
+        for (const auto& channel : clip.channels) release(channel.pair);
+        clip.channels.clear();
+        clip.by_pair.clear();
+        for (const auto& member : clip.members) {
+            const auto found = owner.find(member);
+            // A member that moved to a clip rebuilt earlier in this pass belongs to that clip now.
+            if (found != owner.end() && found->second == clip.id) owner.erase(found);
+        }
+        clip.members.clear();
+    }
+
+    void fill(Clip& clip) {
+        for (const auto& channel_id : document.children(clip.id)) {
+            if (document.type(channel_id) != channel_type) continue;
+            clip.members.push_back(channel_id);
+            const auto& key_ids = document.children(channel_id);
+            for (const auto& key_id : key_ids) clip.members.push_back(key_id);
+            const auto* target = typed<Ref>(document, channel_id, target_property);
+            const auto* property = typed<std::string>(document, channel_id, channel_property_property);
+            if (!target || !property || property->empty()) continue;
+            Channel channel;
+            channel.object = target->id;
+            channel.property = *property;
+            channel.component = typed_or(document, channel_id, component_property, std::string());
+            for (const auto& key_id : key_ids)
+                if (document.type(key_id) == key_type)
+                    if (auto key = read_key(document, key_id)) channel.keys.push_back(*key);
+            std::stable_sort(channel.keys.begin(), channel.keys.end(),
+                    [](const Key& a, const Key& b) { return a.time < b.time; });
+            channel.pair = acquire(channel.object, channel.property);
+            clip.by_pair.emplace_back(channel.pair, clip.channels.size());
+            clip.channels.push_back(std::move(channel));
+        }
+        std::sort(clip.by_pair.begin(), clip.by_pair.end());
+        for (const auto& member : clip.members) owner[member] = clip.id;
+    }
+
+    // Brings one clip in line with the document. Its track is reordered when the clip came, went, moved or changed
+    // its window; a change below it rebuilds only its channels.
+    void rebuild_clip(const std::string& id, bool structural) {
+        const auto old = clips.find(id);
+        Clip* clip = old == clips.end() ? nullptr : old->second.get();
+        std::optional<std::size_t> track;
+        Time start, duration, offset;
+        if (is_type(document, id, clip_type)) {
+            const auto parent = track_index.find(std::string(document.parent(id)));
+            const auto* start_value = typed<Time>(document, id, start_property);
+            const auto* duration_value = typed<Time>(document, id, duration_property);
+            offset = typed_or(document, id, offset_property, Time{});
+            if (parent != track_index.end() && start_value && duration_value) {
+                start = *start_value;
+                duration = *duration_value;
+                if (within_time_limit(start) && within_time_limit(duration) && duration.flicks > 0 &&
+                        within_time_limit(offset) && within_time_limit(start + duration))
+                    track = parent->second;
+            }
+        }
+        if (clip) forget(*clip);
+        if (!track) {
+            if (clip) {
+                tracks[clip->track].resync = true;
+                clips.erase(old);
+            }
+            return;
+        }
+        if (!clip) {
+            clip = (clips[id] = std::make_unique<Clip>()).get();
+            clip->id = id;
+            structural = true;
+        } else if (clip->track != *track || clip->start != start || clip->end != start + duration) {
+            tracks[clip->track].resync = true;
+            structural = true;
+        }
+        if (structural) tracks[*track].resync = true;
+        clip->track = *track;
+        clip->start = start;
+        clip->end = start + duration;
+        clip->offset = offset;
+        fill(*clip);
+    }
+
+    // Lists the track's clips again from the document, sorted, with their sibling positions.
+    void resync(std::size_t index) {
+        auto& track = tracks[index];
+        track.resync = false;
+        track.clips.clear();
+        // A track that vanished without a notice of it leaves nothing to trust.
+        if (!document.contains(track.id)) {
+            full = true;
+            return;
+        }
+        const auto& children = document.children(track.id);
+        for (std::size_t i = 0; i < children.size(); ++i) {
+            const auto found = clips.find(children[i]);
+            if (found == clips.end() || found->second->track != index) continue;
+            found->second->sibling = i;
+            track.clips.push_back(found->second.get());
+        }
+        std::sort(track.clips.begin(), track.clips.end(), [](const Clip* a, const Clip* b) {
+            return a->start != b->start ? a->start < b->start : a->sibling < b->sibling;
+        });
+        track.overlapping = false;
+        for (std::size_t i = 1; i < track.clips.size(); ++i)
+            if (track.clips[i]->start < track.clips[i - 1]->end) track.overlapping = true;
+    }
+
+    void size_scratch() {
+        work.resize(pairs.size());
+        stamps.resize(pairs.size(), 0);
+        stored_copies.resize(pairs.size());
+        stored_animatable.resize(pairs.size(), 0);
+        stored_generation.resize(pairs.size(), 0);
+        ++generation;
+        touched.reserve(pairs.size());
+    }
+
+    void rebuild_all() {
+        tracks.clear();
+        track_index.clear();
+        clips.clear();
+        owner.clear();
+        dirty.clear();
+        pair_slots.clear();
+        pairs.clear();
+        free_pairs.clear();
+        seen = document.revision();
+        seen_size = document.size();
+        full = false;
+        if (sequence.empty() || !is_type(document, sequence, sequence_type)) return size_scratch();
+        for (const auto& id : document.children(sequence)) {
+            if (document.type(id) != track_type) continue;
+            const auto kind = typed_or(document, id, kind_property, std::string(animation_track_kind));
+            if (kind != animation_track_kind) continue;
+            track_index.emplace(id, tracks.size());
+            Track track;
+            track.id = id;
+            track.mute = typed_or(document, id, mute_property, false);
+            tracks.push_back(std::move(track));
+        }
+        for (const auto& track : tracks)
+            for (const auto& id : document.children(track.id))
+                if (document.type(id) == clip_type) rebuild_clip(id, true);
+        for (std::size_t i = 0; i < tracks.size(); ++i) resync(i);
+        size_scratch();
+    }
+
+    // Runs before every read, so a change that the listener has not seen yet, in any listener order, still counts.
+    void refresh() {
+        if (full || document.revision() != seen || document.size() != seen_size) return rebuild_all();
+        if (dirty.empty()) return;
+        for (const auto& [id, structural] : dirty) rebuild_clip(id, structural);
+        dirty.clear();
+        for (std::size_t i = 0; i < tracks.size(); ++i)
+            if (tracks[i].resync) resync(i);
+        if (full) return rebuild_all();
+        size_scratch();
+    }
+
+    void mark(const std::string& clip, bool structural) {
+        auto& entry = dirty[clip];
+        entry = entry || structural;
+    }
+
+    // Marks the clips the object belonged to and belongs to now: a key's channel's clip, a channel's clip, or the clip.
+    void note(const ObjectChange& change) {
+        const auto& id = change.id;
+        if (id == sequence || track_index.count(id)) {
+            full = true;
+            return;
+        }
+        if (clips.count(id)) mark(id, change.created || change.removed || change.moved);
+        const auto found = owner.find(id);
+        if (found != owner.end()) mark(found->second, false);
+        if (!document.contains(id)) return;
+        const auto type = document.type(id);
+        if (type == track_type) {
+            if (document.parent(id) == sequence) full = true;
+            return;
+        }
+        if (type == clip_type) return mark(id, change.created || change.removed || change.moved);
+        auto parent = document.parent(id);
+        for (int level = 0; level < 2 && !parent.empty(); ++level) {
+            if (document.type(parent) == clip_type) return mark(std::string(parent), false);
+            parent = document.parent(parent);
+        }
+    }
+
+    void listen(const DocumentChange& change) {
+        // An evaluation inside an earlier listener has already rebuilt everything up to this change.
+        if (change.revision == seen) return;
+        if (change.replaced || change.revision != seen + 1) full = true;
+        seen = change.revision;
+        // An object both created and removed in one change existed before and after it, or neither.
+        for (const auto& object : change.changes) {
+            if (object.created && !object.removed) ++seen_size;
+            if (object.removed && !object.created) --seen_size;
+        }
+        if (full) return;
+        for (const auto& object : change.changes) {
+            note(object);
+            if (full) return;
+        }
+    }
+
+    const Clip* active(const Track& track, Time time) const {
+        const auto& list = track.clips;
+        const auto upper = std::partition_point(list.begin(), list.end(),
+                [time](const Clip* clip) { return clip->start <= time; }) - list.begin();
+        if (!track.overlapping) {
+            if (upper == 0) return nullptr;
+            const auto* clip = list[upper - 1];
+            return time < clip->end ? clip : nullptr;
+        }
+        const Clip* best = nullptr;
+        for (std::ptrdiff_t i = 0; i < upper; ++i)
+            if (time < list[i]->end && (!best || list[i]->sibling > best->sibling)) best = list[i];
+        return best;
+    }
+
+    // The channel's finite number at the content time, when it fits the stored value.
+    std::optional<double> number(const Channel& channel, Time content) const {
+        const auto* stored = document.get(channel.object, channel.property);
+        if (!stored || !component_value(*stored, channel.component)) return {};
+        const auto value = evaluate_keys(channel.keys, content);
+        if (!value || !std::isfinite(*value)) return {};
+        return value;
+    }
+
+    const DocumentValue* stored_value(std::size_t pair) const {
+        if (stored_generation[pair] != generation) {
+            const auto* value = document.get(pairs[pair].object, pairs[pair].property);
+            stored_animatable[pair] = value && animatable(*value);
+            if (stored_animatable[pair]) stored_copies[pair] = *value;
+            stored_generation[pair] = generation;
+        }
+        return stored_animatable[pair] ? &stored_copies[pair] : nullptr;
+    }
+
+    void evaluate(Time time, OverrideSink& out) const {
+        if (document.revision() != generation_revision || document.size() != generation_size) {
+            generation_revision = document.revision();
+            generation_size = document.size();
+            ++generation;
+        }
+        ++stamp;
+        touched.clear();
+        for (const auto& track : tracks) {
+            if (track.mute) continue;
+            const auto* clip = active(track, time);
+            if (!clip) continue;
+            const auto content = time - clip->start + clip->offset;
+            for (const auto& channel : clip->channels) {
+                const auto value = evaluate_keys(channel.keys, content);
+                if (!value || !std::isfinite(*value)) continue;
+                // A copy made in this evaluation has the stored value's type, so it answers whether the component
+                // fits without another lookup.
+                auto& copy = work[channel.pair];
+                if (stamps[channel.pair] == stamp) {
+                    set_component(copy, channel.component, *value);
+                    continue;
+                }
+                const auto* value_stored = stored_value(channel.pair);
+                if (!value_stored || !component_value(*value_stored, channel.component)) continue;
+                copy = *value_stored;
+                set_component(copy, channel.component, *value);
+                stamps[channel.pair] = stamp;
+                touched.push_back(channel.pair);
+            }
+        }
+        for (const auto slot : touched) out.set(pairs[slot].object, pairs[slot].property, work[slot]);
+    }
+
+    PropertyState state(Time time, std::string_view object, std::string_view property,
+            std::string_view component) const {
+        const auto pair = find_pair(object, property);
+        if (!pair) return PropertyState::Stored;
+        // Walks backwards, so the first channel met for a component is the one whose write wins.
+        constexpr std::size_t most_components = 9;
+        std::string_view decided[most_components];
+        std::size_t count = 0;
+        auto result = PropertyState::Stored;
+        for (auto track = tracks.rbegin(); track != tracks.rend(); ++track) {
+            if (track->mute) continue;
+            const auto* clip = active(*track, time);
+            if (!clip) continue;
+            const auto content = time - clip->start + clip->offset;
+            const auto& by_pair = clip->by_pair;
+            const auto first = std::lower_bound(by_pair.begin(), by_pair.end(), std::make_pair(*pair, std::size_t(0)));
+            auto entry = std::upper_bound(first, by_pair.end(),
+                    std::make_pair(*pair, std::numeric_limits<std::size_t>::max()));
+            while (entry != first) {
+                const auto* channel = &clip->channels[(--entry)->second];
+                if (!component.empty() && channel->component != component) continue;
+                if (std::find(decided, decided + count, channel->component) != decided + count) continue;
+                if (!number(*channel, content)) continue;
+                if (count < most_components) decided[count++] = channel->component;
+                const auto& keys = channel->keys;
+                const auto key = std::partition_point(keys.begin(), keys.end(),
+                        [content](const Key& key) { return key.time < content; });
+                if (key != keys.end() && key->time == content) return PropertyState::Keyed;
+                result = PropertyState::Animated;
+                if (!component.empty()) return result;
+            }
+        }
+        return result;
+    }
+};
+
+AnimationIndex::AnimationIndex(const Document& document, std::string sequence)
+        : impl_(std::make_unique<Impl>(document, std::move(sequence))) {
+    impl_->rebuild_all();
+    auto* impl = impl_.get();
+    impl_->token = document.subscribe([impl](const DocumentChange& change) { impl->listen(change); });
+}
+
+AnimationIndex::~AnimationIndex() { impl_->document.unsubscribe(impl_->token); }
+
+void AnimationIndex::set_sequence(std::string sequence) {
+    if (sequence == impl_->sequence) return;
+    impl_->sequence = std::move(sequence);
+    impl_->full = true;
+    ++impl_->revision;
+}
+
+const std::string& AnimationIndex::sequence() const { return impl_->sequence; }
+
+std::uint64_t AnimationIndex::revision() const { return impl_->revision; }
+
+void AnimationIndex::evaluate(Time time, OverrideSink& out) const {
+    impl_->refresh();
+    impl_->evaluate(time, out);
+}
+
+PropertyState AnimationIndex::state(Time time, std::string_view object, std::string_view property,
+        std::string_view component) const {
+    impl_->refresh();
+    return impl_->state(time, object, property, component);
+}
+
+EvaluationProvider animation_provider(std::shared_ptr<AnimationIndex> index) {
+    if (!index) throw std::invalid_argument("The animation provider needs an index");
+    const auto* own = &index->impl_->document;
+    const auto same = [own](const Document& document) {
+        if (own != &document) throw std::logic_error("The animation index reads another document");
+    };
+    EvaluationProvider provider;
+    provider.id = "animation";
+    provider.order = 100;
+    provider.evaluate = [index, same](const Document& document, Time time, OverrideSink& out) {
+        same(document);
+        index->evaluate(time, out);
+    };
+    provider.state = [index, same](const Document& document, Time time, std::string_view object,
+            std::string_view property, std::string_view component) {
+        same(document);
+        return index->state(time, object, property, component);
+    };
+    provider.revision = [index] { return index->revision(); };
+    return provider;
+}
+
+}

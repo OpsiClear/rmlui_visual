@@ -17,7 +17,9 @@ namespace rmlui_visual {
 
 // Undo belongs to the UI thread. commit() applies the change to the document and records its inverse, unless
 // the change left the document as it was. A replace of the document drops every step and any open group, and
-// the replaced content becomes the saved state.
+// the replaced content becomes the saved state. Each commit, inside a group too, is applied by itself and must
+// leave the document consistent, so a group removes a referrer before its target. Undo and redo apply a whole
+// step at once and are never refused, because every state a step joins was consistent.
 class UndoStack {
     // One (object, property) pair of a run of Set and Unset commits: the value before the run's first change to
     // it and the value after its last, where an empty optional stands for an unset property.
@@ -73,10 +75,15 @@ public:
     UndoStack(const UndoStack&) = delete;
     UndoStack& operator=(const UndoStack&) = delete;
     void commit(std::string label, const Change& change, std::string_view merge_key = {});
-    void begin_group(std::string label);
+    // Commits until the matching end_group() form one step, and their own merge keys are ignored. A group with a merge
+    // key continues the last step instead when that step has the same key and nothing came between, as consecutive
+    // commits with one key merge, so a gesture whose every move is a group stays one step.
+    void begin_group(std::string label, std::string_view merge_key = {});
     void end_group();
     bool can_undo() const;
     bool can_redo() const;
+    // Both labels are unspecified while a group is open, when can_undo() and can_redo() are false: a group with a merge
+    // key holds the step it continues until it ends.
     std::string_view undo_label() const;
     std::string_view redo_label() const;
     bool undo();
@@ -99,9 +106,9 @@ public:
 
 using OperatorParams = std::map<std::string, DocumentValue, std::less<>>;
 
-// Each type names one DocumentValue alternative: Integer is std::int64_t, Real is double and Color is
-// DocumentColor.
-enum class ParameterType { Bool, Integer, Real, String, Vec3, Transform, Color };
+// Each type names one DocumentValue alternative: Integer is std::int64_t, Real is double, Color is DocumentColor,
+// Ref is Ref and Time is Time.
+enum class ParameterType { Bool, Integer, Real, String, Vec3, Transform, Color, Ref, Time };
 
 // The types a prompt can ask for as typed text or a choice: String, Integer, Real and Color.
 bool is_promptable(ParameterType type);
@@ -216,7 +223,7 @@ public:
     // Forward to the UndoStack, so a module holding only the registry can make several runs one undo step.
     // Prefer OperatorGroup, which also ends the group when a run throws. end_group() throws std::logic_error
     // when no group is open.
-    void begin_group(std::string label);
+    void begin_group(std::string label, std::string_view merge_key = {});
     void end_group();
 };
 
@@ -225,7 +232,7 @@ class OperatorGroup {
     OperatorRegistry& operators_;
 
 public:
-    OperatorGroup(OperatorRegistry& operators, std::string label);
+    OperatorGroup(OperatorRegistry& operators, std::string label, std::string_view merge_key = {});
     ~OperatorGroup();
     OperatorGroup(const OperatorGroup&) = delete;
     OperatorGroup& operator=(const OperatorGroup&) = delete;

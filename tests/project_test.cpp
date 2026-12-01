@@ -52,12 +52,22 @@ bool fails_with(const fs::path& path, const std::string& fragment) {
 
 std::string read_message(const std::string& text) { return runtime_message([&] { read_project(text); }); }
 
-std::string project_with(const std::string& objects) {
-    return R"({"format":"rmlui-visual-project","version":1,"objects":)" + objects + "}";
+bool fails_with_text(const std::string& text, const std::string& fragment) {
+    return contains(read_message(text), fragment);
 }
 
-std::string object_with(const std::string& properties) {
-    return project_with(R"([{"id":"a","type":"cube","properties":)" + properties + R"(,"children":[]}])");
+std::string project_with(const std::string& objects, int version = 1) {
+    return R"({"format":"rmlui-visual-project","version":)" + std::to_string(version) + R"(,"objects":)" + objects +
+        "}";
+}
+
+std::string object_with(const std::string& properties, int version = 1) {
+    return project_with(R"([{"id":"a","type":"cube","properties":)" + properties + R"(,"children":[]}])", version);
+}
+
+// An object with its properties and children, as a file holds it.
+std::string object_text(const std::string& id, const std::string& properties, const std::string& children = "") {
+    return R"({"id":")" + id + R"(","type":"x","properties":{)" + properties + R"(},"children":[)" + children + "]}";
 }
 
 // The names in a directory, sorted, so a test sees every file a save left behind.
@@ -183,9 +193,9 @@ int main(int argc, char** argv) {
             check(std::signbit(std::get<double>(*loaded.get("z", "negative_zero"))), "negative zero lost its sign");
             check(std::get<double>(*loaded.get("z", "denormal")) == 5e-324, "denormal");
             check(std::get<double>(*loaded.get("z", "sum")) == 0.1 + 0.2, "0.1 + 0.2");
-            check(text.rfind("{\n  \"format\": \"rmlui-visual-project\",\n  \"version\": 1,\n  \"objects\": [\n"
+            check(text.rfind("{\n  \"format\": \"rmlui-visual-project\",\n  \"version\": 2,\n  \"objects\": [\n"
                 "    {\n      \"id\": \"a\",\n      \"type\": \"group\",\n      \"properties\": {\n"
-                "        \"count\": {", 0) == 0, "the layout differs from Decision 1");
+                "        \"count\": {", 0) == 0, "the layout changed");
             check(loaded.objects() == document.objects() && loaded.parent("b") == "a", "structure");
             check(loaded.roots() == document.roots() && loaded.children("a") == document.children("a"),
                 "sibling order");
@@ -198,8 +208,11 @@ int main(int argc, char** argv) {
             check(write_project(loaded) == text, "second write differs");
         }},
         {"newer_version_is_refused", [&] {
-            // version2.rvis-project: {"format":"rmlui-visual-project","version":2,"objects":[]}
-            check(fails_with(fixtures / "version2.rvis-project", "newer version: 2"), "newer file accepted");
+            // version3.rvis-project: {"format":"rmlui-visual-project","version":3,"objects":[]}
+            check(fails_with(fixtures / "version3.rvis-project", "newer version: 3"), "newer file accepted");
+            check(read_message(project_with("[]", project_version + 1)) ==
+                "The project needs a newer version: " + std::to_string(project_version + 1), "the next version");
+            check(read_project(project_with("[]", project_version)).size() == 0, "the current version refused");
             check(read_message(R"({"format":"rmlui-visual-project","version":0,"objects":[]})") ==
                 "Unsupported project version: 0", "version 0 accepted");
             check(contains(read_message(R"({"format":"rmlui-visual-project","objects":[]})"),
@@ -287,6 +300,119 @@ int main(int argc, char** argv) {
             check(throws_runtime([&] { save_project(document, kept); }), "a non-finite save over a file succeeded");
             check(read_file(kept) == write_project(sample()) && names_in(temp.path()) ==
                 std::vector<std::string>{"kept.rvis-project"}, "a refused save touched the previous file");
+        }},
+        {"version1_saves_as_version2_unchanged", [&] {
+            const auto document = load_project(fixtures / "version1.rvis-project");
+            const auto text = write_project(document);
+            check(text.find("\"version\": 2") != std::string::npos, "a version 1 file was not written as version 2");
+            const auto again = read_project(text);
+            check(again.objects() == document.objects(), "objects changed");
+            for (const auto& id : document.objects())
+                check(again.properties(id) == document.properties(id) && again.parent(id) == document.parent(id) &&
+                    again.type(id) == document.type(id) && again.children(id) == document.children(id),
+                    "values or hierarchy changed");
+            check(again.roots() == document.roots() && write_project(again) == text, "a second save differs");
+            TempDirectory temp;
+            const auto path = temp.path() / "version1.rvis-project";
+            save_project(document, path);
+            check(read_file(path) == text && load_project(path).objects() == document.objects(),
+                "a saved version 1 file does not load back");
+        }},
+        {"extreme_times_round_trip", [] {
+            Document document;
+            document.apply(Change().create("k", "key", {{"min", Time{std::numeric_limits<std::int64_t>::min()}},
+                {"max", Time{std::numeric_limits<std::int64_t>::max()}}, {"neg", Time{-1}}, {"self", Ref{"k"}}}));
+            const auto text = write_project(document);
+            const auto loaded = read_project(text);
+            check(loaded.properties("k") == document.properties("k"), "a time or a reference changed");
+            check(contains(text, "\"min\": {\n          \"time\": -9223372036854775808\n") &&
+                contains(text, "\"self\": {\n          \"ref\": \"k\"\n"), "the tags or their layout");
+            check(write_project(loaded) == text && loaded.referrers("k") == document.referrers("k"),
+                "a second save differs or the index was lost");
+        }},
+        {"a_dangling_reference_refuses_the_load", [] {
+            check(fails_with_text(R"({"format": "rmlui-visual-project", "version": 2, "objects": [{"id": "c", "type": "x",
+                "properties": {"to": {"ref": "gone"}}, "children": []}]})", "Dangling reference: c.to"), "loaded");
+            check(read_message(project_with("[" + object_text("c", R"("to":{"ref":""})") + "]", 2)) ==
+                "Dangling reference: c.to", "an empty reference loaded");
+            check(read_message(project_with("[" + object_text("c", R"("b":{"ref":"z"},"a":{"ref":"y"})") + "," +
+                object_text("d", R"("to":{"ref":"x"})") + "]", 2)) == "Dangling reference: c.a",
+                "the refusal names another reference");
+        }},
+        {"references_resolve_on_the_whole_file", [] {
+            // The root p refers forward to the later root t. Its child r refers to t, to its own descendant k, which
+            // the reader creates after r, to itself and to p; k refers back to r.
+            const auto text = project_with("[" + object_text("p", R"("next":{"ref":"t"})", object_text("r",
+                R"("ahead":{"ref":"t"},"down":{"ref":"k"},"self":{"ref":"r"},"up":{"ref":"p"})",
+                object_text("k", R"("back":{"ref":"r"})"))) + "," + object_text("t", "") + "]", 2);
+            const auto loaded = read_project(text);
+            check(std::get<Ref>(*loaded.get("r", "ahead")) == Ref{"t"} && loaded.referrers("t").size() == 2 &&
+                loaded.referrers("k").size() == 1 && loaded.referrers("r").size() == 2 &&
+                loaded.referrers("p").size() == 1, "a reference did not load");
+            check(read_project(write_project(loaded)).referrers("r").size() == 2, "a reference did not save");
+        }},
+        {"version2_fixture_loads", [&] {
+            const auto path = fixtures / "version2.rvis-project";
+            const auto document = load_project(path);
+            // camera-1 comes before cube-1, so its reference points forward in the file.
+            auto referrers = document.referrers("cube-1");
+            std::sort(referrers.begin(), referrers.end(), [](const Referrer& left, const Referrer& right) {
+                return left.object < right.object;
+            });
+            check(referrers == std::vector<Referrer>{{"camera-1", "look_at"}, {"channel-1", "target"}},
+                "the fixture's camera and channel do not refer to cube-1");
+            check(document.roots() == std::vector<std::string>{"camera-1", "cube-1", "sequence-1"}, "the roots");
+            check(std::get<Time>(*document.get("key-1", "time")) == Time{705600000}, "the fixture's key time");
+            check(std::get<Time>(*document.get("key-1", "min")).flicks == std::numeric_limits<std::int64_t>::min() &&
+                std::get<Time>(*document.get("key-1", "max")).flicks == std::numeric_limits<std::int64_t>::max(),
+                "the fixture's int64 limits");
+            check(document.size() == 7 && document.parent("key-1") == "channel-1" &&
+                document.parent("channel-1") == "clip-1" && document.parent("clip-1") == "track-1" &&
+                document.parent("track-1") == "sequence-1", "the fixture's hierarchy");
+            check(std::get<Ref>(*document.get("channel-1", "target")) == Ref{"cube-1"} &&
+                std::get<Time>(*document.get("clip-1", "start")) == Time{-705600000} &&
+                std::get<Time>(*document.get("clip-1", "duration")) == Time{2822400000}, "the fixture's values");
+            // The fixture is what the writer produced, and .gitattributes keeps a checkout from converting it. A
+            // format change regenerates it with the new writer.
+            check(write_project(document) == read_file(path), "the fixture does not save back byte for byte");
+        }},
+        {"reference_and_time_tags_are_strict", [] {
+            const auto invalid = [](const std::string& value) {
+                return read_message(object_with(R"({"n":)" + value + "}", 2)) == "Invalid value for property: a.n";
+            };
+            check(invalid(R"({"ref":1})") && invalid(R"({"ref":null})") && invalid(R"({"ref":["a"]})"),
+                "a reference that is not a string");
+            check(invalid(R"({"time":1.5})") && invalid(R"({"time":1.0})") && invalid(R"({"time":"1"})") &&
+                invalid(R"({"time":true})"), "a time that is not an integer");
+            check(invalid(R"({"time":9223372036854775808})"), "a time above the int64 range");
+            check(invalid(R"({"time":-9223372036854775809})"), "a time below the int64 range");
+            check(invalid(R"({"ref":"a","time":1})"), "two tags");
+            // Version 1 had neither tag, so a file that claims version 1 cannot hold them.
+            check(read_message(object_with(R"({"n":{"time":1}})", 1)) == "Invalid value for property: a.n",
+                "a time in a version 1 file");
+            check(read_message(object_with(R"({"n":{"ref":"a"}})", 1)) == "Invalid value for property: a.n",
+                "a reference in a version 1 file");
+            check(std::get<Time>(*read_project(object_with(R"({"n":{"time":1}})", 2)).get("a", "n")) == Time{1} &&
+                std::get<Ref>(*read_project(object_with(R"({"n":{"ref":"a"}})", 2)).get("a", "n")) == Ref{"a"},
+                "the same values at version 2");
+            const auto loaded = read_project(object_with(
+                R"({"lo":{"time":-9223372036854775808},"hi":{"time":9223372036854775807},"me":{"ref":"a"}})", 2));
+            check(std::get<Time>(*loaded.get("a", "lo")).flicks == std::numeric_limits<std::int64_t>::min() &&
+                std::get<Time>(*loaded.get("a", "hi")).flicks == std::numeric_limits<std::int64_t>::max() &&
+                std::get<Ref>(*loaded.get("a", "me")) == Ref{"a"}, "the int64 limits or a self-reference");
+            check(!(*read_project(object_with(R"({"n":{"int":3}})", 2)).get("a", "n") == DocumentValue(Time{3})),
+                "an int read as a time");
+            check(!(*read_project(object_with(R"({"n":{"string":"a"}})", 2)).get("a", "n") ==
+                DocumentValue(Ref{"a"})), "a string read as a reference");
+        }},
+        {"references_that_are_not_utf8_refuse_to_save", [] {
+            Document document;
+            document.apply(Change().create("b", "x", {{"to", Ref{"\xFF"}}}).create("\xFF", "x"));
+            check(runtime_message([&] { write_project(document); }) == "Cannot save text that is not UTF-8: b.to",
+                "a reference that is not UTF-8 saved");
+            TempDirectory temp;
+            check(throws_runtime([&] { save_project(document, temp.path() / "never.rvis-project"); }) &&
+                fs::is_empty(temp.path()), "a refused save wrote a file");
         }},
         {"failed_save_leaves_the_old_file", [] {
             TempDirectory temp;

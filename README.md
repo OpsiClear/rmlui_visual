@@ -651,24 +651,30 @@ sheet, for example with `Rml::Factory::InstanceStyleSheetString()` and
 
 ## Documents, operators and project files
 
-The `operators` target holds the data that modules edit, and the `jobs` target
-runs work off the UI thread. Both are headless and build in every
-configuration. The `project` target reads and writes documents as files and
-builds with `RMLUI_VISUAL_BUILD_MODULES`. The modules in
+The `operators` target holds the data that modules edit and the evaluated view
+that shows it at a time, and the `jobs` target runs work off the UI thread.
+Both are headless and build in every configuration. The `project` target reads
+and writes documents as files, and the `animation` target evaluates and keys
+animation stored in documents. Both are headless and build with
+`RMLUI_VISUAL_BUILD_MODULES`. The modules in
 [Dawn renderer and modules](#dawn-renderer-and-modules) edit documents
 through these targets.
 
 ### Documents and operators
 
 A `Document` from `rmlui_visual/document.hpp` holds objects. Each has an ID, a
-type, typed properties, an optional parent and ordered children. `objects()`
-lists every ID in pre-order, roots first in their order, and `parent()`,
-`children()`, `roots()` and `is_ancestor()` read the hierarchy. A property
-value is a `DocumentValue`: `bool`, `std::int64_t`, `double`, `std::string`,
-`Vec3`, `Transform` or `DocumentColor`. `DocumentColor` is straight-alpha RGBA
-with channels nominally from 0 to 1, and a value outside that range is kept as
-it is. `parse_color()` reads `#RRGGBB` or `#RRGGBBAA`, and `format_color()`
-writes upper-case `#RRGGBBAA`, clamping each channel.
+type, typed properties, an optional parent and ordered children.
+`preorder()` returns every ID in pre-order, roots first in their order, from a
+cache that stays valid until the next `apply()` that changes the document, a
+`replace()` or a move from it. `objects()` returns a copy of it. Both fill the
+cache, so two threads must not call them on one document at the same time.
+`parent()`, `children()`, `roots()` and `is_ancestor()` read the hierarchy. A
+property value is a `DocumentValue`: `bool`, `std::int64_t`, `double`,
+`std::string`, `Vec3`, `Transform`, `DocumentColor`, `Ref` or `Time`.
+`DocumentColor` is straight-alpha RGBA with channels nominally from 0 to 1,
+and a value outside that range is kept as it is. `parse_color()` reads
+`#RRGGBB` or `#RRGGBBAA`, and `format_color()` writes upper-case `#RRGGBBAA`,
+clamping each channel.
 
 A `Change` lists edits: `create()`, `create_child()`, `remove()`, `set()`,
 `unset()` and `move()`. `remove()` takes the object's descendants with it. A
@@ -680,6 +686,33 @@ One undo of a removal restores the subtree with its properties and sibling
 positions. `apply()` refuses an edit that would place an object deeper than
 `document_max_depth`, 256 levels with a root at depth 1, so every document can
 be saved. Its cost follows what the change touches, not the document's size.
+When a change's only edits of a parent's children list are removals of its
+direct children, the list is compacted once instead of shifting once per
+removal, so removing a tenth of many siblings stays linear.
+
+A `Ref` names another object by ID, or the object itself. A `Time` is a whole
+number of flicks, `flicks_per_second` (705,600,000) to the second, so every
+common frame rate has whole-flick frames. `Time` compares, adds, subtracts and
+multiplies by an integer, and overflow is the caller's to avoid. The document
+and project files hold any `std::int64_t` time. `time_limit` is 2^52 flicks,
+about 74 days, and `within_time_limit()` is true from `-time_limit` to
+`time_limit`. Refuse a time beyond it in an operator that takes one;
+`key_property()` refuses with "A time must lie within about 74 days of zero."
+The animation evaluator ignores keys and clips beyond it, so its arithmetic
+never overflows.
+
+`apply()` keeps references whole. It judges them on the state after the whole
+change, so a change may create a target after its referrer, or remove a target
+with its referrers in any order. A change that leaves a `Ref` naming a missing
+object throws `std::invalid_argument("Dangling reference: <object>.<property>")`
+and changes nothing. `referrers(id)` returns the `Referrer`s, an object and a
+property each, whose `Ref` names the ID, in no set order. The document keeps
+them in a reverse index, so a reference edit costs the same whatever the
+number of referrers and a lookup costs what it returns, and copies, moves and
+`replace()` carry it. `remove_with_referrers(document, ids)` returns a
+`Change` that removes the objects and, transitively, every object that refers
+to one of them or to one of their descendants, in one change. Unknown IDs are
+skipped.
 
 `subscribe()` registers a listener, which a module holding the read-only
 document may do. It receives a `DocumentChange`: `changes` lists each touched
@@ -717,6 +750,16 @@ unsaved work read as saved; only a `replace()` and `mark_saved()` mark the
 document saved. `clear_count()` counts the clears, those of a `replace()` and of
 a throwing listener included, so a guard can tell whether a run dropped the
 steps.
+
+`begin_group(label, merge_key)` and `end_group()` make the commits between them
+one step, and the commits' own merge keys are ignored. A group with a merge key
+continues the last step instead when that step has the same key and nothing
+came between, as consecutive commits with one key merge, so a gesture whose
+every move is a group stays one step. While a group is open, `can_undo()` and
+`can_redo()` are false and both labels are unspecified. Each commit, in a group
+too, is applied by itself and must leave the document consistent, so a group
+removes a referrer before its target. Undo and redo apply a whole step at once
+and are never refused, because every state a step joins was consistent.
 
 Every document edit goes through an operator in `OperatorRegistry`, and every
 operator is also an action, so the palette, menus and shortcuts reach it.
@@ -779,8 +822,9 @@ if (!result) std::cerr << result.reason << '\n';
 Add an operator with an `OperatorDefinition`: its `ActionDefinition`, a
 one-sentence description and its `OperatorParameter`s. A parameter has a name,
 a one-sentence description, a `ParameterType` (`Bool`, `Integer`, `Real`,
-`String`, `Vec3`, `Transform` or `Color`, one per `DocumentValue`
-alternative), whether it is required, an optional initial value for an
+`String`, `Vec3`, `Transform`, `Color`, `Ref` or `Time`, one per
+`DocumentValue` alternative, so a `Time` parameter refuses a plain
+`std::int64_t`), whether it is required, an optional initial value for an
 optional parameter, and, for a String, the choices it allows. `add()` throws
 `std::invalid_argument` for a bad declaration. An `ActionDefinition` alone
 adds an undeclared operator, whose runs pass their parameters through
@@ -804,9 +848,97 @@ action is disabled with "The operator is not available.", and `run()` and
 action's status, which hosts ask for every frame, carries no message, so log
 `error` from a run or an explicit `poll()` only. `poll()` answers as `run()`
 would without running. An `OperatorGroup` makes the runs made during its
-lifetime one undo step, and ends the group even when a run throws.
-`begin_group()` and `end_group()` forward to the `UndoStack` for a module that
-holds only the registry.
+lifetime one undo step, and ends the group even when a run throws. Pass it a
+merge key to continue the step of the group before it with the same key, as a
+drag whose every move runs several operators does. `begin_group()` and
+`end_group()` forward to the `UndoStack` for a module that holds only the
+registry.
+
+### Evaluated values
+
+A document stores values. What a user sees at a time can differ where an
+animation drives a property. `EvaluatedView` from
+`rmlui_visual/evaluated_view.hpp` lays the overrides of its
+`EvaluationProvider`s over the document at its `time()`, computes them on
+demand and never writes them to the document. Read shown values with
+`get(object, property)`, which returns the override of the provider with the
+highest `order`, the latest added among equal orders, else the stored value,
+or null when neither exists. The pointer stays valid until the view's revision
+changes. Edits still write stored values through operators.
+
+```cpp
+EvaluatedView view(document);
+EvaluationProvider drift;
+drift.id = "example.drift";
+drift.order = 100;
+drift.evaluate = [](const Document& document, Time time, OverrideSink& sink) {
+    const auto* stored = document.get("cube-1", "transform");
+    if (!stored || !std::holds_alternative<Transform>(*stored)) return;
+    auto transform = std::get<Transform>(*stored);
+    transform.translation.x += double(time.flicks) / flicks_per_second;
+    sink.set("cube-1", "transform", transform);
+};
+view.add_provider(std::move(drift));
+view.set_time(Time{2 * flicks_per_second});
+// The stored transform moved two units along x.
+const auto& shown = std::get<Transform>(*view.get("cube-1", "transform"));
+```
+
+A provider has an `id`, an `order` (the animation provider's is 100), and an
+`evaluate` function of the document and the time that sets whole values
+through the `OverrideSink`. A provider that drives one component, such as a
+transform's x translation, builds the whole value from the stored one. Order
+resolves conflicts and does not compose them: a later provider's whole value
+replaces an earlier one's. An override counts only where the document stores
+the property with a value of the same type, so a reader's `std::get_if` sees
+the type the document holds, and a property the document does not store
+cannot be driven. `Ref` overrides are ignored, because references are not
+animatable. `add_provider()` throws `std::invalid_argument` for an empty or
+duplicate ID or a missing `evaluate`, and `remove_provider()` returns whether
+the ID was there.
+
+The other members are optional:
+- `state` returns a `PropertyState` for a pair and a component: `Stored`,
+  `Animated` or `Keyed` (a key sits at this time). Without it a driven pair is
+  `Animated`. `EvaluatedView::state()` is `Stored` for an undriven pair, and
+  an empty component asks about the whole property.
+- `commit_operator(property)` returns the ID of the operator that edits that
+  driven property. Leave the function empty, or return `""`, to refuse edits.
+  Consumers call it directly and guard it, because it may throw.
+- `key_operator` names the operator that keys values, and `keying()` returns
+  the last provider, by order, that has one.
+- `revision` changes whenever something outside the document and the time
+  changes what `evaluate` sets. Leave it empty for a provider that depends on
+  the document and the time only. The view calls it on every read, so it must
+  cost O(1) and should not throw: a throw drops the provider's overrides until
+  it answers again.
+
+`driver(object, property)` returns the provider whose override `get()` returns,
+or null. It and `keying()` stay valid until a provider is added or removed.
+A consumer that edits a property asks `driver()` first. For an undriven
+property it runs the usual operator, which writes the stored value. For a
+driven one it runs the driver's commit operator with "object", the whole new
+value in the property's own parameter ("transform", "color" or "name"), "time"
+with the view's time (for a drag, the time it began at) and, for a drag,
+"gesture" when the operator declares it or is undeclared. Without a commit
+operator the edit is refused with "The property is animated. Edit its keys
+instead."
+
+`revision()` is never 0. It advances on a document change, a different time,
+an added or removed provider and a change of a provider's revision, so compare
+it with the one a frame used to know whether to draw again. Revisions come from
+one process-wide counter, so no two views ever report the same one, and a
+consumer that stores a view's address and revision sees every change, even
+when a new view takes a destroyed one's address. The view folds the document's
+revision in lazily and does not subscribe to the document, so listener order
+never hands a reader a stale value. A provider that throws contributes nothing
+for that revision, and its message waits in `take_errors()` for the host's
+log, once while it waits. A provider must not use the view it is registered
+with: such a call throws `std::logic_error`, and the provider contributes
+nothing. The view reads the document by reference and must not outlive it. A
+view over a document that is later moved from, or passed as the source of
+`replace()`, is stale; discard it. A view neither copies nor moves, and it
+belongs to the UI thread.
 
 ### Background jobs
 
@@ -882,15 +1014,17 @@ A file is one JSON object with `format` (`rmlui-visual-project`), `version`
 and `objects`. Each object has `id`, `type`, `properties` and `children`, and
 array order is sibling order. Properties are sorted by name. Each value is an
 object with one key, its tag: `bool`, `int`, `double`, `string`, `vec3`
-(`[x, y, z]`), `transform` (`translation`, `rotation_degrees` and `scale`) or
-`color`. A color is four exact doubles, `[r, g, b, a]`, so it reads back
-unchanged, a channel outside 0 to 1 included. A document with one named and
-colored object writes these bytes:
+(`[x, y, z]`), `transform` (`translation`, `rotation_degrees` and `scale`),
+`color`, `ref` or `time`. A color is four exact doubles, `[r, g, b, a]`, so it
+reads back unchanged, a channel outside 0 to 1 included. A `ref` is the
+target's ID as a JSON string, `{"ref": "cube-1"}`, and a `time` is its flicks
+as a JSON integer, `{"time": 705600000}`, any `std::int64_t`. A document with
+one named and colored object writes these bytes:
 
 ```json
 {
   "format": "rmlui-visual-project",
-  "version": 1,
+  "version": 2,
   "objects": [
     {
       "id": "cube-1",
@@ -916,8 +1050,9 @@ colored object writes these bytes:
 
 Reading is strict, so a load and a save never lose data. An unknown key or
 tag, a wrong JSON type, a duplicate key or a duplicate object ID fails the
-whole read, and nothing is built. Every failure throws `std::runtime_error`
-with a short message:
+whole read, and nothing is built. References are judged on the whole file,
+so a `ref` may name an object that comes later. Every failure throws
+`std::runtime_error` with a short message:
 - `Damaged project file at byte <offset>`, or `Damaged project file` and
   `Damaged project file: number out of range`, for text that is not valid
   JSON;
@@ -930,19 +1065,201 @@ with a short message:
 - `Unknown project key: <key>`, `Duplicate project key: <key>`,
   `Unknown value tag: <tag>`, `Invalid value for property: <id>.<name>` and
   `Invalid project object: <id>`, for content that breaks the format, and
-  `Duplicate object ID: <id>`;
+  `Duplicate object ID: <id>`. A version 1 file that holds a `ref` or `time`
+  tag is invalid, because those tags came with version 2;
+- `Dangling reference: <object>.<property>`, for a `ref` that names an object
+  the file does not hold;
 - `Project hierarchy too deep: <id>`, beyond `project_max_depth`, which equals
   `document_max_depth`;
 - `Cannot save a non-finite number: <id>.<name>` and
-  `Cannot save text that is not UTF-8: <where>`, from a save, because JSON
-  cannot hold them;
+  `Cannot save text that is not UTF-8: <where>`, from a save, for text or a
+  `ref` that JSON cannot hold;
 - `Cannot write the project file: <path> (<reason>)` and
   `Cannot read the project file: <path>`, for I/O failures.
 
-`project_version` is the version this build writes, now 1. Each later format
-change raises it and adds a step that rewrites the previous version's JSON
-before it is read, so every older file still loads. Version 1 is the first, so
-there is no step yet.
+`project_version` is the version this build writes, now 2. Each format change
+raises it and adds a step that rewrites the previous version's JSON before it
+is read, so every older file still loads, and a save writes the current
+version. Version 2 added the `ref` and `time` tags, so its step changes
+nothing but the version, and a version 1 file saves back as version 2 with the
+same objects and values.
+
+### Animation core
+
+The `animation` target, `rmlui_visual/animation.hpp`, evaluates and keys
+animation that a document stores. It links `operators`, holds no RmlUi, GLFW
+or Dawn, builds with `RMLUI_VISUAL_BUILD_MODULES` and is not installed.
+
+A `FrameRate` is frames per second as `numerator / denominator`, such as
+24000 / 1001 for 23.976. `exact(rate)` is true when both parts are positive and
+one frame is a whole number of flicks, which holds for 24, 25, 30, 60 and their
+1001 variants. Only an exact rate has frame times, so frames never drift from
+the flick grid. `frame_time(frame, rate)` returns the frame number times the
+flicks of one frame, or nothing for an inexact rate or a time beyond
+`time_limit`. Frame 0 starts at time 0. `frame_floor(time, rate)` returns the
+frame that holds a time, in exact integers for any `std::int64_t` time and any
+rate with positive parts, so one flick before zero is frame -1.
+`frame_at(time, rate)` returns the fractional frame as a `double`, exactly the
+frame for a time on one, and NaN for a rate whose parts are not both positive.
+Use `frame_floor()`, not a conversion of `frame_at()`, for an integer frame.
+
+A channel animates one number, a component of a property's value.
+`components(value)` lists the addresses a value has: `""` for a `double`; `x`,
+`y` and `z` for a `Vec3`; `translation.x` to `translation.z`,
+`rotation_degrees.x` to `rotation_degrees.z` and `scale.x` to `scale.z` for a
+`Transform`; `r`, `g`, `b` and `a` for a `DocumentColor`; and none for the other
+types. `component_value()` reads one and `set_component()` writes one, and both
+refuse an address that does not fit the value.
+
+A `Key` has a `time`, a `value`, the `Interpolation` of the segment that starts
+at it (`Constant`, `Linear` or `Bezier`, default `Linear`) and bezier handles
+relative to it: `left_time`, `right_time`, `left_value` and `right_value`.
+`parse_interpolation()` reads `"constant"`, `"linear"` or `"bezier"`.
+`evaluate_keys(keys, time)` returns the value of keys sorted by time at a time,
+by binary search. Before the first key the value is the first key's, and from
+the last key on it is the last key's. Between two keys the earlier key's
+interpolation applies, and keys at one time step to the last of them. A handle
+time beyond its segment is clamped into it, so time stays monotonic along the
+curve. Keys beyond `time_limit` are left out, and a time beyond it, or a list
+with no key inside it, gives nothing.
+
+Animation lives in the document as objects of five types, each a child of the
+one before. The header names each type and property with a constant:
+`sequence_type`, `track_type`, `clip_type`, `channel_type` and `key_type`;
+`frame_rate_numerator_property`, `frame_rate_denominator_property`,
+`start_property`, `duration_property`, `offset_property`, `kind_property`,
+`mute_property`, `target_property`, `channel_property_property` (the
+channel's `property`), `component_property`, `time_property`,
+`value_property`, `interpolation_property`, `left_time_property`,
+`right_time_property`, `left_value_property` and `right_value_property`; and
+`animation_track_kind`, the track kind `"animation"`.
+
+| Type | Properties |
+|---|---|
+| `sequence`, a root | `frame_rate_numerator` and `frame_rate_denominator` (`std::int64_t`), `start` and `duration` (`Time`) |
+| `track` | `kind` (`std::string`, `"animation"` when absent), `mute` (`bool`, false when absent) |
+| `clip` | `start` and `duration` (`Time`), `offset` (`Time`, 0 when absent) |
+| `channel` | `target` (`Ref`), `property` (`std::string`), `component` (`std::string`, `""` when absent) |
+| `key` | `time` (`Time`), `value` (`double`), `interpolation` (`std::string`, linear when absent), `left_time` and `right_time` (`Time`), `left_value` and `right_value` (`double`), each handle 0 when absent |
+
+`AnimationIndex(document, sequence)` indexes one sequence for evaluation.
+`evaluate(time, sink)` sets one whole value per driven object and property:
+- Unmuted animation tracks apply in sibling order. A track's active clip at a
+  time is the last sibling with `start <= t < start + duration`, and its
+  channels apply at the content time `t - start + offset`.
+- Each channel writes its component into a working copy of the target
+  property, which starts from the stored value, so channels on different
+  components of one property compose into one value. Where two channels write
+  the same component, the later one wins: a later track over an earlier one,
+  and a later sibling within a clip.
+- A channel contributes nothing when its target or property is missing, when
+  its component does not fit the stored value's type, or when its value at the
+  time is missing or not finite.
+
+The index reads only the shapes the schema allows, so nothing malformed
+reaches the evaluator. It skips a track whose kind is not `"animation"` with
+its clips; a clip without a start or a duration, whose duration is not
+positive, or whose start, duration, offset or end lies beyond `time_limit`; a
+channel without a target or a property; and a key without a time or a `double`
+value, whose time lies beyond `time_limit`, or whose value or handle value is
+not finite. A property of the wrong type counts as absent and takes its
+default, and an unknown interpolation name is linear. `state(time, object,
+property, component)` returns `Keyed` when the winning channel has a key at the
+content time, `Animated` when it writes, and `Stored` otherwise. An empty
+component asks about the whole property, which is `Keyed` when any winning
+channel is keyed.
+
+The index subscribes to the document, which outlives it, and keeps itself
+current clip by clip: a change rebuilds only the clips above the keys,
+channels and clips it touched, so a key edit costs its clip. A replace
+rebuilds everything. The index also compares the document's revision when it
+is read, and rebuilds fully when its listener has not seen the change yet, as
+when a listener subscribed before it reads it. Read values in a frame or a
+module's tick, not in document listeners. `set_sequence()` picks another
+sequence; an ID that names no sequence evaluates nothing until a sequence with
+that ID appears. `revision()` advances when `set_sequence()` picks another
+one. Use the index from the UI thread only.
+
+`animation_provider(index)` returns the provider `"animation"`, order 100,
+with the index's evaluation, state and revision. It has no commit or key
+operator, so the view refuses edits of the values it drives. It throws
+`std::invalid_argument` for a null index, and its functions throw
+`std::logic_error` when the view's document is not the index's. Its ID is
+fixed, so one view takes one animation provider.
+
+`key_property(document, request)` builds the change that keys a property, for
+an operator to return. A `KeyRequest` names the `object` and `property`, the
+`components` to key (empty for every component of the value), the whole
+`value` as the view shows it, the sequence `time`, the `sequence` (empty for
+the first root sequence, or a new one) and the `interpolation` of new keys. It
+returns an `AnimationEdit` with the `change`, or with an empty change and the
+full-sentence `refusal`:
+- It creates what is missing in one change: a sequence of 24 fps and 240
+  frames from 0, an animation track, a clip covering the sequence and the
+  time, and a channel per component. New objects are named `<type>-<N>`, with
+  N counted up from the document's size + 1 to the first free ID, and a new
+  sequence, track or clip is also named "Sequence N", "Track N" or "Clip N".
+- Each component's key goes, among the sequence's unmuted animation tracks,
+  (a) to the channel that drives the component at the time, as the index picks
+  it; else (b) to a channel of the component that writes nothing at the time,
+  in the clip that holds the time on its track, on the last such track; else
+  (c) to a new channel on the last unmuted animation track, in the clip that
+  holds the time there, or in a new clip, on a new track when none qualifies.
+- On each track one clip holds the time for every component: its active clip,
+  else the clip that ends last before the time, or else the first that starts
+  after it. That clip grows to the time without overlapping another clip: one
+  that ends before it grows to the later of the sequence's end and one flick
+  past the time, but no further than the next clip's start, and one that
+  starts after it starts at the time, with its offset moved so its keys keep
+  their sequence times. A grown clip's other channels also write in the range
+  it gained, which can override earlier tracks there. Clips that overlap in a
+  hand-edited document never block a key.
+- A key at the same content time gets the new value and keeps its
+  interpolation and handles. A new key has the request's interpolation and no
+  handles.
+- It keys every listed component without comparing it with the value shown,
+  so compare against the evaluated value and list what changed. It never
+  writes stored values: setting the stored value of a component without a
+  channel is a commit operator's work.
+
+It refuses with the first of these reasons that applies: "The object does not
+exist.", "The property cannot be animated." (absent, or a type without
+components), "The component does not fit the property.", "A value must be a
+finite number.", "A time must lie within about 74 days of zero." (also when
+the clip that would hold the key would reach beyond `time_limit`) and "The
+sequence does not exist." The change passes `Document::apply()`, and its
+inverse restores the document exactly.
+
+```cpp
+auto index = std::make_shared<AnimationIndex>(document, "sequence-1");
+view.add_provider(animation_provider(index));
+
+// Keys the x location of an object at the view's time, as the view shows the transform.
+const auto key_x = [&view](const Document& document, const OperatorParams& params) {
+    const auto object = params.find("object");
+    if (object == params.end()) return AnimationEdit{{}, "Choose an object."};
+    KeyRequest request;
+    request.object = std::get<std::string>(object->second);
+    request.property = "transform";
+    request.components = {"translation.x"};
+    request.time = view.time();
+    if (const auto* shown = view.get(request.object, request.property)) request.value = *shown;
+    return key_property(document, request);
+};
+operators.add(OperatorDefinition{{"animation.key_x", "Key Location X", "Animation"},
+        "Keys the x location of an object at the current time.",
+        {{"object", "The object to key.", ParameterType::String, true}}},
+    [key_x](const Document& document, const OperatorParams& params, const ActionContext&) {
+        return key_x(document, params).change;
+    },
+    [key_x](const Document& document, const OperatorParams& params, const ActionContext&) {
+        const auto edit = key_x(document, params);
+        ActionStatus status;
+        status.enabled = edit.refusal.empty();
+        status.disabled_reason = edit.refusal;
+        return status;
+    });
+```
 
 ## Dawn renderer and modules
 
@@ -960,9 +1277,9 @@ SDK, so a subdirectory build stays on OpenGL.
   `VispyNativeSDK_DIR` with the absolute path of the SDK's
   `lib/cmake/VispyNativeSDK` directory.
 - `RMLUI_VISUAL_BUILD_MODULES` builds the `project` file format, the
-  `module` contract, a static library that also holds the parameter prompt,
-  and the `scene` and `inspector` modules, and the `viewport` module when
-  Dawn is on.
+  `animation` core, the `module` contract, a static library that also holds
+  the parameter prompt, and the `scene` and `inspector` modules, and the
+  `viewport` module when Dawn is on.
 - `RMLUI_VISUAL_BUILD_STUDIO` builds the `rmlui_visual_studio` reference app.
   It needs both other options.
 
@@ -1049,12 +1366,25 @@ destroying it.
 outlives every attached module:
 - the `OperatorRegistry`, through which every document edit runs;
 - the `Document`, which modules read but change only through operators;
-- the shared `Selection`, which is view state and never enters the document.
-  It holds `objects`, each ID once in the order chosen, and the `primary`,
-  the last one chosen. `select()` chooses one object, `toggle()` adds or
-  removes one, `add()` adds one or moves it to the end, and each makes the
-  added ID the primary. `prune()` drops IDs the document no longer holds and
-  passes a removed primary to the last remaining ID;
+- the shared `Selection` from `rmlui_visual/selection.hpp`, which is view
+  state and never enters the document. `objects()` lists each ID once in the
+  order chosen, and `primary()` is the last one chosen. `contains()` costs
+  O(1), and `size()` and `empty()` count the members. `select()` chooses one
+  object, `toggle()` adds or removes one, `add()` adds one or moves it to the
+  end, and each makes the added ID the primary. `clear()` empties it.
+  `replace(ids, primary)` and `add_all(ids, primary)` change many at once in
+  time linear in the selection and the IDs, skipping empty IDs and repeats.
+  `revision()` advances on every change of the members or the primary, from
+  one process-wide counter, and a copy keeps it, so compare it with the one
+  you stored instead of comparing contents. A moved-from selection is empty
+  with revision 0, as a new one is. `prune(document)` drops IDs the
+  document no longer holds and passes a removed primary to the last remaining
+  ID. A document listener calls `prune(document, change)` instead, which
+  prunes in full on a replace and otherwise drops only the IDs the change
+  removed, at a cost in proportion to the change and the part of the order
+  after the first ID that goes. An ID the document never
+  held stays selected until the host removes it or the document is replaced,
+  and an object later created with that ID is then selected;
 - the `WorkbenchController` and `ViewLayout` for registering views;
 - the positioned element of the host's content document that module panes
   mount under, and the `Frame` being presented, which the host updates before
@@ -1065,7 +1395,35 @@ outlives every attached module:
   lends none. Call `ActionRegistry::use_context_keys()` with that service, so
   the modules' `enablement` clauses take effect;
 - a `Translate` callback for built-in English labels, which stay in English
-  when it is null.
+  when it is null;
+- the `ObjectTypes` registry from `rmlui_visual/object_types.hpp`, which
+  decides what the Outliner lists and Select All selects. Modules `add()` the
+  types they create on attach, with an `ObjectTypeInfo` label and whether the
+  Outliner lists them, and `remove()` them on detach. `add()` throws
+  `std::invalid_argument` for an empty or registered type. `find()` returns a
+  type's info, and `shown()` is true for an unregistered type. A hidden type
+  hides its objects' whole subtrees: `shown_objects()` lists the objects whose
+  type and every ancestor's type are shown, in pre-order. `revision()`
+  advances on every add and remove, and a moved-from registry is empty with
+  revision 0. The host may change the registry between
+  frames, and null lists and selects every object. Besides those two, only
+  Set Parent reads it, to refuse a hidden parent: the selection takes any ID,
+  the other operators act on any object, Delete removes hidden descendants
+  with their parent, and Properties shows any selected object;
+- the `EvaluatedView` (see [Evaluated values](#evaluated-values)) whose values
+  the modules show and edit at the host's time. Without one, each module reads
+  through a pass-through view of its own: `evaluated_view(context, fallback)`
+  returns the context's view, or else `fallback`, created over the document on
+  first use, which the module keeps as a member and resets on detach. The host
+  may change the pointer between frames, and modules read it each time they
+  need it.
+
+The module functions that show values read them through a view:
+`property_fields()`, `commit_property()`, `object_world_matrix()`,
+`parent_world_matrix()` and the `TestSceneRenderer` constructor take a
+`const EvaluatedView&` where they took a `const Document&`, and
+`outliner_rows()` takes an optional `const ObjectTypes*` after the document.
+A module gets its view from `evaluated_view(context, fallback)`.
 
 Call `Module::tick()` on every attached module once per frame, after
 dispatching that frame's input, and never on a detached one. Inside it a
@@ -1144,62 +1502,89 @@ the contract:
   under "parent", or, without parameters, moves the other selected objects
   under the primary in document order, so select the children first and the
   parent last. Clear Parent moves its targets to the end of the roots. Delete
-  removes its targets with their descendants in one undo step, and Set Color
-  colors them in one undo step. Transforms are relative to the parent, and a
-  move keeps the transform, so the object moves with its new parent.
-  `transform_matrix()`, `matrix_product()`, `object_world_matrix()` and
-  `parent_world_matrix()` compose them into column-major `Matrix4` world
-  matrices. An object whose ancestor is acted on too is carried by that
-  ancestor and left alone by Delete, Set Parent, Clear Parent and the
-  viewport's Ctrl+drag. Set Color colors it anyway, because a child does not
-  inherit its parent's color. A run that names a missing object or parent is
-  refused with "The object does not exist." or "The parent does not exist.".
-  Set Parent is disabled with a reason when it would make a cycle, change
-  nothing, or place an object or one of its descendants deeper than
-  `document_max_depth`: "The hierarchy cannot be deeper than 256 levels." A
-  transform or color that holds NaN or an infinity is refused with "A
-  transform must hold finite numbers." or "A color must hold finite
-  numbers.", because a project file cannot hold it. Transform commits that
-  share a "gesture" parameter merge into one undo step. A transform, name or
-  color equal to the stored one adds no undo step. The selection drops the
-  objects that stop existing. Rename Object and Set Color are on the palette,
-  where a host's prompt asks for the name or the color. With the action
-  registry the module adds Select All (`selection.all`) and Clear Selection
-  (`selection.clear`) to the palette, and with the context keys its tick
-  publishes the selection's size as `scene.selectionCount`, which then
+  removes its targets with their descendants and, through
+  `remove_with_referrers()`, every object that refers to a removed one, such
+  as an animation channel that targets a deleted cube, in one undo step, and
+  undo brings them all back. Set Color colors its targets in one undo step.
+  The operators read and write stored values, whatever a view shows.
+  Transforms are relative to the parent, and a move keeps the transform, so
+  the object moves with its new parent. `transform_matrix()`,
+  `matrix_product()`, `object_world_matrix(view, object)` and
+  `parent_world_matrix(view, object)` compose them into column-major `Matrix4`
+  world matrices, with each transform as the view shows it. `WorldMatrices`
+  caches them for one view, each computed once from its parent's, until the
+  view's revision changes, so a time change leaves no stale matrix.
+  `world(object)` returns an object's world matrix, the identity for an
+  unknown ID, valid until the view's revision changes, and
+  `parent_world(object)` its parent's. It is bound to its view for life, so
+  build a new one when the context's view changes. An object whose ancestor is
+  acted on too is carried by that ancestor and left alone by Delete, Set
+  Parent, Clear Parent and the viewport's Ctrl+drag. Set Color colors it
+  anyway, because a child does not inherit its parent's color. A run that names
+  a missing object or parent is refused with "The object does not exist." or
+  "The parent does not exist.". Set Parent is disabled with a reason when it
+  would make a cycle, change nothing, or place an object or one of its
+  descendants deeper than `document_max_depth`: "The hierarchy cannot be deeper
+  than 256 levels." It refuses a parent whose type, or an ancestor's type,
+  `ModuleContext::types` hides, with "An object cannot go under a parent that
+  the Outliner hides." A transform or color that holds NaN or an infinity is
+  refused with "A transform must hold finite numbers." or "A color must hold
+  finite numbers.", because a project file cannot hold it. Transform commits
+  that share a "gesture" parameter merge into one undo step. A transform, name
+  or color equal to the stored one adds no undo step. The selection drops the
+  objects that stop existing, pruned from each change. Polls without
+  parameters, which a palette, menu or toolbar asks every frame, are remembered
+  until the document, the selection, the context item or, for Set Parent, the
+  type registry changes. With `ModuleContext::types` the module registers the
+  shown type `cube`, labelled "Cube", and removes it on detach. Rename Object
+  and Set Color are on the palette, where a host's prompt asks for the name or
+  the color. With the action registry the module adds Select All
+  (`selection.all`), which selects the objects `shown_objects()` lists, and
+  Clear Selection (`selection.clear`) to the palette, and with the context keys
+  its tick publishes the selection's size as `scene.selectionCount`, which then
   enables Clear Selection, and its `detach()` removes that key. Its titles,
   categories and disabled reasons go through the `Translate` callback.
-  `rmlui_visual/scene.hpp` names every ID: the operators
-  `add_object_operator`, `delete_object_operator`, `set_transform_operator`,
-  `rename_object_operator`, `set_parent_operator`, `clear_parent_operator`
-  and `set_color_operator`, the actions `select_all_action` and
-  `clear_selection_action`, the key `selection_count_key`, the properties
-  `object_name_property`, `object_transform_property` and
-  `object_color_property`, and the type `cube_object_type`.
+  `rmlui_visual/scene.hpp` names every ID: the operators `add_object_operator`,
+  `delete_object_operator`, `set_transform_operator`, `rename_object_operator`,
+  `set_parent_operator`, `clear_parent_operator` and `set_color_operator`, the
+  actions `select_all_action` and `clear_selection_action`, the key
+  `selection_count_key`, the properties `object_name_property`,
+  `object_transform_property` and `object_color_property`, and the type
+  `cube_object_type`.
 - `InspectorModule` adds the Outliner to the primary side bar and Properties to
   the secondary side bar. The Outliner is a tree of the document's hierarchy,
-  projected by a `CollectionTree`, whose rows start expanded. A disclosure or
-  the Left and Right keys collapse and expand a row, and a row that disappears
-  or loses its last child forgets that it was collapsed. The rows are rebuilt
-  only when an object is created, removed, moved or renamed, or the document is
-  replaced, so a drag that changes transforms leaves
+  projected by a `CollectionTree`, whose rows start expanded. It lists the
+  objects of the types that `ModuleContext::types` shows (`outliner_rows()`),
+  and a hidden type cuts its whole subtree, so the parent of a row always has
+  a row. Rows show the stored names, because names are not animatable. A
+  disclosure or the Left and Right keys collapse and expand a row, and a row
+  that disappears, loses its last child or is hidden by a type forgets that it
+  was collapsed. The rows are rebuilt only when an object is created, removed,
+  moved or renamed, the document is replaced or the type registry changes, so
+  a drag that changes transforms leaves
   `InspectorModule::outliner()`, the snapshot the view shows, as it was. A
   `Document::replace()` also forgets every collapsed row and the anchor, because
   the new document can reuse the IDs. A click selects a row and Ctrl+click
   toggles it, and both make the row the anchor. Shift+click selects the rows
   that show, from the anchor to the clicked one, which becomes the primary. Rows
-  inside a collapsed row are not selected. `select_outliner_row()` applies one
+  inside a collapsed row are not selected, and an anchor whose type is hidden
+  acts as no anchor. `select_outliner_row()` applies one
   such click to a `Selection` and an anchor, for a host that shows the
   Outliner's rows itself. Pass the selection to
   `Workbench::select_collection_rows()` after dispatching each frame's input and
   ticking the modules, so the rows show it in the same frame. The inspector's
-  tick asks for another frame after a row collapses or expands, and after
-  Properties commits a draft while it is placed. Properties needs the content
-  element. A field commits on Enter or when it loses focus, and only after the
-  user edits it. A focused field without an edit follows undo and redo.
-  `property_fields()` builds the form for the selection: the name, then
-  location, rotation and scale as vector fields with X, Y and Z, then the color.
-  It shows the primary's values, relative to its parent. A value that differs
+  tick asks for another frame after a row collapses or expands, after a change
+  of the type registry rebuilt the Outliner, and after Properties commits a
+  draft while it is placed. It also asks once when the shown Properties pane's
+  view, or its revision, moved since the pane was placed, as after a time
+  change that came after the side bars, so an idle host stays idle.
+  Properties needs the content element. A field commits on Enter or when it
+  loses focus, and only after the user edits it. A focused field without an
+  edit follows undo, redo and the time, and keeps its focus and caret.
+  `property_fields(view, selection)` builds the form for the selection: the
+  name, then location, rotation and scale as vector fields with X, Y and Z,
+  then the color, with the values the view shows at its time. It shows the
+  primary's values, relative to its parent. A value that differs
   across the selected objects shows an empty field with the placeholder "Mixed",
   where colors compare as their `#RRGGBBAA` text. With several objects selected,
   the name is disabled with the placeholder "Multiple objects". A commit sets
@@ -1216,7 +1601,14 @@ the contract:
   frame. A draft whose objects have all gone is dropped without a refusal. A
   `Document::replace()` drops the drafts too, because the objects belong to the
   old document. A selection made elsewhere, such as a click in the viewport,
-  moves the anchor to the selection's primary. `commit_property()` returns an
+  moves the anchor to the selection's primary. A commit of a stored property
+  writes the stored value, the same at any time. When a selected object's
+  property is driven, `commit_property()` runs the driver's commit operator
+  instead, with "object", the property's parameter ("transform", "color" or
+  "name") holding the whole value the view shows with the edit applied, and
+  "time" holding the view's time. When the driver has none, nothing changes
+  and the reason is "The property is animated. Edit its keys instead.", at
+  any time. `commit_property()` returns an
   `OperatorResult` whose reason says in a full sentence why a commit was
   refused, such as "Enter a finite number." or the operator's reason.
   `InspectorModule::take_refusal()` gives the refusals of Properties commits and
@@ -1227,7 +1619,16 @@ the contract:
 - `ViewportModule` shows the document's cubes in `ViewportView`s, drawn on
   the shared device by one `TestSceneRenderer` at their world matrices, in
   each object's color or `default_object_color`, and in the selection tint
-  when selected. It needs the device, the backend and the content element.
+  when selected, each as `ModuleContext::evaluated` shows it at its time, or
+  as the module's own pass-through view shows it without one. Clicks and boxes
+  pick through the same view. A `TestSceneRenderer` takes the device, the
+  `const EvaluatedView&` it draws through, the selection and an optional clear
+  color; the device, the view, its document and the selection outlive it.
+  `use_view()` makes it draw and pick through another view, as when the host
+  lends another one. Its picks read the world matrices of the last frame drawn
+  while the document is unchanged, so a pick after a time change that no frame
+  shows yet finds what the user sees. The module needs the device, the
+  backend and the content element.
   `attach()` registers `viewport_view` (`"viewport"`, titled "Viewport") as
   an editor-area view (see [Editor-area views](#editor-area-views)), so
   `WorkbenchController::place_editors()` places it in an editor group below
@@ -1240,8 +1641,9 @@ the contract:
   Tick the module before placing the editors in the same frame, so the views
   render what changed. `place()` renders only when the view never rendered,
   its size or camera changed, or it was invalidated, and otherwise the frame
-  shows the last texture. The module invalidates the views when the
-  document's revision, the selection or the clear color changes, and its
+  shows the last texture. The module invalidates the views when the view it
+  reads through, the view's revision, the selection or the clear color
+  changes, so a time change redraws them as a document change does, and its
   tick returns whether a view that shows needs a render, which the
   `place()` that follows answers. A view that does not show asks for
   nothing, and renders what it missed when it shows again.
@@ -1264,7 +1666,19 @@ the contract:
   undo step, on the view plane through the primary, whatever their depth
   and their parents' rotation and scale. It skips an object whose ancestor
   is also selected, which moves with it, and one whose parent is scaled to
-  nothing. A `Document::replace()` during the drag ends it. Camera input is
+  nothing. A drag starts from the transforms and world matrices the view
+  shows. A stored transform is written through `object.set_transform`. A
+  driven one goes through its driver's commit operator with "object",
+  "transform" holding the whole new transform, "time" holding the view's time
+  when the drag began, and "gesture" when the operator declares it or is
+  undeclared. A drag keys one time: every move sends the pose the view showed
+  when the drag began plus the offset so far, even when the view's time moves
+  during the drag. A driven object whose driver has no commit operator is
+  left out of the drag, which reports "The property is animated. Edit its keys
+  instead." once, and the other objects still move. Each move polls every
+  commit first and runs none when one is refused, and every move of a drag is
+  an `OperatorGroup` with the drag's merge key, so the drag is one undo step.
+  A `Document::replace()` during the drag ends it. Camera input is
   view state and is never undoable. A host that drives a `ViewportView`
   without `ViewportModule` mounts it with `mount()`, places it each frame and
   handles its input itself: `on_pointer()` receives a `ViewportPointer` for a
@@ -1353,13 +1767,28 @@ shows its reason as the alert and changes nothing. The command center and the
 window title show the file's name without its extension, or "Untitled", after
 "● " while the document has unsaved changes.
 
+The studio owns an `EvaluatedView` over its document and an `ObjectTypes`
+registry and lends both to its modules, so the Outliner, Properties and the
+viewport show values at the view's time. An interim `StudioAnimation` in
+`apps/studio/src/studio.hpp` drives the view from the document's first root
+`sequence` through an `AnimationIndex` and its provider, and registers the
+animation types: `sequence` shown, `track`, `clip`, `channel` and `key` hidden.
+A change that creates, removes or moves a root sequence, or a replace, picks
+the first sequence again, and with no sequence nothing is driven. The provider
+has no commit operator, so the studio refuses edits of driven values. `Studio`
+declares the view after the document and before the modules, and the interim
+animation after the view and the registry, so on destruction the modules detach
+first, the animation removes its provider and types, and the view goes before
+the document it reads.
+
 The studio draws frames only when something changed. After each frame,
 `next_step()` tells the loop to close, poll, wait for events or wait with a
 timeout. `frame_needed()` says whether to draw the next frame at once: a
 module's tick asked for one, a job completion is ready, a window event
-arrived, or the document, undo state, selection, alert, layout, context keys,
-toolbar states, open Quick Pick, theme, document title, file job or a pending
-focus request changed since the frame placed its side bars and status bar.
+arrived, or the document, undo state, selection, object types, the lent
+view's revision (as on a time change), alert, layout, context keys, toolbar
+states, open Quick Pick, theme, document title, file job or a pending focus
+request changed since the frame placed its side bars and status bar.
 Otherwise the loop waits for events for `idle_timeout()` seconds, the time
 until the workbench's or the content's RmlUi context needs an update, which is
 infinite when nothing animates. A text caret keeps blinking and transitions
@@ -1386,15 +1815,29 @@ cubes at once in Properties, colors them, selects cubes with clicks and a box in
 the viewport, and checks that frames without input do not render the viewport
 again. It then opens the menus, collapses the menu bar in a narrow frame and
 switches to the light theme, and reads its expected colors from `theme_color()`.
-It splits the viewport's tab and closes the copy, parents a cube and collapses
-it in the Outliner, and replaces the document with a draft pending. It renames
+It splits the viewport's tab and closes the copy. With a view lent to the
+modules, it checks that Properties shows the values at the view's time and
+follows a time change in one frame, that a driven draft is refused at any
+time and a stored draft commits the stored value, that a time change redraws
+the viewport in one frame, and that a Ctrl+drag over a driven and an undriven
+cube moves the undriven one alone and reports the refusal once. It parents a
+cube and collapses it in the Outliner, and replaces the document with a draft
+pending. It renames
 and colors a cube through the palette's prompts, cancels a prompt with Escape,
 and checks the alerts of a refused run, a throwing operator, a throwing poll and
 a rejected draft, and the commit of a draft left in a field when another
-Outliner row is clicked. Last, it runs New, Open, Save, Save As and Exit with
-their questions on files in a temporary directory, including a newer and a
-damaged file, a failed save, a draft committed before the command, and loads
-that land while the user works.
+Outliner row is clicked. It then keys a cube through `key_property()` with a
+check-only operator and checks the animation end to end: the Outliner lists
+the cube and the sequence alone, Set Parent refuses the hidden track as a
+parent, the viewport draws the cube where each time puts it and the studio
+idles between times, driven edits and drags are refused while undriven ones
+apply, undo and redo cross the keys, a save writes format 2 and opens again,
+Delete takes the cube's channel in one step, and with two sequences the first
+drives. Last, it runs New, Open, Save, Save As and Exit with
+their questions on files in a temporary directory, including a newer, a
+damaged and a dangling-reference file, the version 2 fixture, which opens
+without an alert and saves back to the same bytes, a failed save, a draft
+committed before the command, and loads that land while the user works.
 
 ## View and command contributions
 

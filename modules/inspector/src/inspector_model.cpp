@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -46,21 +47,25 @@ std::string control_id(const Group& group, std::size_t axis) { return std::strin
 // The selected objects that the document holds, in the order chosen.
 std::vector<std::string> present(const Document& document, const Selection& selection) {
     std::vector<std::string> objects;
-    for (const auto& object : selection.objects)
+    for (const auto& object : selection.objects())
         if (document.contains(object)) objects.push_back(object);
     return objects;
 }
 
-Transform transform_of(const Document& document, std::string_view object) {
-    const auto* value = document.get(object, object_transform_property);
-    const auto* found = value ? std::get_if<Transform>(value) : nullptr;
-    return found ? *found : Transform();
+// A copy, because the view's pointers last only until its next revision, which a commit brings.
+template<typename T>
+T shown_value(const EvaluatedView& view, std::string_view object, std::string_view property, T fallback) {
+    const auto* value = view.get(object, property);
+    const auto* found = value ? std::get_if<T>(value) : nullptr;
+    return found ? *found : fallback;
 }
 
-DocumentColor color_of(const Document& document, std::string_view object) {
-    const auto* value = document.get(object, object_color_property);
-    const auto* found = value ? std::get_if<DocumentColor>(value) : nullptr;
-    return found ? *found : default_object_color;
+Transform transform_of(const EvaluatedView& view, std::string_view object) {
+    return shown_value(view, object, object_transform_property, Transform());
+}
+
+DocumentColor color_of(const EvaluatedView& view, std::string_view object) {
+    return shown_value(view, object, object_color_property, default_object_color);
 }
 
 const PropertyField* find_field(const std::vector<PropertyField>& fields, std::string_view id) {
@@ -83,23 +88,52 @@ std::string validation_reason(const std::string& error) {
     return error.empty() || error.back() == '.' ? error : error + ".";
 }
 
-// Runs the operator once per object, with the parameters that make_params gives it, as one undo step named after
-// the operator. When the operator refuses any object, it runs on none and the result is its refusal.
-template<typename MakeParams>
-OperatorResult run_on_each(OperatorRegistry& operators, std::string_view id, const std::vector<std::string>& objects,
-        const MakeParams& make_params) {
-    std::vector<OperatorParams> runs;
+using Text = std::function<std::string(std::string_view)>;
+
+struct Run {
+    std::string id;
+    OperatorParams params;
+};
+
+// The runs that give each object's property the value that make_value builds, polled, or the first refusal. A stored
+// property goes through stored_operator with "object" and parameter. A driven one goes through its driver's commit
+// operator with the time too, and without one the edit is refused.
+template<typename MakeValue>
+OperatorResult edit_runs(const OperatorRegistry& operators, const EvaluatedView& view,
+        const std::vector<std::string>& objects, std::string_view property, std::string_view parameter,
+        std::string_view stored_operator, const MakeValue& make_value, const Text& text, std::vector<Run>& runs) {
     for (const auto& object : objects) {
-        runs.push_back(make_params(object));
-        if (auto polled = operators.poll(id, runs.back()); !polled) return polled;
+        Run run{std::string(stored_operator), {{"object", object}, {std::string(parameter), make_value(object)}}};
+        if (const auto* driver = view.driver(object, property)) {
+            run.id = driver->commit_operator ? driver->commit_operator(property) : std::string();
+            if (run.id.empty()) return refused(text("The property is animated. Edit its keys instead."));
+            run.params.emplace("time", view.time());
+        }
+        if (auto polled = operators.poll(run.id, run.params); !polled) return polled;
+        runs.push_back(std::move(run));
     }
-    const auto described = operators.describe(id);
-    OperatorGroup group(operators, described ? described->title : std::string(id));
     OperatorResult result;
     result.done = true;
-    for (const auto& params : runs) {
-        auto run = operators.run(id, params);
-        if (!run && result) result = std::move(run);
+    return result;
+}
+
+// Runs every object's edit as one undo step named after the first one's operator. When any is refused, none runs and
+// the result is that refusal.
+template<typename MakeValue>
+OperatorResult edit_each(OperatorRegistry& operators, const EvaluatedView& view,
+        const std::vector<std::string>& objects, std::string_view property, std::string_view parameter,
+        std::string_view stored_operator, const MakeValue& make_value, const Text& text) {
+    std::vector<Run> runs;
+    if (auto polled = edit_runs(operators, view, objects, property, parameter, stored_operator, make_value, text, runs);
+            !polled)
+        return polled;
+    const auto described = operators.describe(runs.front().id);
+    OperatorGroup group(operators, described ? described->title : runs.front().id);
+    OperatorResult result;
+    result.done = true;
+    for (const auto& run : runs) {
+        auto ran = operators.run(run.id, run.params);
+        if (!ran && result) result = std::move(ran);
     }
     return result;
 }
@@ -113,9 +147,9 @@ std::string trimmed(std::string_view text) {
 
 }
 
-std::vector<CollectionRow> outliner_rows(const Document& document) {
+std::vector<CollectionRow> outliner_rows(const Document& document, const ObjectTypes* types) {
     std::vector<CollectionRow> rows;
-    for (const auto& object : document.objects()) {
+    for (const auto& object : shown_objects(document, types)) {
         CollectionRow row;
         row.id = object;
         row.parent = std::string(document.parent(object));
@@ -142,15 +176,15 @@ CollectionSnapshot outliner_snapshot(const Document& document) {
     return *outliner_snapshot(tree);
 }
 
-std::vector<PropertyField> property_fields(const Document& document, const Selection& selection,
+std::vector<PropertyField> property_fields(const EvaluatedView& view, const Selection& selection,
         const Translate* translate) {
-    const auto objects = present(document, selection);
+    const auto objects = present(view.document(), selection);
     if (objects.empty()) return {};
     const auto text = [translate](std::string_view english) {
         return translate && *translate ? (*translate)(english) : std::string(english);
     };
     const auto mixed = text("Mixed");
-    const auto chosen = std::find(objects.begin(), objects.end(), selection.primary);
+    const auto chosen = std::find(objects.begin(), objects.end(), selection.primary());
     const auto& primary = chosen != objects.end() ? *chosen : objects.back();
     std::vector<PropertyField> fields;
 
@@ -159,9 +193,7 @@ std::vector<PropertyField> property_fields(const Document& document, const Selec
     name.label = text("Name");
     name.kind = PropertyKind::Text;
     if (objects.size() == 1) {
-        const auto* stored = document.get(primary, object_name_property);
-        const auto* found = stored ? std::get_if<std::string>(stored) : nullptr;
-        name.draft = found ? *found : std::string();
+        name.draft = shown_value(view, primary, object_name_property, std::string());
     } else {
         name.enabled = false;
         name.placeholder = text("Multiple objects");
@@ -169,8 +201,8 @@ std::vector<PropertyField> property_fields(const Document& document, const Selec
     fields.push_back(std::move(name));
 
     std::vector<Transform> transforms;
-    for (const auto& object : objects) transforms.push_back(transform_of(document, object));
-    const auto shown = transform_of(document, primary);
+    for (const auto& object : objects) transforms.push_back(transform_of(view, object));
+    const auto shown = transform_of(view, primary);
     for (const auto& group : groups) {
         PropertyField field;
         field.id = group.id;
@@ -196,29 +228,34 @@ std::vector<PropertyField> property_fields(const Document& document, const Selec
     color.label = text("Color");
     color.kind = PropertyKind::Color;
     // Colors compare as the text the field shows, so stored values that read the same are not Mixed.
-    const auto value = format_color(color_of(document, primary));
+    const auto value = format_color(color_of(view, primary));
     const bool shared = std::all_of(objects.begin(), objects.end(),
-        [&](const std::string& object) { return format_color(color_of(document, object)) == value; });
+        [&](const std::string& object) { return format_color(color_of(view, object)) == value; });
     if (shared) color.draft = value;
     else color.placeholder = mixed;
     fields.push_back(std::move(color));
     return fields;
 }
 
-OperatorResult commit_property(OperatorRegistry& operators, const Document& document, const Selection& selection,
+OperatorResult commit_property(OperatorRegistry& operators, const EvaluatedView& view, const Selection& selection,
         std::string_view control, std::string_view draft, const Translate* translate) {
-    const auto text = [translate](std::string_view english) {
+    const Text text = [translate](std::string_view english) {
         return translate && *translate ? (*translate)(english) : std::string(english);
     };
-    const auto objects = present(document, selection);
+    const auto objects = present(view.document(), selection);
     if (objects.empty()) return refused(text("Select an object."));
-    const auto fields = property_fields(document, selection);
+    const auto fields = property_fields(view, selection);
     if (control == name_control) {
         // Disabled for several objects, so the validation refuses it.
         const auto validation = validate_property(*find_field(fields, name_control), draft);
         if (!validation) return refused(validation_reason(validation.error));
         if (trimmed(draft).empty()) return refused(text("Type a name."));
-        return operators.run(rename_object_operator, {{"object", objects.front()}, {"name", std::string(draft)}});
+        std::vector<Run> runs;
+        const auto name = [&](const std::string&) { return std::string(draft); };
+        if (auto polled = edit_runs(operators, view, {objects.front()}, object_name_property, "name",
+                rename_object_operator, name, text, runs); !polled)
+            return polled;
+        return operators.run(runs.front().id, runs.front().params);
     }
     if (control == color_control) {
         const auto validation = validate_property(*find_field(fields, color_control), draft);
@@ -226,9 +263,8 @@ OperatorResult commit_property(OperatorRegistry& operators, const Document& docu
         // The validation's value is the normalized #RRGGBBAA text, which parse_color accepts.
         const auto color = parse_color(std::get<std::string>(*validation.value));
         if (!color) return refused(text("Type a color such as #FF8000."));
-        return run_on_each(operators, set_color_operator, objects, [&](const std::string& object) {
-            return OperatorParams{{"object", object}, {"color", *color}};
-        });
+        return edit_each(operators, view, objects, object_color_property, "color", set_color_operator,
+            [&](const std::string&) { return *color; }, text);
     }
     for (const auto& group : groups) {
         for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -236,11 +272,15 @@ OperatorResult commit_property(OperatorRegistry& operators, const Document& docu
             const auto validation = validate_property(*find_field(fields, group.id), draft);
             if (!validation) return refused(validation_reason(validation.error));
             const auto value = std::get<double>(*validation.value);
-            return run_on_each(operators, set_transform_operator, objects, [&](const std::string& object) {
-                auto transform = transform_of(document, object);
-                component(transform.*group.member, axis) = value;
-                return OperatorParams{{"object", object}, {"transform", transform}};
-            });
+            // Each object's shown transform with the typed component: the stored one for a stored transform, so its
+            // other components stay as stored, and the evaluated one for a driven transform, whose commit operator
+            // keys only the components that changed.
+            return edit_each(operators, view, objects, object_transform_property, "transform",
+                set_transform_operator, [&](const std::string& object) {
+                    auto transform = transform_of(view, object);
+                    component(transform.*group.member, axis) = value;
+                    return transform;
+                }, text);
         }
     }
     return refused(text("The field does not exist."));

@@ -165,6 +165,8 @@ std::optional<DocumentValue> ParameterPrompt::typed_value(ParameterType type, st
     case ParameterType::Bool:
     case ParameterType::Vec3:
     case ParameterType::Transform:
+    case ParameterType::Ref:
+    case ParameterType::Time:
         break;
     }
     return {};

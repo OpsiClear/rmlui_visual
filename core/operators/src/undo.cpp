@@ -152,8 +152,17 @@ void UndoStack::commit(std::string label, const Change& change, std::string_view
     mergeable_ = !merge_key.empty();
 }
 
-void UndoStack::begin_group(std::string label) {
-    if (group_depth_++ == 0) group_ = Step{std::move(label), {}, {}, next_serial_++};
+void UndoStack::begin_group(std::string label, std::string_view merge_key) {
+    if (group_depth_++ > 0) return;
+    // The last step goes back into the open group, whose commits then record into it as they would into a new one.
+    if (mergeable_ && !merge_key.empty() && cursor_ == steps_.size() && !steps_.empty() &&
+            steps_.back().merge_key == merge_key) {
+        group_ = std::move(steps_.back());
+        steps_.pop_back();
+        cursor_ = steps_.size();
+        return;
+    }
+    group_ = Step{std::move(label), std::string(merge_key), {}, next_serial_++};
 }
 
 void UndoStack::end_group() {
@@ -166,6 +175,7 @@ void UndoStack::end_group() {
     mergeable_ = false;
     if (group_.segments.empty()) return;
     steps_.resize(cursor_);
+    mergeable_ = !group_.merge_key.empty();
     steps_.push_back(std::move(group_));
     group_ = Step();
     trim();

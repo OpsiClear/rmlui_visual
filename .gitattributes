@@ -1,0 +1,2 @@
+# Project fixtures are byte-exact files that tests compare with what the writer produces.
+tests/project_fixtures/*.rvis-project -text

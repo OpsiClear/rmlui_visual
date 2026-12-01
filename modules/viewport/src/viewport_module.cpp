@@ -9,12 +9,15 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace rmlui_visual {
 namespace {
@@ -37,21 +40,19 @@ void ViewportModule::attach(ModuleContext& context) {
     if (context_) throw std::logic_error("Module is already attached: viewport");
     // Attached from here on, so a detach after a failure below removes what was registered.
     context_ = &context;
-    drag_view_ = nullptr;
-    view_gesture_ = 0;
-    starts_.clear();
-    seen_revision_ = context.document.revision();
-    seen_selection_ = context.selection;
+    end_drag();
+    const auto& view = evaluated_view(context, fallback_view_);
+    view_ = &view;
+    seen_revision_ = view.revision();
+    seen_selection_revision_ = context.selection.revision();
     if (!context.gpu || !context.renderer || !context.content) return;
-    renderer_ = std::make_unique<TestSceneRenderer>(*context.gpu, context.document, context.selection, clear_color_);
+    renderer_ = std::make_unique<TestSceneRenderer>(*context.gpu, view, context.selection, clear_color_);
     // A replaced document ends the drag in progress in every view, and one still inside the click slop, so no later
     // event moves an object of the new document that reuses an ID.
     subscription_ = context.document.subscribe([this](const DocumentChange& change) {
         for (const auto& entry : views_) entry.view->invalidate();
         if (!change.replaced) return;
-        starts_.clear();
-        drag_view_ = nullptr;
-        view_gesture_ = 0;
+        end_drag();
         for (const auto& entry : views_) entry.view->end_object_drag();
     });
     add_view(viewport_view, ViewportCamera{});
@@ -64,11 +65,26 @@ void ViewportModule::detach(ModuleContext&) {
     // A view releases its texture registration and draws with the renderer, so the views go first, copies first.
     while (!views_.empty()) views_.pop_back();
     renderer_.reset();
-    starts_.clear();
-    drag_view_ = nullptr;
-    view_gesture_ = 0;
+    view_ = nullptr;
+    fallback_view_.reset();
+    end_drag();
     refusals_.clear();
     context_ = nullptr;
+}
+
+const EvaluatedView& ViewportModule::bound_view() {
+    const auto& view = evaluated_view(*context_, fallback_view_);
+    if (&view == view_) return view;
+    view_ = &view;
+    if (renderer_) renderer_->use_view(view);
+    for (const auto& entry : views_) entry.view->invalidate();
+    return view;
+}
+
+void ViewportModule::end_drag() {
+    drag_view_ = nullptr;
+    view_gesture_ = 0;
+    starts_.clear();
 }
 
 ViewportView& ViewportModule::add_view(std::string id, const ViewportCamera& camera) {
@@ -89,7 +105,9 @@ ViewportView& ViewportModule::add_view(std::string id, const ViewportCamera& cam
     descriptor.id = id;
     descriptor.title = text("Viewport");
     descriptor.default_area = ViewArea::Editor;
+    // The host may lend another view between frames, so a view that renders reads the current one.
     descriptor.on_layout = [this, raw](const Rect& bounds) {
+        if (context_) bound_view();
         raw->place(bounds, context_ && context_->frame ? context_->frame->framebuffer_scale : 1.f);
     };
     descriptor.on_visibility_changed = [raw](bool visible) {
@@ -139,11 +157,7 @@ void ViewportModule::close(const ViewportView& view) {
     const auto found = std::find_if(views_.begin(), views_.end(),
         [&](const View& entry) { return entry.view.get() == &view; });
     if (found == views_.end()) return;
-    if (drag_view_ == &view) {
-        drag_view_ = nullptr;
-        view_gesture_ = 0;
-        starts_.clear();
-    }
+    if (drag_view_ == &view) end_drag();
     // The view goes after its registration, and its destructor releases its texture registration and its pane.
     const auto closing = std::move(*found);
     views_.erase(found);
@@ -152,10 +166,11 @@ void ViewportModule::close(const ViewportView& view) {
 
 bool ViewportModule::tick(ModuleContext& context) {
     if (!context_ || views_.empty()) return false;
-    const auto revision = context.document.revision();
-    if (revision != seen_revision_ || context.selection != seen_selection_) {
+    // A view other than the last one invalidates the views, and its revision differs from every other view's.
+    const auto revision = bound_view().revision();
+    if (revision != seen_revision_ || context.selection.revision() != seen_selection_revision_) {
         seen_revision_ = revision;
-        seen_selection_ = context.selection;
+        seen_selection_revision_ = context.selection.revision();
         for (const auto& entry : views_) entry.view->invalidate();
     }
     return std::any_of(views_.begin(), views_.end(),
@@ -182,13 +197,15 @@ void ViewportModule::set_clear_color(const std::array<double, 4>& color) {
 }
 
 void ViewportModule::point(ViewportView& view, const ViewportPointer& pointer) {
+    bound_view();
     auto& selection = context_->selection;
     const auto& camera = view.camera();
     const int width = view.texture_width(), height = view.texture_height();
+    const auto revision = selection.revision();
     if (pointer.kind == ViewportPointer::Kind::Box) {
-        const auto boxed = renderer_->pick_rect(camera, width, height, pointer.box);
-        if (!pointer.shift) selection.clear();
-        for (const auto& object : boxed) selection.add(object);
+        auto boxed = renderer_->pick_rect(camera, width, height, pointer.box);
+        if (pointer.shift) selection.add_all(boxed);
+        else selection.replace(std::move(boxed));
     } else if (const auto hit = renderer_->pick(camera, width, height, pointer.x, pointer.y)) {
         if (pointer.ctrl) selection.toggle(*hit);
         else if (pointer.shift) selection.add(*hit);
@@ -196,74 +213,151 @@ void ViewportModule::point(ViewportView& view, const ViewportPointer& pointer) {
     } else if (!pointer.ctrl && !pointer.shift) {
         selection.clear();
     }
+    // The picture shows only the selection, so a pick that leaves it unchanged needs no render.
+    if (selection.revision() == revision) return;
     for (const auto& entry : views_) entry.view->invalidate();
 }
 
 void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::int64_t gesture, bool finished) {
+    auto& operators = context_->operators;
     const auto& document = context_->document;
     const auto& selection = context_->selection;
+    const auto& shown = bound_view();
+    const auto text = [this](std::string_view english) {
+        const auto* translate = context_->translate;
+        return translate && *translate ? (*translate)(english) : std::string(english);
+    };
+    // A refused or failed commit ends the drag, so its later moves neither commit nor fail again.
+    const auto refuse = [&](OperatorResult refused) {
+        refusals_.push(std::move(refused));
+        end_drag();
+        view.end_object_drag();
+    };
     if (&view != drag_view_ || gesture != view_gesture_) {
         drag_view_ = &view;
         view_gesture_ = gesture;
         gesture_ = next_gesture();
         starts_.clear();
+        // A drag keys one time: the pose it sends is the drag-start pose plus the offset, which holds at that time.
+        drag_time_ = shown.time();
         // The view measures the offset on the plane through the camera's target. World units per pixel grow with
         // the depth in front of the eye, so the primary follows the pointer on the plane through it.
         const auto& camera = view.camera();
         const auto eye = camera.eye();
-        const auto at = object_world_matrix(document, selection.primary);
+        const auto at = object_world_matrix(shown, selection.primary());
         const auto back = camera_axes(camera).back;
         const double depth = back.x * (eye.x - at[12]) + back.y * (eye.y - at[13]) + back.z * (eye.z - at[14]);
         depth_scale_ = std::max(depth, viewport_near_plane) / camera.distance;
         // The drag starts from the primary, so it moves nothing without one. Transforms are relative to the parent,
         // so an object whose ancestor is selected moves with it and is not moved again.
-        if (!selection.primary.empty()) {
-            for (const auto& object : selection.objects) {
-                if (std::any_of(selection.objects.begin(), selection.objects.end(),
+        bool left_out = false;
+        if (!selection.primary().empty()) {
+            for (const auto& object : selection.objects()) {
+                if (std::any_of(selection.objects().begin(), selection.objects().end(),
                         [&](const std::string& other) { return document.is_ancestor(other, object); }))
                     continue;
-                const auto* value = document.get(object, object_transform_property);
+                const auto* value = shown.get(object, object_transform_property);
                 const auto* transform = value ? std::get_if<Transform>(value) : nullptr;
-                const auto to_parent = inverse_linear(parent_world_matrix(document, object));
-                if (transform && to_parent) starts_.push_back({object, *transform, *to_parent});
+                const auto to_parent = inverse_linear(parent_world_matrix(shown, object));
+                if (!transform || !to_parent) continue;
+                DragStart start{object, *transform, *to_parent, set_transform_operator};
+                if (const auto* driver = shown.driver(object, object_transform_property)) {
+                    // A provider's commit_operator may throw, and the drag runs inside RmlUi's event dispatch.
+                    auto asked = run_guarded(operators, [&] {
+                        start.commit = driver->commit_operator ? driver->commit_operator(object_transform_property) :
+                            std::string();
+                        OperatorResult answered;
+                        answered.done = true;
+                        return answered;
+                    }, context_->translate);
+                    if (!asked) {
+                        refusals_.push(std::move(asked));
+                        continue;
+                    }
+                    if (start.commit.empty()) {
+                        left_out = true;
+                        continue;
+                    }
+                    start.driven = true;
+                    start.sent = start.transform;
+                }
+                starts_.push_back(std::move(start));
             }
+        }
+        if (left_out) {
+            OperatorResult refused;
+            refused.reason = text("The property is animated. Edit its keys instead.");
+            refusals_.push(std::move(refused));
         }
     }
     // An object that disappears leaves the drag, so a new object that reuses its ID stays put.
     starts_.erase(std::remove_if(starts_.begin(), starts_.end(),
         [&](const DragStart& start) { return !document.contains(start.object); }), starts_.end());
-    // Every commit of one drag shares the merge key, so the drag is one undo step however many objects it moves.
+    struct Run {
+        std::string id;
+        OperatorParams params;
+        // The drag's entry for the object, and the pose the run sends.
+        std::size_t start = 0;
+        Transform moved;
+    };
+    std::vector<Run> runs;
     const Vec3 moved_by{offset.x * depth_scale_, offset.y * depth_scale_, offset.z * depth_scale_};
-    for (const auto& start : starts_) {
+    for (std::size_t index = 0; index < starts_.size(); ++index) {
+        const auto& start = starts_[index];
         const auto& m = start.to_parent;
         auto moved = start.transform;
         auto& at = moved.translation;
         const auto& d = moved_by;
         at = {at.x + m[0] * d.x + m[1] * d.y + m[2] * d.z, at.y + m[3] * d.x + m[4] * d.y + m[5] * d.z,
             at.z + m[6] * d.x + m[7] * d.y + m[8] * d.z};
-        const auto* current = document.get(start.object, object_transform_property);
-        const auto* now = current ? std::get_if<Transform>(current) : nullptr;
-        // An unchanged transform would only add an empty undo step.
-        if (now && *now == moved) continue;
-        // The commit runs inside RmlUi's event dispatch, which an exception must not cross.
-        auto result = run_guarded(context_->operators, [&] {
-            return context_->operators.run(set_transform_operator,
-                {{"object", start.object}, {"transform", moved}, {"gesture", gesture_}});
+        // An unchanged transform would only add an empty undo step. A stored one is compared with the document's, and
+        // a driven one with the pose this drag last sent, which holds at the time the drag keys: the view shows the
+        // time now, which may have moved since the drag began.
+        if (start.driven) {
+            if (moved == start.sent) continue;
+        } else {
+            const auto* current = shown.get(start.object, object_transform_property);
+            const auto* now = current ? std::get_if<Transform>(current) : nullptr;
+            if (now && *now == moved) continue;
+        }
+        Run run{start.commit, {{"object", start.object}, {"transform", moved}}, index, moved};
+        if (start.driven) {
+            run.params.emplace("time", drag_time_);
+            const auto described = operators.describe(run.id);
+            const bool gestures = described && (!described->declared || std::any_of(described->parameters.begin(),
+                described->parameters.end(), [](const OperatorParameter& parameter) {
+                    return parameter.name == "gesture";
+                }));
+            if (gestures) run.params.emplace("gesture", gesture_);
+        } else {
+            run.params.emplace("gesture", gesture_);
+        }
+        runs.push_back(std::move(run));
+    }
+    if (!runs.empty()) {
+        // All or none: a commit that the polls refuse stops the whole move.
+        for (const auto& run : runs) {
+            if (auto polled = operators.poll(run.id, run.params); !polled) return refuse(std::move(polled));
+        }
+        // Every move of one drag is a group with the drag's key, so the drag is one undo step however many objects
+        // and operators it moves. The commits run inside RmlUi's event dispatch, which an exception must not cross.
+        const auto described = operators.describe(runs.front().id);
+        auto result = run_guarded(operators, [&] {
+            const OperatorGroup group(operators, described ? described->title : runs.front().id,
+                "viewport.drag:" + std::to_string(gesture_));
+            OperatorResult ran;
+            for (const auto& run : runs) {
+                ran = operators.run(run.id, run.params);
+                if (!ran) break;
+            }
+            return ran;
         }, context_->translate);
-        if (result) continue;
-        // A refused or failed commit ends the drag, so its later moves neither commit nor fail again.
-        refusals_.push(std::move(result));
-        drag_view_ = nullptr;
-        view_gesture_ = 0;
-        starts_.clear();
-        view.end_object_drag();
-        return;
+        if (!result) return refuse(std::move(result));
+        // A listener may have ended the drag meanwhile.
+        for (const auto& run : runs)
+            if (run.start < starts_.size()) starts_[run.start].sent = run.moved;
     }
-    if (finished) {
-        drag_view_ = nullptr;
-        view_gesture_ = 0;
-        starts_.clear();
-    }
+    if (finished) end_drag();
 }
 
 }

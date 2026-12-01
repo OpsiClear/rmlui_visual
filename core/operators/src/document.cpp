@@ -2,11 +2,17 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <exception>
+#include <functional>
+#include <map>
+#include <optional>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 
 namespace rmlui_visual {
 
@@ -19,12 +25,68 @@ int hex_digit(char c) {
     return -1;
 }
 
+bool holds_ref(const DocumentValue* value) { return value && std::holds_alternative<Ref>(*value); }
+
 int channel_byte(double value) {
     if (!(value > 0)) return 0;
     if (value >= 1) return 255;
     return static_cast<int>(std::lround(value * 255));
 }
 
+// The removals of direct children from one parent in one apply. When no other edit of the apply touches the
+// parent's children list, the list is compacted once instead of shifting once per removal, and each inverse
+// position is the one a removal at a time records: the original index less the earlier removals before it.
+struct SiblingRemovals {
+    bool pure = true;
+    std::size_t removals = 0;
+    // Built at the first removal. The keys view the parent's list, which nothing changes until compact().
+    std::unordered_map<std::string_view, std::size_t> index;
+    // A Fenwick tree over the original indices, counting the removals so far.
+    std::vector<std::size_t> counts;
+    // Views of the removed IDs in the change's edits.
+    std::unordered_set<std::string_view> removed;
+
+    // Returns the position a removal at a time would record.
+    std::size_t take(std::string_view id, const std::vector<std::string>& list) {
+        if (index.empty()) {
+            index.reserve(list.size());
+            for (std::size_t i = 0; i < list.size(); ++i) index.emplace(list[i], i);
+            counts.assign(list.size() + 1, 0);
+        }
+        const auto original = index.find(id)->second;
+        std::size_t earlier = 0;
+        for (auto i = original; i > 0; i -= i & (std::size_t(0) - i)) earlier += counts[i];
+        for (auto i = original + 1; i < counts.size(); i += i & (std::size_t(0) - i)) ++counts[i];
+        removed.insert(id);
+        return original - earlier;
+    }
+
+    void compact(std::vector<std::string>& list) {
+        list.erase(std::remove_if(list.begin(), list.end(),
+            [&](const std::string& id) { return removed.count(id) != 0; }), list.end());
+        pure = false;
+        index.clear();
+        counts.clear();
+        removed.clear();
+    }
+};
+
+}
+
+bool within_time_limit(Time time) {
+    return time.flicks >= -time_limit && time.flicks <= time_limit;
+}
+
+bool Referrer::operator==(const Referrer& other) const {
+    return object == other.object && property == other.property;
+}
+
+bool Referrer::operator!=(const Referrer& other) const { return !(*this == other); }
+
+std::size_t ReferrerHash::operator()(const Referrer& referrer) const {
+    const auto object = std::hash<std::string>()(referrer.object);
+    return object ^ (std::hash<std::string>()(referrer.property) + static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) +
+        (object << 6) + (object >> 2));
 }
 
 bool DocumentColor::operator==(const DocumentColor& other) const {
@@ -115,12 +177,15 @@ Change& Change::append(const Change& other) {
 }
 
 Document::Document(const Document& other)
-        : objects_(other.objects_), roots_(other.roots_), revision_(other.revision_) {}
+        : objects_(other.objects_), roots_(other.roots_), revision_(other.revision_), referrers_(other.referrers_) {}
 
 Document::Document(Document&& other) noexcept
-        : objects_(std::move(other.objects_)), roots_(std::move(other.roots_)), revision_(other.revision_) {
+        : objects_(std::move(other.objects_)), roots_(std::move(other.roots_)), revision_(other.revision_),
+        referrers_(std::move(other.referrers_)) {
     other.objects_.clear();
     other.roots_.clear();
+    other.referrers_.clear();
+    other.invalidate_preorder();
 }
 
 bool Document::contains(std::string_view id) const { return objects_.find(id) != objects_.end(); }
@@ -131,20 +196,24 @@ std::string_view Document::type(std::string_view id) const {
     return found->second.type;
 }
 
-std::vector<std::string> Document::objects() const {
-    std::vector<std::string> ids;
-    ids.reserve(objects_.size());
+const std::vector<std::string>& Document::preorder() const {
+    if (preorder_valid_) return preorder_;
+    preorder_.clear();
+    preorder_.reserve(objects_.size());
     std::vector<const std::string*> pending;
     for (auto it = roots_.rbegin(); it != roots_.rend(); ++it) pending.push_back(&*it);
     while (!pending.empty()) {
         const auto& id = *pending.back();
         pending.pop_back();
-        ids.push_back(id);
+        preorder_.push_back(id);
         const auto& children = objects_.find(id)->second.children;
         for (auto it = children.rbegin(); it != children.rend(); ++it) pending.push_back(&*it);
     }
-    return ids;
+    preorder_valid_ = true;
+    return preorder_;
 }
+
+std::vector<std::string> Document::objects() const { return preorder(); }
 
 std::string_view Document::parent(std::string_view id) const {
     const auto found = objects_.find(id);
@@ -182,17 +251,33 @@ const Properties& Document::properties(std::string_view id) const {
     return found->second.properties;
 }
 
+std::vector<Referrer> Document::referrers(std::string_view id) const {
+    const auto found = referrers_.find(std::string(id));
+    if (found == referrers_.end()) return {};
+    return std::vector<Referrer>(found->second.begin(), found->second.end());
+}
+
 void Document::validate(const Change& change) const {
     // Replays the structure of every edit on an overlay of the touched IDs, so each edit sees the earlier ones.
     // An entry copies its stored children only when an attach, detach or cascade needs them, so a Set on an
     // object with many children stays cheap.
     struct Overlay {
         bool exists = false;
+        // Created by this change, so none of the stored properties of the ID count.
+        bool created = false;
         bool children_loaded = false;
         std::string parent;
         std::vector<std::string> children;
     };
     std::unordered_map<std::string, Overlay> overlay;
+    // Per parent, the stored children detached before its list was loaded, so removing many siblings copies the
+    // list at most once. Made at the first such detach, because an empty map allocates on some standard libraries.
+    std::optional<std::unordered_map<std::string, std::unordered_set<std::string>>> detached;
+    const auto detached_from = [&](const std::string& parent) -> const std::unordered_set<std::string>* {
+        if (!detached) return nullptr;
+        const auto found = detached->find(parent);
+        return found == detached->end() ? nullptr : &found->second;
+    };
     const auto state = [&](const std::string& id) -> Overlay& {
         const auto found = overlay.find(id);
         if (found != overlay.end()) return found->second;
@@ -209,7 +294,14 @@ void Document::validate(const Change& change) const {
     const auto children = [&](const std::string& id) -> std::vector<std::string>& {
         auto& entry = state(id);
         if (!entry.children_loaded) {
-            entry.children = objects_.find(id)->second.children;
+            const auto& stored = objects_.find(id)->second.children;
+            if (const auto* gone = detached_from(id)) {
+                for (const auto& child : stored)
+                    if (!gone->count(child)) entry.children.push_back(child);
+                detached->erase(id);
+            } else {
+                entry.children = stored;
+            }
             entry.children_loaded = true;
         }
         return entry.children;
@@ -229,8 +321,13 @@ void Document::validate(const Change& change) const {
     const auto detach = [&](const std::string& id) {
         const auto parent = state(id).parent;
         if (parent.empty()) return;
-        auto& siblings = children(parent);
-        siblings.erase(std::find(siblings.begin(), siblings.end(), id));
+        auto& entry = state(parent);
+        if (!entry.children_loaded) {
+            if (!detached) detached.emplace();
+            (*detached)[parent].insert(id);
+            return;
+        }
+        entry.children.erase(std::find(entry.children.begin(), entry.children.end(), id));
     };
     // The depth a child of the parent would have. Every object already obeys the cap, so the walk is bounded by
     // it. A moved object must not be among the ancestors.
@@ -243,11 +340,33 @@ void Document::validate(const Change& change) const {
         }
         return depth;
     };
+    // References are judged after the replay, on the final state, so the inverse of a valid change is valid too.
+    // Per object, the final Ref of each property the change writes one to, or nothing where the last write is not
+    // a Ref but hides an earlier Ref of the change or a stored one. A Create drops what earlier edits wrote to its
+    // ID. Ordered, so a refusal names the same reference every time; made at the first such write.
+    using Written = std::map<std::string, std::optional<std::string>, std::less<>>;
+    std::optional<std::map<std::string, Written, std::less<>>> written;
+    // The removed IDs, cascades included, that have stored referrers.
+    std::vector<std::string> removed_targets;
+    const auto write = [&](const std::string& id, const std::string& property, const Ref* ref) {
+        if (!ref) {
+            bool hides = false;
+            if (written) {
+                const auto earlier = written->find(id);
+                hides = earlier != written->end() && earlier->second.count(property);
+            }
+            // An empty index means no stored Ref, so the lookup is skipped.
+            if (!hides && (referrers_.empty() || !holds_ref(get(id, property)))) return;
+        }
+        if (!written) written.emplace();
+        (*written)[id][property] = ref ? std::optional<std::string>(ref->id) : std::nullopt;
+    };
     // How many levels lie below the object, counted only up to one past the limit.
     const auto height_below = [&](const std::string& id, std::size_t limit) {
         const auto listed = [&](const std::string& member) -> const std::vector<std::string>& {
             const auto found = overlay.find(member);
-            if (found != overlay.end() && found->second.children_loaded) return found->second.children;
+            if (found != overlay.end() && (found->second.children_loaded || detached_from(member)))
+                return children(member);
             return objects_.find(member)->second.children;
         };
         std::size_t height = 0;
@@ -271,8 +390,12 @@ void Document::validate(const Change& change) const {
             require_parent(edit.parent);
             if (child_depth(edit.parent, nullptr) > document_max_depth)
                 throw std::invalid_argument("Hierarchy too deep: " + edit.id);
-            state(edit.id).exists = true;
+            auto& entry = state(edit.id);
+            entry.exists = entry.created = true;
             attach(edit.id, edit.parent);
+            if (written) written->erase(edit.id);
+            for (const auto& property : edit.properties)
+                if (const auto* ref = std::get_if<Ref>(&property.second)) write(edit.id, property.first, ref);
             break;
         }
         case Change::Kind::Remove: {
@@ -284,13 +407,20 @@ void Document::validate(const Change& change) const {
                 pending.pop_back();
                 auto& removed = children(id);
                 state(id).exists = false;
+                if (!referrers_.empty() && referrers_.count(id)) removed_targets.push_back(id);
                 pending.insert(pending.end(), removed.begin(), removed.end());
                 removed.clear();
             }
             break;
         }
         case Change::Kind::Set:
-        case Change::Kind::Unset: existing(edit.id); break;
+            existing(edit.id);
+            write(edit.id, edit.property, std::get_if<Ref>(&edit.value));
+            break;
+        case Change::Kind::Unset:
+            existing(edit.id);
+            write(edit.id, edit.property, nullptr);
+            break;
         case Change::Kind::Move: {
             existing(edit.id);
             require_parent(edit.parent);
@@ -307,10 +437,57 @@ void Document::validate(const Change& change) const {
         }
         }
     }
+
+    const auto exists_at_end = [&](const std::string& id) {
+        const auto found = overlay.find(id);
+        return found != overlay.end() ? found->second.exists : objects_.find(id) != objects_.end();
+    };
+    const auto dangling = [](const std::string& object, const std::string& property) {
+        return std::invalid_argument("Dangling reference: " + object + "." + property);
+    };
+    // Every Ref the change leaves names an object that exists. An empty ID never does.
+    if (written)
+        for (const auto& [object, properties] : *written) {
+            if (!exists_at_end(object)) continue;
+            for (const auto& [property, target] : properties)
+                if (target && !exists_at_end(*target)) throw dangling(object, property);
+        }
+    // A removed target leaves no stored Ref behind: each referrer is gone, created anew or rewritten. The refusal
+    // names the smallest dangling referrer among the stored referrers, so it does not depend on the order of the
+    // index. A Ref the change writes is judged above and may be named first.
+    const Referrer* first = nullptr;
+    for (const auto& id : removed_targets) {
+        if (exists_at_end(id)) continue;
+        for (const auto& referrer : referrers_.find(id)->second) {
+            if (!exists_at_end(referrer.object)) continue;
+            const auto touched = overlay.find(referrer.object);
+            if (touched != overlay.end() && touched->second.created) continue;
+            if (written) {
+                const auto found = written->find(referrer.object);
+                if (found != written->end() && found->second.count(referrer.property)) continue;
+            }
+            if (!first || std::tie(referrer.object, referrer.property) < std::tie(first->object, first->property))
+                first = &referrer;
+        }
+    }
+    if (first) throw dangling(first->object, first->property);
 }
 
 std::vector<std::string>& Document::siblings(const std::string& parent) {
     return parent.empty() ? roots_ : objects_.find(parent)->second.children;
+}
+
+void Document::refer(const std::string& object, const std::string& property, const DocumentValue& value) {
+    if (const auto* ref = std::get_if<Ref>(&value)) referrers_[ref->id].insert(Referrer{object, property});
+}
+
+void Document::unrefer(const std::string& object, const std::string& property, const DocumentValue& value) {
+    const auto* ref = std::get_if<Ref>(&value);
+    if (!ref) return;
+    const auto found = referrers_.find(ref->id);
+    if (found == referrers_.end()) return;
+    found->second.erase(Referrer{object, property});
+    if (found->second.empty()) referrers_.erase(found);
 }
 
 Change Document::apply(const Change& change) {
@@ -355,6 +532,23 @@ Change Document::apply(const Change& change) {
         return position;
     };
 
+    // A parent whose children list only Remove edits of its direct children touch is "pure", and its
+    // removals take the batched path once there are two of them. Any other edit of the list makes it sequential.
+    std::unordered_map<std::string, SiblingRemovals> batches;
+    const auto removes = std::count_if(change.edits().begin(), change.edits().end(),
+        [](const Change::Edit& edit) { return edit.kind == Change::Kind::Remove; });
+    if (removes > 1) {
+        for (const auto& edit : change.edits()) {
+            if (edit.kind == Change::Kind::Create || edit.kind == Change::Kind::Move) batches[edit.parent].pure = false;
+            if (edit.kind != Change::Kind::Remove && edit.kind != Change::Kind::Move) continue;
+            const auto stored = objects_.find(edit.id);
+            if (stored == objects_.end()) continue;
+            auto& batch = batches[stored->second.parent];
+            if (edit.kind == Change::Kind::Move) batch.pure = false;
+            else ++batch.removals;
+        }
+    }
+
     for (const auto& edit : change.edits()) {
         Change segment;
         switch (edit.kind) {
@@ -363,22 +557,36 @@ Change Document::apply(const Change& change) {
             insert(edit.id, edit.parent, edit.position);
             const auto created = note_object(edit.id);
             report.changes[created].created = true;
-            for (const auto& entry : edit.properties) note_property(created, entry.first);
+            for (const auto& entry : edit.properties) {
+                note_property(created, entry.first);
+                refer(edit.id, entry.first, entry.second);
+            }
             segment.remove(edit.id);
             break;
         }
         case Change::Kind::Remove: {
             // The inverse recreates the subtree in pre-order, each object at its original position.
             const auto parent = objects_.find(edit.id)->second.parent;
-            std::vector<std::pair<std::string, std::size_t>> pending{{edit.id, detach(edit.id, parent)}};
+            const auto batch = batches.empty() ? batches.end() : batches.find(parent);
+            const auto first = batch != batches.end() && batch->second.pure && batch->second.removals > 1 ?
+                batch->second.take(edit.id, siblings(parent)) : detach(edit.id, parent);
+            std::vector<std::pair<std::string, std::size_t>> pending{{edit.id, first}};
             while (!pending.empty()) {
                 const auto [id, position] = std::move(pending.back());
                 pending.pop_back();
                 auto node = objects_.extract(id);
                 auto& object = node.mapped();
+                // A removed parent's list must be compact before the inverse records its children's positions.
+                if (!batches.empty()) {
+                    const auto own = batches.find(id);
+                    if (own != batches.end() && !own->second.removed.empty()) own->second.compact(object.children);
+                }
                 const auto removed = note_object(id);
                 report.changes[removed].removed = true;
-                for (const auto& entry : object.properties) note_property(removed, entry.first);
+                for (const auto& entry : object.properties) {
+                    note_property(removed, entry.first);
+                    unrefer(id, entry.first, entry.second);
+                }
                 for (auto i = object.children.size(); i-- > 0;) pending.emplace_back(object.children[i], i);
                 segment.create_child(std::move(object.parent), id, std::move(object.type),
                     std::move(object.properties), position);
@@ -388,10 +596,15 @@ Change Document::apply(const Change& change) {
         case Change::Kind::Set: {
             auto& object = objects_.find(edit.id)->second;
             const auto old = object.properties.find(edit.property);
-            if (old == object.properties.end()) segment.unset(edit.id, edit.property);
-            else if (old->second == edit.value) break;
-            else segment.set(edit.id, edit.property, old->second);
+            if (old == object.properties.end()) {
+                segment.unset(edit.id, edit.property);
+            } else {
+                if (old->second == edit.value) break;
+                segment.set(edit.id, edit.property, old->second);
+                unrefer(edit.id, edit.property, old->second);
+            }
             object.properties.insert_or_assign(edit.property, edit.value);
+            refer(edit.id, edit.property, edit.value);
             note_property(note_object(edit.id), edit.property);
             break;
         }
@@ -399,6 +612,7 @@ Change Document::apply(const Change& change) {
             auto& object = objects_.find(edit.id)->second;
             const auto old = object.properties.find(edit.property);
             if (old == object.properties.end()) break;
+            unrefer(edit.id, edit.property, old->second);
             segment.set(edit.id, edit.property, std::move(old->second));
             object.properties.erase(old);
             note_property(note_object(edit.id), edit.property);
@@ -417,11 +631,18 @@ Change Document::apply(const Change& change) {
         }
         segments.push_back(std::move(segment));
     }
+    for (auto& entry : batches)
+        if (!entry.second.removed.empty()) entry.second.compact(siblings(entry.first));
 
     Change reverse;
     for (auto it = segments.rbegin(); it != segments.rend(); ++it) reverse.append(*it);
 
     if (!report.changes.empty()) {
+        for (const auto& entry : report.changes)
+            if (entry.created || entry.removed || entry.moved) {
+                invalidate_preorder();
+                break;
+            }
         report.revision = ++revision_;
         notify(report);
     }
@@ -434,13 +655,22 @@ void Document::replace(Document&& other) {
     if (&other != this) {
         objects_ = std::move(other.objects_);
         roots_ = std::move(other.roots_);
+        referrers_ = std::move(other.referrers_);
         other.objects_.clear();
         other.roots_.clear();
+        other.referrers_.clear();
+        other.invalidate_preorder();
     }
+    invalidate_preorder();
     DocumentChange report;
     report.revision = revision_ = std::max(revision_, other.revision_) + 1;
     report.replaced = true;
     notify(report);
+}
+
+void Document::invalidate_preorder() {
+    preorder_.clear();
+    preorder_valid_ = false;
 }
 
 void Document::notify(const DocumentChange& change) {
@@ -473,5 +703,50 @@ std::size_t Document::subscribe(std::function<void(const DocumentChange&)> liste
 }
 
 void Document::unsubscribe(std::size_t token) const { listeners_.erase(token); }
+
+// Each object taken out, first the IDs and then the referrers, walks its subtree once, and the referrers of that
+// subtree that are not out yet are taken out after it. An object walked before, whose subtree is already out, is
+// carried by the object whose walk reaches it, so only the objects nothing carries are removed by name. Every object
+// is walked once and every reference followed once, so the cost is what the change removes.
+Change remove_with_referrers(const Document& document, const std::vector<std::string>& ids) {
+    std::deque<std::string> order;
+    std::unordered_set<std::string> queued, removed, carried;
+    for (const auto& id : ids)
+        if (document.contains(id) && queued.insert(id).second) order.push_back(id);
+    const auto given = order.size();
+    std::vector<std::string_view> stack, walked;
+    for (std::size_t next = 0; next < order.size(); ++next) {
+        const auto& top = order[next];
+        if (removed.count(top)) continue;
+        walked.clear();
+        stack.assign(1, top);
+        while (!stack.empty()) {
+            const auto at = stack.back();
+            stack.pop_back();
+            if (!removed.emplace(at).second) {
+                carried.emplace(at);
+                continue;
+            }
+            if (at != top) carried.emplace(at);
+            walked.push_back(at);
+            for (const auto& child : document.children(at)) stack.push_back(child);
+        }
+        for (const auto object : walked) {
+            auto referrers = document.referrers(object);
+            std::sort(referrers.begin(), referrers.end(), [](const Referrer& left, const Referrer& right) {
+                return std::tie(left.object, left.property) < std::tie(right.object, right.property);
+            });
+            for (auto& referrer : referrers)
+                if (!removed.count(referrer.object) && queued.insert(referrer.object).second)
+                    order.push_back(std::move(referrer.object));
+        }
+    }
+    Change change;
+    for (std::size_t i = given; i < order.size(); ++i)
+        if (!carried.count(order[i])) change.remove(order[i]);
+    for (std::size_t i = 0; i < given; ++i)
+        if (!carried.count(order[i])) change.remove(order[i]);
+    return change;
+}
 
 }

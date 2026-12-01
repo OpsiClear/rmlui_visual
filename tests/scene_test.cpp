@@ -3,7 +3,10 @@
 #include "check.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <string>
+#include <vector>
 
 using namespace rmlui_visual;
 
@@ -22,13 +25,16 @@ struct Fixture {
     SceneModule scene;
 
     // With services, the module gets the action registry and the context keys, which the registry evaluates.
-    explicit Fixture(bool services = false, const Translate* translate = nullptr, bool attach = true) {
+    // A lent registry must outlive the fixture, which detaches the scene last.
+    explicit Fixture(bool services = false, const Translate* translate = nullptr, bool attach = true,
+            ObjectTypes* types = nullptr) {
         if (services) {
             context.actions = &actions;
             context.keys = &keys;
             actions.use_context_keys(&keys);
         }
         context.translate = translate;
+        context.types = types;
         if (attach) scene.attach(context);
     }
     ~Fixture() { scene.detach(context); }
@@ -180,10 +186,10 @@ void deleting_the_selection_clears_it() {
     f.operators.run(add_object_operator);
     f.selection.select("cube-1");
     f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}});
-    check(f.selection.objects == Objects({"cube-1"}) && f.selection.primary == "cube-1",
+    check(f.selection.objects() == Objects({"cube-1"}) && f.selection.primary() == "cube-1",
         "unrelated delete cleared the selection");
     f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}});
-    check(f.selection.empty() && f.selection.primary.empty(), "selection was not cleared");
+    check(f.selection.empty() && f.selection.primary().empty(), "selection was not cleared");
 }
 
 void deleting_a_selected_object_prunes_it() {
@@ -193,7 +199,7 @@ void deleting_a_selected_object_prunes_it() {
     f.selection.select("cube-2");
     f.selection.add("cube-1");
     f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}});
-    check(f.selection.objects == Objects({"cube-2"}) && f.selection.primary == "cube-2",
+    check(f.selection.objects() == Objects({"cube-2"}) && f.selection.primary() == "cube-2",
         "the selection is not cube-2 alone with cube-2 as its primary");
 }
 
@@ -231,8 +237,8 @@ void select_all_and_clear_are_actions() {
     check(f.actions.describe(select_all_action)->definition.title == "Select All" &&
         f.actions.describe(clear_selection_action)->definition.title == "Clear Selection",
         "the selection actions are misnamed");
-    check(f.actions.invoke(select_all_action) && f.selection.objects == Objects({"cube-1", "cube-2"}) &&
-        f.selection.primary == "cube-2", "Select All did not select cube-1 and cube-2 with cube-2 as the primary");
+    check(f.actions.invoke(select_all_action) && f.selection.objects() == Objects({"cube-1", "cube-2"}) &&
+        f.selection.primary() == "cube-2", "Select All did not select cube-1 and cube-2 with cube-2 as the primary");
     check(!f.scene.tick(f.context), "the scene tick asked for another frame");
     check(f.keys.get(selection_count_key) == ContextValue{2.0}, "the selection count key is not 2 after a tick");
     check(f.actions.status(clear_selection_action).enabled && f.actions.invoke(clear_selection_action) &&
@@ -437,19 +443,121 @@ void world_matrices_compose_the_ancestors() {
     Transform turned;
     turned.rotation_degrees = {90, 0, 90};
     check(maps(transform_matrix(turned), {0, 1, 0}, {0, 0, 1}), "the rotation is not Rz * Ry * Rx");
-    check(maps(object_world_matrix(f.document, "cube-3"), {0, 0, 0}, {1, 0, 0}) &&
-        parent_world_matrix(f.document, "cube-3") == identity_matrix, "a root's world matrix is not its own");
+    const EvaluatedView view(f.document);
+    check(maps(object_world_matrix(view, "cube-3"), {0, 0, 0}, {1, 0, 0}) &&
+        parent_world_matrix(view, "cube-3") == identity_matrix, "a root's world matrix is not its own");
     f.parent("cube-2", "cube-1");
     f.parent("cube-3", "cube-2");
     // cube-1 > cube-2 > cube-3, with a non-uniform scale on cube-3 and a turn on cube-2.
-    const auto world = object_world_matrix(f.document, "cube-3");
+    const auto world = object_world_matrix(view, "cube-3");
     check(maps(world, {0, 0, 0}, {1, 2, 0}) && maps(world, {1, 0, 0}, {1, 4, 0}) && maps(world, {0, 1, 0}, {0, 2, 0}),
         "cube-3's world matrix does not compose three levels");
-    check(maps(parent_world_matrix(f.document, "cube-3"), {1, 0, 0}, {1, 2, 0}) &&
-        parent_world_matrix(f.document, "cube-3") == object_world_matrix(f.document, "cube-2"),
+    check(maps(parent_world_matrix(view, "cube-3"), {1, 0, 0}, {1, 2, 0}) &&
+        parent_world_matrix(view, "cube-3") == object_world_matrix(view, "cube-2"),
         "cube-3's parent world matrix is not cube-2's world matrix");
-    check(object_world_matrix(f.document, "cube-9") == identity_matrix &&
-        parent_world_matrix(f.document, "cube-1") == identity_matrix, "an unknown object or a root is not identity");
+    check(object_world_matrix(view, "cube-9") == identity_matrix &&
+        parent_world_matrix(view, "cube-1") == identity_matrix, "an unknown object or a root is not identity");
+    const WorldMatrices worlds(view);
+    check(worlds.world("cube-3") == world && worlds.parent_world("cube-3") == parent_world_matrix(view, "cube-3") &&
+        worlds.world("cube-9") == identity_matrix && worlds.parent_world("cube-1") == identity_matrix,
+        "the cached world matrices are not the computed ones");
+}
+
+// cube-1 holds cube-2. The provider moves cube-1 to x = 3 plus the time in flicks, and counts the view's questions
+// about its revision, which the view asks on every read.
+void world_matrices_read_the_view() {
+    Fixture f;
+    f.add(2);
+    f.parent("cube-2", "cube-1");
+    int asked = 0;
+    EvaluatedView view(f.document);
+    EvaluationProvider provider;
+    provider.id = "move";
+    provider.evaluate = [](const Document&, Time time, OverrideSink& sink) {
+        Transform moved;
+        moved.translation.x = 3 + static_cast<double>(time.flicks);
+        sink.set("cube-1", object_transform_property, moved);
+    };
+    provider.revision = [&asked] {
+        ++asked;
+        return std::uint64_t(1);
+    };
+    view.add_provider(std::move(provider));
+    check(object_world_matrix(view, "cube-2")[12] == 3 && parent_world_matrix(view, "cube-2")[12] == 3,
+        "cube-2's world matrix did not read cube-1's override");
+    check(object_world_matrix(EvaluatedView(f.document), "cube-2")[12] == 0,
+        "a view without the provider read its override");
+    WorldMatrices worlds(view);
+    auto before = asked;
+    const auto first = worlds.world("cube-2");
+    const auto computed = asked - before;
+    before = asked;
+    check(worlds.world("cube-2") == first && asked - before < computed,
+        "an unchanged revision did not reuse the world matrix");
+    check(first == object_world_matrix(view, "cube-2"), "the cached world matrix is not the view's");
+    view.set_time(Time{4});
+    check(worlds.world("cube-2")[12] == 7 && worlds.parent_world("cube-2")[12] == 7,
+        "a time change left the cached world matrices stale");
+    check(f.move("cube-2", 1) && worlds.world("cube-2")[12] == 8, "a document change left the world matrix stale");
+    check(f.transform("cube-1").translation.x == 0, "reading the view wrote the override to the document");
+}
+
+// The scene's polls and writes read stored values, so the memo keys need no evaluated revision. A value shown by a
+// provider is stored when an operator writes it, and a stored value adds no step.
+void scene_operators_read_stored_values() {
+    Fixture f(true);
+    f.add(2);
+    EvaluatedView view(f.document);
+    EvaluationProvider provider;
+    provider.id = "drive";
+    provider.evaluate = [](const Document&, Time time, OverrideSink& sink) {
+        const auto t = static_cast<double>(time.flicks);
+        Transform moved;
+        moved.translation.x = 3 + t;
+        sink.set("cube-1", object_transform_property, moved);
+        sink.set("cube-1", object_color_property, DocumentColor{0.5, 0.5, t / 10, 1});
+        sink.set("cube-1", object_name_property, "Driven " + std::to_string(time.flicks));
+    };
+    view.add_provider(std::move(provider));
+    f.context.evaluated = &view;
+    // Each call reselects the same objects, so the selection's revision changes and every memoized poll recomputes:
+    // a poll that read driven values would answer differently at another time.
+    const auto statuses = [&] {
+        f.selection.clear();
+        f.selection.replace({"cube-1", "cube-2"}, "cube-2");
+        std::vector<std::string> found;
+        for (const auto id : {add_object_operator, delete_object_operator, set_transform_operator,
+                 rename_object_operator, set_parent_operator, clear_parent_operator, set_color_operator}) {
+            const auto status = f.actions.status(id);
+            found.push_back((status.enabled ? "on " : "off ") + status.disabled_reason);
+        }
+        return found;
+    };
+    const auto at_zero = statuses();
+    view.set_time(Time{5});
+    check(statuses() == at_zero, "a poll changed with the evaluated time");
+    f.context.evaluated = nullptr;
+    check(statuses() == at_zero, "a poll changed without the evaluated view");
+    f.context.evaluated = &view;
+    const auto shown = [&](std::string_view property) { return *view.get("cube-1", property); };
+    const auto transform = std::get<Transform>(shown(object_transform_property));
+    const auto color = std::get<DocumentColor>(shown(object_color_property));
+    const auto name = std::get<std::string>(shown(object_name_property));
+    const OperatorParams object{{"object", std::string("cube-1")}};
+    auto with = [&](const char* parameter, DocumentValue value) {
+        auto params = object;
+        params[parameter] = std::move(value);
+        return params;
+    };
+    check(f.operators.run(set_transform_operator, with("transform", Transform{})) && !f.undo.can_undo(),
+        "the stored transform added a step");
+    check(f.operators.run(set_transform_operator, with("transform", transform)) && f.transform("cube-1") == transform,
+        "the shown transform was not stored");
+    check(f.operators.run(set_color_operator, with("color", color)) && f.color("cube-1") == color,
+        "the shown color was not stored");
+    check(f.operators.run(rename_object_operator, with("name", name)) && f.name("cube-1") == name,
+        "the shown name was not stored");
+    check(f.undo.undo() && f.undo.undo() && f.undo.undo() && !f.undo.can_undo(), "the writes were not three steps");
 }
 
 void parent_cycle_is_disabled_with_a_reason() {
@@ -484,7 +592,7 @@ void delete_skips_selected_descendants() {
     f.selection.add("cube-2");
     // The palette's context names the primary as its item.
     ActionContext palette;
-    palette.item = f.selection.primary;
+    palette.item = std::string(f.selection.primary());
     const auto result = f.operators.run(delete_object_operator, {}, palette);
     check(result.done && f.document.objects() == Objects({"cube-3"}), "delete did not remove cube-1 and its child");
     check(f.undo.undo() && !f.undo.can_undo(), "the delete was not one undo step");
@@ -699,6 +807,197 @@ void detach_removes_the_operators() {
     check(f.actions.describe(add_object_operator) && f.operators.run(add_object_operator), "second attach failed");
 }
 
+// A poll without parameters is remembered, so a change of the selection, the document or the context item must each
+// give a new answer.
+void remembered_polls_follow_the_selection_document_and_item() {
+    Fixture f(true);
+    f.add(3);
+    const auto enabled = [&](std::string_view id, const ActionContext& context = {}) {
+        return f.actions.status(id, context).enabled;
+    };
+    // Set Color's action needs a prompt for its color to be enabled, and a palette polls it without one.
+    f.operators.set_prompt([](std::string_view, const ActionContext&) {});
+    const auto colorable = [&](const ActionContext& context = {}) { return enabled(set_color_operator, context); };
+    check(!enabled(delete_object_operator) && !enabled(set_parent_operator) && !enabled(clear_parent_operator) &&
+        !colorable(), "the polls were enabled without a selection");
+    f.selection.replace({"cube-1", "cube-2"});
+    check(enabled(delete_object_operator) && enabled(set_parent_operator) && !enabled(clear_parent_operator) &&
+        colorable(), "the polls missed the selection");
+    check(bool(f.operators.run(set_parent_operator)), "Set Parent did not run");
+    check(!enabled(set_parent_operator) && enabled(clear_parent_operator), "the polls missed the parenting");
+    check(f.undo.undo() && enabled(set_parent_operator) && !enabled(clear_parent_operator),
+        "the polls missed the undo");
+    ActionContext third;
+    third.item = "cube-3";
+    f.selection.clear();
+    check(enabled(delete_object_operator, third) && !enabled(delete_object_operator),
+        "Delete's poll missed the context item");
+    check(colorable(third) && !colorable(),
+        "Set Color's poll missed the context item");
+    check(bool(f.operators.run(delete_object_operator, {{"object", std::string("cube-3")}})) &&
+        !enabled(delete_object_operator, third), "Delete's poll missed the removal of its item");
+    check(!colorable(third), "Set Color's poll missed the removal of its item");
+    ActionContext first;
+    first.item = "cube-1";
+    check(enabled(delete_object_operator, first) && colorable(first),
+        "Delete or Set Color was disabled for cube-1");
+    f.document.replace(Document());
+    check(!enabled(delete_object_operator, first), "Delete's poll missed the replace");
+    check(!colorable(first), "Set Color's poll missed the replace");
+}
+
+// cube-1, then seq-1 holding track-1, which holds cube-2, with sequences shown and tracks hidden.
+void add_a_sequence(Fixture& f, ObjectTypes& types) {
+    Change change;
+    change.create("cube-1", cube_object_type).create("seq-1", "sequence").create_child("seq-1", "track-1", "track")
+        .create_child("track-1", "cube-2", cube_object_type);
+    f.document.apply(change);
+    types.add("sequence", {"Sequence", true});
+    types.add("track", {"Track", false});
+}
+
+void select_all_selects_shown_objects() {
+    ObjectTypes types;
+    Fixture f(true, nullptr, true, &types);
+    add_a_sequence(f, types);
+    check(f.actions.invoke(select_all_action) && f.selection.objects() == Objects({"cube-1", "seq-1"}) &&
+        f.selection.primary() == "seq-1", "Select All did not select only cube-1 and seq-1");
+    types.remove("track");
+    check(f.actions.invoke(select_all_action) &&
+        f.selection.objects() == Objects({"cube-1", "seq-1", "track-1", "cube-2"}),
+        "Select All did not follow the registry");
+}
+
+void the_scene_registers_cubes_while_attached() {
+    ObjectTypes types;
+    Fixture f(true, nullptr, true, &types);
+    const auto* cube = types.find(cube_object_type);
+    check(cube && cube->label == "Cube" && cube->outliner, "attach did not register the shown Cube type");
+    f.scene.detach(f.context);
+    check(!types.find(cube_object_type), "detach left the cube type");
+    // A taken type is a contract violation, and the failed attach leaves the host's registration alone.
+    types.add(cube_object_type, {"Box", false});
+    bool threw = false;
+    try {
+        f.scene.attach(f.context);
+    } catch (const std::invalid_argument& error) {
+        threw = std::string(error.what()) == "Duplicate object type: cube";
+    }
+    check(threw && !f.operators.describe(add_object_operator) && !f.actions.describe(select_all_action),
+        "attach over a taken cube type did not throw, or it left operators or actions");
+    check(types.find(cube_object_type)->label == "Box", "the failed attach changed the host's cube type");
+    types.remove(cube_object_type);
+    f.scene.attach(f.context);
+    check(types.find(cube_object_type)->label == "Cube", "attach after a failed attach did not register cubes");
+}
+
+// The registry filters only what the Outliner lists and Select All selects. The operators act on any object, and
+// their polls never read the registry, so a change of the registry cannot leave a remembered answer stale.
+void operators_act_on_hidden_objects() {
+    ObjectTypes types;
+    Fixture f(true, nullptr, true, &types);
+    add_a_sequence(f, types);
+    f.selection.select("track-1");
+    check(f.actions.status(delete_object_operator).enabled && f.actions.status(clear_parent_operator).enabled,
+        "the polls refused the hidden track-1");
+    types.remove("track");
+    types.add("key", {"Key", false});
+    check(f.actions.status(delete_object_operator).enabled && f.actions.status(clear_parent_operator).enabled,
+        "a registry change altered the polls");
+    // Delete carries the hidden descendants with their shown parent, and one undo brings them all back.
+    types.add("track", {"Track", false});
+    f.selection.select("seq-1");
+    check(f.actions.invoke(delete_object_operator) && f.document.objects() == Objects({"cube-1"}) &&
+        f.selection.empty(), "Delete did not remove seq-1 with its hidden descendants");
+    check(f.undo.undo() && f.document.objects() == Objects({"cube-1", "seq-1", "track-1", "cube-2"}),
+        "undo did not restore seq-1 and its hidden descendants");
+}
+
+void deleting_an_animated_cube_undoes_whole() {
+    Fixture f;
+    f.add(1);
+    f.document.apply(Change().create("seq", "sequence").create_child("seq", "chan", "channel",
+        {{"target", Ref{"cube-1"}}}));                // setup outside undo, as Fixture::add clears undo
+    f.selection.select("cube-1");
+    check(bool(f.operators.run(delete_object_operator)), "Delete refused an animated cube");
+    check(!f.document.contains("chan"), "the channel outlived its cube");
+    check(f.undo.undo() && f.document.referrers("cube-1").size() == 1, "undo");
+    check(f.undo.redo() && f.undo.undo() && f.document.contains("chan"), "redo then undo");
+}
+
+// A hidden referrer of a hidden descendant goes with the deleted parent in one step, wherever it sits, and a selected
+// referrer leaves the selection.
+void delete_takes_the_referrers_of_hidden_descendants() {
+    ObjectTypes types;
+    Fixture f(true, nullptr, true, &types);
+    types.add("key", {"Key", false});
+    types.add("channel", {"Channel", false});
+    f.add(2);
+    f.document.apply(Change().create_child("cube-1", "key-1", "key").create("seq", "sequence")
+        .create_child("seq", "chan", "channel", {{"target", Ref{"key-1"}}})
+        .create_child("cube-2", "pin", "key", {{"on", Ref{"chan"}}}));
+    f.selection.select("pin");
+    const OperatorParams cube{{"object", std::string("cube-1")}};
+    check(f.operators.poll(delete_object_operator, cube) && f.operators.run(delete_object_operator, cube),
+        "Delete refused cube-1");
+    check(f.document.objects() == Objects({"cube-2", "seq"}) && f.selection.empty(),
+        "Delete did not take the channel and the key that refers to it");
+    check(f.undo.undo() && !f.undo.can_undo() &&
+        f.document.objects() == Objects({"cube-1", "key-1", "cube-2", "pin", "seq", "chan"}),
+        "one undo did not restore everything");
+}
+
+// A scene object under a hidden parent would leave the Outliner, so Set Parent refuses a parent whose type or any
+// ancestor's type the registry hides, and its remembered poll follows the registry.
+void set_parent_refuses_a_hidden_parent() {
+    const Translate translate = [](std::string_view english) { return "x:" + std::string(english); };
+    ObjectTypes types;
+    Fixture f(true, &translate, true, &types);
+    add_a_sequence(f, types);
+    f.document.apply(Change().create("cube-3", cube_object_type));
+    const std::string hidden = "x:An object cannot go under a parent that the Outliner hides.";
+    for (const char* parent : {"track-1", "cube-2"}) {
+        check(f.operators.poll(set_parent_operator, {{"object", std::string("cube-1")},
+            {"parent", std::string(parent)}}).reason == hidden, "the poll took a hidden parent");
+        const auto refused = f.parent("cube-1", parent);
+        check(!refused && refused.reason == hidden, "Set Parent moved an object under a hidden parent");
+    }
+    check(f.document.roots() == Objects({"cube-1", "seq-1", "cube-3"}) && !f.undo.can_undo(),
+        "a refused Set Parent changed the document");
+    f.selection.replace({"cube-1", "cube-2"}, "cube-2");
+    const auto status = f.actions.status(set_parent_operator);
+    check(!status.enabled && status.disabled_reason == hidden, "Set Parent under a hidden primary is enabled");
+    types.remove("track");
+    check(f.actions.status(set_parent_operator).enabled, "the remembered poll missed the registry's change");
+    types.remove("sequence");
+    types.add("sequence", {"Sequence", false});
+    check(f.actions.status(set_parent_operator).disabled_reason == hidden,
+        "the remembered poll missed a hidden ancestor");
+    types.remove("sequence");
+    check(f.actions.invoke(set_parent_operator) && f.document.parent("cube-1") == "cube-2",
+        "Set Parent did not move cube-1 under the shown cube-2");
+    check(bool(f.parent("cube-3", "seq-1")), "Set Parent refused a shown parent");
+}
+
+// Set Parent reads ModuleContext::types when it polls and runs, as Select All does, so a registry the host lends after
+// attach hides parents too.
+void set_parent_reads_a_registry_lent_after_attach() {
+    ObjectTypes types;
+    Fixture f(true);
+    f.context.types = &types;
+    add_a_sequence(f, types);
+    const std::string hidden = "An object cannot go under a parent that the Outliner hides.";
+    const auto refused = f.parent("cube-1", "track-1");
+    check(!refused && refused.reason == hidden, "Set Parent took a hidden parent of a registry lent after attach");
+    f.selection.replace({"cube-1", "cube-2"}, "cube-2");
+    check(f.actions.status(set_parent_operator).disabled_reason == hidden,
+        "the remembered poll missed a registry lent after attach");
+    check(f.actions.invoke(select_all_action) && f.selection.objects() == Objects({"cube-1", "seq-1"}),
+        "Select All did not read the registry lent after attach");
+    f.context.types = nullptr;
+    check(bool(f.parent("cube-1", "track-1")), "Set Parent kept reading a registry the host took back");
+}
+
 }
 
 int main() {
@@ -731,9 +1030,20 @@ int main() {
         {"parenting_carries_selected_descendants", parenting_carries_selected_descendants},
         {"unknown_ids_are_refused_with_reasons", unknown_ids_are_refused_with_reasons},
         {"world_matrices_compose_the_ancestors", world_matrices_compose_the_ancestors},
+        {"world_matrices_read_the_view", world_matrices_read_the_view},
+        {"scene_operators_read_stored_values", scene_operators_read_stored_values},
         {"set_parent_stops_at_the_depth_cap", set_parent_stops_at_the_depth_cap},
         {"set_color_on_the_selection_is_one_step", set_color_on_the_selection_is_one_step},
         {"equal_color_adds_no_step", equal_color_adds_no_step},
         {"non_finite_numbers_are_refused", non_finite_numbers_are_refused},
+        {"remembered_polls_follow_the_selection_document_and_item",
+            remembered_polls_follow_the_selection_document_and_item},
+        {"select_all_selects_shown_objects", select_all_selects_shown_objects},
+        {"the_scene_registers_cubes_while_attached", the_scene_registers_cubes_while_attached},
+        {"operators_act_on_hidden_objects", operators_act_on_hidden_objects},
+        {"deleting_an_animated_cube_undoes_whole", deleting_an_animated_cube_undoes_whole},
+        {"delete_takes_the_referrers_of_hidden_descendants", delete_takes_the_referrers_of_hidden_descendants},
+        {"set_parent_refuses_a_hidden_parent", set_parent_refuses_a_hidden_parent},
+        {"set_parent_reads_a_registry_lent_after_attach", set_parent_reads_a_registry_lent_after_attach},
     });
 }

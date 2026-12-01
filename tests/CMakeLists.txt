@@ -6,6 +6,10 @@ add_executable(document_test document_test.cpp)
 target_link_libraries(document_test PRIVATE rmlui_visual::operators)
 add_test(NAME document COMMAND document_test)
 
+add_executable(evaluated_view_test evaluated_view_test.cpp)
+target_link_libraries(evaluated_view_test PRIVATE rmlui_visual::operators)
+add_test(NAME evaluated_view COMMAND evaluated_view_test)
+
 add_executable(jobs_test jobs_test.cpp)
 target_link_libraries(jobs_test PRIVATE rmlui_visual::jobs)
 add_test(NAME jobs COMMAND jobs_test)
@@ -43,9 +47,17 @@ if(RMLUI_VISUAL_BUILD_MODULES)
   target_link_libraries(inspector_test PRIVATE rmlui_visual::inspector)
   add_test(NAME inspector COMMAND inspector_test)
 
+  add_executable(scale_test scale_test.cpp)
+  target_link_libraries(scale_test PRIVATE rmlui_visual::inspector)
+  add_test(NAME scale COMMAND scale_test)
+
   add_executable(project_test project_test.cpp)
   target_link_libraries(project_test PRIVATE rmlui_visual::project)
   add_test(NAME project COMMAND project_test "${CMAKE_CURRENT_SOURCE_DIR}/project_fixtures")
+
+  add_executable(animation_test animation_test.cpp)
+  target_link_libraries(animation_test PRIVATE rmlui_visual::animation)
+  add_test(NAME animation COMMAND animation_test)
 endif()
 
 add_executable(theme_loader_test theme_loader_test.cpp)

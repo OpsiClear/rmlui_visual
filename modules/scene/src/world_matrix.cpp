@@ -3,6 +3,7 @@
 #include <cmath>
 #include <string>
 #include <variant>
+#include <vector>
 
 namespace rmlui_visual {
 
@@ -12,10 +13,10 @@ constexpr double pi = 3.14159265358979323846;
 
 double radians(double degrees) { return degrees * pi / 180; }
 
-Transform transform_of(const Document& document, std::string_view object) {
-    const auto* value = document.get(object, object_transform_property);
+Matrix4 local_matrix(const EvaluatedView& view, std::string_view object) {
+    const auto* value = view.get(object, object_transform_property);
     const auto* transform = value ? std::get_if<Transform>(value) : nullptr;
-    return transform ? *transform : Transform{};
+    return transform_matrix(transform ? *transform : Transform{});
 }
 
 }
@@ -47,15 +48,61 @@ Matrix4 matrix_product(const Matrix4& a, const Matrix4& b) {
     return product;
 }
 
-Matrix4 object_world_matrix(const Document& document, std::string_view object) {
+Matrix4 object_world_matrix(const EvaluatedView& view, std::string_view object) {
+    const auto& document = view.document();
     if (!document.contains(object)) return identity_matrix;
-    return matrix_product(parent_world_matrix(document, object), transform_matrix(transform_of(document, object)));
+    // The object and its ancestors, nearest first; document_max_depth bounds the chain.
+    std::vector<std::string_view> chain;
+    for (auto at = object; !at.empty(); at = document.parent(at)) chain.push_back(at);
+    Matrix4 world = identity_matrix;
+    for (auto at = chain.rbegin(); at != chain.rend(); ++at) world = matrix_product(world, local_matrix(view, *at));
+    return world;
 }
 
-Matrix4 parent_world_matrix(const Document& document, std::string_view object) {
+Matrix4 parent_world_matrix(const EvaluatedView& view, std::string_view object) {
+    const auto& document = view.document();
     if (!document.contains(object)) return identity_matrix;
     const auto parent = document.parent(object);
-    return parent.empty() ? identity_matrix : object_world_matrix(document, parent);
+    return parent.empty() ? identity_matrix : object_world_matrix(view, parent);
+}
+
+WorldMatrices::WorldMatrices(const EvaluatedView& view) : view_(view) {}
+
+const Matrix4& WorldMatrices::world(std::string_view object) const {
+    // The view's revision is never 0, so the first call starts from an empty cache.
+    const auto revision = view_.revision();
+    const auto& document = view_.document();
+    if (revision != revision_) {
+        // A clear keeps the buckets, so a frame that reads the same objects refills without rehashing. A table built
+        // for a far larger document, such as one before a replace, is released instead.
+        if (cache_.bucket_count() > 4 * document.size() + 1024) cache_ = {};
+        else cache_.clear();
+        revision_ = revision;
+    }
+    if (!document.contains(object)) return identity_matrix;
+    // Up to the nearest cached ancestor, then down from it, so each object is computed once per revision.
+    std::vector<std::string_view> missing;
+    std::string key;
+    const Matrix4* above = &identity_matrix;
+    for (auto at = object; !at.empty(); at = document.parent(at)) {
+        key.assign(at.data(), at.size());
+        const auto found = cache_.find(key);
+        if (found != cache_.end()) {
+            above = &found->second;
+            break;
+        }
+        missing.push_back(at);
+    }
+    for (auto at = missing.rbegin(); at != missing.rend(); ++at)
+        above = &cache_.emplace(std::string(*at), matrix_product(*above, local_matrix(view_, *at))).first->second;
+    return *above;
+}
+
+Matrix4 WorldMatrices::parent_world(std::string_view object) const {
+    const auto& document = view_.document();
+    if (!document.contains(object)) return identity_matrix;
+    const auto parent = document.parent(object);
+    return parent.empty() ? identity_matrix : world(parent);
 }
 
 }
