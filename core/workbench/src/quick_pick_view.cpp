@@ -330,7 +330,9 @@ bool QuickPickView::refresh() {
         if (multiple()) contents += "<span class=\"quick-pick-check\" />";
         if (menu()) contents += std::string("<span class=\"menu-check\">") + (item.checked ? label_markup("$(check)") : "") + "</span>";
         contents += "<span class=\"quick-pick-label\">";
-        if (!item.category.empty()) contents += "<span class=\"quick-pick-category\">" + escaped(item.category) + " · </span>";
+        // A menu's categories only group its rows: a change of category draws a separator.
+        if (!item.category.empty() && !menu())
+            contents += "<span class=\"quick-pick-category\">" + escaped(item.category) + " · </span>";
         const std::string_view title = item.title;
         const auto escaped_inline = [](std::string_view fragment, bool after_tag, bool before_tag) {
             std::string out;
@@ -494,7 +496,7 @@ Rect QuickPickView::present(const Frame& frame, std::string_view theme_sheet, Co
         }
         float width = metric("--size-menu-min");
         for (const auto& item : items_) {
-            const auto label = item.category.empty() ? item.title : item.category + " · " + item.title;
+            const auto& label = item.title;
             float ink = Rml::ElementUtilities::GetStringWidth(surface_, label) / ratio_;
             if (!item.shortcut.empty())
                 ink += Rml::ElementUtilities::GetStringWidth(surface_, item.shortcut) / ratio_ + metric("--space-4");
@@ -701,7 +703,7 @@ void QuickPickView::describe_accessibility(AccessibilityFrame& frame) const {
         const auto index = model_.results()[i];
         const auto& item = items_[index];
         auto& row = frame.controls.emplace_back(list + "/" + item.id, parent,
-            item.category.empty() ? strip_icons(item.title) : item.category + " · " + strip_icons(item.title),
+            item.category.empty() || menu() ? strip_icons(item.title) : item.category + " · " + strip_icons(item.title),
             menu() ? AccessibleRole::MenuItem : multiple() ? AccessibleRole::CheckBox : AccessibleRole::ListItem,
             intersect(element_rect(rows_[i], ratio_), clip));
         row.enabled = item.enabled;

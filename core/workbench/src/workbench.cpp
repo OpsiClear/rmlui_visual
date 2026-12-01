@@ -515,7 +515,8 @@ struct HeaderMount {
             changed |= set_px(buttons[1], "width", right);
             return changed;
         }
-        if (!compact) {
+        // A part's title row always fits on one line, omitting the tabs its view menu then lists.
+        if (!compact && !root->IsClassSet("part-title")) {
             for (std::size_t i = 0; i < buttons.size(); ++i) {
                 const auto [ideal, margin] = width(i);
                 changed |= set_px(buttons[i], "width", std::max(1.f, std::min(available - margin, ideal)));
@@ -947,10 +948,23 @@ struct Workbench::Impl final : Rml::EventListener {
             self.open_quick_pick({anchor->title, {}, QuickPickPresentation::Menu});
             view_menu = ViewMenu{std::string(mount), picker_session};
         }
+        // The tabs the row omits come first, containers before views, so every one stays reachable. A menu shows a
+        // category change as a separator, never as text.
         std::vector<CommandContribution> entries;
-        entries.reserve(header.menu.size());
+        entries.reserve(header.items.size() + header.menu.size());
+        for (const bool containers : {true, false})
+            for (std::size_t i = 0; i < header.items.size(); ++i) {
+                const auto& item = header.items[i];
+                const bool tab = containers ? !item.container_tab().empty() :
+                    !item.view_tab().empty() && !item.stack_section();
+                if (!tab || !header.buttons[i]->IsClassSet("overflowed")) continue;
+                CommandContribution entry{item.id, item.title, "tabs", {}, item.enabled};
+                entry.checked = item.selected;
+                entries.push_back(entry);
+            }
+        const std::string_view group = entries.empty() ? std::string_view{} : "actions";
         for (const auto& item : header.menu) {
-            CommandContribution entry{item.id, item.title, {}, {}, item.enabled};
+            CommandContribution entry{item.id, item.title, group, {}, item.enabled};
             entry.disabled_reason = item.disabled_reason;
             entry.checked = item.selected;
             entries.push_back(entry);

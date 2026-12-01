@@ -1363,11 +1363,18 @@ void verify(Workbench& workbench, Notes& notes) {
     frame.scale = 2;
     present();
     click(Action::Menu, "notes.outline");
-    // The title row keeps the selected tab readable, and the popup fits the window, scrolling its later entries.
-    const auto library = workbench.bounds(view_header_id(Action::Container, "notes.library"));
+    // The title row keeps the selected view's tab readable, and the popup fits the window, scrolling its later
+    // entries. It lists the tabs the row omits first, containers before views.
+    const auto selected_tab = workbench.bounds(view_header_id(Action::View, "notes.outline"));
     const auto collapse = view_header_id(Action::Collapse, "notes.outline");
-    const auto menu_box = workbench.quick_pick_bounds(collapse);
-    check(library.width > 80 && workbench.bounds(collapse).height == 0 && menu_box.height > 0 && menu_box.x >= 0 &&
+    std::string first_entry;
+    for (const bool containers : {true, false})
+        for (const auto& item : notes.header.items())
+            if (first_entry.empty() && (containers ? !item.container_tab().empty() : !item.view_tab().empty()) &&
+                    workbench.bounds(item.id).width == 0)
+                first_entry = item.id;
+    const auto menu_box = workbench.quick_pick_bounds(first_entry.empty() ? collapse : first_entry);
+    check(selected_tab.width > 80 && workbench.bounds(collapse).height == 0 && menu_box.height > 0 && menu_box.x >= 0 &&
         menu_box.x + menu_box.width <= 350 && menu_box.y + menu_box.height <= 300,
         "The view menu popup must keep its entries and the header's labels readable at 200% scale");
     workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});

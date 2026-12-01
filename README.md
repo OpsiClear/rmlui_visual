@@ -340,6 +340,16 @@ other pickers. A choice reaches `take_view_commands()` as its entry's ID and a d
 in place. Choosing an entry closes the menu. One menu is open at a time: when another picker holds the Quick Pick, the
 header queues its Menu ID once, which closes its menu.
 
+A title row always fits on one line, whatever the `compact` argument. When its tabs do not fit, it omits them, and the
+view menu lists the omitted container tabs and then the omitted view tabs, with a check on the selected one, above a
+separator and its own entries. Choosing one reaches `take_view_commands()` as that tab's ID. The Menu button always
+stays in the row.
+
+Compatibility: the view menu is a modal Quick Pick. A host that places view headers must route Quick Pick input and
+render the Quick Pick, as a host that calls `place_view_menu()` already does. While `quick_pick_open()` is true, pass
+the frame's pointer and keys to `input_quick_pick()` (`GlfwInput` does this), call `render_quick_pick()` after
+`render()`, and drain `take_view_commands()` each frame. Without that routing the menu cannot be seen or closed.
+
 A glyph or label written as `$(name)` draws that Material Symbols icon: a glyph must be exactly one token, and a label may
 mix tokens with text (unknown names in a label stay literal; an unknown glyph name throws `std::invalid_argument`).
 In a host `DocumentFiles` document, write each control element empty: the workbench renders its `Control::glyph` into

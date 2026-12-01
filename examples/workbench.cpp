@@ -898,7 +898,8 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
     double step = 0;
     for (const char* id : {"sideBar.background", "panel.background", "panelTitle.activeBorder",
              "activityBarTop.activeBorder", "sideBarSectionHeader.border", "editorGroupHeader.tabsBorder",
-             "editorGroupHeader.tabsBackground", "tab.activeBackground", "tab.inactiveBackground"}) {
+             "editorGroupHeader.tabsBackground", "tab.activeBackground", "tab.inactiveBackground",
+             "tab.activeBorderTop"}) {
         distinct[id] = ThemeColor{40 + 12 * step, 200 - 10 * step, 70 + 8 * step, 1};
         ++step;
     }
@@ -968,6 +969,8 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
         "The panel tab's underline is not inset");
     expect(frame, selected.x + 4, selected.y + selected.height * .5f, "panel.background",
         "The selected panel tab draws a fill");
+    expect(frame, selected.x + selected.width * .5f, selected.y + .5f, "panel.background",
+        "The selected panel tab draws an editor tab's top border");
     expect(frame, row.x + row.width * .6f, row.y + 3, "panel.background", "A panel title row does not draw panel.background");
 
     // The view menu opens as a popup under its button; its entries never join the row.
@@ -1085,6 +1088,116 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
     workbench.hide_view_header("panel");
     check_no_messages();
     std::puts("Title rows, icon and panel tabs, section headers, the view menu popup and strip lines drew as VS Code's");
+}
+
+// A title row too narrow for its tabs keeps every container and view reachable: the view menu lists the omitted tabs
+// first, so a keyboard or pointer user can still select each one. The Menu button always stays inside the row.
+void verify_narrow_title_rows(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto options = check_options(font);
+    const std::vector<ControlState> states(options.controls.size());
+    Workbench workbench(window, std::move(options));
+    workbench.update(Frame{900, 600}, states);
+    ViewLayout layout(std::vector<ViewContribution>{});
+    for (const char* id : {"files", "search", "debug"}) {
+        layout.add_container(id, ViewArea::PrimarySideBar, std::string(id) + " container");
+        layout.add_view({std::string(id) + "-view", ViewArea::PrimarySideBar, true, std::string(id) + " view"}, id);
+    }
+    layout.add_container("tabs", ViewArea::Panel, "Tabs");
+    for (const char* id : {"one", "two", "three", "four"})
+        layout.add_view({id, ViewArea::Panel, true, std::string("Panel view ") + id}, "tabs");
+    layout.reveal("files-view");
+    layout.reveal("one");
+    layout.set_activity_bar_position(ActivityBarPosition::Top);
+    ViewHeader primary(layout, ViewArea::PrimarySideBar), panel(layout, ViewArea::Panel);
+    primary.use_container_glyphs([](std::string_view id) {
+        return std::string(id == "files" ? "$(folder)" : id == "search" ? "$(search)" : "$(bug_report)");
+    });
+    struct Region { ViewHeader& header; const char* mount; ViewArea area; float y, width; };
+    // Each step selects one container or view through its tab when the tab shows, and through the menu otherwise.
+    const auto reach = [&](const Region& region, std::string_view item, bool keyboard) {
+        const auto place = [&] {
+            workbench.place_view_header(region.header.present(), 40, region.y, region.width, 300, region.mount, true,
+                region.area);
+        };
+        const auto dispatch = [&] {
+            for (const auto& command : workbench.take_view_commands(region.mount)) region.header.invoke(command);
+            place();
+        };
+        const auto press = [&](const std::string& control) {
+            if (keyboard) {
+                check(workbench.focus_control(control), "A title row control took no keyboard focus");
+                Input enter;
+                enter.enter = true;
+                workbench.input(enter);
+            } else {
+                const auto box = workbench.bounds(control);
+                workbench.input({box.x + box.width * .5f, box.y + box.height * .5f, 0, true});
+                workbench.input({box.x + box.width * .5f, box.y + box.height * .5f, 0, false, true});
+            }
+            dispatch();
+        };
+        place();
+        const auto control = view_mount_control_id(region.mount, std::string(item));
+        if (workbench.bounds(control).width > 0) return press(control);
+        // The menu lists the omitted container tabs, then the omitted view tabs, before its own entries.
+        std::vector<std::string> omitted;
+        for (const bool containers : {true, false})
+            for (const auto& entry : region.header.items())
+                if ((containers ? !entry.container_tab().empty() : !entry.view_tab().empty()) &&
+                        workbench.bounds(view_mount_control_id(region.mount, entry.id)).width == 0)
+                    omitted.push_back(entry.id);
+        const auto menu = std::find_if(region.header.items().begin(), region.header.items().end(),
+            [](const auto& entry) { return entry.is_menu(); });
+        check(menu != region.header.items().end(), "The title row has no view menu");
+        const auto menu_control = view_mount_control_id(region.mount, menu->id);
+        const auto row = workbench.view_header_bounds(region.mount), button = workbench.bounds(menu_control);
+        check(button.width > 0 && button.x + button.width <= row.x + row.width + .5f, "The view menu left its row");
+        press(menu_control);
+        const auto entry = workbench.quick_pick_bounds(item);
+        check(workbench.quick_pick_open() && entry.height > 0, "An omitted tab is missing from the view menu");
+        if (keyboard) {
+            const auto at = std::find(omitted.begin(), omitted.end(), item);
+            std::vector<QuickPickKey> keys(static_cast<std::size_t>(at - omitted.begin()), QuickPickKey::Down);
+            keys.push_back(QuickPickKey::Accept);
+            workbench.input_quick_pick({{}, {}, keys});
+        } else {
+            workbench.input_quick_pick({{entry.x + entry.width * .5f, entry.y + entry.height * .5f, 0, true}});
+            workbench.input_quick_pick({{entry.x + entry.width * .5f, entry.y + entry.height * .5f, 0, false, true}});
+        }
+        dispatch();
+        check(!workbench.quick_pick_open(), "Choosing an omitted tab left the view menu open");
+    };
+    const Region top{primary, "primary", ViewArea::PrimarySideBar, 40, 80};
+    const Region tabs{panel, "panel", ViewArea::Panel, 200, 200};
+    for (const bool keyboard : {true, false}) {
+        for (const char* id : {"debug", "search", "files"}) {
+            reach(top, view_header_id(ViewHeaderAction::Container, id), keyboard);
+            check(layout.selected_container(ViewArea::PrimarySideBar) == id,
+                "A container in a narrow title row is unreachable");
+        }
+        for (const char* id : {"four", "two", "three", "one"}) {
+            reach(tabs, view_header_id(ViewHeaderAction::View, id), keyboard);
+            check(layout.selected(ViewArea::Panel) == id, "A view tab in a narrow title row is unreachable");
+        }
+    }
+    // The menu lists the omitted tabs apart from its own entries, and checks the selected one.
+    workbench.place_view_header(panel.present(), 40, 200, 200, 300, "panel", true, ViewArea::Panel);
+    check(panel.invoke(view_header_id(ViewHeaderAction::Menu, "one")), "The panel's view menu did not open");
+    workbench.place_view_header(panel.present(), 40, 200, 200, 300, "panel", true, ViewArea::Panel);
+    check(workbench.quick_pick_bounds(view_header_id(ViewHeaderAction::Collapse, "one"), QuickPickPart::Separator)
+        .height > 0, "The view menu does not separate the omitted tabs from its entries");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    for (const auto& command : workbench.take_view_commands("panel")) panel.invoke(command);
+
+    // A host that keeps compact = false gets the same fitted row: the menu stays inside it.
+    workbench.place_view_header(panel.present(), 40, 400, 200, 300, "loose", false, ViewArea::Panel);
+    const auto loose = workbench.view_header_bounds("loose");
+    const auto loose_menu = workbench.bounds(view_mount_control_id("loose",
+        view_header_id(ViewHeaderAction::Menu, "one")));
+    check(loose.height == 35 && loose_menu.width > 0 && loose_menu.x + loose_menu.width <= loose.x + loose.width + .5f,
+        "A non-compact title row pushed its view menu out of the row");
+    check_no_messages();
+    std::puts("Narrow title rows kept every container and view reachable by keyboard and pointer through the view menu");
 }
 
 // High-contrast themes outline the selected item in contrastActiveBorder instead of filling it, as VS Code's do. A
@@ -1930,6 +2043,7 @@ int main(int argc, char** argv) {
             verify_activity_badges(window.get(), font);
             verify_part_colors(window.get(), font);
             verify_title_rows(window.get(), font);
+            verify_narrow_title_rows(window.get(), font);
             verify_contrast_outlines(window.get(), font);
             verify_custom_backend(window.get(), font);
             verify_icons(window.get(), font);

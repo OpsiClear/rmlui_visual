@@ -31,7 +31,7 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
 .workbench-view-header.compact .view-menu { text-align: center; }
 .workbench-view-header .view-header-spacer { display: none; }
 .workbench-view-header.compact .view-header-spacer { display: block; flex: 1; min-width: 0; pointer-events: none; }
-/* A tab is a control-height button whose indicator-width top border carries the selection. */
+/* A header button is header-high. An editor tab's indicator-width top border carries its selection. */
 .workbench-view-header button { display: block; width: auto; height: var(--size-header); max-width: 100%;
     box-sizing: border-box; flex-shrink: 0; line-height: var(--line-tab); padding: 0 var(--space-3);
     font-size: var(--font-body); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -39,8 +39,6 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
     border: var(--border-width) transparent; border-top-width: var(--border-indicator); border-radius: 0;
     cursor: pointer; pointer-events: auto; tab-index: auto; }
 .workbench-view-header button:hover { background-color: var(--vscode-toolbar-hoverBackground); }
-.workbench-view-header button.view-tab.selected { background-color: var(--vscode-tab-activeBackground);
-    border-top-color: var(--vscode-tab-activeBorderTop); }
 /* The bottom borders of the tabs and the strip's spacer draw editorGroupHeader.tabsBorder inside the strip. */
 .workbench-view-header button.editor-tab { color: var(--vscode-tab-inactiveForeground);
     background-color: var(--vscode-tab-inactiveBackground); padding: 0 var(--space-2) 0 var(--space-tab);
@@ -68,6 +66,7 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
    actions, 22 px each and 4 px apart. */
 .workbench-view-header.part-title .view-header-row { flex-wrap: nowrap; overflow: hidden; height: var(--size-header);
     padding: 0 var(--space-3); box-sizing: border-box; }
+.workbench-view-header.part-title .overflowed { display: none; }
 .workbench-view-header.part-title .view-header-spacer { display: block; flex: 1; min-width: 0; pointer-events: none; }
 .workbench-view-header.part-title button.view-command, .workbench-view-header.part-title button.view-menu {
     margin: 0 0 0 var(--space-2); }
