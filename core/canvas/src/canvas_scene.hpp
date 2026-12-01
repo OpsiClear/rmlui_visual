@@ -240,6 +240,8 @@ public:
     bool selected(std::string_view id) const;
     // The widget items whose content bounds meet the rectangle, in drawing order.
     std::vector<const CanvasItem*> widget_items(const ContentRect& rect) const;
+    // Whether any layer holds a widget item.
+    bool has_widget_items() const;
     const NeighbourOrder& neighbour_order() const;
     std::optional<std::string> neighbour(std::string_view from, CanvasKey direction, const CanvasView& view) const;
 };

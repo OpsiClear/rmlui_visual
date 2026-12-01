@@ -52,6 +52,7 @@ void Canvas::Impl::render() {
     scene.render(*element, view, stats, id);
     for (const auto& [item, container] : widgets)
         if (container) ++stats.widgets;
+    follow_layout();
 }
 
 // The press in progress ends with a cancelled Up, which take_events() still returns; nothing is queued afterwards.

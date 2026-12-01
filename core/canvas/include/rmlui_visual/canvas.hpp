@@ -242,8 +242,9 @@ public:
     // that leaves the builder, that one included, stays in the canvas: it removes the container it was building, logs
     // one RmlUi error "Canvas widget builder failed: <item id>: <what>" ("unknown exception" for one that is not a
     // std::exception), places the other widgets, and builds that item again only after the layer holding it is
-    // replaced or the builder changes. Containers follow the content box as of the last layout, so a frame that
-    // resizes or moves the canvas places them where it was, and the next frame corrects them.
+    // replaced or the builder changes. The update places containers with the content box of the last layout, so when
+    // a frame's layout moves or resizes the canvas, or the dp ratio changes, the canvas asks its context for another
+    // update (RequestNextUpdate(0)) as it draws, and the next frame puts them on their items.
     void set_widget_builder(std::function<void(const CanvasItem& item, Rml::Element& container)> builder);
 
     // Publishes the canvas in the host's AccessibilityFrame, which the host passes to

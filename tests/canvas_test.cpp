@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -2513,6 +2514,48 @@ void widget_follows_its_item_while_panning() {
     }
 }
 
+// Containers are placed before the context's layout, so a layout that moves or resizes the canvas makes the canvas ask
+// for the update that places them, and a host that waits for events draws them on their items one frame later.
+void widgets_follow_a_layout_move() {
+    CanvasHarness h(1, 640, 400);
+    fill_body(h);
+    auto* spacer = h.body().AppendChild(h.body().GetOwnerDocument()->CreateElement("div"));
+    spacer->SetProperty("display", "block");
+    spacer->SetProperty("height", "0px");
+    Canvas canvas(h.body(), "c");
+    canvas.element()->SetProperty("width", "300px");
+    canvas.element()->SetProperty("height", "200px");
+    // "far" lies past the visible area of the 300 px canvas and inside that of the 600 px one.
+    canvas.set_layer("a", 0, layer_of({widget_item("near", 100, 50, 180, 80), widget_item("far", 500, 50, 560, 80)}));
+    std::map<std::string, Rml::Element*> containers;
+    canvas.set_widget_builder([&](const CanvasItem& item, Rml::Element& container) {
+        containers[item.id] = &container;
+    });
+    const auto on_item = [&](const std::string& id, double x0, double y0, double x1, double y1) {
+        const auto found = containers.find(id);
+        if (found == containers.end()) return false;
+        const auto content = canvas.element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+        const double base_x = std::round(content.x), base_y = std::round(content.y);
+        const auto offset = found->second->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const auto size = found->second->GetBox().GetSize(Rml::BoxArea::Border);
+        return close(offset.x, x0 + base_x) && close(offset.y, y0 + base_y) && close(size.x, x1 - x0) &&
+            close(size.y, y1 - y0);
+    };
+    h.frame();
+    h.frame();
+    check(on_item("near", 100, 50, 180, 80) && containers.count("far") == 0 &&
+        h.context().GetNextUpdateDelay() > 0, "the still canvas did not place its widget or asked for an update");
+    spacer->SetProperty("height", "37.5px");
+    canvas.element()->SetProperty("width", "600px");
+    h.frame();
+    check(h.context().GetNextUpdateDelay() == 0, "the moved canvas did not ask for the update that places its widgets");
+    h.frame();
+    check(on_item("near", 100, 50, 180, 80) && on_item("far", 500, 50, 560, 80),
+        "the update after the move did not put the containers on their items");
+    check(h.context().GetNextUpdateDelay() > 0, "the canvas asked for another update after placing its widgets");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
 void focused_widget_survives_culling() {
     CanvasHarness h(1, 640, 400);
     Canvas canvas(h.body(), "c");
@@ -3354,6 +3397,7 @@ int main() {
         {"neighbour_steps_cost_the_row", neighbour_steps_cost_the_row},
         {"widgets_exist_only_for_visible_items", widgets_exist_only_for_visible_items},
         {"widget_follows_its_item_while_panning", widget_follows_its_item_while_panning},
+        {"widgets_follow_a_layout_move", widgets_follow_a_layout_move},
         {"focused_widget_survives_culling", focused_widget_survives_culling},
         {"mouse_down_on_a_widget_is_not_a_canvas_press", mouse_down_on_a_widget_is_not_a_canvas_press},
         {"visible_named_items_are_published", visible_named_items_are_published},

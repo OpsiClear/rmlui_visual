@@ -2247,10 +2247,13 @@ element over an item, such as a text field. The canvas calls the builder when
 the item becomes visible, with a container div placed over the item's pixels,
 and removes the container when the item leaves the visible area, unless the
 container holds focus, and when the item goes. The canvas places the
-containers during the context's update, so call nothing per frame. They follow
-the content box of the last layout, so a frame that moves or resizes the
-canvas places them one frame late. The builder may not call `set_layer()`,
-`remove_layer()` or `set_widget_builder()`, which then throw
+containers during the context's update, so call nothing per frame. The update
+uses the content box of the last layout, so when a frame's layout moves or
+resizes the canvas, or the dp ratio changes, the canvas asks its context for
+another update as it draws, and the next frame puts the containers on their
+items. A host that waits for events reads the content context's
+`GetNextUpdateDelay()` and draws that frame. The builder may not call
+`set_layer()`, `remove_layer()` or `set_widget_builder()`, which then throw
 `std::logic_error`, and may not destroy the canvas. An exception that leaves
 the builder is logged once as an RmlUi error with the item's ID, and the item
 is built again only after its layer is replaced or the builder changes.

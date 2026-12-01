@@ -45,6 +45,19 @@ public:
 // Creates an <rvis-canvas> element for parent.
 Rml::ElementPtr create_canvas_element(Rml::Element& parent);
 
+// The canvas's content box offset and size in framebuffer pixels, and its context's dp ratio.
+struct CanvasLayoutBox {
+    Rml::Vector2f offset, size;
+    float ratio = 0;
+
+    bool operator==(const CanvasLayoutBox& other) const {
+        return offset == other.offset && size == other.size && ratio == other.ratio;
+    }
+    bool operator!=(const CanvasLayoutBox& other) const { return !(*this == other); }
+};
+
+CanvasLayoutBox canvas_layout_box(Rml::Element& element);
+
 // The press in progress, from its Down to its Up.
 struct CanvasPress {
     bool active = false;
@@ -76,6 +89,8 @@ struct Canvas::Impl {
     std::map<std::string, Rml::ObserverPtr<Rml::Element>, std::less<>> widgets;
     // The items whose build threw, with the layer that held them, built again once their layer or the builder changes.
     std::map<std::string, CanvasLayer, std::less<>> failed_widgets;
+    // The layout update_widgets() last placed the containers with.
+    CanvasLayoutBox widgets_placed;
     // Set while the widget builder runs, which may not change the canvas.
     bool building = false;
     // The item of the last single Click, which a double click must repeat.
@@ -110,6 +125,9 @@ struct Canvas::Impl {
     // canvas_widgets.cpp
     // Adds, removes and places the widget containers for this frame's view, before the context's layout.
     void update_widgets();
+    // After drawing: asks the context for another update when the layout moved or resized the canvas, or the dp ratio
+    // changed, since update_widgets() placed the containers.
+    void follow_layout();
     CanvasPoint view_point(CanvasPoint framebuffer) const;
     double slop_px() const;
     CanvasEvent pointer_event(CanvasEventType type, CanvasPoint point, const Rml::Event& event) const;

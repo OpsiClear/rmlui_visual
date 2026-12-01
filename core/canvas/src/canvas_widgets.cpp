@@ -62,6 +62,18 @@ std::vector<const CanvasItem*> CanvasScene::widget_items(const ContentRect& rect
     return out;
 }
 
+bool CanvasScene::has_widget_items() const {
+    for (const auto& [name, layer] : layers_)
+        if (!layer.widgets.empty()) return true;
+    return false;
+}
+
+CanvasLayoutBox canvas_layout_box(Rml::Element& element) {
+    const auto* context = element.GetContext();
+    return {element.GetAbsoluteOffset(Rml::BoxArea::Content), element.GetBox().GetSize(Rml::BoxArea::Content),
+        context ? context->GetDensityIndependentPixelRatio() : 0.f};
+}
+
 // Runs in the canvas element's OnUpdate, before RmlUi lays the frame out, so the containers move with the view that
 // frame draws. The visible area is the one tiles use: the clip grown by canvas_cull_margin.
 void Canvas::Impl::update_widgets() {
@@ -73,6 +85,7 @@ void Canvas::Impl::update_widgets() {
         else failed = failed_widgets.erase(failed);
     }
     if (!widget_builder && widgets.empty()) return;
+    widgets_placed = canvas_layout_box(*element);
     const auto at = canvas_placement(*element, view);
     std::vector<const CanvasItem*> shown;
     if (at && widget_builder && at->clip.Width() > 0 && at->clip.Height() > 0) {
@@ -105,6 +118,14 @@ void Canvas::Impl::update_widgets() {
         const auto* item = scene.find(id);
         if (auto* placed = container.get(); placed && item) place(*placed, *element, scene.item_box(*at, *item));
     }
+}
+
+// The layout runs after the context's update placed the containers, so a host that waits for events would leave them
+// where the canvas was until something else asked for an update.
+void Canvas::Impl::follow_layout() {
+    if (widgets.empty() && !(widget_builder && scene.has_widget_items())) return;
+    auto* context = element->GetContext();
+    if (context && canvas_layout_box(*element) != widgets_placed) context->RequestNextUpdate(0);
 }
 
 // A builder's exception stays in the canvas, so the context's update goes on and places the other widgets. The item
