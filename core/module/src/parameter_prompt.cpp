@@ -88,32 +88,61 @@ bool ParameterPrompt::begin(std::string_view id, const ActionContext& context) {
     cancel();
     const auto described = operators_.describe(id);
     if (!described || !described->declared) return false;
-    std::vector<OperatorParameter> questions;
+    std::vector<PromptQuestion> questions;
     for (const auto& parameter : described->parameters) {
         if (!parameter.required || parameter.initial) continue;
         if (!is_promptable(parameter.type)) return false;
-        questions.push_back(parameter);
+        questions.push_back({parameter, {}, {}});
     }
     if (questions.empty()) return false;
     id_ = std::string(id);
     context_ = context;
     questions_ = std::move(questions);
     active_ = true;
-    ask();
+    show_question();
+    return true;
+}
+
+bool ParameterPrompt::ask(std::vector<PromptQuestion> questions, std::function<void(const OperatorParams&)> accept,
+        std::function<void()> cancel) {
+    this->cancel();
+    if (!accept || questions.empty()) return false;
+    for (const auto& question : questions)
+        if (!question.parameter.required || !is_promptable(question.parameter.type)) return false;
+    questions_ = std::move(questions);
+    accepted_ = std::move(accept);
+    cancelled_ = std::move(cancel);
+    active_ = true;
+    show_question();
     return true;
 }
 
 bool ParameterPrompt::active() const { return active_; }
 
-void ParameterPrompt::ask() {
-    placeholder_ = text(questions_[current_].description);
+std::string_view ParameterPrompt::query() const {
+    return active_ ? std::string_view(questions_[current_].query) : std::string_view();
+}
+
+void ParameterPrompt::show_question() {
+    const auto& description = questions_[current_].parameter.description;
+    placeholder_ = accepted_ ? description : text(description);
     empty_ = text("No matching choices.");
 }
 
 QuickPickPrompt ParameterPrompt::prompt() const { return {placeholder_, empty_}; }
 
 std::optional<DocumentValue> ParameterPrompt::value_of(std::string_view query, std::string& reason) const {
-    switch (questions_[current_].type) {
+    const auto& question = questions_[current_];
+    auto value = typed_value(question.parameter.type, query, reason);
+    if (!value || !question.validate) return value;
+    reason = question.validate(*value);
+    if (reason.empty()) return value;
+    return {};
+}
+
+std::optional<DocumentValue> ParameterPrompt::typed_value(ParameterType type, std::string_view query,
+        std::string& reason) const {
+    switch (type) {
     case ParameterType::String:
         if (query.find_first_not_of(" \t\r\n") != std::string_view::npos) return DocumentValue(std::string(query));
         reason = text("Type a value.");
@@ -143,7 +172,7 @@ std::optional<DocumentValue> ParameterPrompt::value_of(std::string_view query, s
 
 std::vector<CommandContribution> ParameterPrompt::items(std::string_view query) {
     if (!active_) return {};
-    const auto& question = questions_[current_];
+    const auto& question = questions_[current_].parameter;
     std::vector<CommandContribution> rows;
     if (!question.choices.empty()) {
         for (const auto& choice : question.choices) rows.push_back({choice, choice, {}, {}});
@@ -162,7 +191,7 @@ std::optional<OperatorResult> ParameterPrompt::accept(const QuickPickResult& res
         cancel();
         return {};
     }
-    const auto& question = questions_[current_];
+    const auto& question = questions_[current_].parameter;
     std::optional<DocumentValue> value;
     if (!question.choices.empty()) {
         if (std::find(question.choices.begin(), question.choices.end(), result.id) != question.choices.end())
@@ -174,24 +203,42 @@ std::optional<OperatorResult> ParameterPrompt::accept(const QuickPickResult& res
     if (!value) return {};
     answers_.insert_or_assign(question.name, std::move(*value));
     if (++current_ < questions_.size()) {
-        ask();
+        show_question();
         return {};
     }
     const auto id = std::move(id_);
     const auto context = std::move(context_);
     const auto params = std::move(answers_);
+    const auto accepted = std::move(accepted_);
     // The prompt is over before the run, so a listener that replaces the document finds nothing to cancel.
-    cancel();
-    return guarded_run(id, params, context);
+    reset();
+    if (!accepted) return guarded_run(id, params, context);
+    auto run = run_guarded(operators_, [&] {
+        accepted(params);
+        OperatorResult done;
+        done.done = true;
+        return done;
+    }, translate_);
+    if (!run) return run;
+    return {};
 }
 
-void ParameterPrompt::cancel() {
+void ParameterPrompt::reset() {
     active_ = false;
     id_.clear();
     context_ = {};
     questions_.clear();
+    accepted_ = {};
+    cancelled_ = {};
     current_ = 0;
     answers_.clear();
+}
+
+void ParameterPrompt::cancel() {
+    if (!active_) return;
+    const auto cancelled = std::move(cancelled_);
+    reset();
+    if (cancelled) cancelled();
 }
 
 OperatorResult ParameterPrompt::guarded_run(const std::string& id, const OperatorParams& params,

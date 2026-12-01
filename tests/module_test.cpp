@@ -191,6 +191,139 @@ void replace_cancels_the_prompt() {
         "the new document's cube-1 was renamed");
 }
 
+// What a prompt asked through ask() delivered.
+struct Asked {
+    int accepted = 0, cancelled = 0;
+    OperatorParams answers;
+};
+
+PromptQuestion text_question(std::string description, std::string query = {}) {
+    PromptQuestion question;
+    question.parameter = {"text", std::move(description), ParameterType::String, true};
+    question.query = std::move(query);
+    return question;
+}
+
+PromptQuestion choice_question(std::vector<std::string> choices) {
+    PromptQuestion question;
+    question.parameter = {"choice", "Which one?", ParameterType::String, true, std::nullopt, std::move(choices)};
+    return question;
+}
+
+bool ask(ParameterPrompt& prompt, Asked& asked, std::vector<PromptQuestion> questions) {
+    return prompt.ask(std::move(questions), [&asked](const OperatorParams& answers) {
+        ++asked.accepted;
+        asked.answers = answers;
+    }, [&asked] { ++asked.cancelled; });
+}
+
+void asked_answers_reach_the_callback_once() {
+    Fixture f;
+    const Translate translate = [](std::string_view english) { return "~" + std::string(english); };
+    ParameterPrompt prompt(f.operators, &translate);
+    Asked asked;
+    check(ask(prompt, asked, {text_question("Name it.", "draft"), choice_question({"Keep", "Drop"})}) &&
+        prompt.active(), "ask() asked nothing");
+    // The host's texts are shown as given, and the query starts with the question's text.
+    check(prompt.prompt().placeholder == "Name it." && prompt.query() == "draft",
+        "the question's text or its starting query is not the host's");
+    check(!prompt.accept(picked("accept"), "Box") && asked.accepted == 0 && prompt.active() &&
+        prompt.prompt().placeholder == "Which one?" && prompt.query().empty(), "the second question is not asked");
+    const auto rows = prompt.items("");
+    check(rows.size() == 2 && rows[0].id == "Keep" && rows[1].title == "Drop", "the choices are not the rows");
+    check(!prompt.accept(picked("Drop"), "") && asked.accepted == 1 && asked.cancelled == 0 && !prompt.active(),
+        "the last answer did not reach the callback once");
+    check(std::get<std::string>(asked.answers.at("text")) == "Box" &&
+        std::get<std::string>(asked.answers.at("choice")) == "Drop", "the answers are not the ones given");
+    check(!prompt.accept(picked("Keep"), "") && asked.accepted == 1, "an answer after the end reached the callback");
+    prompt.cancel();
+    check(asked.cancelled == 0 && !f.undo.can_undo(), "a cancel after the end reached the callback");
+}
+
+void escape_on_an_asked_question_cancels() {
+    Fixture f;
+    ParameterPrompt prompt(f.operators);
+    Asked asked;
+    check(ask(prompt, asked, {text_question("Name it."), text_question("Name it again.")}), "ask() asked nothing");
+    check(!prompt.accept(picked("accept"), "Box"), "the first answer ended the prompt");
+    check(!prompt.accept({}, "") && !prompt.active() && asked.cancelled == 1 && asked.accepted == 0,
+        "Escape on the second question did not cancel once");
+}
+
+// A later prompt replaces an asked question, as another picker does in the host, and delivers nothing to it.
+void a_later_prompt_cancels_an_asked_question() {
+    Fixture f;
+    ParameterPrompt prompt(f.operators);
+    Asked first, second;
+    check(ask(prompt, first, {text_question("First.")}) && ask(prompt, second, {text_question("Second.")}),
+        "ask() asked nothing");
+    check(first.cancelled == 1 && first.accepted == 0 && second.cancelled == 0,
+        "the replaced question was not cancelled");
+    check(prompt.begin("test.label", {}) && second.cancelled == 1 && second.accepted == 0,
+        "begin() did not cancel the asked question");
+    prompt.cancel();
+    check(!prompt.accept(picked("accept"), "late") && first.accepted == 0 && second.accepted == 0 &&
+        first.cancelled == 1 && second.cancelled == 1, "a replaced question received an answer or a second cancel");
+    check(!prompt.ask({}, [](const OperatorParams&) {}) && !prompt.active(), "an empty list was asked");
+    PromptQuestion transform;
+    transform.parameter = {"transform", "Where.", ParameterType::Transform, true};
+    check(!prompt.ask({transform}, [](const OperatorParams&) {}), "a Transform was asked for");
+    check(!prompt.ask({text_question("No callback.")}, {}), "a question without a callback was asked");
+}
+
+// A check refuses a typed answer with its reason, which disables the accept row, and the question stays open.
+void an_invalid_answer_keeps_the_asked_question() {
+    Fixture f;
+    ParameterPrompt prompt(f.operators);
+    Asked asked;
+    auto question = text_question("Where?");
+    question.validate = [](const DocumentValue& value) {
+        const auto& text = std::get<std::string>(value);
+        return !text.empty() && text.back() == '/' ? std::string("Type a file name.") : std::string();
+    };
+    check(ask(prompt, asked, {question}), "ask() asked nothing");
+    auto rows = prompt.items("folder/");
+    check(rows.size() == 1 && !rows[0].enabled && rows[0].disabled_reason == "Type a file name.",
+        "the check's reason did not disable the accept row");
+    check(!prompt.accept(picked("accept"), "folder/") && prompt.active() && asked.accepted == 0 && asked.cancelled == 0,
+        "an answer the check refused was taken");
+    rows = prompt.items("folder/file");
+    check(rows[0].enabled, "an answer the check takes is disabled");
+    check(!prompt.accept(picked("accept"), "folder/file") && asked.accepted == 1 &&
+        std::get<std::string>(asked.answers.at("text")) == "folder/file", "the valid answer was not delivered");
+}
+
+// A replace that the callback makes does not cancel anything, since the prompt ended before the callback ran. A
+// replace made elsewhere while the question is open cancels it.
+void a_replace_cancels_only_an_open_asked_question() {
+    Fixture f;
+    ParameterPrompt prompt(f.operators);
+    Asked asked;
+    check(prompt.ask({choice_question({"Replace"})}, [&](const OperatorParams&) {
+        ++asked.accepted;
+        f.document.replace(Document());
+    }, [&] { ++asked.cancelled; }), "ask() asked nothing");
+    check(!prompt.accept(picked("Replace"), "") && asked.accepted == 1 && asked.cancelled == 0 &&
+        f.document.objects().empty(), "the callback's own replace cancelled the question");
+    check(ask(prompt, asked, {text_question("Name it.")}), "ask() asked nothing again");
+    f.document.replace(Document());
+    check(!prompt.active() && asked.cancelled == 1 && asked.accepted == 1,
+        "a replace did not cancel the open question");
+}
+
+// An exception from the callback is a refusal with the exception's message.
+void an_asked_callback_that_throws_is_refused() {
+    Fixture f;
+    ParameterPrompt prompt(f.operators);
+    check(prompt.ask({text_question("Name it.")}, [](const OperatorParams&) {
+        throw std::runtime_error("The disk is full");
+    }), "ask() asked nothing");
+    const auto result = prompt.accept(picked("accept"), "Box");
+    check(result && !*result && result->reason == "The disk is full." && result->error == "The disk is full",
+        "the callback's exception was not a refusal");
+    check(!prompt.active(), "the prompt stayed active after the callback threw");
+}
+
 void exceptions_become_refusals() {
     Fixture f;
     f.operators.add(OperatorDefinition{{"test.throw", "Throw", "Test", "", "", {{"palette", 0, 0}}}, "Throws.",
@@ -331,6 +464,12 @@ int main() {
         {"the_selection_at_accept_is_used", the_selection_at_accept_is_used},
         {"replace_cancels_the_prompt", replace_cancels_the_prompt},
         {"exceptions_become_refusals", exceptions_become_refusals},
+        {"asked_answers_reach_the_callback_once", asked_answers_reach_the_callback_once},
+        {"escape_on_an_asked_question_cancels", escape_on_an_asked_question_cancels},
+        {"a_later_prompt_cancels_an_asked_question", a_later_prompt_cancels_an_asked_question},
+        {"an_invalid_answer_keeps_the_asked_question", an_invalid_answer_keeps_the_asked_question},
+        {"a_replace_cancels_only_an_open_asked_question", a_replace_cancels_only_an_open_asked_question},
+        {"an_asked_callback_that_throws_is_refused", an_asked_callback_that_throws_is_refused},
         {"default_tick_requests_nothing", [] {
             Document document;
             UndoStack undo(document);
