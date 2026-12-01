@@ -100,9 +100,9 @@ one icon per destination from the same family and give each control a descriptiv
 label for its tooltip and accessibility name. Icons are muted at rest. The
 selected destination gets the full icon color and a 2 dp indicator in
 `activityBar.activeBorder` along the full height of its item, on the window
-edge. Hover only brightens the icon, and keyboard focus also draws the
-indicator in `focusBorder`. Keep utility actions such as Settings at the
-bottom.
+edge. Hover only brightens the icon. Keyboard focus also draws the indicator,
+in `activityBar.activeFocusBorder` on the selected item and in `focusBorder`
+on the others. Keep utility actions such as Settings at the bottom.
 
 - Use `WorkbenchController` with `ContextKeyService` and `WhenClause` to register
   containers and `ViewPaneDescriptor`s once, manage dynamic per-container
@@ -274,8 +274,9 @@ named after its ID with `.` replaced by `-`, as in
 missing border draws nothing. A few IDs instead name the color VS Code shows
 in their place. An undefined `sideBar.foreground`,
 `sideBarTitle.foreground`, `sideBarSectionHeader.foreground`,
-`list.activeSelectionForeground`, `list.hoverForeground` (which menus read)
-or `quickInputList.focusForeground` takes the foreground of its container, as
+`list.activeSelectionForeground`, `list.inactiveSelectionForeground`,
+`list.hoverForeground` (which menus read) or `quickInputList.focusForeground`
+takes the foreground of its container, as
 in `--vscode-sideBar-foreground: var(--vscode-foreground)`. An undefined
 `tab.hoverForeground` takes `tab.inactiveForeground`, `tab.hoverBackground`
 takes `tab.inactiveBackground`, `statusBar.background` and
@@ -283,7 +284,10 @@ takes `tab.inactiveBackground`, `statusBar.background` and
 `activityBar.border` takes `activityBar.background`,
 `activityWarningBadge.background` takes `activityBarBadge.background`,
 `menu.border` takes `editorWidget.border` and `menu.selectionBorder` takes
-`list.hoverBackground`, the selected item's fill. Under a high-contrast theme an
+`list.hoverBackground`, the selected item's fill. An undefined
+`list.focusAndSelectionOutline` takes `contrastActiveBorder`, or
+`list.focusOutline` without it, and `activityBar.activeFocusBorder` takes
+`focusBorder`, or `contrastActiveBorder` under a high-contrast theme. Under a high-contrast theme an
 undefined `editorGroupHeader.tabsBorder` takes `tab.border`, or
 `contrastBorder` without it. An undefined `tab.activeBorder` takes
 `editorGroupHeader.tabsBorder` when that has a color, and
@@ -366,11 +370,14 @@ The Ready state has rows. Loading, Empty and Error show a localized message.
 Publish a `shared_ptr<const CollectionSnapshot>` and replace it when the
 provider changes to avoid scanning unchanged data on every frame. The widget
 renders rows around the viewport and retains an offscreen keyboard cursor.
-A selected row fills with `list.inactiveSelectionBackground`, and with
-`list.activeSelectionBackground` and `list.activeSelectionForeground` while
-focus is inside the collection, whose element then has the `focused` class.
-The focused row has a 1 dp `list.focusOutline` outline. Rows have no edge
-marker.
+A selected row draws `list.inactiveSelectionBackground` and
+`list.inactiveSelectionForeground`. While focus is inside the collection and
+the workbench has keyboard focus, the collection's element has the `focused`
+class and the row draws `list.activeSelectionBackground` and
+`list.activeSelectionForeground` instead. An open Quick Pick or a blocked
+frame takes that state away. The focused row has a 1 dp `list.focusOutline`
+outline, or `list.focusAndSelectionOutline` when it is selected, and fills
+with `list.focusBackground` when it is not. Rows have no edge marker.
 
 Arrow keys, Home and End move focus. Enter, Space and pointer clicks choose a
 row. Hosts can read the selection or consume a row activation and resolve it

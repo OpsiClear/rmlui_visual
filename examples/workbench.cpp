@@ -896,10 +896,13 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
             "editor.background", "list.activeSelectionBackground", "list.inactiveSelectionBackground",
             "list.focusOutline", "list.hoverBackground", "quickInput.background", "quickInputList.focusBackground",
             "menu.background", "tab.activeBackground", "tab.activeBorderTop", "statusBar.background",
-            "statusBarItem.hoverBackground", "notificationsWarningIcon.foreground"}) {
+            "statusBarItem.hoverBackground", "notificationsWarningIcon.foreground", "list.focusBackground",
+            "list.focusAndSelectionOutline", "activityBar.activeFocusBorder"}) {
         distinct[id] = ThemeColor{30 + 12 * step, 220 - 11 * step, 60 + 9 * step, 1};
         ++step;
     }
+    // A text color outside the range above, so the pixels near it are glyphs drawn in it.
+    distinct["list.inactiveSelectionForeground"] = ThemeColor{255, 255, 0, 1};
     workbench.set_color_customizations(distinct);
     const auto color = [&](const char* id) {
         const auto found = workbench.theme_color(id);
@@ -929,23 +932,62 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
     draw();
 
     // no_left_rails: a selected row is one fill from edge to edge. A list without focus selects with
-    // list.inactiveSelectionBackground; a focused list with list.activeSelectionBackground, and its focused row has a
-    // 1 px list.focusOutline outline.
+    // list.inactiveSelectionBackground and list.inactiveSelectionForeground; a focused list with
+    // list.activeSelectionBackground. Its focused row outlines in list.focusOutline, or in list.focusAndSelectionOutline
+    // when it is also selected, and fills with list.focusBackground when it is not.
     const CollectionSnapshot list{"states", "States", CollectionState::Ready, {}, {{"a", "Alpha"}, {"b", "Beta"}}};
     workbench.place_collection(list, {400, 300, 300, 150}, "states");
     check(workbench.select_collection_row("a", "states"), "Row a of the states collection was not selected");
     draw();
     const auto row = workbench.bounds(collection_control_id("states", "a", "states"));
+    const auto next_row = workbench.bounds(collection_control_id("states", "b", "states"));
     check(rail_free(row), "no_left_rails: a selected collection row draws a left rail");
     const auto [row_x, row_y] = middle(row);
     check(is(pixel(row_x, row_y), "list.inactiveSelectionBackground"),
         "A selected row of a list without focus does not draw list.inactiveSelectionBackground");
+    check(pixels_near(frame, row, color("list.inactiveSelectionForeground")) > 0,
+        "A selected row of a list without focus does not draw list.inactiveSelectionForeground");
     check(workbench.focus_collection("states"), "The states collection did not take focus");
     draw();
     check(is(pixel(row_x, row_y), "list.activeSelectionBackground"),
         "A selected row of a focused list does not draw list.activeSelectionBackground");
-    check(is(pixel(row_x, row.y + .5f), "list.focusOutline") && is(pixel(row_x, row.y + 1.5f), "list.activeSelectionBackground"),
-        "The focused row has no 1 px list.focusOutline outline");
+    check(is(pixel(row_x, row.y + .5f), "list.focusAndSelectionOutline") &&
+        is(pixel(row_x, row.y + 1.5f), "list.activeSelectionBackground"),
+        "The focused, selected row has no 1 px list.focusAndSelectionOutline outline");
+    // The Quick Pick takes focus from the list, as VS Code's quick input does, and returns it when it closes.
+    workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
+    workbench.place_quick_pick({{"alpha", "Alpha", "", ""}}, {0, 0, 900, 120});
+    draw();
+    check(is(pixel(row_x, row_y), "list.inactiveSelectionBackground") &&
+        is(pixel(row_x, row.y + .5f), "list.inactiveSelectionBackground"),
+        "A list under an open Quick Pick still draws its focused state");
+    workbench.close_quick_pick();
+    draw();
+    check(is(pixel(row_x, row_y), "list.activeSelectionBackground"),
+        "A list did not draw its focused state again after the Quick Pick closed");
+    Input next;
+    next.x = next.y = -1;
+    next.collection_navigation = CollectionNavigation::Next;
+    workbench.input(next);
+    draw();
+    const auto [next_x, next_y] = middle(next_row);
+    check(is(pixel(next_x, next_y), "list.focusBackground") && is(pixel(next_x, next_row.y + .5f), "list.focusOutline") &&
+        is(pixel(row_x, row_y), "list.activeSelectionBackground") &&
+        is(pixel(row_x, row.y + .5f), "list.activeSelectionBackground"),
+        "A focused row that is not selected does not fill with list.focusBackground inside list.focusOutline");
+    // Without list.focusBackground the focused row has no fill. Without list.focusAndSelectionOutline a focused,
+    // selected row outlines in list.focusOutline.
+    distinct["list.focusBackground"] = std::nullopt;
+    distinct["list.focusAndSelectionOutline"] = std::nullopt;
+    workbench.set_color_customizations(distinct);
+    draw();
+    check(!workbench.theme_color("list.focusBackground") && is(pixel(next_x, next_y), "editor.background"),
+        "A focused row fills although list.focusBackground is undefined");
+    next.collection_navigation = CollectionNavigation::Previous;
+    workbench.input(next);
+    draw();
+    check(!workbench.theme_color("list.focusAndSelectionOutline") && is(pixel(row_x, row.y + .5f), "list.focusOutline"),
+        "Without list.focusAndSelectionOutline a focused, selected row does not outline in list.focusOutline");
     workbench.clear_focus();
     draw();
     check(is(pixel(row_x, row_y), "list.inactiveSelectionBackground"),
@@ -980,7 +1022,13 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
     workbench.place_view_menu({{"a", "Go", "", ""}, {"b", "Stop", "", ""}}, {800, 10, 20, 20}, {0, 0, 900, 600});
     draw();
     const auto first = workbench.quick_pick_bounds("a"), second = workbench.quick_pick_bounds("b");
+    // A pointer resting over an item when the menu opens does not take the selection; only a moved pointer does.
     workbench.input_quick_pick({{middle(second).first, middle(second).second}});
+    draw();
+    check(is(pixel(first.x + first.width - 8, middle(first).second), "list.hoverBackground") &&
+        is(pixel(second.x + second.width - 8, middle(second).second), "menu.background"),
+        "A resting pointer took the menu selection");
+    workbench.input_quick_pick({{middle(second).first + 1, middle(second).second}});
     draw();
     check(is(pixel(second.x + second.width - 8, middle(second).second), "list.hoverBackground") &&
         is(pixel(first.x + first.width - 8, middle(first).second), "menu.background"),
@@ -1003,6 +1051,12 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
     draw();
     check(is(pixel(other.x + 4, other.y + 4), "activityBar.background"), "A hovered activity item draws a fill");
     workbench.input({380, 250});
+    // A keyboard-focused selected item draws its indicator in activityBar.activeFocusBorder.
+    check(workbench.focus_section(Section::Activity), "The selected activity item did not take keyboard focus");
+    draw();
+    check(is(pixel(item.x + .5f, middle(item).second), "activityBar.activeFocusBorder"),
+        "A focused selected activity item does not draw its indicator in activityBar.activeFocusBorder");
+    workbench.clear_focus();
 
     // The active editor tab carries a 1 px tab.activeBorderTop.
     workbench.place_view_header(probe_editor_tabs(), 400, 100, 480, 60, "states-editor", true);
@@ -1072,6 +1126,16 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
         check(is(pixel(middle(selected).first, selected.y + .5f), "contrastActiveBorder") &&
             is(indicator, "activityBar.activeBorder") == dark,
             "A selected activity item under high contrast lacks its outline or shows the wrong indicator");
+        // Keyboard focus draws the selected item's indicator in activityBar.activeFocusBorder, which light high
+        // contrast defines and dark high contrast leaves to contrastActiveBorder.
+        check(workbench.focus_section(Section::Activity), "The selected activity item did not take keyboard focus");
+        draw();
+        // Keyboard focus widens the item's border to 2 px under high contrast, and the indicator sits inside it.
+        const auto focus_indicator = pixel(selected.x + 3.5f, middle(selected).second);
+        check(dark ? !workbench.theme_color("activityBar.activeFocusBorder") && is(focus_indicator, "contrastActiveBorder")
+                   : is(focus_indicator, "activityBar.activeFocusBorder"),
+            "A focused selected activity item under high contrast does not draw activityBar.activeFocusBorder");
+        workbench.clear_focus();
     }
     workbench.set_color_theme(nullptr);
     check_no_messages();

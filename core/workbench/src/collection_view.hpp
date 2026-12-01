@@ -51,6 +51,9 @@ public:
     void set_blocked(bool blocked);
     void hide();
     bool owns(const Rml::Element*) const;
+    // Sets the focused class, the :focus-within RmlUi lacks, while focus is inside the collection and the workbench is
+    // active. Returns whether it changed.
+    bool sync_focus(bool active);
     bool handle(const Rml::Event&);
     void release_pointer() { pointer_down_ = false; }
     bool focus_current(bool keyboard, bool reveal = true);

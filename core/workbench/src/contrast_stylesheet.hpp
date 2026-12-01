@@ -31,12 +31,16 @@ body.contrast.keyboard-navigation .workbench-collection .collection-status:focus
 body.contrast button:disabled, body.contrast button:disabled:hover, body.contrast button:disabled:active {
     opacity: 1; color: var(--vscode-disabledForeground); background-color: transparent; border-color: transparent;
 }
-/* Activity items take a border for their outlines, and focus draws the indicator in contrastActiveBorder. Light high
-   contrast shows the selected item's indicator only while it has focus, as VS Code's hc-light does. */
+/* Activity items take a border for their outlines, and focus draws the indicator in contrastActiveBorder, or in
+   activityBar.activeFocusBorder on the selected item. Light high contrast shows the selected item's indicator only
+   while it has focus, as VS Code's hc-light does. */
 body.contrast .activity button { border-width: var(--border-width); line-height: var(--line-rail); }
 body.contrast .activity.top button { line-height: var(--line-control); }
 body.contrast.keyboard-navigation .activity button:focus .active-indicator {
     background-color: var(--vscode-contrastActiveBorder);
+}
+body.contrast.keyboard-navigation .activity button.selected:focus .active-indicator {
+    background-color: var(--vscode-activityBar-activeFocusBorder);
 }
 body.hc-light .activity button.selected .active-indicator { display: none; }
 body.hc-light.keyboard-navigation .activity button:focus .active-indicator { display: block; }

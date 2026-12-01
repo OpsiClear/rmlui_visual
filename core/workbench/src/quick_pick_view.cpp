@@ -550,8 +550,9 @@ void QuickPickView::input(const QuickPickInput& input) {
     const int mods = (p.ctrl ? Rml::Input::KM_CTRL : 0) | (p.shift ? Rml::Input::KM_SHIFT : 0) |
         (input.alt ? Rml::Input::KM_ALT : 0);
     // A navigation key shows keyboard selection; a moved pointer or a click hides it again, as :focus-visible does.
-    const bool moved = !pointer_ || pointer_->first != p.x || pointer_->second != p.y;
-    if (p.down || moved) surface_->SetClass("keyboard", false);
+    // The first input after opening only seeds the pointer, so a pointer resting where the surface opens is no move.
+    const bool moved = pointer_ && (pointer_->first != p.x || pointer_->second != p.y);
+    if (p.down || !pointer_ || moved) surface_->SetClass("keyboard", false);
     pointer_ = std::pair{p.x, p.y};
     for (const auto key : input.keys)
         if (key == QuickPickKey::Up || key == QuickPickKey::Down || key == QuickPickKey::Home ||

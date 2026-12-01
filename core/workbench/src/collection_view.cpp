@@ -10,20 +10,6 @@
 #include <utility>
 
 namespace rmlui_visual {
-namespace {
-
-// Sets the focused class on a collection while focus is inside it, the :focus-within RmlUi lacks. Focus and blur do not
-// bubble, so it listens in the capture phase. It keeps no state, so one instance serves every collection.
-class FocusWithin final : public Rml::EventListener {
-public:
-    void ProcessEvent(Rml::Event& event) override {
-        event.GetCurrentElement()->SetClass("focused", event.GetType() == "focus");
-    }
-};
-
-FocusWithin focus_within;
-
-}
 
 void CollectionView::attach(Rml::ElementDocument& document, std::string_view mount, const Frame& frame) {
     if (root_) restore_scroll_ = scroll_rows();
@@ -34,8 +20,6 @@ void CollectionView::attach(Rml::ElementDocument& document, std::string_view mou
     element->SetId(id);
     element->SetClass("workbench-collection", true);
     root_ = document.AppendChild(std::move(element));
-    root_->AddEventListener("focus", &focus_within, true);
-    root_->AddEventListener("blur", &focus_within, true);
     interaction_.reset();
     release_pointer();
     rebuild();
@@ -156,11 +140,7 @@ void CollectionView::present(std::shared_ptr<const CollectionSnapshot> snapshot,
     box_ = box;
     submitted = true;
     const bool moved = position(frame.framebuffer_scale);
-    // A focused row the rebuild removed sends no blur, so the class follows the focus element each frame too.
-    const bool focus_inside = owns(context->GetFocusElement());
-    const bool refocused = root_->IsClassSet("focused") != focus_inside;
-    root_->SetClass("focused", focus_inside);
-    if (changed || shown || moved || refocused) context->Update();
+    if (changed || shown || moved) context->Update();
     if (sync_rows()) context->Update();
     if (restore_focus) focus_current(keyboard, false);
 }
@@ -408,6 +388,13 @@ bool CollectionView::handle(const Rml::Event& event) {
             }
         }
     }
+    return true;
+}
+
+bool CollectionView::sync_focus(bool active) {
+    const bool focused = root_ && active && owns(root_->GetContext()->GetFocusElement());
+    if (!root_ || root_->IsClassSet("focused") == focused) return false;
+    root_->SetClass("focused", focused);
     return true;
 }
 

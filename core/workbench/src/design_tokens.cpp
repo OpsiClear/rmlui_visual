@@ -131,6 +131,12 @@ constexpr UnsetColor unset_colors[] = {
     {"sideBarTitle.foreground", {"sideBar.foreground"}},
     {"sideBarSectionHeader.foreground", {"sideBar.foreground"}},
     {"list.activeSelectionForeground", {"foreground"}},
+    {"list.inactiveSelectionForeground", {"foreground"}},
+    // A focused, selected row outlines in the list's selection outline (contrastActiveBorder), then its focus outline.
+    {"list.focusAndSelectionOutline", {"contrastActiveBorder", "list.focusOutline"}},
+    // A focused selected activity item falls back to the focus rule: focusBorder, or contrastActiveBorder under high
+    // contrast.
+    {"activityBar.activeFocusBorder", {"focusBorder"}, {"contrastActiveBorder"}},
     // Only menus read list.hoverForeground, which VS Code's menu items select with.
     {"list.hoverForeground", {"menu.foreground"}},
     {"quickInputList.focusForeground", {"quickInput.foreground"}},

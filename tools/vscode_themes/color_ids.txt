@@ -6,6 +6,7 @@ activityBar.background
 activityBar.foreground
 activityBar.inactiveForeground
 activityBar.activeBorder
+activityBar.activeFocusBorder
 activityBar.border
 activityBarBadge.background
 activityBarBadge.foreground
@@ -60,9 +61,12 @@ editor.background
 list.activeSelectionBackground
 list.activeSelectionForeground
 list.inactiveSelectionBackground
+list.inactiveSelectionForeground
 list.hoverBackground
 list.hoverForeground
 list.focusOutline
+list.focusBackground
+list.focusAndSelectionOutline
 list.highlightForeground
 tree.indentGuidesStroke
 descriptionForeground

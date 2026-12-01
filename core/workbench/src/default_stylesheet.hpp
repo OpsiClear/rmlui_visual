@@ -170,15 +170,19 @@ inline constexpr char collection_stylesheet[] = R"rcss(
     margin: 0; padding: 0 var(--space-3); line-height: var(--line-row); font-size: var(--font-body); text-align: left;
     white-space: nowrap; overflow: hidden; border: var(--border-width) transparent; color: var(--vscode-foreground); }
 /* A state fills the whole row: its border takes the fill's color. A list selects with the active colors only while it
-   has focus, and its focused row has a list.focusOutline outline, as VS Code's lists do. */
+   has focus. Its focused row fills with list.focusBackground over any hover unless it is selected, and outlines in
+   list.focusOutline, or list.focusAndSelectionOutline when selected, as VS Code's lists do. */
 .workbench-collection .collection-row:hover { background-color: var(--vscode-list-hoverBackground);
     border-color: var(--vscode-list-hoverBackground); }
+.workbench-collection.focused .collection-row:focus { background-color: var(--vscode-list-focusBackground); }
 .workbench-collection .collection-row.selected { background-color: var(--vscode-list-inactiveSelectionBackground);
-    border-color: var(--vscode-list-inactiveSelectionBackground); }
+    border-color: var(--vscode-list-inactiveSelectionBackground); color: var(--vscode-list-inactiveSelectionForeground); }
 .workbench-collection.focused .collection-row.selected {
     background-color: var(--vscode-list-activeSelectionBackground);
     border-color: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
 .workbench-collection.focused .collection-row:focus { border-color: var(--vscode-list-focusOutline); }
+.workbench-collection.focused .collection-row.selected:focus {
+    border-color: var(--vscode-list-focusAndSelectionOutline); }
 .workbench-collection .collection-title, .workbench-collection .collection-detail { display: block;
     overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .workbench-collection .collection-detail { font-size: var(--font-small); line-height: var(--line-tight);
@@ -263,12 +267,15 @@ button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; }
     line-height: var(--size-control); }
 .activity.top .control-icon { width: var(--size-icon-m); height: var(--size-icon-m); }
 /* The indicator sits outside the icon layout so selection never moves the glyph. It spans the item along the window
-   edge, and keyboard focus draws it in focusBorder, as VS Code's does. */
+   edge. Keyboard focus draws it in focusBorder, or in activityBar.activeFocusBorder on the selected item, as VS Code's
+   does. */
 .activity .active-indicator { display: none; position: absolute; left: 0; top: 0; bottom: 0;
     width: var(--border-indicator); background-color: var(--vscode-activityBar-activeBorder); pointer-events: none; }
 .activity button.selected .active-indicator { display: block; }
 .keyboard-navigation .activity button:focus .active-indicator { display: block;
     background-color: var(--vscode-focusBorder); }
+.keyboard-navigation .activity button.selected:focus .active-indicator {
+    background-color: var(--vscode-activityBar-activeFocusBorder); }
 .activity.right .active-indicator { left: auto; right: 0; }
 .activity.top .active-indicator { left: 0; right: 0; top: auto; bottom: 0; margin: 0 auto;
     width: var(--size-icon-m); height: var(--border-indicator); }

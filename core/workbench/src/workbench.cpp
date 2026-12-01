@@ -932,6 +932,15 @@ struct Workbench::Impl final : Rml::EventListener {
         return nullptr;
     }
 
+    // A list draws its focused state only while the workbench has keyboard focus, so an open Quick Pick, a blocking
+    // host dialog or the host's own focus shows it inactive, as VS Code's lists are when focus leaves them.
+    void sync_list_focus() {
+        const bool active = focused && !frame.blocked && !(quick_pick && quick_pick->is_open());
+        bool changed = false;
+        for (auto& [mount, collection] : collections) changed |= collection.sync_focus(active);
+        if (changed) context->Update();
+    }
+
     void show_keyboard_navigation(bool visible) {
         if (keyboard_navigation == visible) return;
         keyboard_navigation = visible;
@@ -2392,6 +2401,7 @@ void Workbench::open_quick_pick(QuickPickPrompt prompt) {
     p.hover = nullptr;
     p.tooltip->SetProperty("display", "none");
     p.document->SetClass("keyboard-navigation", false);
+    p.sync_list_focus();
 }
 
 bool Workbench::quick_pick_open() const { return impl_->quick_pick && impl_->quick_pick->is_open(); }
@@ -2411,6 +2421,7 @@ void Workbench::close_quick_pick() {
     p.quick_pick->close();
     p.picker_requests.clear();
     p.document->SetClass("keyboard-navigation", p.keyboard_navigation);
+    p.sync_list_focus();
 }
 
 float Workbench::place_quick_pick(const std::vector<CommandContribution>& items, const Rect& limits) {
@@ -2845,6 +2856,7 @@ unsigned Workbench::generation() const { return impl_->generation; }
 
 void Workbench::render(int width, int height) {
     auto& p = *impl_;
+    p.sync_list_focus();
     p.backend->begin_frame(width, height);
     p.context->Render();
     p.backend->end_frame();
@@ -2852,6 +2864,7 @@ void Workbench::render(int width, int height) {
 
 void Workbench::render(int width, int height, Rml::Context& content) {
     auto& p = *impl_;
+    p.sync_list_focus();
     p.backend->begin_frame(width, height);
     p.backend->clear();
     if (!p.frame.blocked) content.Render();

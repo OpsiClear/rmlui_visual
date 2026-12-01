@@ -19,6 +19,7 @@ ColorRegistry make_registry() {
     ColorRegistry registry;
     registry.add("activityBar.activeBorder", {reference("activityBar.foreground"), reference("activityBar.foreground"),
             reference("contrastBorder"), reference("contrastBorder")});
+    registry.add("activityBar.activeFocusBorder", {no_color(), no_color(), no_color(), hex("#b5200d")});
     registry.add("activityBar.background", {hex("#333333"), hex("#2c2c2c"), hex("#000000"), hex("#ffffff")});
     registry.add("activityBar.border", {no_color(), no_color(), reference("contrastBorder"),
             reference("contrastBorder")});
@@ -117,6 +118,8 @@ ColorRegistry make_registry() {
     registry.add("list.activeSelectionBackground", {hex("#04395e"), hex("#0060c0"), no_color(),
             transparent(hex("#0f4a85"), 0.1)});
     registry.add("list.activeSelectionForeground", {hex("#ffffff"), hex("#ffffff"), no_color(), no_color()});
+    registry.add("list.focusAndSelectionOutline", {});
+    registry.add("list.focusBackground", {});
     registry.add("list.focusHighlightForeground", {reference("list.highlightForeground"),
             if_defined_then_else("list.activeSelectionBackground", reference("list.highlightForeground"),
             hex("#bbe7ff")), reference("list.highlightForeground"), reference("list.highlightForeground")});
@@ -129,6 +132,7 @@ ColorRegistry make_registry() {
     registry.add("list.hoverForeground", {});
     registry.add("list.inactiveSelectionBackground", {hex("#37373d"), hex("#e4e6f1"), no_color(),
             transparent(hex("#0f4a85"), 0.1)});
+    registry.add("list.inactiveSelectionForeground", {});
     registry.add("menu.background", same(reference("dropdown.background")));
     registry.add("menu.border", {no_color(), no_color(), reference("contrastBorder"), reference("contrastBorder")});
     registry.add("menu.foreground", same(reference("dropdown.foreground")));
