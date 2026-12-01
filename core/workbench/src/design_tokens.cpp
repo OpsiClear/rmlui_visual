@@ -105,30 +105,7 @@ constexpr Token metric_tokens[] = {
     {"--opacity-secondary", "0.82"},
 };
 
-// Color roles until the embedded sheets read VS Code color IDs: each role reads
-// the variable of its VS Code counterpart, so a host that redefines that
-// variable recolors the role too.
-constexpr Token role_tokens[] = {
-    {"--color-bg", "editor.background"},
-    {"--color-surface", "sideBar.background"},
-    {"--color-surface-rail", "activityBar.background"},
-    {"--color-hover", "list.hoverBackground"},
-    {"--color-border", "sideBar.border"},
-    {"--color-border-strong", "input.border"},
-    {"--color-fg", "foreground"},
-    {"--color-fg-muted", "descriptionForeground"},
-    {"--color-accent", "focusBorder"},
-    {"--color-accent-wash", "list.activeSelectionBackground"},
-    {"--color-accent-fill", "button.background"},
-    {"--color-on-accent-fill", "button.foreground"},
-    {"--color-on-badge", "badge.foreground"},
-    {"--color-warning", "editorWarning.foreground"},
-    {"--color-danger", "errorForeground"},
-    {"--color-scrollbar", "scrollbarSlider.background"},
-    {"--color-scrollbar-active", "scrollbarSlider.activeBackground"},
-};
-
-// The contrast rules read these under every high-contrast theme. A system
+// Host stylesheets read these under every high-contrast theme. A system
 // palette sets its own values on the body, which take precedence.
 constexpr Token contrast_tokens[] = {
     {"--workbench-contrast-window", "editor.background"},
@@ -136,6 +113,37 @@ constexpr Token contrast_tokens[] = {
     {"--workbench-contrast-highlight", "focusBorder"},
     {"--workbench-contrast-highlight-text", "editor.background"},
     {"--workbench-contrast-disabled", "disabledForeground"},
+};
+
+// The IDs an ID without a color shows instead, tried in order. A high-contrast type tries its own candidates first.
+struct UnsetColor {
+    const char* id;
+    const char* shows[2];
+    const char* high_contrast[2];
+};
+
+// VS Code defines no variable for an ID without a color, so a part's text inherits its container's color and a part
+// without its own background or border shows what lies beneath it. Workbench parts float over the host's content, so
+// these IDs name the color VS Code shows instead of taking #00000000.
+constexpr UnsetColor unset_colors[] = {
+    {"sideBar.foreground", {"foreground"}},
+    {"sideBarTitle.foreground", {"sideBar.foreground"}},
+    {"sideBarSectionHeader.foreground", {"sideBar.foreground"}},
+    {"list.activeSelectionForeground", {"foreground"}},
+    // Only menus read list.hoverForeground, which VS Code's menu items select with.
+    {"list.hoverForeground", {"menu.foreground"}},
+    {"quickInputList.focusForeground", {"quickInput.foreground"}},
+    {"menu.border", {"editorWidget.border"}},
+    {"activityBar.border", {"activityBar.background"}},
+    {"activityWarningBadge.background", {"activityBarBadge.background"}},
+    {"statusBar.background", {"editor.background"}},
+    {"editorGroupHeader.tabsBackground", {"editor.background"}},
+    // Under high contrast VS Code draws the line below the tabs in tab.border, or contrastBorder without it.
+    {"editorGroupHeader.tabsBorder", {}, {"tab.border", "contrastBorder"}},
+    {"tab.hoverBackground", {"tab.inactiveBackground"}},
+    {"tab.hoverForeground", {"tab.inactiveForeground"}},
+    // The line below the tabs runs under the active tab unless tab.activeBorder covers it.
+    {"tab.activeBorder", {"editorGroupHeader.tabsBorder", "tab.activeBackground"}},
 };
 
 template <std::size_t N>
@@ -161,19 +169,37 @@ void append_color_references(std::string& css, const Token (&tokens)[N]) {
         css += "    " + std::string(token.name) + ": var(" + color_variable(token.value) + ");\n";
 }
 
+// The first candidate with a color, directly or through its own candidates, or null when VS Code shows nothing.
+const char* shown_color(std::string_view id, const ResolvedColors& colors, bool high_contrast) {
+    const UnsetColor* unset = nullptr;
+    for (const auto& candidate : unset_colors)
+        if (id == candidate.id) unset = &candidate;
+    if (!unset) return nullptr;
+    const auto first_shown = [&](const char* const (&candidates)[2]) -> const char* {
+        for (const char* shown : candidates)
+            if (shown && (colors.count(std::string_view(shown)) || shown_color(shown, colors, high_contrast)))
+                return shown;
+        return nullptr;
+    };
+    const char* shown = high_contrast ? first_shown(unset->high_contrast) : nullptr;
+    return shown ? shown : first_shown(unset->shows);
+}
+
 }
 
 std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeType type) {
+    const bool high_contrast = type == ColorThemeType::HighContrastDark || type == ColorThemeType::HighContrastLight;
     std::string css = "\nbody {\n";
     append_tokens(css, metric_tokens);
     for (const auto& id : vscode_color_registry().ids()) {
         const auto found = colors.find(id);
-        const auto value = found == colors.end() ? std::string("#00000000") : css_color(found->second);
+        std::string value = "#00000000";
+        if (found != colors.end()) value = css_color(found->second);
+        else if (const char* shown = shown_color(id, colors, high_contrast))
+            value = "var(" + color_variable(shown) + ")";
         css += "    " + color_variable(id) + ": " + value + ";\n";
     }
-    append_color_references(css, role_tokens);
-    if (type == ColorThemeType::HighContrastDark || type == ColorThemeType::HighContrastLight)
-        append_color_references(css, contrast_tokens);
+    if (high_contrast) append_color_references(css, contrast_tokens);
     css += "}\n";
     return css;
 }

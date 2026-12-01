@@ -28,6 +28,8 @@ ColorRegistry make_registry() {
             transparent(reference("activityBar.foreground"), 0.4), hex("#ffffff"), reference("editor.foreground")});
     registry.add("activityBarBadge.background", {hex("#007acc"), hex("#007acc"), hex("#000000"), hex("#0f4a85")});
     registry.add("activityBarBadge.foreground", same(hex("#ffffff")));
+    registry.add("activityWarningBadge.background", {hex("#b27c00"), hex("#b27c00"), no_color(), hex("#b27c00")});
+    registry.add("activityWarningBadge.foreground", same(hex("#ffffff")));
     registry.add("badge.background", {hex("#4d4d4d"), hex("#c4c4c4"), hex("#000000"), hex("#0f4a85")});
     registry.add("badge.foreground", {hex("#ffffff"), hex("#333333"), hex("#ffffff"), hex("#ffffff")});
     registry.add("breadcrumb.activeSelectionForeground", {lighten(reference("foreground"), 0.1),
@@ -38,14 +40,19 @@ ColorRegistry make_registry() {
             0.2), lighten(reference("foreground"), 0.1), lighten(reference("foreground"), 0.1)});
     registry.add("breadcrumb.foreground", same(transparent(reference("foreground"), 0.8)));
     registry.add("button.background", {hex("#0e639c"), hex("#007acc"), hex("#000000"), hex("#0f4a85")});
+    registry.add("button.border", same(reference("contrastBorder")));
     registry.add("button.foreground", same(hex("#ffffff")));
     registry.add("button.hoverBackground", {lighten(reference("button.background"), 0.2),
             darken(reference("button.background"), 0.2), reference("button.background"),
             reference("button.background")});
     registry.add("button.secondaryBackground", {reference("list.hoverBackground"), reference("list.hoverBackground"),
             no_color(), hex("#ffffff")});
+    registry.add("button.secondaryBorder", {transparent(reference("foreground"), 0.15),
+            transparent(reference("foreground"), 0.15), reference("contrastBorder"), reference("contrastBorder")});
     registry.add("button.secondaryForeground", {reference("foreground"), reference("foreground"), hex("#ffffff"),
             reference("foreground")});
+    registry.add("button.secondaryHoverBackground", {lighten(reference("list.hoverBackground"), 0.2),
+            lighten(reference("list.hoverBackground"), 0.2), no_color(), no_color()});
     registry.add("charts.blue", same(reference("editorInfo.foreground")));
     registry.add("charts.foreground", same(reference("foreground")));
     registry.add("charts.green", {hex("#89d185"), hex("#388a34"), hex("#89d185"), hex("#374e06")});
@@ -110,18 +117,24 @@ ColorRegistry make_registry() {
     registry.add("list.activeSelectionBackground", {hex("#04395e"), hex("#0060c0"), no_color(),
             transparent(hex("#0f4a85"), 0.1)});
     registry.add("list.activeSelectionForeground", {hex("#ffffff"), hex("#ffffff"), no_color(), no_color()});
+    registry.add("list.focusHighlightForeground", {reference("list.highlightForeground"),
+            if_defined_then_else("list.activeSelectionBackground", reference("list.highlightForeground"),
+            hex("#bbe7ff")), reference("list.highlightForeground"), reference("list.highlightForeground")});
     registry.add("list.focusOutline", {reference("focusBorder"), reference("focusBorder"),
             reference("contrastActiveBorder"), reference("contrastActiveBorder")});
     registry.add("list.highlightForeground", {hex("#2aaaff"), hex("#0066bf"), reference("focusBorder"),
             reference("focusBorder")});
     registry.add("list.hoverBackground", {hex("#2a2d2e"), hex("#f0f0f0"), transparent(hex("#ffffff"), 0.1),
             transparent(hex("#0f4a85"), 0.1)});
+    registry.add("list.hoverForeground", {});
     registry.add("list.inactiveSelectionBackground", {hex("#37373d"), hex("#e4e6f1"), no_color(),
             transparent(hex("#0f4a85"), 0.1)});
     registry.add("menu.background", same(reference("dropdown.background")));
     registry.add("menu.border", {no_color(), no_color(), reference("contrastBorder"), reference("contrastBorder")});
     registry.add("menu.foreground", same(reference("dropdown.foreground")));
     registry.add("menu.selectionBackground", same(reference("list.activeSelectionBackground")));
+    registry.add("menu.selectionBorder", {no_color(), no_color(), reference("contrastActiveBorder"),
+            reference("contrastActiveBorder")});
     registry.add("menu.selectionForeground", same(reference("list.activeSelectionForeground")));
     registry.add("menu.separatorBackground", {transparent(reference("foreground"), 0.2),
             transparent(reference("foreground"), 0.2), reference("contrastBorder"), reference("contrastBorder")});
@@ -159,6 +172,7 @@ ColorRegistry make_registry() {
             reference("list.activeSelectionBackground")}), one_of({reference("quickInput.list.focusBackground"),
             reference("list.activeSelectionBackground")}), no_color(), no_color()});
     registry.add("quickInputList.focusForeground", same(reference("list.activeSelectionForeground")));
+    registry.add("quickInputList.focusHighlightForeground", same(reference("list.focusHighlightForeground")));
     registry.add("sash.hoverBorder", same(reference("focusBorder")));
     registry.add("scrollbarSlider.activeBackground", {transparent(hex("#bfbfbf"), 0.4), transparent(hex("#000000"),
             0.6), reference("contrastBorder"), reference("contrastBorder")});
@@ -185,14 +199,18 @@ ColorRegistry make_registry() {
             darken(reference("errorForeground"), 0.4), no_color(), hex("#b5200d")});
     registry.add("statusBarItem.hoverBackground", {transparent(hex("#ffffff"), 0.12), transparent(hex("#000000"), 0.12),
             hex("#000000"), hex("#ffffff")});
+    registry.add("statusBarItem.hoverForeground", same(reference("statusBar.foreground")));
     registry.add("statusBarItem.warningBackground", {darken(reference("editorWarning.foreground"), 0.4),
             darken(reference("editorWarning.foreground"), 0.4), no_color(), hex("#895503")});
+    registry.add("statusBarItem.warningForeground", same(hex("#ffffff")));
     registry.add("tab.activeBackground", same(reference("editor.background")));
+    registry.add("tab.activeBorder", {});
     registry.add("tab.activeBorderTop", {no_color(), no_color(), no_color(), hex("#b5200d")});
     registry.add("tab.activeForeground", {hex("#ffffff"), hex("#333333"), hex("#ffffff"), hex("#292929")});
     registry.add("tab.border", {hex("#252526"), hex("#f3f3f3"), reference("contrastBorder"),
             reference("contrastBorder")});
     registry.add("tab.hoverBackground", {});
+    registry.add("tab.hoverForeground", {});
     registry.add("tab.inactiveBackground", {hex("#2d2d2d"), hex("#ececec"), no_color(), no_color()});
     registry.add("tab.inactiveForeground", {transparent(reference("tab.activeForeground"), 0.5),
             transparent(reference("tab.activeForeground"), 0.7), hex("#ffffff"), hex("#292929")});

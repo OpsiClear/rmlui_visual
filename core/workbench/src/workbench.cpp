@@ -153,8 +153,10 @@ constexpr SystemColor system_colors[] = {
     {&ContrastColors::text, "input.foreground"}, {&ContrastColors::text, "contrastBorder"},
     {&ContrastColors::highlight, "focusBorder"}, {&ContrastColors::highlight, "contrastActiveBorder"},
     {&ContrastColors::highlight, "list.activeSelectionBackground"}, {&ContrastColors::highlight, "button.background"},
+    {&ContrastColors::highlight, "quickInputList.focusBackground"},
     {&ContrastColors::highlight_text, "list.activeSelectionForeground"},
     {&ContrastColors::highlight_text, "button.foreground"},
+    {&ContrastColors::highlight_text, "quickInputList.focusHighlightForeground"},
     {&ContrastColors::disabled_text, "disabledForeground"}, {&ContrastColors::disabled_text, "descriptionForeground"},
 };
 
@@ -379,6 +381,12 @@ struct HeaderMount {
                 (item.glyph.empty() ? escaped(item.title) : glyph_markup(item.glyph)) + "</button>";
         }
         if (row) markup += "</div>";
+        root->SetClass("editor-tabs", std::any_of(items.begin(), items.end(), [](const auto& item) {
+            return !item.editor_tab().empty();
+        }));
+        root->SetClass("stack-header", std::any_of(items.begin(), items.end(), [](const auto& item) {
+            return item.stack_section();
+        }));
         root->SetInnerRML(markup);
         buttons.clear();
         buttons.reserve(items.size());

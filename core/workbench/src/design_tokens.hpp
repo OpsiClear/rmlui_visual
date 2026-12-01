@@ -17,8 +17,9 @@ namespace rmlui_visual {
 const std::string& design_tokens_stylesheet();
 
 // The same sheet for resolved theme colors. Each registered color ID becomes one --vscode-<id> variable, with "."
-// replaced by "-", and an ID with no color is #00000000. A high-contrast type also defines the --workbench-contrast-*
-// colors from the theme, which a system contrast palette overrides on the body.
+// replaced by "-". An ID with no color is #00000000, or the variable of the color VS Code shows in its place. A
+// high-contrast type also defines the --workbench-contrast-* colors from the theme, which a system contrast palette
+// overrides on the body.
 std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeType type);
 
 // RmlUi recomputes dp lengths after a density change only for properties

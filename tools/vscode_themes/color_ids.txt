@@ -9,6 +9,8 @@ activityBar.activeBorder
 activityBar.border
 activityBarBadge.background
 activityBarBadge.foreground
+activityWarningBadge.background
+activityWarningBadge.foreground
 
 # Title bar and command center
 titleBar.activeBackground
@@ -50,6 +52,8 @@ tab.inactiveForeground
 tab.activeBorderTop
 tab.border
 tab.hoverBackground
+tab.hoverForeground
+tab.activeBorder
 editor.background
 
 # Lists
@@ -57,6 +61,7 @@ list.activeSelectionBackground
 list.activeSelectionForeground
 list.inactiveSelectionBackground
 list.hoverBackground
+list.hoverForeground
 list.focusOutline
 list.highlightForeground
 tree.indentGuidesStroke
@@ -73,15 +78,18 @@ statusBar.background
 statusBar.foreground
 statusBar.border
 statusBarItem.hoverBackground
+statusBarItem.hoverForeground
 statusBarItem.activeBackground
 statusBarItem.errorBackground
 statusBarItem.warningBackground
+statusBarItem.warningForeground
 
 # Quick Pick
 quickInput.background
 quickInput.foreground
 quickInputList.focusBackground
 quickInputList.focusForeground
+quickInputList.focusHighlightForeground
 pickerGroup.border
 pickerGroup.foreground
 keybindingLabel.background
@@ -101,6 +109,7 @@ menu.selectionBackground
 menu.selectionForeground
 menu.border
 menu.separatorBackground
+menu.selectionBorder
 
 # Toasts
 notifications.background
@@ -115,8 +124,11 @@ notificationsInfoIcon.foreground
 button.background
 button.foreground
 button.hoverBackground
+button.border
 button.secondaryBackground
 button.secondaryForeground
+button.secondaryBorder
+button.secondaryHoverBackground
 
 # Progress, badges and miscellaneous
 progressBar.background

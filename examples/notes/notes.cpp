@@ -1322,9 +1322,9 @@ void verify(Workbench& workbench, Notes& notes) {
     check(tab.width > 50, "The rendered outline tab clipped its label");
     std::array<unsigned char, 4> pixel{};
     glReadPixels(static_cast<int>(tab.x + 4), 599-static_cast<int>(tab.y + 4), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
-    // A selected tab draws list.hoverBackground over the header's sideBar.background.
+    // A selected tab draws tab.activeBackground over the header's sideBar.background.
     const auto header = rgb_of(active_color(workbench, "sideBar.background"));
-    check(close_to(pixel.data(), drawn_over(active_color(workbench, "list.hoverBackground"), header)),
+    check(close_to(pixel.data(), drawn_over(active_color(workbench, "tab.activeBackground"), header)),
         "The selected Notes tab did not paint into the framebuffer");
     frame.width = 350;
     frame.height = 300;
@@ -1489,8 +1489,14 @@ void verify_quick_pick(Workbench& workbench, Notes& notes) {
     std::vector<unsigned char> pixels(static_cast<std::size_t>(row.width - 16) * 40 * 4);
     glReadPixels(static_cast<int>(row.x + 8), 600 - static_cast<int>(row.y + 45),
         static_cast<int>(row.width - 16), 40, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    // Row text draws in foreground on the picker's sideBar.background: count pixels nearer the text color.
-    const auto text = active_color(workbench, "foreground"), surface = active_color(workbench, "sideBar.background");
+    // The first match is selected, so its text draws in quickInputList.focusForeground on the row's
+    // quickInputList.focusBackground: count pixels nearer the text color.
+    const auto text = active_color(workbench, "quickInputList.focusForeground");
+    const auto surface = active_color(workbench, "quickInputList.focusBackground");
+    std::array<unsigned char, 4> fill{};
+    glReadPixels(static_cast<int>(row.x + row.width - 8), 599 - static_cast<int>(row.y + row.height / 2), 1, 1, GL_RGBA,
+        GL_UNSIGNED_BYTE, fill.data());
+    check(close_to(fill.data(), rgb_of(surface)), "The 200% picker did not fill its selected row");
     const auto nearer_text = [](unsigned char value, double ink, double paper) {
         return std::abs(value - ink) < std::abs(value - paper);
     };
@@ -1769,11 +1775,11 @@ void verify_status_progress(Workbench& workbench) {
     glViewport(0, 0, frame.width, frame.height);
     glClear(GL_COLOR_BUFFER_BIT);
     workbench.render(frame.width, frame.height);
-    // The track draws sideBar.border over the list's editor.background, and the fill draws focusBorder, which Dark
-    // 2026 makes translucent, over the track.
+    // The track draws sideBar.border over the list's editor.background, and the fill draws progressBar.background over
+    // the track.
     const auto track = drawn_over(active_color(workbench, "sideBar.border"),
         rgb_of(active_color(workbench, "editor.background")));
-    const auto fill = drawn_over(active_color(workbench, "focusBorder"), track);
+    const auto fill = drawn_over(active_color(workbench, "progressBar.background"), track);
     bool filled = false, unfilled = false;
     for (int offset = 4; offset < 13; ++offset) {
         const auto pixel_y = frame.height - 1 - static_cast<int>(row.y + row.height) + offset;
