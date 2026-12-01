@@ -31,7 +31,7 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
 .workbench-view-header.compact .view-menu { text-align: center; }
 .workbench-view-header .view-header-spacer { display: none; }
 .workbench-view-header.compact .view-header-spacer { display: block; flex: 1; min-width: 0; pointer-events: none; }
-/* A tab is a control-height button whose indicator-width top border carries the selection. */
+/* A header button is header-high. An editor tab's indicator-width top border carries its selection. */
 .workbench-view-header button { display: block; width: auto; height: var(--size-header); max-width: 100%;
     box-sizing: border-box; flex-shrink: 0; line-height: var(--line-tab); padding: 0 var(--space-3);
     font-size: var(--font-body); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -39,8 +39,6 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
     border: var(--border-width) transparent; border-top-width: var(--border-indicator); border-radius: 0;
     cursor: pointer; pointer-events: auto; tab-index: auto; }
 .workbench-view-header button:hover { background-color: var(--vscode-toolbar-hoverBackground); }
-.workbench-view-header button.view-tab.selected { background-color: var(--vscode-tab-activeBackground);
-    border-top-color: var(--vscode-tab-activeBorderTop); }
 /* The bottom borders of the tabs and the strip's spacer draw editorGroupHeader.tabsBorder inside the strip. An editor
    tab's top border is one border wide, as VS Code's tab.activeBorderTop is. */
 .workbench-view-header button.editor-tab { color: var(--vscode-tab-inactiveForeground);
@@ -53,22 +51,75 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
 .workbench-view-header button.editor-tab.selected { color: var(--vscode-tab-activeForeground);
     background-color: var(--vscode-tab-activeBackground); border-top-color: var(--vscode-tab-activeBorderTop);
     border-bottom-color: var(--vscode-tab-activeBorder); }
+/* The strip's line runs under the spacer and the More button too, so it spans the whole strip. */
 .workbench-view-header.editor-tabs .view-header-spacer { align-self: stretch; box-sizing: border-box;
     border-bottom: var(--border-width) var(--vscode-editorGroupHeader-tabsBorder); }
+.workbench-view-header.editor-tabs button.view-menu { align-self: stretch; height: auto; margin: 0;
+    line-height: var(--line-tab);
+    border-width: 0 0 var(--border-width) 0; border-bottom-color: var(--vscode-editorGroupHeader-tabsBorder);
+    border-radius: 0; }
 .workbench-view-header button.view-command, .workbench-view-header button.view-menu,
 .workbench-view-header button.view-order { height: var(--size-control);
     border-top-width: var(--border-width); line-height: var(--line-control); border-radius: var(--radius-l);
     color: var(--vscode-icon-foreground); background-color: transparent; }
+.workbench-view-header button.view-command.has-icon, .workbench-view-header button.view-menu.has-icon,
+.workbench-view-header button.view-order.has-icon { width: var(--size-control); padding: 0; }
+/* A part's title row is one header-height line, as VS Code's part titles are: a title or tabs on the left, then its
+   actions, 22 px each and 4 px apart. */
+.workbench-view-header.part-title .view-header-row { flex-wrap: nowrap; overflow: hidden; height: var(--size-header);
+    padding: 0 var(--space-3); box-sizing: border-box; }
+.workbench-view-header.part-title .overflowed { display: none; }
+.workbench-view-header.part-title .view-header-spacer { display: block; flex: 1; min-width: 0; pointer-events: none; }
+.workbench-view-header.part-title button.view-command, .workbench-view-header.part-title button.view-menu {
+    margin: 0 0 0 var(--space-2); }
+.workbench-view-header.panel { background-color: var(--vscode-panel-background); }
+.workbench-view-header .view-title { display: block; flex-shrink: 1; min-width: 0; box-sizing: border-box;
+    height: var(--size-header); line-height: var(--size-header); padding-left: var(--space-title);
+    font-size: var(--font-caption); font-weight: normal; text-transform: uppercase; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; color: var(--vscode-sideBarTitle-foreground); focus: none;
+    pointer-events: none; }
+/* Panel-style tabs: 11 px uppercase text whose active tab carries a 1 px underline, inset like VS Code's. Neither panel
+   nor side bar tabs draw a fill. Each tab reserves a transparent 1 px border, which high contrast colors on hover and
+   selection without changing the tab's size; the insets below sit inside it. */
+.workbench-view-header button.panel-tab, .workbench-view-header button.icon-tab { position: relative;
+    height: var(--size-header); line-height: var(--line-header); border: var(--border-width) transparent;
+    border-radius: 0; background-color: transparent; }
+.workbench-view-header button.panel-tab { padding: 0 var(--space-tab-inset); font-size: var(--font-caption);
+    text-transform: uppercase; color: var(--vscode-panelTitle-inactiveForeground); }
+.workbench-view-header button.panel-tab:hover, .workbench-view-header button.panel-tab.selected {
+    color: var(--vscode-panelTitle-activeForeground); background-color: transparent; }
+.workbench-view-header button.icon-tab { padding: 0 var(--space-2);
+    color: var(--vscode-activityBarTop-inactiveForeground); }
+.workbench-view-header button.icon-tab:hover, .workbench-view-header button.icon-tab.selected {
+    color: var(--vscode-activityBarTop-foreground); background-color: transparent; }
+.workbench-view-header .tab-indicator { display: none; position: absolute; bottom: var(--border-width);
+    height: var(--border-width); pointer-events: none; }
+.workbench-view-header button.panel-tab .tab-indicator { left: var(--space-tab-inset); right: var(--space-tab-inset);
+    background-color: var(--vscode-panelTitle-activeBorder); }
+.workbench-view-header button.icon-tab .tab-indicator { left: var(--border-width); right: var(--border-width);
+    background-color: var(--vscode-activityBarTop-activeBorder); }
+.workbench-view-header button.selected .tab-indicator { display: block; }
+)rcss" R"rcss(
 /* A section header's band blends over the header's own sideBar.background, as VS Code's pane header does over the side
-   bar. Its top border, carried past its title by the spacer, separates it from the section above. */
-.workbench-view-header.stack-header .view-header-row {
+   bar. Its top line spans the whole header, order buttons included, except above the first section. */
+.workbench-view-header.stack-header .view-header-row { box-sizing: border-box; height: var(--size-row);
+    border-top: var(--border-width) var(--vscode-sideBarSectionHeader-border);
     background-color: var(--vscode-sideBarSectionHeader-background); }
-.workbench-view-header button.stack-section { height: var(--size-row); line-height: var(--line-row);
-    border-top-width: var(--border-width); border-top-color: var(--vscode-sideBarSectionHeader-border);
-    color: var(--vscode-sideBarSectionHeader-foreground); }
-.workbench-view-header button.stack-section ~ .view-header-spacer { align-self: stretch; box-sizing: border-box;
-    border-top: var(--border-width) var(--vscode-sideBarSectionHeader-border); }
-.workbench-view-header button.view-command:hover { background-color: var(--vscode-toolbar-hoverBackground); }
+.workbench-view-header.stack-header.first-section .view-header-row { border-top-width: 0; }
+.workbench-view-header button.stack-section { display: flex; align-items: center; align-self: stretch; height: auto;
+    line-height: var(--line-row); padding: 0; border-width: 0; font-size: var(--font-caption); font-weight: bold;
+    text-transform: uppercase; color: var(--vscode-sideBarSectionHeader-foreground); }
+.workbench-view-header button.stack-section .icon { margin: 0 var(--space-1); }
+.workbench-view-header button.stack-section .section-title { white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; }
+.workbench-view-header button.stack-section:hover { background-color: transparent; }
+/* A section's order actions show while the pointer is over its header or one of its buttons has focus. */
+.workbench-view-header.stack-header button.view-order { height: var(--line-row); margin: 0 var(--space-2) 0 0;
+    opacity: 0; }
+.workbench-view-header.stack-header:hover button.view-order, .workbench-view-header button.view-order:focus,
+.workbench-view-header button.stack-section:focus ~ button.view-order { opacity: 1; }
+.workbench-view-header button.view-command:hover, .workbench-view-header button.view-menu:hover,
+.workbench-view-header button.view-order:hover { background-color: var(--vscode-toolbar-hoverBackground); }
 .workbench-view-header button.view-close { width: var(--size-tab-close); height: var(--size-header);
     line-height: var(--line-editor-tab); margin: 0; font-size: var(--font-icon);
     padding: 0; border: var(--border-width) transparent; border-right: var(--border-width) var(--vscode-tab-border);

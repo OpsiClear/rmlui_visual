@@ -6,8 +6,6 @@
 namespace rmlui_visual {
 namespace {
 
-constexpr float section_header_dp = 22; // dp: a stack section header, as --size-row
-
 bool hit(const Rect& box, float x, float y) {
     return x >= box.x && y >= box.y && x < box.x + box.width && y < box.y + box.height;
 }
@@ -41,7 +39,26 @@ const std::vector<StackSection>& ViewStack::present(Workbench& workbench, Rect b
     sections_.clear();
     const auto expanded = [&](std::string_view view) { return !layout_.view_collapsed(view); };
     const auto count = std::count_if(members.begin(), members.end(), expanded);
-    const float header = std::min(section_header_dp * scale, bounds.height / static_cast<float>(members.size()));
+    const auto label = [&](std::string_view value) { return translate ? translate(value) : std::string(value); };
+    const auto section_items = [&](std::size_t i) {
+        const auto view = members[i];
+        const bool open = expanded(view);
+        std::vector<ViewHeaderItem> items{{ViewHeaderAction::StackSection, view, label(layout_.view_title(view)), 0,
+            false, !blocked}};
+        items.front().glyph = open ? "$(expand_more)" : "$(chevron_right)";
+        items.front().expanded = open;
+        items.front().first_section = i == 0;
+        if (i > 0)
+            items.emplace_back(ViewHeaderAction::Earlier, view, label("Move view earlier"), 0, false, !blocked).glyph =
+                "$(arrow_upward)";
+        if (i + 1 < members.size())
+            items.emplace_back(ViewHeaderAction::Later, view, label("Move view later"), 0, false, !blocked).glyph =
+                "$(arrow_downward)";
+        return items;
+    };
+    // The first header measures the height that every section header takes from the stylesheet.
+    const float header = workbench.place_view_header(section_items(0), bounds.x, bounds.y, bounds.width,
+        bounds.height / static_cast<float>(members.size()), "stack." + id_ + "." + std::string(members.front()), true);
     const float room = std::max(0.f, bounds.height - header * static_cast<float>(members.size()));
     const float gaps = static_cast<float>(std::max<std::ptrdiff_t>(0, count - 1));
     const float sash = gaps > 0 ? std::min(6.f * scale, room / (2 * gaps)) : 0.f;
@@ -52,7 +69,6 @@ const std::vector<StackSection>& ViewStack::present(Workbench& workbench, Rect b
     for (auto view : members) if (expanded(view)) weights += layout_.stack_weight(view);
     auto remaining = count;
     std::vector<Rect> sashes;
-    const auto label = [&](std::string_view value) { return translate ? translate(value) : std::string(value); };
     for (std::size_t i = 0; i < members.size(); ++i) {
         const auto view = members[i];
         const bool open = expanded(view);
@@ -70,16 +86,9 @@ const std::vector<StackSection>& ViewStack::present(Workbench& workbench, Rect b
             sashes.push_back({bounds.x, y + (sash - line) * .5f, bounds.width, line});
             y += sash;
         }
-        const auto title = label(layout_.view_title(view));
-        std::vector<ViewHeaderItem> items{{ViewHeaderAction::StackSection, view, title, 0, false, !blocked}};
-        items.front().glyph = std::string(open ? u8"\u2212 " : "+ ") + title;
-        items.front().expanded = open;
         if (i > 0)
-            items.emplace_back(ViewHeaderAction::Earlier, view, label("Move view earlier"), 0, false, !blocked).glyph = u8"\u2191";
-        if (i + 1 < members.size())
-            items.emplace_back(ViewHeaderAction::Later, view, label("Move view later"), 0, false, !blocked).glyph = u8"\u2193";
-        workbench.place_view_header(items, section.header.x, section.header.y, section.header.width,
-            section.header.height, section.mount, true);
+            workbench.place_view_header(section_items(i), section.header.x, section.header.y, section.header.width,
+                section.header.height, section.mount, true);
     }
     workbench.place_view_sashes(id_, sashes);
     return sections_;

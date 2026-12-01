@@ -12,6 +12,9 @@ activityBarBadge.background
 activityBarBadge.foreground
 activityWarningBadge.background
 activityWarningBadge.foreground
+activityBarTop.foreground
+activityBarTop.inactiveForeground
+activityBarTop.activeBorder
 
 # Title bar and command center
 titleBar.activeBackground

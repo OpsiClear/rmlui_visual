@@ -343,7 +343,37 @@ through the header's `invoke()` to select, collapse, reorder, move or reset a
 view. A region can display controls from the application's `ActionRegistry`
 alongside those built-in actions. `focus_view_header()` enters the selected
 tab and `hide_view_header()` releases the header's hit area and focus.
-Use compact placement to keep each declared header row on one line. A
+
+Each region's header is one 35 dp title row, as VS Code's parts are. Place it compact and pass the region's `ViewArea`
+to `place_view_header()`, so a panel header draws `panel.background`. While the activity bar is on the side, a primary
+side bar's row starts with a `ViewHeaderAction::Title` item that names its selected container. The Title item is
+text, never a control. With `ActivityBarPosition::Top` or `Hidden`, the row shows each primary container as an icon
+tab instead. Supply the icons with `ViewHeader::use_container_glyphs()`; `WorkbenchController` supplies its activity
+glyphs. `ActivityBarPosition::Top` reserves no strip: `WorkbenchLayout::activity_bar` is empty, as for `Hidden`, and
+the host places no rail. A panel or secondary side bar shows its containers as uppercase text tabs, with a
+`panelTitle.activeBorder` underline under the selected one. Under high contrast a hovered or selected tab draws a
+`contrastActiveBorder` border. A tabbed container's view tabs follow in the same row. A container's only view gets no
+tab of its own: the title or the container's tab stands for it, and `ViewHeaderItem::single_view()` names it.
+Dragging that container tab moves its view, and `focus_view_tab()` focuses it. Region actions and the view menu sit at
+the right of the row.
+
+The view menu's entries carry `ViewHeaderItem::menu_entry`. `place_view_header()` shows them in the Quick Pick's menu
+presentation under the selected Menu item, so route Quick Pick input and rendering while `quick_pick_open()`, as for
+other pickers. A choice reaches `take_view_commands()` as its entry's ID and a dismissal as the Menu item's ID, so
+`invoke()` handles both. `take_quick_pick_result()` returns nothing for this menu, and `place_quick_pick()` leaves it
+in place. Choosing an entry closes the menu. One menu is open at a time: when another picker holds the Quick Pick, the
+header queues its Menu ID once, which closes its menu.
+
+A title row always fits on one line, whatever the `compact` argument. When its tabs do not fit, it omits them, and the
+view menu lists the omitted container tabs and then the omitted view tabs, with a check on the selected one, above a
+separator and its own entries. Choosing one reaches `take_view_commands()` as that tab's ID. The Menu button always
+stays in the row.
+
+Compatibility: the view menu is a modal Quick Pick. A host that places view headers must route Quick Pick input and
+render the Quick Pick, as a host that calls `place_view_menu()` already does. While `quick_pick_open()` is true, pass
+the frame's pointer and keys to `input_quick_pick()` (`GlfwInput` does this), call `render_quick_pick()` after
+`render()`, and drain `take_view_commands()` each frame. Without that routing the menu cannot be seen or closed.
+
 A glyph or label written as `$(name)` draws that Material Symbols icon: a glyph must be exactly one token, and a label may
 mix tokens with text (unknown names in a label stay literal; an unknown glyph name throws `std::invalid_argument`).
 In a host `DocumentFiles` document, write each control element empty: the workbench renders its `Control::glyph` into
@@ -356,7 +386,9 @@ to expose overflowed tabs in its action picker.
 
 Use `ViewLayout::set_stacked()` and `ViewStack` when a container presents
 several bodies at once. Mount each view in its returned `StackSection::body`
-and leave the heading and sash to the workbench. Forward pointer events to
+and leave the heading and sash to the workbench. Each section has a 22 dp header with a chevron twisty and an uppercase
+bold title. Its order actions show while the pointer is over the header or one of its buttons has focus. The first
+section draws no line above it (`ViewHeaderItem::first_section`). Forward pointer events to
 `ViewStack::input()` before general workbench input and forward the view
 commands through `dispatch()`. `tab_to_body()` identifies the native or
 retained content to focus after the last heading action. Layout version 3

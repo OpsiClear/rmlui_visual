@@ -337,9 +337,22 @@ bool same_rect(const Rect& a, const Rect& b) {
     return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
 }
 
+// A tab outside an editor's strip: a panel-style text tab, or a container's icon in a primary side bar's title row.
+bool part_tab(const ViewHeaderItem& item) {
+    return (!item.view_tab().empty() && !item.stack_section()) || !item.container_tab().empty();
+}
+
+// The text RmlUi draws for an uppercase label. Its text-transform maps ASCII letters only.
+std::string uppercase(std::string text) {
+    for (auto& c : text) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    return text;
+}
+
 struct HeaderMount {
     Rml::Element* root = nullptr;
     std::vector<ViewHeaderItem> items;
+    // The view menu's entries, which show in the Quick Pick's menu presentation instead of the row.
+    std::vector<ViewHeaderItem> menu;
     std::vector<Rml::Element*> buttons;
     std::vector<std::string> commands;
     Rect box;
@@ -348,6 +361,8 @@ struct HeaderMount {
     float placed_scale = 0, cached_height = 0;
     bool visible = false, compact = false;
     bool command_center = false;
+    bool menu_refused = false;
+    bool panel = false;
 
     void rebuild(std::string_view mount, bool blocked) {
         placed_scale = 0;
@@ -362,14 +377,21 @@ struct HeaderMount {
                 row = item.row;
                 spacer = false;
             }
-            if (!spacer && !item.glyph.empty() && (item.is_menu() || item.is_command() || item.is_order_action())) {
+            if (!spacer && !command_center && (item.is_menu() || item.is_command() || item.is_order_action())) {
                 markup += "<span class=\"view-header-spacer\" aria-hidden=\"true\" />";
                 spacer = true;
             }
+            const auto id = escaped(view_mount_control_id(mount, item.id));
+            if (item.is_title()) {
+                markup += "<span id=\"" + id + "\" class=\"view-title\">" + escaped(item.title) + "</span>";
+                continue;
+            }
+            const bool icon = glyph_is_icon(item.glyph);
             std::string classes;
             if (item.is_menu()) classes += "view-menu ";
             if (!item.view_tab().empty() || !item.editor_tab().empty() || !item.container_tab().empty()) classes += "view-tab ";
             if (!item.editor_tab().empty()) classes += "editor-tab ";
+            else if (part_tab(item)) classes += icon ? "icon-tab " : "panel-tab ";
             if (item.is_command()) classes += "view-command ";
             if (item.is_order_action()) classes += "view-order ";
             if (item.stack_section()) classes += "stack-section ";
@@ -378,13 +400,18 @@ struct HeaderMount {
                 if (idx > 0 && items[idx - 1].editor_tab() == item.editor_close() && items[idx - 1].selected)
                     classes += "active-tab ";
             }
-            if (glyph_is_icon(item.glyph)) classes += "has-icon ";
+            if (icon && !item.stack_section()) classes += "has-icon ";
             if (item.pinned) classes += "pinned ";
             if (item.dirty) classes += "dirty ";
             if (!classes.empty()) classes.pop_back();
-            markup += "<button id=\"" + escaped(view_mount_control_id(mount, item.id)) + "\"" +
-                (classes.empty() ? std::string{} : " class=\"" + classes + "\"") + ">" +
-                (item.glyph.empty() ? escaped(item.title) : glyph_markup(item.glyph)) + "</button>";
+            std::string label;
+            // A section's icon glyph is its twisty, which precedes the title.
+            if (item.stack_section() && icon)
+                label = glyph_markup(item.glyph) + "<span class=\"section-title\">" + escaped(item.title) + "</span>";
+            else label = item.glyph.empty() ? escaped(item.title) : glyph_markup(item.glyph);
+            if (part_tab(item) && item.editor_tab().empty()) label += "<span class=\"tab-indicator\" />";
+            markup += "<button id=\"" + id + "\"" + (classes.empty() ? std::string{} : " class=\"" + classes + "\"") +
+                ">" + label + "</button>";
         }
         if (row) markup += "</div>";
         root->SetClass("editor-tabs", std::any_of(items.begin(), items.end(), [](const auto& item) {
@@ -392,6 +419,10 @@ struct HeaderMount {
         }));
         root->SetClass("stack-header", std::any_of(items.begin(), items.end(), [](const auto& item) {
             return item.stack_section();
+        }));
+        // A row that carries a view menu is a part's title row: one 35 px line, as VS Code's part titles are.
+        root->SetClass("part-title", std::any_of(items.begin(), items.end(), [](const auto& item) {
+            return item.is_menu() && !item.is_overflow();
         }));
         root->SetInnerRML(markup);
         buttons.clear();
@@ -401,9 +432,16 @@ struct HeaderMount {
     }
 
     void sync(bool blocked) {
+        root->SetClass("first-section", std::any_of(items.begin(), items.end(), [](const auto& item) {
+            return item.stack_section() && item.first_section;
+        }));
         for (std::size_t i = 0; i < items.size(); ++i) {
             const auto& item = items[i];
             auto* button = buttons[i];
+            if (item.is_title()) {
+                button->SetAttribute("aria-label", item.title);
+                continue;
+            }
             apply_state(button, {}, {item.title, item.enabled && !blocked, item.selected, true}, true);
             button->SetClass("pinned", item.pinned);
             button->SetClass("dirty", item.dirty);
@@ -453,22 +491,30 @@ struct HeaderMount {
         const float editor_tab_label = (design_metric(*root, "--size-editor-tab") - design_metric(*root, "--size-tab-close")) * scale;
         const float close_slot = design_metric(*root, "--size-tab-close") * scale;
         const float control = design_metric(*root, "--size-control") * scale;
-        const float available = root->GetBox().GetSize(Rml::BoxArea::Content).x;
+        // A row's own padding, such as a title row's, narrows the room its items share.
+        auto* first_row = root->GetFirstChild();
+        const float available = (first_row ? first_row : root)->GetBox().GetSize(Rml::BoxArea::Content).x;
         const auto width = [&](std::size_t i) {
             auto* button = buttons[i];
             const auto& box = button->GetBox();
             const float decorations = box.GetSize(Rml::BoxArea::Border).x - box.GetSize(Rml::BoxArea::Content).x;
             const float margin = box.GetSize(Rml::BoxArea::Margin).x - box.GetSize(Rml::BoxArea::Border).x;
-            const auto& label = items[i].glyph.empty() ? items[i].title : items[i].glyph;
-            // Only a glyph that is exactly one token is an icon. A title and other glyphs show literally.
-            const auto parts = parse_icon_label(items[i].glyph);
+            const auto& item = items[i];
+            const auto& label = item.glyph.empty() ? item.title : item.glyph;
+            // Only a glyph that is exactly one token is an icon. A title and other glyphs show literally. A section
+            // shows its twisty icon before its title.
+            const auto parts = parse_icon_label(item.glyph);
             const bool icon = parts.size() == 1 && !parts.front().icon.empty();
-            const std::string text = icon ? std::string{} : label;
+            const bool upper = item.is_title() || item.stack_section() || (part_tab(item) && item.editor_tab().empty());
+            std::string text = icon ? (item.stack_section() ? item.title : std::string{}) : label;
+            if (upper) text = uppercase(std::move(text));
             const float icon_width = icon ? design_metric(*root, "--size-icon-s") * scale : 0.f;
             const float ink = static_cast<float>(Rml::ElementUtilities::GetStringWidth(button, text)) + icon_width;
             const float label_width = ink + decorations + 1;
+            // An action's icon button is a control-size square.
+            const bool action = item.is_menu() || item.is_command() || item.is_order_action();
             const float least = !items[i].editor_tab().empty() ? editor_tab_label :
-                !items[i].editor_close().empty() ? close_slot : 0.f;
+                !items[i].editor_close().empty() ? close_slot : icon && action ? control : 0.f;
             return std::pair{std::max(label_width, least), margin};
         };
         bool changed = false;
@@ -479,7 +525,8 @@ struct HeaderMount {
             changed |= set_px(buttons[1], "width", right);
             return changed;
         }
-        if (!compact) {
+        // A part's title row always fits on one line, omitting the tabs its view menu then lists.
+        if (!compact && !root->IsClassSet("part-title")) {
             for (std::size_t i = 0; i < buttons.size(); ++i) {
                 const auto [ideal, margin] = width(i);
                 changed |= set_px(buttons[i], "width", std::max(1.f, std::min(available - margin, ideal)));
@@ -500,8 +547,12 @@ struct HeaderMount {
                 row.push_back({i, ideal, margin});
             }
             std::stable_sort(row.begin(), row.end(), [&](const auto& a, const auto& b) {
+                // The menu keeps its place first, then the selected view's tab, then the container's tab or title.
                 const auto rank = [&](auto i) {
-                    return items[i].is_menu() || (items[i].is_order_action() && !items[i].glyph.empty()) ? 0 : items[i].selected ? 1 : 2;
+                    const auto& item = items[i];
+                    if (item.is_menu() || (item.is_order_action() && !item.glyph.empty())) return 0;
+                    if (item.selected && item.container_tab().empty()) return 1;
+                    return item.selected || item.is_title() ? 2 : 3;
                 };
                 return rank(a.index) < rank(b.index);
             });
@@ -979,6 +1030,73 @@ struct Workbench::Impl final : Rml::EventListener {
         const auto box = quick_pick->present(frame, theme_sheet, theme_type, items, limits, anchor);
         for (const auto& request : std::exchange(picker_requests, {})) quick_pick->accessibility_request(request);
         return box;
+    }
+
+    // The header whose view menu holds the Quick Pick, and the picker session it opened.
+    struct ViewMenu {
+        std::string mount;
+        std::uint64_t session = 0;
+    };
+    std::optional<ViewMenu> view_menu;
+
+    bool view_menu_live() const {
+        return view_menu && quick_pick && quick_pick->is_open() && picker_session == view_menu->session;
+    }
+
+    // Shows a header's menu entries in the Quick Pick's menu presentation, anchored under its selected Menu item. When
+    // another menu or picker holds the Quick Pick, or the anchor is hidden, the header asks its host once to close the
+    // menu, so one menu is open at a time. Closing the popup elsewhere does the same.
+    void sync_view_menu(Workbench& self, std::string_view mount) {
+        auto& header = headers.find(mount)->second;
+        const bool owner = view_menu && view_menu->mount == mount;
+        const bool live = owner && view_menu_live();
+        if (header.menu.empty()) {
+            if (live) self.close_quick_pick();
+            if (owner) view_menu.reset();
+            header.menu_refused = false;
+            return;
+        }
+        const auto anchor = std::find_if(header.items.begin(), header.items.end(),
+            [](const auto& item) { return item.is_menu() && !item.is_overflow() && item.selected; });
+        const auto box = anchor == header.items.end() ? Rect{} :
+            button_bounds(header.buttons[static_cast<std::size_t>(anchor - header.items.begin())]);
+        if (!live) {
+            if (owner) view_menu.reset();
+            // A blocked frame defers the popup until input returns.
+            if (header.menu_refused || (!owner && frame.blocked)) return;
+            const bool available = !owner && !self.quick_pick_open() && !view_menu && box.width > 0 && box.height > 0;
+            if (!available) {
+                if (anchor != header.items.end() && header.commands.size() < 32)
+                    header.commands.push_back(anchor->id);
+                header.menu_refused = true;
+                return;
+            }
+            self.open_quick_pick({anchor->title, {}, QuickPickPresentation::Menu});
+            view_menu = ViewMenu{std::string(mount), picker_session};
+        }
+        // The tabs the row omits come first, containers before views, so every one stays reachable. A menu shows a
+        // category change as a separator, never as text.
+        std::vector<CommandContribution> entries;
+        entries.reserve(header.items.size() + header.menu.size());
+        for (const bool containers : {true, false})
+            for (std::size_t i = 0; i < header.items.size(); ++i) {
+                const auto& item = header.items[i];
+                const bool tab = containers ? !item.container_tab().empty() :
+                    !item.view_tab().empty() && !item.stack_section();
+                if (!tab || !header.buttons[i]->IsClassSet("overflowed")) continue;
+                CommandContribution entry{item.id, item.title, "tabs", {}, item.enabled};
+                entry.checked = item.selected;
+                entries.push_back(entry);
+            }
+        const std::string_view group = entries.empty() ? std::string_view{} : "actions";
+        for (const auto& item : header.menu) {
+            CommandContribution entry{item.id, item.title, group, {}, item.enabled};
+            entry.disabled_reason = item.disabled_reason;
+            entry.checked = item.selected;
+            entries.push_back(entry);
+        }
+        if (box.width > 0 && box.height > 0)
+            place_choices(entries, {0, 0, static_cast<float>(frame.width), static_cast<float>(frame.height)}, box);
     }
 
     // Resolves the theme that next selects. A changed sheet replaces the one at the front of the live document's
@@ -2078,15 +2196,18 @@ bool Workbench::contains(float x, float y) const {
     });
 }
 
-float Workbench::place_view_header(const std::vector<ViewHeaderItem>& items, float x, float y, float width,
-        float maximum_height, std::string_view mount, bool compact) {
+float Workbench::place_view_header(const std::vector<ViewHeaderItem>& all_items, float x, float y, float width,
+        float maximum_height, std::string_view mount, bool compact, std::optional<ViewArea> area) {
     auto& p = *impl_;
-    if (items.empty()) { hide_view_header(mount); return 0; }
+    if (all_items.empty()) { hide_view_header(mount); return 0; }
     // An unknown icon throws before any state changes, so the mount never pairs new items with old buttons.
-    for (const auto& item : items) glyph_markup(item.glyph);
+    for (const auto& item : all_items) glyph_markup(item.glyph);
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) || width <= 0 ||
         !std::isfinite(maximum_height) || maximum_height < 0 || (!mount.empty() && !valid_id(mount)))
         throw std::invalid_argument("Invalid view header placement");
+    std::vector<ViewHeaderItem> items, menu;
+    for (const auto& item : all_items) (item.menu_entry ? menu : items).push_back(item);
+    if (items.empty()) { hide_view_header(mount); return 0; }
     auto at = p.headers.find(mount);
     const bool inserted = at == p.headers.end();
     if (inserted) at = p.headers.try_emplace(std::string(mount)).first;
@@ -2095,6 +2216,12 @@ float Workbench::place_view_header(const std::vector<ViewHeaderItem>& items, flo
         try { header.attach(*p.document, mount, p.frame); }
         catch (...) { p.headers.erase(at); throw; }
     }
+    const bool panel = area == ViewArea::Panel;
+    if (header.panel != panel) {
+        header.panel = panel;
+        header.root->SetClass("panel", panel);
+    }
+    header.menu = std::move(menu);
     const auto same_content = header.items.size() == items.size() &&
         std::equal(header.items.begin(), header.items.end(), items.begin(), [](const auto& previous, const auto& next) {
             return previous.id == next.id && previous.title == next.title && previous.row == next.row &&
@@ -2105,23 +2232,27 @@ float Workbench::place_view_header(const std::vector<ViewHeaderItem>& items, flo
             return previous.enabled == next.enabled && previous.selected == next.selected &&
                 previous.draggable == next.draggable && previous.expanded == next.expanded &&
                 previous.editor == next.editor && previous.pinned == next.pinned &&
-                previous.dirty == next.dirty && previous.disabled_reason == next.disabled_reason;
+                previous.dirty == next.dirty && previous.disabled_reason == next.disabled_reason &&
+                previous.first_section == next.first_section;
         });
     const float scale = p.frame.scale * p.frame.framebuffer_scale;
     const bool fit = !same_state || header.compact != compact || header.box.width != width ||
         header.maximum_height != maximum_height || header.measured_scale != scale || !header.visible;
     if (same_state && !fit && header.visible && header.box.x == x && header.box.y == y &&
-        header.placed_scale == p.frame.framebuffer_scale) return header.cached_height;
+            header.placed_scale == p.frame.framebuffer_scale) {
+        p.sync_view_menu(*this, mount);
+        return header.cached_height;
+    }
     const bool restore_focus = fit && view_header_focused(mount);
     const std::string previous_focus = restore_focus ? std::string(focused_control()) : std::string{};
     const bool keyboard = p.keyboard_navigation;
     if (!same_content) {
         if (restore_focus) clear_focus();
         if (belongs_to(p.hover, header.root)) p.hover = nullptr;
-        header.items = items;
+        header.items = std::move(items);
         header.rebuild(mount, p.frame.blocked);
     } else if (!same_state) {
-        header.items = items;
+        header.items = std::move(items);
         header.sync(p.frame.blocked);
     }
     if (!header.visible) {
@@ -2149,6 +2280,7 @@ float Workbench::place_view_header(const std::vector<ViewHeaderItem>& items, flo
     }
     header.placed_scale = p.frame.framebuffer_scale;
     header.cached_height = p.element_bounds(header.root).height;
+    p.sync_view_menu(*this, mount);
     return header.cached_height;
 }
 
@@ -2460,6 +2592,11 @@ bool Workbench::focus_view_tab(std::string_view view) {
                     p.focus_button(header.buttons[i])) return true;
         }
     }
+    // A view without a tab of its own focuses the selected container tab that stands for it.
+    for (const auto& [mount, header] : p.headers) if (header.visible)
+        for (std::size_t i = 0; i < header.items.size(); ++i)
+            if (header.items[i].selected && header.items[i].single_view() == view && p.focus_button(header.buttons[i]))
+                return true;
     return false;
 }
 
@@ -2470,6 +2607,12 @@ void Workbench::hide_view_header(std::string_view mount) {
     auto& header = at->second;
     if (view_header_focused(mount)) clear_focus();
     if (belongs_to(p.hover, header.root)) p.hover = nullptr;
+    if (p.view_menu && p.view_menu->mount == mount) {
+        if (p.view_menu_live()) close_quick_pick();
+        p.view_menu.reset();
+    }
+    header.menu.clear();
+    header.menu_refused = false;
     header.visible = false;
     header.placed_scale = 0;
     header.commands.clear();
@@ -2483,9 +2626,22 @@ Rect Workbench::view_header_bounds(std::string_view mount) const {
 }
 
 std::vector<std::string> Workbench::take_view_commands(std::string_view mount) {
-    const auto at = impl_->headers.find(mount);
-    if (at == impl_->headers.end()) return {};
-    return std::exchange(at->second.commands, {});
+    auto& p = *impl_;
+    const auto at = p.headers.find(mount);
+    if (at == p.headers.end()) return {};
+    auto& header = at->second;
+    // The view menu's choice arrives as its entry's ID, and a dismissal as its Menu item's ID, which closes the menu.
+    if (p.view_menu && p.view_menu->mount == mount && p.view_menu_live())
+        if (auto result = p.quick_pick->take_result()) {
+            close_quick_pick();
+            p.view_menu.reset();
+            const auto anchor = std::find_if(header.items.begin(), header.items.end(),
+                [](const auto& item) { return item.is_menu() && !item.is_overflow() && item.selected; });
+            if (!result->dismissed()) header.commands.push_back(result->id);
+            else if (anchor != header.items.end()) header.commands.push_back(anchor->id);
+            header.menu_refused = true;
+        }
+    return std::exchange(header.commands, {});
 }
 
 std::vector<EditorTabGesture> Workbench::take_editor_tab_gestures() {
@@ -2497,10 +2653,13 @@ bool Workbench::focus_view_header(std::string_view mount) {
     const auto at = p.headers.find(mount);
     if (at == p.headers.end() || !at->second.visible) return false;
     const auto& header = at->second;
-    for (const bool prefer_tab : {true, false}) {
+    // The selected view tab comes first, then the selected container tab, then any control.
+    for (const int pass : {0, 1, 2}) {
         for (std::size_t i = 0; i < header.items.size(); ++i) {
             const auto& item = header.items[i];
-            if ((!prefer_tab || (item.selected && item.row == 1)) && p.focus_button(header.buttons[i])) return true;
+            const bool view = !item.view_tab().empty() || !item.editor_tab().empty();
+            const bool wanted = pass == 2 || (item.selected && (pass == 0 ? view : !item.container_tab().empty()));
+            if (!item.is_title() && wanted && p.focus_button(header.buttons[i])) return true;
         }
     }
     return false;
@@ -2658,11 +2817,14 @@ void Workbench::close_quick_pick() {
     p.sync_list_focus();
 }
 
+// A view header's menu holds the Quick Pick until it closes, so a host's placement does not replace its entries.
 float Workbench::place_quick_pick(const std::vector<CommandContribution>& items, const Rect& limits) {
+    if (impl_->view_menu_live()) return 0;
     return impl_->place_choices(items, limits).height;
 }
 
 Rect Workbench::place_view_menu(const std::vector<CommandContribution>& items, const Rect& anchor, const Rect& limits) {
+    if (impl_->view_menu_live()) return {};
     return impl_->place_choices(items, limits, anchor);
 }
 
@@ -2671,7 +2833,7 @@ void Workbench::input_quick_pick(const QuickPickInput& input) {
 }
 
 std::optional<QuickPickResult> Workbench::take_quick_pick_result(bool keep_open) {
-    if (!quick_pick_open()) return {};
+    if (!quick_pick_open() || impl_->view_menu_live()) return {};
     auto result = impl_->quick_pick->take_result();
     if (result && (!keep_open || result->dismissed())) close_quick_pick();
     return result;
@@ -2803,6 +2965,13 @@ void Workbench::publish_accessibility(AccessibilityFrame host) {
         std::optional<unsigned> row;
         for (std::size_t i = 0; i < header.items.size(); ++i) {
             const auto& item = header.items[i];
+            if (item.is_title()) {
+                const auto box = p.button_bounds(header.buttons[i]);
+                if (box.width > 0 && box.height > 0)
+                    host.controls.emplace_back("control/" + header.buttons[i]->GetId(), group, item.title,
+                        AccessibleRole::Text, box);
+                continue;
+            }
             if (item.stack_section()) {
                 describe(header.buttons[i], group, {}, item.expanded);
                 continue;
@@ -2917,6 +3086,11 @@ void Workbench::input(const Input& input, const ViewLayout* views) {
             if (header.item && !header.item->editor_tab().empty()) {
                 p.view_drag = Impl::ViewDrag{std::string(header.item->editor_tab()), std::string(header.mount),
                     input.x, input.y, false, false, true, header.item->pinned};
+            } else if (const auto single = header.item ? header.item->single_view() : std::string_view{};
+                    views && !single.empty() && header.item->draggable && views->visible(single) &&
+                    views->container(single) == header.item->container_tab()) {
+                // A single-view container's tab stands for its view, so dragging it moves the view.
+                p.view_drag = Impl::ViewDrag{std::string(single), std::string(views->container(single)), input.x, input.y};
             } else if (views && header.item && !header.item->container_tab().empty()) {
                 p.container_drag = Impl::ContainerDrag{std::string(header.item->container_tab()), input.x, input.y};
             } else if (views && header.item && header.item->draggable && views->visible(header.item->view_tab())) {

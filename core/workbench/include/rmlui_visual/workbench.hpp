@@ -211,8 +211,10 @@ public:
     bool status_bar_focused() const;
     // Positions the shared container header in the host's logical coordinates.
     // The returned height leaves room to mount the selected application view.
+    // Items marked menu_entry show in a menu popup under the selected Menu item. The area picks the part's colors.
     float place_view_header(const std::vector<ViewHeaderItem>& items, float x, float y, float width,
-        float maximum_height = 0, std::string_view mount = {}, bool compact = false);
+        float maximum_height = 0, std::string_view mount = {}, bool compact = false,
+        std::optional<ViewArea> area = std::nullopt);
     void hide_view_header(std::string_view mount = {});
     Rect view_header_bounds(std::string_view mount = {}) const;
     std::vector<std::string> take_view_commands(std::string_view mount = {});

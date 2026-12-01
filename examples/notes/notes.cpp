@@ -65,6 +65,25 @@ void check(bool value, const char* reason) {
     if (!value) throw std::runtime_error(reason);
 }
 
+// Chooses an entry of a header's open view menu by keyboard. The menu selects its first enabled entry, and Down skips
+// disabled ones.
+void choose_view_menu_entry(Workbench& workbench, const ViewHeader& header, std::string_view id) {
+    std::vector<QuickPickKey> keys;
+    bool found = false;
+    for (const auto& item : header.items()) {
+        if (!item.menu_entry || !item.enabled) continue;
+        if (item.id == id) {
+            found = true;
+            break;
+        }
+        keys.push_back(QuickPickKey::Down);
+    }
+    check(found && workbench.quick_pick_open() && workbench.quick_pick_bounds(id).height > 0,
+        ("The open view menu has no entry " + std::string(id)).c_str());
+    keys.push_back(QuickPickKey::Accept);
+    workbench.input_quick_pick({{}, {}, keys});
+}
+
 ThemeColor active_color(const Workbench& workbench, const char* id) {
     const auto color = workbench.theme_color(id);
     check(color.has_value(), "A color the check reads has no value in the active theme");
@@ -483,9 +502,9 @@ struct Notes {
             status_height * frame.scale};
 
         workbench.set_activity_position(layout.activity_bar_position(), layout.sidebar_position());
-        if (sidebar_mode && layout.activity_bar_position() != ActivityBarPosition::Hidden) {
+        if (sidebar_mode && layout.activity_bar_position() == ActivityBarPosition::Side) {
             workbench.set_activity(activity.present(extensions.activity_destinations()));
-            if (layout.activity_bar_position() == ActivityBarPosition::Side) insets.activity_width = workbench.rail_width();
+            insets.activity_width = workbench.rail_width();
         } else {
             workbench.set_activity({});
             insets.activity_width = 0.f;
@@ -493,7 +512,7 @@ struct Notes {
         auto geometry = WorkbenchLayout::compose(viewport, insets, layout, frame.scale,
             sidebar_mode, sidebar_mode, true, 62);
         last_geometry = geometry;
-        if (sidebar_mode && layout.activity_bar_position() != ActivityBarPosition::Hidden)
+        if (sidebar_mode && layout.activity_bar_position() == ActivityBarPosition::Side)
             workbench.place_rail(geometry.activity_bar);
         else
             workbench.place_rail(geometry.activity_bar.x, geometry.activity_bar.y, 0);
@@ -571,17 +590,12 @@ struct Notes {
         for (auto& destination : destinations) {
             auto& box = destination.box;
             if (box.width > 0 && box.height > 0) {
-                auto items = destination.header.present();
-                for (auto& item : items) if (item.is_menu()) item.glyph = u8"\u2026";
-                if (box.width < 210 * frame.scale) {
-                    const auto first = std::find_if(items.begin(), items.end(), [](const auto& item) { return item.row == 1; });
-                    const auto end = std::find_if(first, items.end(), [](const auto& item) { return item.row != 1; });
-                    std::stable_partition(first, end, [](const auto& item) { return item.selected || item.is_menu(); });
-                }
+                const auto& items = destination.header.present();
                 const float body_minimum = destination.header.content_view().empty() ? 0.f :
                     std::min(box.height / 3, 24 * frame.scale);
                 const auto height = workbench.place_view_header(items, box.x, box.y,
-                    box.width, std::min(box.height - body_minimum, frame.height * .6f), destination.mount);
+                    box.width, std::min(box.height - body_minimum, frame.height * .6f), destination.mount, true,
+                    destination.area);
                 box = workbench_view_body(box, height);
             } else {
                 destination.header.present();
@@ -1293,15 +1307,29 @@ void verify(Workbench& workbench, Notes& notes) {
         notes.dispatch(workbench);
         present();
     };
+    // The view menu's entries show in a popup under its button, as VS Code's do.
+    const auto pick = [&](Action action, const char* target) {
+        const auto id = view_header_id(action, target);
+        const auto bounds = workbench.quick_pick_bounds(id);
+        check(bounds.width > 0 && bounds.height > 0 && workbench.bounds(id).width == 0,
+            ("Missing Notes view menu entry " + id).c_str());
+        const auto x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+        workbench.input_quick_pick({{x, y, 0, true}});
+        workbench.input_quick_pick({{x, y, 0, false, true}});
+        notes.dispatch(workbench);
+        present();
+    };
     click(Action::View, "notes.outline");
     check(notes.header.content_view() == "notes.outline" &&
         workbench.bounds(note_row("notes.outline", "lens")).height > 0,
         "The contributed tab did not mount the Notes outline");
     click(Action::Menu, "notes.outline");
-    click(Action::Earlier, "notes.outline");
+    pick(Action::Earlier, "notes.outline");
+    check(!workbench.quick_pick_open(), "Choosing a Notes view menu entry left the menu open");
     check(notes.layout.views("notes.writing") == std::vector<std::string_view>{"notes.outline", "notes.draft"},
         "The shared reorder control did not move the outline before the draft");
-    click(Action::Collapse, "notes.outline");
+    click(Action::Menu, "notes.outline");
+    pick(Action::Collapse, "notes.outline");
     check(notes.header.content_view().empty() && notes.layout.selected(panel) == "notes.outline",
         "Collapsing a Notes view removed its selection");
     check(workbench.focus_view_header() && workbench.focused_control() == view_header_id(Action::View, "notes.outline"),
@@ -1311,7 +1339,7 @@ void verify(Workbench& workbench, Notes& notes) {
     present();
     check(notes.header.content_view() == "notes.outline", "Enter did not reveal the collapsed Notes view");
     click(Action::Menu, "notes.outline");
-    click(Action::Move, "notes.library");
+    pick(Action::Move, "notes.library");
     check(notes.layout.container("notes.outline") == "notes.library" && notes.header.content_view() == "notes.outline",
         "Moving the Notes view lost its content or destination");
     click(Action::Container, "notes.writing");
@@ -1333,24 +1361,37 @@ void verify(Workbench& workbench, Notes& notes) {
     check(tab.width > 50, "The rendered outline tab clipped its label");
     std::array<unsigned char, 4> pixel{};
     glReadPixels(static_cast<int>(tab.x + 4), 599-static_cast<int>(tab.y + 4), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
-    // A selected tab draws tab.activeBackground over the header's sideBar.background.
-    const auto header = rgb_of(active_color(workbench, "sideBar.background"));
-    check(close_to(pixel.data(), drawn_over(active_color(workbench, "tab.activeBackground"), header)),
-        "The selected Notes tab did not paint into the framebuffer");
+    // A selected panel tab draws no fill, as VS Code's do: the header's panel.background shows through, and a
+    // panelTitle.activeBorder underline marks the tab.
+    check(close_to(pixel.data(), rgb_of(active_color(workbench, "panel.background"))),
+        "The selected Notes tab drew a fill");
+    glReadPixels(static_cast<int>(tab.x + tab.width / 2), 599 - static_cast<int>(tab.y + tab.height - 3), 1, 1, GL_RGBA,
+        GL_UNSIGNED_BYTE, pixel.data());
+    check(close_to(pixel.data(), rgb_of(active_color(workbench, "panelTitle.activeBorder"))),
+        "The selected Notes tab has no panelTitle.activeBorder underline");
     frame.width = 350;
     frame.height = 300;
     frame.scale = 2;
     present();
     click(Action::Menu, "notes.outline");
-    const auto writing = workbench.bounds(view_header_id(Action::Container, "notes.writing"));
-    const auto reset = view_header_id(Action::Reset, "notes.outline");
-    check(writing.width > 80 && workbench.bounds(reset).height == 0,
-        "The scrolling header must keep the visible labels readable at 200% scale");
-    Input next;
-    next.tab = true;
-    for (int i = 0; i < 8 && workbench.focused_control() != reset; ++i) workbench.input(next);
-    check(workbench.focused_control() == reset && workbench.bounds(reset).height > 0,
-        "Keyboard navigation did not scroll the clipped view action into reach");
+    // The title row keeps the selected view's tab readable, and the popup fits the window, scrolling its later
+    // entries. It lists the tabs the row omits first, containers before views.
+    const auto selected_tab = workbench.bounds(view_header_id(Action::View, "notes.outline"));
+    const auto collapse = view_header_id(Action::Collapse, "notes.outline");
+    std::string first_entry;
+    for (const bool containers : {true, false})
+        for (const auto& item : notes.header.items())
+            if (first_entry.empty() && (containers ? !item.container_tab().empty() : !item.view_tab().empty()) &&
+                    workbench.bounds(item.id).width == 0)
+                first_entry = item.id;
+    const auto menu_box = workbench.quick_pick_bounds(first_entry.empty() ? collapse : first_entry);
+    check(selected_tab.width > 80 && workbench.bounds(collapse).height == 0 && menu_box.height > 0 && menu_box.x >= 0 &&
+        menu_box.x + menu_box.width <= 350 && menu_box.y + menu_box.height <= 300,
+        "The view menu popup must keep its entries and the header's labels readable at 200% scale");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    notes.dispatch(workbench);
+    present();
+    check(!workbench.quick_pick_open(), "Escape did not close the Notes view menu");
     workbench.hide_view_header();
     check(!workbench.keyboard_active() && workbench.bounds(view_header_id(Action::View, "notes.outline")).width == 0,
         "The hidden Notes header still owned input");
@@ -1962,8 +2003,9 @@ void verify_stacked_views(Workbench& workbench) {
     const auto header_box = workbench.view_header_bounds(section_mount);
     const auto section_box = workbench.bounds(id(draft));
     const auto later_box = workbench.bounds(id(draft, Action::Later));
+    // A section's order actions are 20 px, as VS Code's pane actions are: a 16 px icon with 2 px padding.
     check(header_box.height == 22 * frame.scale && section_box.height == 22 * frame.scale &&
-        later_box.height == 22 * frame.scale && later_box.y + later_box.height <= header_box.y + header_box.height + .5f &&
+        later_box.height == 20 * frame.scale && later_box.y + later_box.height <= header_box.y + header_box.height + .5f &&
         section_box.y >= header_box.y - .5f, "A stack section header is not 22 high or its buttons overflow it");
     check(workbench.bounds(note_row(outline, "lens")).height == 22 * frame.scale, "A one-line row pitch is not 22");
     const auto sash = notes.writing.sections().front().sash;
@@ -2084,11 +2126,13 @@ void verify_movable_outline(Workbench& workbench) {
         "Restoring the moved Outline lost its selected row or focus");
     const auto menu = view_mount_control_id("secondary", view_header_id(Action::Menu, "notes.outline"));
     enter(menu);
-    enter(view_mount_control_id("secondary", view_header_id(Action::Move, "notes.writing")));
+    choose_view_menu_entry(workbench, notes.library, view_header_id(Action::Move, "notes.writing"));
+    present();
     check(notes.layout.container("notes.outline") == "notes.writing" && workbench.focused_control() == outline_tab,
         "Moving Outline by keyboard lost placement or focus");
     enter(view_header_id(Action::Menu, "notes.outline"));
-    enter(view_header_id(Action::Reset, "notes.outline"));
+    choose_view_menu_entry(workbench, notes.header, view_header_id(Action::Reset, "notes.outline"));
+    present();
     check(notes.layout.area("notes.outline") == panel &&
         notes.layout.views("notes.writing") == std::vector<std::string_view>{"notes.draft", "notes.outline"} &&
         workbench.collection_selection("notes.outline") == "meter" && bounds(row).x < frame.width * .5f,
@@ -2385,9 +2429,14 @@ void verify_live_index(Workbench& workbench, const std::filesystem::path& direct
     notes.show_sidebars();
     check(notes.actions.invoke(open_index), "Reveal the live view for placement");
     refresh();
-    const auto tab_id = view_header_id(Action::View, view);
-    const auto source = workbench.bounds(tab_id);
-    const auto target = workbench.bounds(view_mount_control_id("secondary", view_header_id(Action::View, "notes.archive")));
+    // A view's tab, or the tab of its single-view container, which stands for it.
+    const auto view_tab = [&](std::string_view mount, std::string_view id) {
+        const auto tab = view_mount_control_id(mount, view_header_id(Action::View, id));
+        if (workbench.bounds(tab).width > 0) return tab;
+        return view_mount_control_id(mount, view_header_id(Action::Container, notes.layout.container(id)));
+    };
+    const auto source = workbench.bounds(view_tab({}, view));
+    const auto target = workbench.bounds(view_tab("secondary", "notes.archive"));
     check(source.width > 0 && target.width > 0 && workbench.select_collection_row("draft-3", view),
         "The extension placement fixture needs a Panel tab, sidebar and exact selected row");
     const auto drag = [&](Rect from, float x, float y) {
@@ -2398,7 +2447,7 @@ void verify_live_index(Workbench& workbench, const std::filesystem::path& direct
         refresh();
     };
     drag(source, target.x + target.width / 2, target.y + target.height / 2);
-    const auto side_tab = view_mount_control_id("secondary", tab_id);
+    const auto side_tab = view_tab("secondary", view);
     check(notes.layout.container(view) == extension_secondary && notes.library.content_view() == view &&
         workbench.focused_control() == side_tab && workbench.collection_selection(view) == "draft-3",
         "Moving the index lost its exact sidebar, focus or row selection");
@@ -2450,7 +2499,9 @@ void verify_contextual_commands(Workbench& workbench, const std::filesystem::pat
     refresh();
     const auto view_action = view_header_id(Action::ContextCommand, outline);
     enter(view_header_id(Action::Menu, view));
-    enter(view_action);
+    choose_view_menu_entry(workbench, notes.header, view_action);
+    notes.dispatch(workbench);
+    refresh();
     check(notes.header.content_view() == "notes.outline" && notes.outline_draft == "draft-2",
         "The view action opened the wrong draft");
 
@@ -2537,7 +2588,9 @@ void verify_declarative_extensions(Workbench& workbench, const std::filesystem::
     const auto label = notes.actions.describe(inspect, notes.extensions.action_context(view));
     check(label && label->status.enabled && label->definition.shortcut == chord, "Missing shared action or shortcut label");
     enter(view_mount_control_id("primary", view_header_id(Action::Menu, view)));
-    enter(view_mount_control_id("primary", view_header_id(Action::ContextCommand, inspect)));
+    choose_view_menu_entry(workbench, notes.drafts, view_header_id(Action::ContextCommand, inspect));
+    notes.dispatch(workbench);
+    refresh();
     check(notes.outline_draft == "draft-2", "The sidebar action inspected the wrong draft");
 
     check(notes.actions.invoke(reveal), "Return to the contributed stack");
@@ -2841,7 +2894,12 @@ void verify_widget_management(Workbench& workbench) {
     check(notes.actions.invoke("workbench.activityBar.top"), "Activity Bar top command failed");
     check(notes.actions.invoke("workbench.sideBar.position.right"), "SideBar position right command failed");
     present();
-    check(notes.last_geometry.activity_bar.width > frame.width * 0.9f &&
+    // On top, the activity bar reserves no strip: the primary side bar's title row shows one icon tab per container.
+    std::size_t containers = 0, icon_tabs = 0;
+    for (const auto container : notes.layout.containers(primary)) containers += !notes.layout.views(container).empty();
+    for (const auto& item : notes.drafts.items()) icon_tabs += !item.container_tab().empty() && !item.glyph.empty();
+    check(containers > 0 && icon_tabs == containers,"The title row does not hold one icon per primary container");
+    check(notes.last_geometry.activity_bar.width == 0 && notes.last_geometry.activity_bar.height == 0 &&
         notes.last_geometry.primary_sidebar.width > 0 &&
         notes.last_geometry.primary_sidebar.x > notes.last_geometry.editor.x &&
         notes.last_geometry.secondary_sidebar.width > 0 &&

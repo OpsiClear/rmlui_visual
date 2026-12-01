@@ -29,6 +29,12 @@ ColorRegistry make_registry() {
             transparent(reference("activityBar.foreground"), 0.4), hex("#ffffff"), reference("editor.foreground")});
     registry.add("activityBarBadge.background", {hex("#007acc"), hex("#007acc"), hex("#000000"), hex("#0f4a85")});
     registry.add("activityBarBadge.foreground", same(hex("#ffffff")));
+    registry.add("activityBarTop.activeBorder", {reference("activityBarTop.foreground"),
+            reference("activityBarTop.foreground"), reference("contrastBorder"), hex("#b5200d")});
+    registry.add("activityBarTop.foreground", {hex("#e7e7e7"), hex("#424242"), hex("#ffffff"),
+            reference("editor.foreground")});
+    registry.add("activityBarTop.inactiveForeground", {transparent(reference("activityBarTop.foreground"), 0.6),
+            transparent(reference("activityBarTop.foreground"), 0.75), hex("#ffffff"), reference("editor.foreground")});
     registry.add("activityWarningBadge.background", {hex("#b27c00"), hex("#b27c00"), no_color(), hex("#b27c00")});
     registry.add("activityWarningBadge.foreground", same(hex("#ffffff")));
     registry.add("badge.background", {hex("#4d4d4d"), hex("#c4c4c4"), hex("#000000"), hex("#0f4a85")});
