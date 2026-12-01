@@ -4,16 +4,14 @@
 #include <rmlui_visual/context_keys.hpp>
 #include <rmlui_visual/document.hpp>
 #include <rmlui_visual/operators.hpp>
+#include <rmlui_visual/selection.hpp>
 #include <rmlui_visual/views.hpp>
 #include <rmlui_visual/widget_manager.hpp>
 #include <rmlui_visual/workbench.hpp>
 
-#include <algorithm>
 #include <functional>
 #include <string>
 #include <string_view>
-#include <utility>
-#include <vector>
 
 namespace Rml { class Element; }
 
@@ -23,57 +21,6 @@ class DawnBackend;
 class GpuDevice;
 
 using Translate = std::function<std::string(std::string_view)>;
-
-// View state that modules share. It is never undoable and never stored in the Document.
-struct Selection {
-    std::vector<std::string> objects;   // each ID once, in the order chosen
-    std::string primary;                // empty, or the last-chosen member of objects
-
-    bool contains(std::string_view id) const {
-        return std::find(objects.begin(), objects.end(), id) != objects.end();
-    }
-    bool empty() const { return objects.empty(); }
-    // Just this one. An empty ID clears.
-    void select(std::string id) {
-        clear();
-        add(std::move(id));
-    }
-    // Ctrl+click. A removed primary passes to the last remaining ID.
-    void toggle(std::string id) {
-        if (id.empty()) return;
-        const auto found = std::find(objects.begin(), objects.end(), id);
-        if (found == objects.end()) return add(std::move(id));
-        objects.erase(found);
-        if (primary == id) primary = objects.empty() ? std::string() : objects.back();
-    }
-    // The ID becomes the primary and moves to the end of the order chosen.
-    void add(std::string id) {
-        if (id.empty()) return;
-        const auto found = std::find(objects.begin(), objects.end(), id);
-        if (found != objects.end()) objects.erase(found);
-        objects.push_back(id);
-        primary = std::move(id);
-    }
-    void clear() {
-        objects.clear();
-        primary.clear();
-    }
-    // Drops IDs the document no longer holds. A removed or missing primary passes to the last remaining ID.
-    // Returns whether anything changed.
-    bool prune(const Document& document) {
-        const auto before = objects.size();
-        objects.erase(std::remove_if(objects.begin(), objects.end(),
-            [&](const std::string& id) { return !document.contains(id); }), objects.end());
-        bool changed = objects.size() != before;
-        if (primary.empty() ? !objects.empty() : !contains(primary)) {
-            primary = objects.empty() ? std::string() : objects.back();
-            changed = true;
-        }
-        return changed;
-    }
-    bool operator==(const Selection& other) const { return objects == other.objects && primary == other.primary; }
-    bool operator!=(const Selection& other) const { return !(*this == other); }
-};
 
 // What the host lends its modules. Everything referenced outlives every attached module.
 struct ModuleContext {

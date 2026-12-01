@@ -83,7 +83,7 @@ std::vector<std::string> targets(const Document& document, const OperatorParams&
     if (const auto* object = string_parameter(params, "object")) return in_document_order(document, {*object});
     if (!context.item.empty() && !selection.contains(context.item))
         return in_document_order(document, {context.item});
-    return in_document_order(document, selection.objects);
+    return in_document_order(document, selection.objects());
 }
 
 std::vector<std::string> deletions(const Document& document, const OperatorParams& params,
@@ -139,7 +139,7 @@ Parenting parenting(const Document& document, const OperatorParams& params, cons
         plan.refusal = missing_parent_reason;
         return plan;
     }
-    plan.parent = parent ? *parent : selection.primary;
+    plan.parent = parent ? *parent : std::string(selection.primary());
     if (object && !parent && (plan.parent.empty() || plan.parent == *object || !document.contains(plan.parent))) {
         plan.refusal = needs_parent_reason;
         return plan;
@@ -147,7 +147,7 @@ Parenting parenting(const Document& document, const OperatorParams& params, cons
     std::vector<std::string> chosen;
     if (object) chosen.push_back(*object);
     else {
-        for (const auto& id : selection.objects)
+        for (const auto& id : selection.objects())
             if (id != plan.parent) chosen.push_back(id);
     }
     const auto children = in_document_order(document, chosen);
@@ -405,11 +405,7 @@ void SceneModule::attach(ModuleContext& context) {
         if (auto* actions = context.actions) {
             const auto selection_category = text("Selection");
             actions->add({select_all_action, text("Select All"), selection_category, "", "", {{"palette", 2, 0}}},
-                [&context] {
-                    auto& selected = context.selection;
-                    selected.clear();
-                    for (const auto& object : context.document.objects()) selected.add(object);
-                });
+                [&context] { context.selection.replace(context.document.objects()); });
             added_actions.push_back(select_all_action);
             ActionDefinition clear{clear_selection_action, text("Clear Selection"), selection_category, "", "",
                 {{"palette", 2, 1}}};
@@ -447,7 +443,7 @@ void SceneModule::detach(ModuleContext& context) {
 
 bool SceneModule::tick(ModuleContext& context) {
     if (!context_ || !context.keys) return false;
-    const auto count = context.selection.objects.size();
+    const auto count = context.selection.size();
     if (published_count_ == count) return false;
     context.keys->set(selection_count_key, static_cast<double>(count));
     published_count_ = count;

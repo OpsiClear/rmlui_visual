@@ -58,7 +58,7 @@ struct StudioShown {
     // The open Quick Pick's session, or 0 while none is open. Opening or closing it changes the context keys and the
     // workbench's focus, which the next frame's placements show.
     std::uint64_t quick_pick = 0;
-    Selection selection;
+    std::uint64_t selection_revision = 0;
     std::string alert, layout, pending_focus;
     bool light = false;
     float scale = 1;

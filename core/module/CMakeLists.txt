@@ -1,4 +1,4 @@
-add_library(rmlui_visual_module STATIC src/parameter_prompt.cpp src/refusal_queue.cpp)
+add_library(rmlui_visual_module STATIC src/parameter_prompt.cpp src/refusal_queue.cpp src/selection.cpp)
 add_library(rmlui_visual::module ALIAS rmlui_visual_module)
 set_target_properties(rmlui_visual_module PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME module)
 target_compile_features(rmlui_visual_module PUBLIC cxx_std_17)

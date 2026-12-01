@@ -44,11 +44,13 @@ void select_outliner_row(Selection& selection, std::string& anchor, const Collec
         return interaction.ctrl ? selection.toggle(row) : selection.select(row);
     }
     const auto first = from - rows.begin(), last = to - rows.begin();
-    selection.clear();
+    std::vector<std::string> range;
+    range.reserve(static_cast<std::size_t>(first <= last ? last - first : first - last) + 1);
     for (auto at = first;; at += first <= last ? 1 : -1) {
-        selection.add(rows[static_cast<std::size_t>(at)].id);
+        range.push_back(rows[static_cast<std::size_t>(at)].id);
         if (at == last) break;
     }
+    selection.replace(std::move(range), row);
 }
 
 InspectorModule::InspectorModule() = default;
@@ -63,7 +65,7 @@ void InspectorModule::attach(ModuleContext& context) {
     tree_.replace(outliner_rows(context.document));
     outliner_.reset();
     anchor_.clear();
-    outliner_selection_ = context.selection;
+    outliner_selection_revision_ = context.selection.revision();
     outliner_changed_ = false;
     if (context.content) pane_ = std::make_unique<PropertiesPane>(context);
     subscription_ = context.document.subscribe([this](const DocumentChange& change) {
@@ -72,14 +74,13 @@ void InspectorModule::attach(ModuleContext& context) {
             // The new document can reuse IDs, so the Outliner's view state starts over with it.
             tree_ = CollectionTree(outliner_view);
             anchor_.clear();
-            outliner_selection_.clear();
+            outliner_selection_revision_ = 0;
         }
         if (shows_rows(change)) {
             tree_.replace(outliner_rows(document));
             outliner_.reset();
         }
         if (!document.contains(anchor_)) anchor_.clear();
-        outliner_selection_.prune(document);
         if (!pane_) return;
         if (change.replaced) pane_->drop_drafts();
         else pane_->mark_dirty();
@@ -94,9 +95,9 @@ void InspectorModule::attach(ModuleContext& context) {
         if (interaction.action == CollectionAction::Select) {
             if (!outliner_) outliner_ = outliner_snapshot(tree_);
             auto& selection = context_->selection;
-            if (selection != outliner_selection_) anchor_ = selection.primary;
+            if (selection.revision() != outliner_selection_revision_) anchor_ = std::string(selection.primary());
             select_outliner_row(selection, anchor_, *outliner_, interaction);
-            outliner_selection_ = selection;
+            outliner_selection_revision_ = selection.revision();
         } else if (interaction.action == CollectionAction::ToggleBranch) {
             if (!tree_.toggle(interaction.row)) return;
             outliner_changed_ = true;
@@ -133,7 +134,7 @@ void InspectorModule::detach(ModuleContext& context) {
     pane_.reset();
     outliner_.reset();
     anchor_.clear();
-    outliner_selection_.clear();
+    outliner_selection_revision_ = 0;
     tree_ = CollectionTree(outliner_view);
     outliner_changed_ = false;
     refusals_.clear();

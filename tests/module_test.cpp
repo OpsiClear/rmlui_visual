@@ -517,39 +517,66 @@ int main() {
             Change remove;
             remove.remove("c");
             document.apply(remove);
-            check(selection.prune(document) && selection.primary == "b" &&
-                selection.objects == std::vector<std::string>{"a", "b"}, "primary not passed on");
-            check(!selection.prune(document), "a second prune changed the selection");
-        }},
-        {"prune_repairs_a_missing_primary", [] {
-            Document document;
-            Change change;
-            change.create("a", "cube").create("b", "cube");
-            document.apply(change);
-            Selection selection;
-            selection.objects = {"a", "b"};
-            check(selection.prune(document) && selection.primary == "b" &&
-                selection.objects == std::vector<std::string>{"a", "b"}, "prune did not make b the primary");
+            check(selection.prune(document) && selection.primary() == "b" &&
+                selection.objects() == std::vector<std::string>{"a", "b"}, "primary not passed on");
             check(!selection.prune(document), "a second prune changed the selection");
         }},
         {"toggle_and_select", [] {
             Selection selection;
             selection.select("a");
             selection.toggle("b");
-            check(selection.objects == std::vector<std::string>{"a", "b"} && selection.primary == "b" &&
+            check(selection.objects() == std::vector<std::string>{"a", "b"} && selection.primary() == "b" &&
                 selection.contains("a") && selection.contains("b"), "toggle did not add b as the primary");
             selection.toggle("b");
-            check(selection.objects == std::vector<std::string>{"a"} && selection.primary == "a" &&
+            check(selection.objects() == std::vector<std::string>{"a"} && selection.primary() == "a" &&
                 !selection.contains("b"), "toggle did not remove b and pass the primary to a");
             selection.select("");
-            check(selection.empty() && selection.primary.empty(), "select of an empty ID did not clear");
+            check(selection.empty() && selection.primary().empty(), "select of an empty ID did not clear");
             Selection other;
             other.add("a");
             other.select("b");
-            check(other.objects == std::vector<std::string>{"b"} && other.primary == "b" && other != selection,
+            check(other.objects() == std::vector<std::string>{"b"} && other.primary() == "b" && other != selection,
                 "select did not replace the selection");
             other.clear();
             check(other == selection, "clear did not empty the selection");
+        }},
+        {"selection_revision_follows_changes_only", [] {
+            Selection selection;
+            const auto start = selection.revision();
+            selection.add("a");
+            selection.add("b");
+            check(selection.contains("a") && selection.primary() == "b" && selection.size() == 2, "add");
+            const auto added = selection.revision();
+            check(added != start, "a change kept the revision");
+            selection.add("b");
+            selection.toggle("");
+            check(selection.revision() == added, "a change that changed nothing advanced the revision");
+            const Selection copy = selection;
+            check(copy.revision() == selection.revision() && copy == selection, "a copy differs");
+            selection.toggle("a");
+            check(!selection.contains("a") && copy.revision() != selection.revision(), "toggle");
+        }},
+        {"bulk_forms_skip_repeats_and_empty_ids", [] {
+            Selection selection;
+            selection.replace({"a", "", "b", "a", "c"});
+            check(selection.objects() == std::vector<std::string>{"a", "b", "c"} && selection.primary() == "c",
+                "replace");
+            selection.add_all({"b", "d"}, "b");
+            check(selection.objects() == std::vector<std::string>{"a", "c", "b", "d"} && selection.primary() == "b",
+                "add_all did not move b last and add d");
+            selection.replace({"x"}, "missing");
+            check(selection.primary() == "x", "a primary outside the members was kept");
+            selection.replace({});
+            check(selection.empty() && selection.primary().empty(), "an empty replace left members");
+        }},
+        {"contains_after_middle_removal", [] {
+            Selection selection;
+            selection.replace({"a", "b", "c", "d"});
+            selection.toggle("b");
+            check(selection.contains("c") && selection.contains("d") && !selection.contains("b"),
+                "index after removal");
+            selection.add("a");
+            check(selection.objects() == std::vector<std::string>{"c", "d", "a"} && selection.contains("c"), "re-add");
         }},
         {"invoke_reports_a_throwing_poll", invoke_reports_a_throwing_poll},
     });

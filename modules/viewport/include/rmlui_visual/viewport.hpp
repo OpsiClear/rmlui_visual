@@ -178,9 +178,9 @@ class ViewportModule final : public Module {
     std::size_t subscription_ = 0;
     // The refused or failed drag commits and copies, until each is taken.
     RefusalQueue refusals_;
-    // The document revision and the selection the views were last invalidated for.
+    // The document and selection revisions the views were last invalidated for.
     std::uint64_t seen_revision_ = 0;
-    Selection seen_selection_;
+    std::uint64_t seen_selection_revision_ = 0;
 
     ViewportView& add_view(std::string id, const ViewportCamera& camera);
     std::optional<std::string> duplicate(ViewportView& source);

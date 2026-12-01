@@ -341,10 +341,10 @@ void click_row(Studio& studio, const Rect& bounds, bool ctrl = false, bool shift
     for (const bool down : {true, false}) {
         pointer.down = down;
         pointer.up = !down;
-        const auto before = studio.selection;
+        const auto before = studio.selection.revision();
         studio.workbench.input(pointer, &studio.layout);
         draw(studio);
-        if (studio.selection != before)
+        if (studio.selection.revision() != before)
             check(selected_rows() == rows_of_selection(studio),
                 "Outliner: the frame that handled a click did not highlight the new selection");
     }
@@ -575,7 +575,7 @@ void check_hierarchy(Studio& studio) {
     draw(studio);
     click_row(studio, outliner_bounds(studio, "cube-2"));
     click_row(studio, outliner_bounds(studio, "cube-1"), true);
-    check(studio.selection.objects == Objects{"cube-2", "cube-1"} && studio.selection.primary == "cube-1",
+    check(studio.selection.objects() == Objects{"cube-2", "cube-1"} && studio.selection.primary() == "cube-1",
         "Hierarchy: the clicks did not select both cubes with cube-1 as the primary");
     check(studio.shortcut(GLFW_KEY_P, GLFW_PRESS, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT) && workbench.quick_pick_open(),
         "Hierarchy: Ctrl+Shift+P did not open the Command Palette");
@@ -627,7 +627,7 @@ void check_hierarchy(Studio& studio) {
     click(studio, workbench.bounds(collection_disclosure_id(outliner_view, "cube-1", outliner_view)));
     draw(studio);
     check(outliner_row("Cube 2, cube") != nullptr, "Hierarchy: expanding cube-1 did not show cube-2's row again");
-    check(studio.selection.objects == Objects{"cube-2", "cube-1"}, "Hierarchy: the disclosure changed the selection");
+    check(studio.selection.objects() == Objects{"cube-2", "cube-1"}, "Hierarchy: the disclosure changed the selection");
 
     // Left collapses the focused row and Right expands it, through the collection's keyboard path.
     const auto press = [&](CollectionNavigation navigation) {
@@ -669,7 +669,7 @@ void check_hierarchy(Studio& studio) {
         "Hierarchy: cube-1 did not turn or cube-2 did not move to its origin");
     draw(studio);
     click_row(studio, outliner_bounds(studio, "cube-2"));
-    check(studio.selection.objects == Objects{"cube-2"}, "Hierarchy: cube-2 is not selected alone");
+    check(studio.selection.objects() == Objects{"cube-2"}, "Hierarchy: cube-2 is not selected alone");
     const auto start = project(*view, {});
     ctrl_drag(*view->element(), composited(studio, start), 120);
     draw(studio);
@@ -719,7 +719,7 @@ void check_viewport_selection(Studio& studio, const Vec3& first_at, const Vec3& 
     const auto outliner = studio.workbench.collection_bounds(outliner_view);
     const auto rows_before = frame_pixels(studio, outliner);
     view_click(surface, composited(studio, first));
-    check(selection.objects == Objects{"cube-1"} && selection.primary == "cube-1",
+    check(selection.objects() == Objects{"cube-1"} && selection.primary() == "cube-1",
         "Click select: a click on cube-1's pixel did not select cube-1");
     draw_once(studio);
     const auto rows_after = frame_pixels(studio, outliner);
@@ -731,7 +731,7 @@ void check_viewport_selection(Studio& studio, const Vec3& first_at, const Vec3& 
     check(tinted(read(studio, view->texture(), first)) && !tinted(read(studio, view->texture(), second)),
         "Click select: the frame after the click does not tint cube-1 alone");
     click_row(studio, outliner_bounds(studio, "cube-2"), false, true);
-    check(selection.objects == Objects{"cube-1", "cube-2"} && selection.primary == "cube-2",
+    check(selection.objects() == Objects{"cube-1", "cube-2"} && selection.primary() == "cube-2",
         "Click select: a Shift+click in the Outliner did not range from the cube clicked in the viewport");
     view_click(surface, composited(studio, empty));
     check(selection.empty(), "Click select: a click on empty space did not clear the selection");
@@ -770,7 +770,7 @@ void check_viewport_selection(Studio& studio, const Vec3& first_at, const Vec3& 
         std::abs(fill.alpha - std::lround(selection_fill.a * 255)) <= 1,
         "Box select: the marquee is not filled with editor.inactiveSelectionBackground");
     surface.DispatchEvent("dragend", parameters);
-    check(selection.objects == Objects{"cube-1", "cube-2"} && selection.primary == "cube-2",
+    check(selection.objects() == Objects{"cube-1", "cube-2"} && selection.primary() == "cube-2",
         "Box select: a box over both cubes did not select both");
     draw(studio);
     check(!marquee.IsVisible(true) && view->camera() == camera, "Box select: the box left its marquee or orbited");
@@ -821,7 +821,7 @@ void check_replace(Studio& studio) {
     Document reopened(studio.document);
     studio.document.replace(std::move(reopened));
     draw(studio);
-    check(studio.selection.objects == std::vector<std::string>{object} && !undo.can_undo(),
+    check(studio.selection.objects() == std::vector<std::string>{object} && !undo.can_undo(),
         "Replace: the selection or the undo history did not follow the replaced document");
     check(child_bounds().height > 0, "Replace: the Outliner kept the replaced document's collapse state");
     auto* replaced = field(studio, "inspector-location-x");
@@ -898,7 +898,7 @@ void check_prompt(Studio& studio, std::vector<std::string>& logged) {
         "Prompt: the document does not hold cube-1 alone");
     draw(studio);
     click_row(studio, outliner_bounds(studio, "cube-1"));
-    check(studio.selection.primary == "cube-1", "Prompt: the click did not select cube-1");
+    check(studio.selection.primary() == "cube-1", "Prompt: the click did not select cube-1");
 
     // Rename Object asks for the name, and Enter renames cube-1.
     run_from_palette(studio, U"Rename Object");
@@ -1012,7 +1012,7 @@ void check_prompt(Studio& studio, std::vector<std::string>& logged) {
 
     // A rejected Properties draft shows its reason in the same alert, and an edit that applies outdates it.
     click_row(studio, outliner_bounds(studio, "cube-1"));
-    check(studio.selection.primary == "cube-1", "Prompt: the click did not select cube-1 again");
+    check(studio.selection.primary() == "cube-1", "Prompt: the click did not select cube-1 again");
     // The pane builds the form for the new selection in the frame after the click.
     draw(studio);
     auto* location_x = field(studio, "inspector-location-x");
@@ -1861,7 +1861,7 @@ void check_loads(Studio& studio, std::vector<std::string>& logged, const std::fi
     click_row(studio, outliner_bounds(studio, "cube-1"));
     click(studio, workbench.bounds(collection_disclosure_id(outliner_view, "cube-1", outliner_view)));
     draw(studio);
-    check(studio.selection.objects == std::vector<std::string>{"cube-1"} &&
+    check(studio.selection.objects() == std::vector<std::string>{"cube-1"} &&
         field(studio, "inspector-location-x") != nullptr && outliner_bounds(studio, "cube-2").height == 0,
         "Load: cube-1 is not selected in Properties with its row collapsed");
     load("Load: the load after a selection did not complete");
@@ -1871,7 +1871,7 @@ void check_loads(Studio& studio, std::vector<std::string>& logged, const std::fi
         "Load: the selection or its Properties survived an Open of a file that reuses the IDs");
     check(outliner_bounds(studio, "cube-2").height > 0, "Load: the Outliner kept the collapse state after an Open");
     click_row(studio, outliner_bounds(studio, "cube-2"), false, true);
-    check(studio.selection.objects == std::vector<std::string>{"cube-2"},
+    check(studio.selection.objects() == std::vector<std::string>{"cube-2"},
         "Load: a Shift+click after an Open ranged from the anchor of the replaced document");
     studio.selection.select("cube-1");
     draw(studio);
@@ -2479,7 +2479,7 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     const auto outliner = workbench.collection_bounds(outliner_view);
     check(outliner.width > 0 && outliner.height > 0, "Add and select: the Outliner is not placed");
     click(studio, outliner.x + 20, outliner.y + 12);
-    check(studio.selection.objects == std::vector<std::string>{"cube-1"} && studio.selection.primary == "cube-1",
+    check(studio.selection.objects() == std::vector<std::string>{"cube-1"} && studio.selection.primary() == "cube-1",
         "Add and select: clicking the first Outliner row did not select cube-1");
     // The click's frame placed the Properties pane before its dispatch changed the selection, so it asks for the
     // frame that rebuilds the pane.
@@ -2679,8 +2679,8 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     check(first_row.height > 0 && second_row.height > 0, "Multi-select: the Outliner does not show both rows");
     click_row(studio, first_row);
     click_row(studio, second_row, true);
-    check(studio.selection.objects == std::vector<std::string>{"cube-1", "cube-2"} &&
-        studio.selection.primary == "cube-2", "Multi-select: a Ctrl+click on the second row did not add cube-2");
+    check(studio.selection.objects() == std::vector<std::string>{"cube-1", "cube-2"} &&
+        studio.selection.primary() == "cube-2", "Multi-select: a Ctrl+click on the second row did not add cube-2");
     draw(studio);
     check(selected_rows() == std::vector<std::string>{"Box, cube", "Cube 2, cube"},
         "Multi-select: the Outliner does not show both rows as selected");
@@ -2689,7 +2689,7 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     check(tinted(read(studio, view->texture(), first_cube)) && tinted(read(studio, view->texture(), second_cube)),
         "Multi-select: the two selected cubes do not both show the selected tint");
     click_row(studio, first_row);
-    check(studio.selection.objects == std::vector<std::string>{"cube-1"} && studio.selection.primary == "cube-1",
+    check(studio.selection.objects() == std::vector<std::string>{"cube-1"} && studio.selection.primary() == "cube-1",
         "Multi-select: a plain click on the first row did not select cube-1 alone");
     draw(studio);
     check(selected_rows() == std::vector<std::string>{"Box, cube"} &&
@@ -2698,16 +2698,16 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     // Shift selects the rows from the anchor, the row of the last plain or Ctrl click, to the clicked one, which
     // becomes the primary.
     click_row(studio, second_row, false, true);
-    check(studio.selection.objects == std::vector<std::string>{"cube-1", "cube-2"} &&
-        studio.selection.primary == "cube-2", "Multi-select: a Shift+click on the second row did not select both");
+    check(studio.selection.objects() == std::vector<std::string>{"cube-1", "cube-2"} &&
+        studio.selection.primary() == "cube-2", "Multi-select: a Shift+click on the second row did not select both");
     click_row(studio, first_row);
-    check(studio.selection.objects == std::vector<std::string>{"cube-1"},
+    check(studio.selection.objects() == std::vector<std::string>{"cube-1"},
         "Multi-select: a plain click after a Shift+click did not select cube-1 alone");
     // Select All and Clear Selection come from the scene module. Clear Selection follows scene.selectionCount, which
     // the scene's tick publishes, and no module asks for another frame.
     check(actions.invoke(select_all_action) &&
-        studio.selection.objects == std::vector<std::string>{"cube-1", "cube-2"} &&
-        studio.selection.primary == "cube-2",
+        studio.selection.objects() == std::vector<std::string>{"cube-1", "cube-2"} &&
+        studio.selection.primary() == "cube-2",
         "Multi-select: Select All did not select both cubes with cube-2 as the primary");
     draw(studio);
     check(!studio.frame_requested && studio.keys.get(selection_count_key) == ContextValue{2.0} &&
@@ -2809,7 +2809,7 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     const auto steps_label = std::string(undo.undo_label());
     click_row(studio, outliner_bounds(studio, "cube-2"));
     expect_settles(studio, "Multi-edit: the studio did not settle after a click committed a draft");
-    check(studio.selection.objects == std::vector<std::string>{"cube-2"} &&
+    check(studio.selection.objects() == std::vector<std::string>{"cube-2"} &&
         transform_of(studio, "cube-1").translation == Vec3{7, twice.translation.y, twice.translation.z} &&
         transform_of(studio, "cube-2").translation == beside.translation && undo.undo_label() == "Set Transform",
         "Multi-edit: a draft typed for cube-1 was not committed to cube-1 when another Outliner row was clicked");
@@ -2830,7 +2830,7 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     check(shows_alert(studio, "Enter a finite number.") && transform_of(studio, "cube-1") == twice &&
         undo.undo_label() == steps_label && undo.can_redo(),
         "Multi-edit: a refused draft did not show its reason, or changed the document");
-    check(studio.selection.objects == std::vector<std::string>{"cube-2"} &&
+    check(studio.selection.objects() == std::vector<std::string>{"cube-2"} &&
         visible_field(studio, "inspector-location-x", draft_of(studio, "cube-2", "inspector-location-x")),
         "Multi-edit: the pane does not show cube-2 after a refused draft");
     studio.alert.clear();
@@ -2857,7 +2857,7 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
         "Anchor: cube-1 was not deleted and added again");
     draw(studio);
     click_row(studio, outliner_bounds(studio, "cube-2"), false, true);
-    check(studio.selection.objects == std::vector<std::string>{"cube-2"},
+    check(studio.selection.objects() == std::vector<std::string>{"cube-2"},
         "Anchor: a Shift+click ranged from the anchor of a deleted object whose ID came back");
 
     check_editor_tab(studio, window);

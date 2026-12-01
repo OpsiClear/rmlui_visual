@@ -41,7 +41,7 @@ void ViewportModule::attach(ModuleContext& context) {
     view_gesture_ = 0;
     starts_.clear();
     seen_revision_ = context.document.revision();
-    seen_selection_ = context.selection;
+    seen_selection_revision_ = context.selection.revision();
     if (!context.gpu || !context.renderer || !context.content) return;
     renderer_ = std::make_unique<TestSceneRenderer>(*context.gpu, context.document, context.selection, clear_color_);
     // A replaced document ends the drag in progress in every view, and one still inside the click slop, so no later
@@ -153,9 +153,9 @@ void ViewportModule::close(const ViewportView& view) {
 bool ViewportModule::tick(ModuleContext& context) {
     if (!context_ || views_.empty()) return false;
     const auto revision = context.document.revision();
-    if (revision != seen_revision_ || context.selection != seen_selection_) {
+    if (revision != seen_revision_ || context.selection.revision() != seen_selection_revision_) {
         seen_revision_ = revision;
-        seen_selection_ = context.selection;
+        seen_selection_revision_ = context.selection.revision();
         for (const auto& entry : views_) entry.view->invalidate();
     }
     return std::any_of(views_.begin(), views_.end(),
@@ -211,15 +211,15 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
         // the depth in front of the eye, so the primary follows the pointer on the plane through it.
         const auto& camera = view.camera();
         const auto eye = camera.eye();
-        const auto at = object_world_matrix(document, selection.primary);
+        const auto at = object_world_matrix(document, selection.primary());
         const auto back = camera_axes(camera).back;
         const double depth = back.x * (eye.x - at[12]) + back.y * (eye.y - at[13]) + back.z * (eye.z - at[14]);
         depth_scale_ = std::max(depth, viewport_near_plane) / camera.distance;
         // The drag starts from the primary, so it moves nothing without one. Transforms are relative to the parent,
         // so an object whose ancestor is selected moves with it and is not moved again.
-        if (!selection.primary.empty()) {
-            for (const auto& object : selection.objects) {
-                if (std::any_of(selection.objects.begin(), selection.objects.end(),
+        if (!selection.primary().empty()) {
+            for (const auto& object : selection.objects()) {
+                if (std::any_of(selection.objects().begin(), selection.objects().end(),
                         [&](const std::string& other) { return document.is_ancestor(other, object); }))
                     continue;
                 const auto* value = document.get(object, object_transform_property);

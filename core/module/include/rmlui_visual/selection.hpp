@@ -1,0 +1,51 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace rmlui_visual {
+
+class Document;
+
+// View state that modules share: an ordered set of object IDs with a primary. It is never undoable and never stored
+// in the Document.
+class Selection {
+    std::vector<std::string> order_;                          // each ID once, in the order chosen
+    std::unordered_map<std::string, std::size_t> position_;   // ID -> index in order_
+    std::string primary_;                                     // empty, or a member
+    std::uint64_t revision_ = 0;
+
+    void changed();
+    void reindex(std::size_t from);
+
+public:
+    const std::vector<std::string>& objects() const { return order_; }
+    std::string_view primary() const { return primary_; }
+    std::size_t size() const { return order_.size(); }
+    bool empty() const { return order_.empty(); }
+    bool contains(std::string_view id) const;
+    // Advances on every change that alters the members or the primary; a copy keeps it.
+    std::uint64_t revision() const { return revision_; }
+    // Just this one. An empty ID clears.
+    void select(std::string id);
+    // Ctrl+click. A removed primary passes to the last remaining ID.
+    void toggle(std::string id);
+    // The ID becomes the primary and moves to the end of the order chosen.
+    void add(std::string id);
+    // Empty IDs and repeats are skipped. The primary is primary when it is a member, else the last ID.
+    void replace(std::vector<std::string> ids, std::string primary = {});
+    // As add() for each ID in order, in O(size + ids).
+    void add_all(const std::vector<std::string>& ids, std::string primary = {});
+    void clear();
+    // Drops IDs the document no longer holds. A removed or missing primary passes to the last remaining ID.
+    // Returns whether anything changed.
+    bool prune(const Document& document);
+    bool operator==(const Selection& other) const;
+    bool operator!=(const Selection& other) const;
+};
+
+}

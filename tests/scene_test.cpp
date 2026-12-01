@@ -180,10 +180,10 @@ void deleting_the_selection_clears_it() {
     f.operators.run(add_object_operator);
     f.selection.select("cube-1");
     f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}});
-    check(f.selection.objects == Objects({"cube-1"}) && f.selection.primary == "cube-1",
+    check(f.selection.objects() == Objects({"cube-1"}) && f.selection.primary() == "cube-1",
         "unrelated delete cleared the selection");
     f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}});
-    check(f.selection.empty() && f.selection.primary.empty(), "selection was not cleared");
+    check(f.selection.empty() && f.selection.primary().empty(), "selection was not cleared");
 }
 
 void deleting_a_selected_object_prunes_it() {
@@ -193,7 +193,7 @@ void deleting_a_selected_object_prunes_it() {
     f.selection.select("cube-2");
     f.selection.add("cube-1");
     f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}});
-    check(f.selection.objects == Objects({"cube-2"}) && f.selection.primary == "cube-2",
+    check(f.selection.objects() == Objects({"cube-2"}) && f.selection.primary() == "cube-2",
         "the selection is not cube-2 alone with cube-2 as its primary");
 }
 
@@ -231,8 +231,8 @@ void select_all_and_clear_are_actions() {
     check(f.actions.describe(select_all_action)->definition.title == "Select All" &&
         f.actions.describe(clear_selection_action)->definition.title == "Clear Selection",
         "the selection actions are misnamed");
-    check(f.actions.invoke(select_all_action) && f.selection.objects == Objects({"cube-1", "cube-2"}) &&
-        f.selection.primary == "cube-2", "Select All did not select cube-1 and cube-2 with cube-2 as the primary");
+    check(f.actions.invoke(select_all_action) && f.selection.objects() == Objects({"cube-1", "cube-2"}) &&
+        f.selection.primary() == "cube-2", "Select All did not select cube-1 and cube-2 with cube-2 as the primary");
     check(!f.scene.tick(f.context), "the scene tick asked for another frame");
     check(f.keys.get(selection_count_key) == ContextValue{2.0}, "the selection count key is not 2 after a tick");
     check(f.actions.status(clear_selection_action).enabled && f.actions.invoke(clear_selection_action) &&
@@ -484,7 +484,7 @@ void delete_skips_selected_descendants() {
     f.selection.add("cube-2");
     // The palette's context names the primary as its item.
     ActionContext palette;
-    palette.item = f.selection.primary;
+    palette.item = std::string(f.selection.primary());
     const auto result = f.operators.run(delete_object_operator, {}, palette);
     check(result.done && f.document.objects() == Objects({"cube-3"}), "delete did not remove cube-1 and its child");
     check(f.undo.undo() && !f.undo.can_undo(), "the delete was not one undo step");

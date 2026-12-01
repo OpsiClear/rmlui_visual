@@ -192,7 +192,7 @@ StudioShown shown_now(const Studio& studio) {
     shown.keys = studio.keys.revision();
     shown.reports = studio.reports;
     shown.quick_pick = studio.workbench.quick_pick_open() ? studio.workbench.quick_pick_session() : 0;
-    shown.selection = studio.selection;
+    shown.selection_revision = studio.selection.revision();
     shown.alert = studio.alert;
     shown.layout = studio.layout.serialize();
     shown.pending_focus = studio.controller.pending_focus();
@@ -207,9 +207,9 @@ StudioShown shown_now(const Studio& studio) {
 
 bool same(const StudioShown& a, const StudioShown& b) {
     return a.revision == b.revision && a.undo_state == b.undo_state && a.keys == b.keys && a.reports == b.reports &&
-        a.quick_pick == b.quick_pick && a.selection == b.selection && a.alert == b.alert && a.layout == b.layout &&
-        a.pending_focus == b.pending_focus && a.light == b.light && a.scale == b.scale && a.contrast == b.contrast &&
-        a.title == b.title && a.file_operation == b.file_operation && a.tools == b.tools;
+        a.quick_pick == b.quick_pick && a.selection_revision == b.selection_revision && a.alert == b.alert &&
+        a.layout == b.layout && a.pending_focus == b.pending_focus && a.light == b.light && a.scale == b.scale &&
+        a.contrast == b.contrast && a.title == b.title && a.file_operation == b.file_operation && a.tools == b.tools;
 }
 
 // Seconds before a frame that the window surface could not take is tried again.
@@ -795,7 +795,7 @@ void open_menu(Studio& studio, const MenuBarRequest& request) {
     studio.menu.reset();
     if (request.surface != menu_bar_surface) {
         ActionContext target;
-        target.item = studio.selection.primary;
+        target.item = std::string(studio.selection.primary());
         studio.offered = studio.actions.capture_actions(request.surface, target);
     }
     if (studio.workbench.open_menu_bar_menu(request, {"Menu", "No commands."})) studio.menu = request;
@@ -975,7 +975,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         [](const ViewportView* view) { return view->shown() && view->needs_render(); });
     frame_requested = frame_requested || render_requested;
     // The Outliner highlights the selection that this frame's input and ticks left, in the frame that changed it.
-    workbench.select_collection_rows(selection.primary,
+    workbench.select_collection_rows(selection.primary(),
         [this](std::string_view id) { return selection.contains(id); }, outliner_view);
     place_pick(*this);
 
@@ -1102,7 +1102,7 @@ void Studio::detach(Module& module) {
 
 void Studio::open_palette() {
     ActionContext target;
-    target.item = selection.primary;
+    target.item = std::string(selection.primary());
     menu.reset();
     offered = actions.capture_actions(palette_surface, target);
     workbench.open_quick_pick({"Search commands", "No matching commands."});
