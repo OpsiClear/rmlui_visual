@@ -70,15 +70,21 @@ public:
 // One rule covers every operator and gesture that moves or removes several objects: an object whose ancestor is
 // also acted on is carried by that ancestor and left alone. Delete, Set Parent, Clear Parent and the viewport's
 // Ctrl+drag follow it. Set Color does not, because a child does not inherit its parent's color.
-//   object.add            Creates cube-N, with the smallest unused N >= 1, named "Cube N", with an identity
+// An object whose type ModuleContext::types registers non-spatial has no transform, color or parent in the scene.
+// Acting on the selection or the context item, Set Transform, Set Color, Set Parent and Clear Parent skip it, and the
+// carry rule counts the spatial objects only, so a selected non-spatial ancestor carries none of its descendants. An
+// "object" parameter naming one is refused with "The object has no transform." (Set Transform), "The object has no
+// color." (Set Color) or "Only scene objects can be parented." (Set Parent), and Set Parent refuses a non-spatial
+// parent, given or the primary, with "Only scene objects can be parents." Delete and Rename act on every type.
+//   object.add           Creates cube-N, with the smallest unused N >= 1, named "Cube N", with an identity
 //                         transform and default_object_color. A "name" parameter overrides the name.
 //   object.delete         Removes the targets with their descendants and, through remove_with_referrers(), every
 //                         object that refers to a removed one, in one change. Disabled with "Select an object to
 //                         delete." without a target.
 //   object.set_transform  Parameters "object", "transform" (Transform) and an optional "gesture" (int64).
 //                         Disabled without a transform, and with "A transform must hold finite numbers." for a
-//                         transform holding NaN or an infinity. Commits that share a gesture merge into one undo
-//                         step.
+//                         transform holding NaN or an infinity, and with "Select an object." when the target is
+//                         missing or non-spatial. Commits that share a gesture merge into one undo step.
 //   object.rename         Parameters "object" and "name". The name is trimmed; an empty one changes nothing.
 //   object.set_parent     Moves "object" to the end of the children of "parent", or of the selection's primary
 //                         without one ("Set Parent needs a parent." when that is missing or the object itself).
@@ -91,11 +97,12 @@ public:
 //                         parent's type or an ancestor's, and with "The hierarchy cannot be deeper than 256
 //                         levels." (document_max_depth) when a moved object or one of its descendants would land
 //                         deeper than the cap.
-//   object.clear_parent   Moves each target that has a parent to the end of the roots. Disabled with "Select an
-//                         object that has a parent." when none has one.
+//   object.clear_parent   Moves each spatial target that has a parent to the end of the roots. Disabled with "Select
+//                         an object that has a parent." when none has one.
 //   object.set_color      Parameters "object" and "color" (DocumentColor). Colors every target in one change.
 //                         Disabled with "A color must hold finite numbers." for a channel that is NaN or an infinity
-//                         and with "Select an object." without a target. The registry refuses a run without a color.
+//                         and with "Select an object." without a spatial target. The registry refuses a run without a
+//                         color.
 // Rename Object and Set Color are on the palette, where a host's prompt asks for the name or the color.
 // A transform, name or color equal to the stored one changes nothing, so it adds no undo step and keeps the redo steps.
 // The selection drops the objects that stop existing.

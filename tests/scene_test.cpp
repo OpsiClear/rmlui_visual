@@ -891,8 +891,9 @@ void the_scene_registers_cubes_while_attached() {
     check(types.find(cube_object_type)->label == "Cube", "attach after a failed attach did not register cubes");
 }
 
-// The registry filters only what the Outliner lists and Select All selects. The operators act on any object, and
-// their polls never read the registry, so a change of the registry cannot leave a remembered answer stale.
+// A hidden type filters only what the Outliner lists, what Select All selects and which parents Set Parent takes. The
+// operators act on hidden objects, so a change of the registry that keeps every type spatial leaves Delete's and
+// Clear Parent's answers as they were.
 void operators_act_on_hidden_objects() {
     ObjectTypes types;
     Fixture f(true, nullptr, true, &types);
@@ -998,6 +999,144 @@ void set_parent_reads_a_registry_lent_after_attach() {
     check(bool(f.parent("cube-1", "track-1")), "Set Parent kept reading a registry the host took back");
 }
 
+// A type registered non-spatial has no transform, color or parent in the scene: the spatial operators skip it in the
+// selection and refuse it by name, while Delete and Rename act on it.
+void spatial_operators_skip_or_refuse_other_types() {
+    ObjectTypes types;
+    types.add("sequence", {"Sequence", true, false});
+    Fixture f(true, nullptr, true, &types);
+    f.add(1);
+    f.document.apply(Change().create("sequence-1", "sequence"));
+    f.selection.replace({"cube-1", "sequence-1"});
+    check(bool(f.operators.run(set_color_operator, {{"color", DocumentColor{1, 0, 0, 1}}})), "Set Color refused");
+    check(!f.document.get("sequence-1", object_color_property), "the sequence got a color");
+    check(f.color("cube-1") == DocumentColor{1, 0, 0, 1} && f.undo.undo() && !f.undo.can_undo() &&
+        f.color("cube-1") == default_object_color, "Set Color on the rest was not one undo step");
+    check(f.operators.run(set_transform_operator, {{"object", std::string("sequence-1")},
+        {"transform", Transform{}}}).reason == "The object has no transform.", "transform");
+    check(f.operators.run(set_color_operator, {{"object", std::string("sequence-1")},
+        {"color", DocumentColor{}}}).reason == "The object has no color.", "color");
+    check(f.operators.run(set_parent_operator, {{"object", std::string("cube-1")},
+        {"parent", std::string("sequence-1")}}).reason == "Only scene objects can be parents.", "parent");
+    check(f.operators.run(set_parent_operator, {{"object", std::string("sequence-1")},
+        {"parent", std::string("cube-1")}}).reason == "Only scene objects can be parented.", "child");
+    check(!f.undo.can_undo() && f.document.roots() == Objects({"cube-1", "sequence-1"}),
+        "a refused run changed the document");
+    // The context item alone is skipped the same way.
+    ActionContext item;
+    item.item = "sequence-1";
+    check(f.operators.poll(set_transform_operator, {{"transform", Transform{}}}, item).reason == "Select an object.",
+        "Set Transform took a non-spatial context item");
+    item.item = "cube-1";
+    check(bool(f.operators.poll(set_transform_operator, {{"transform", Transform{}}}, item)),
+        "Set Transform refused a spatial context item");
+    // The registry refuses a poll without the required color, so the poll passes one, and the action's status, which
+    // polls without parameters, needs a prompt.
+    f.selection.select("sequence-1");
+    check(f.operators.poll(set_color_operator, {{"color", DocumentColor{1, 0, 0, 1}}}).reason == "Select an object.",
+        "a lone sequence");
+    f.operators.set_prompt([](std::string_view, const ActionContext&) {});
+    check(f.actions.status(set_color_operator).disabled_reason == "Select an object.", "a lone sequence's status");
+    check(f.actions.invoke(select_all_action) && f.selection.objects() == Objects({"cube-1", "sequence-1"}),
+        "Select All did not select the shown sequence");
+    check(bool(f.operators.run(rename_object_operator, {{"object", std::string("sequence-1")},
+        {"name", std::string("Shot")}})) && f.name("sequence-1") == "Shot", "Rename refused the sequence");
+    f.selection.select("sequence-1");
+    check(bool(f.operators.run(delete_object_operator)) && !f.document.contains("sequence-1"), "Delete");
+}
+
+// Set Parent's selection runs skip non-spatial children and refuse a non-spatial primary, and Clear Parent skips
+// non-spatial members.
+void parenting_skips_or_refuses_other_types() {
+    ObjectTypes types;
+    types.add("sequence", {"Sequence", true, false});
+    Fixture f(true, nullptr, true, &types);
+    f.add(2);
+    f.document.apply(Change().create("sequence-1", "sequence").create_child("cube-2", "sequence-2", "sequence"));
+    f.selection.replace({"cube-1", "sequence-1"}, "sequence-1");
+    check(f.actions.status(set_parent_operator).disabled_reason == "Only scene objects can be parents.",
+        "Set Parent took a non-spatial primary");
+    check(f.operators.run(set_parent_operator, {{"object", std::string("cube-1")}}).reason ==
+        "Only scene objects can be parents.", "Set Parent with an object took a non-spatial primary");
+    f.selection.replace({"sequence-1", "cube-2"}, "cube-2");
+    check(f.actions.status(set_parent_operator).disabled_reason == "Select the children, then the parent last.",
+        "Set Parent took a non-spatial child");
+    f.selection.replace({"sequence-1", "cube-1", "cube-2"}, "cube-2");
+    check(f.actions.invoke(set_parent_operator) && f.document.parent("cube-1") == "cube-2" &&
+        f.document.parent("sequence-1").empty(), "Set Parent did not move only the spatial child");
+    f.selection.replace({"sequence-2", "cube-1"});
+    check(f.actions.invoke(clear_parent_operator) && f.document.parent("cube-1").empty() &&
+        f.document.parent("sequence-2") == "cube-2", "Clear Parent did not move only the spatial member");
+    f.selection.select("sequence-2");
+    check(f.actions.status(clear_parent_operator).disabled_reason == "Select an object that has a parent.",
+        "Clear Parent took a non-spatial member");
+}
+
+// A document may already hold a scene object under a non-spatial one. The carry rule counts spatial members only, so
+// a selected non-spatial ancestor carries nothing: the spatial operators act on the object itself, and Delete, which
+// acts on every type, still removes it with its ancestor.
+void a_non_spatial_ancestor_carries_nothing() {
+    ObjectTypes types;
+    types.add("sequence", {"Sequence", true, false});
+    Fixture f(true, nullptr, true, &types);
+    f.add(1);
+    f.document.apply(Change().create_child("cube-1", "sequence-1", "sequence")
+        .create_child("sequence-1", "cube-2", cube_object_type).create("cube-3", cube_object_type));
+    f.selection.replace({"sequence-1", "cube-2"});
+    check(f.actions.invoke(clear_parent_operator) && f.document.parent("cube-2").empty() &&
+        f.document.parent("sequence-1") == "cube-1", "Clear Parent did not move the cube alone out of the sequence");
+    check(f.undo.undo() && f.document.parent("cube-2") == "sequence-1", "undo");
+    check(bool(f.paint({0, 1, 0, 1})) && f.color("cube-2") == DocumentColor{0, 1, 0, 1} &&
+        !f.document.get("sequence-1", object_color_property), "Set Color skipped the cube under the sequence");
+    f.selection.replace({"sequence-1", "cube-2", "cube-3"});
+    check(f.actions.invoke(set_parent_operator) && f.document.parent("cube-2") == "cube-3" &&
+        f.document.parent("sequence-1") == "cube-1", "Set Parent did not move the cube alone out of the sequence");
+    check(f.undo.undo() && f.move("cube-2", 5) && f.transform("cube-2").translation.x == 5,
+        "Set Transform refused a cube under a sequence");
+    f.selection.replace({"sequence-1", "cube-2"});
+    check(f.actions.invoke(delete_object_operator) && f.document.objects() == Objects({"cube-1", "cube-3"}),
+        "Delete did not carry the cube with its sequence");
+}
+
+// The polls that skip non-spatial objects remember their answer with the registry's revision, so a registration that
+// makes a selected type non-spatial changes their status while the document and the selection stay the same.
+void remembered_polls_follow_the_spatial_types() {
+    ObjectTypes types;
+    Fixture f(true, nullptr, true, &types);
+    // Set Color's action needs a prompt for its color to be enabled, and a palette polls it without one.
+    f.operators.set_prompt([](std::string_view, const ActionContext&) {});
+    f.add(1);
+    f.document.apply(Change().create_child("cube-1", "sequence-1", "sequence").create("sequence-2", "sequence"));
+    const auto status = [&](std::string_view id) { return f.actions.status(id); };
+    f.selection.replace({"sequence-1", "sequence-2"});
+    check(status(set_color_operator).enabled && status(clear_parent_operator).enabled,
+        "Set Color or Clear Parent refused spatial sequences");
+    const auto document = f.document.revision();
+    const auto selection = f.selection.revision();
+    types.add("sequence", {"Sequence", true, false});
+    check(status(set_color_operator).disabled_reason == "Select an object.",
+        "Set Color's remembered poll missed the registry");
+    check(status(clear_parent_operator).disabled_reason == "Select an object that has a parent.",
+        "Clear Parent's remembered poll missed the registry");
+    types.remove("sequence");
+    check(status(set_color_operator).enabled && status(clear_parent_operator).enabled,
+        "Set Color or Clear Parent missed the registry's removal");
+    f.selection.replace({"sequence-2", "cube-1"});
+    check(status(set_parent_operator).enabled, "Set Parent refused a spatial sequence");
+    types.add("sequence", {"Sequence", true, false});
+    check(status(set_parent_operator).disabled_reason == "Select the children, then the parent last.",
+        "Set Parent's remembered poll missed the registry");
+    ActionContext item;
+    item.item = "sequence-2";
+    const OperatorParams transform{{"transform", Transform{}}};
+    check(f.operators.poll(set_transform_operator, transform, item).reason == "Select an object.",
+        "Set Transform's poll missed the registry");
+    types.remove("sequence");
+    check(bool(f.operators.poll(set_transform_operator, transform, item)), "Set Transform missed the removal");
+    check(f.document.revision() == document && f.selection.revision() != selection,
+        "the setup changed the document");
+}
+
 }
 
 int main() {
@@ -1045,5 +1184,9 @@ int main() {
         {"delete_takes_the_referrers_of_hidden_descendants", delete_takes_the_referrers_of_hidden_descendants},
         {"set_parent_refuses_a_hidden_parent", set_parent_refuses_a_hidden_parent},
         {"set_parent_reads_a_registry_lent_after_attach", set_parent_reads_a_registry_lent_after_attach},
+        {"spatial_operators_skip_or_refuse_other_types", spatial_operators_skip_or_refuse_other_types},
+        {"parenting_skips_or_refuses_other_types", parenting_skips_or_refuses_other_types},
+        {"a_non_spatial_ancestor_carries_nothing", a_non_spatial_ancestor_carries_nothing},
+        {"remembered_polls_follow_the_spatial_types", remembered_polls_follow_the_spatial_types},
     });
 }

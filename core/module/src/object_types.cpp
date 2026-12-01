@@ -52,6 +52,11 @@ bool ObjectTypes::shown(std::string_view type) const {
     return !info || info->outliner;
 }
 
+bool ObjectTypes::spatial(std::string_view type) const {
+    const auto* info = find(type);
+    return !info || info->spatial;
+}
+
 std::vector<std::string> shown_objects(const Document& document, const ObjectTypes* types) {
     if (!types) return document.objects();
     std::vector<std::string> shown;

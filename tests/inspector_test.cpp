@@ -530,6 +530,84 @@ void a_throwing_commit_operator_changes_nothing() {
         f.transform("cube-1").translation.x == 0, "a throwing commit operator was not refused unchanged");
 }
 
+// cube-1 at x = 1 in red and sequence-1, named "Shot 1", of a type registered non-spatial, which the scene's operators
+// read too. The fields and commits of a transform or a color cover the spatial objects alone.
+void properties_show_spatial_fields_for_spatial_objects() {
+    ObjectTypes types;
+    types.add("sequence", {"Sequence", true, false});
+    Fixture f(&types);
+    f.add(1);
+    f.operators.run(set_transform_operator, {{"object", std::string("cube-1")},
+        {"transform", Transform{{1, 0, 0}, {0, 0, 0}, {1, 1, 1}}}});
+    f.operators.run(set_color_operator, {{"object", std::string("cube-1")}, {"color", DocumentColor{1, 0, 0, 1}}});
+    f.document.apply(Change().create("sequence-1", "sequence", {{object_name_property, std::string("Shot 1")}}));
+    f.undo.clear();
+    const auto sequence_only = selected({"sequence-1"});
+    const auto both = selected({"cube-1", "sequence-1"});
+    const auto alone = property_fields(f.view, sequence_only, nullptr, &types);
+    check(alone.size() == 1, "a sequence shows transform fields");
+    check(alone[0].id == "inspector-name" && alone[0].enabled && alone[0].draft == "Shot 1",
+        "a sequence does not show its name");
+    // The primary is the sequence, so the values come from the last spatial object.
+    const auto fields = property_fields(f.view, both, nullptr, &types);
+    check(fields.size() == 5 && !fields[0].enabled && fields[0].placeholder == "Multiple objects",
+        "a cube and a sequence do not show the transform and color, or one name");
+    check(find_component(fields, "inspector-location", "x")->draft == "1" &&
+        find_component(fields, "inspector-scale", "x")->draft == "1" &&
+        find_field(fields, "inspector-color")->draft == "#FF0000FF", "the fields did not show cube-1 alone");
+    // Without a registry every object is spatial, as before.
+    const auto untyped = property_fields(f.view, both);
+    check(property_fields(f.view, sequence_only).size() == 5 &&
+        find_component(untyped, "inspector-location", "x")->placeholder == "Mixed" &&
+        find_field(untyped, "inspector-color")->placeholder == "Mixed",
+        "without a registry the sequence did not count as spatial");
+    const auto state = f.undo.state();
+    check(bool(commit_property(f.operators, f.view, both, "inspector-location-x", "2", nullptr, &types)) &&
+        !f.document.get("sequence-1", object_transform_property), "the commit wrote the sequence");
+    check(f.transform("cube-1").translation.x == 2 && f.undo.undo() && f.undo.state() == state &&
+        f.transform("cube-1").translation.x == 1, "the commit was not one undo step on cube-1");
+    check(bool(commit_property(f.operators, f.view, both, "inspector-color", "#00FF00", nullptr, &types)) &&
+        stored_color(f, "cube-1") == DocumentColor{0, 1, 0, 1} && !f.document.get("sequence-1", object_color_property),
+        "the color commit did not color cube-1 alone");
+    const auto missing = commit_property(f.operators, f.view, sequence_only, "inspector-location-x", "2", nullptr,
+        &types);
+    check(!missing && missing.reason == "The field does not exist.", "a sequence took a location commit");
+    check(bool(commit_property(f.operators, f.view, sequence_only, "inspector-name", "Shot 2", nullptr, &types)) &&
+        f.name("sequence-1") == "Shot 2", "the sequence was not renamed");
+}
+
+// A driver of a non-spatial object's transform or color never sees a commit, so it neither shows in the fields nor
+// refuses the edit of the spatial objects beside it.
+void driven_routing_covers_the_spatial_objects() {
+    ObjectTypes types;
+    types.add("sequence", {"Sequence", true, false});
+    Fixture f(&types);
+    f.add(1);
+    const Transform stored;
+    f.document.apply(Change().create("sequence-1", "sequence",
+        {{object_transform_property, stored}, {object_color_property, default_object_color}}));
+    EvaluationProvider provider;
+    provider.id = "drive";
+    provider.evaluate = [](const Document&, Time, OverrideSink& sink) {
+        sink.set("sequence-1", object_transform_property, Transform{{7, 0, 0}, {0, 0, 0}, {1, 1, 1}});
+        sink.set("sequence-1", object_color_property, DocumentColor{1, 0, 0, 1});
+    };
+    f.view.add_provider(provider);
+    const auto both = selected({"cube-1", "sequence-1"});
+    const auto fields = property_fields(f.view, both, nullptr, &types);
+    check(find_component(fields, "inspector-location", "x")->draft == "0" &&
+        find_field(fields, "inspector-color")->draft == "#C7C7C7FF", "the fields showed the driven sequence");
+    check(bool(commit_property(f.operators, f.view, both, "inspector-location-x", "3", nullptr, &types)) &&
+        bool(commit_property(f.operators, f.view, both, "inspector-color", "#0000FF", nullptr, &types)),
+        "the driven sequence refused the commit");
+    check(f.transform("cube-1").translation.x == 3 && stored_color(f, "cube-1") == DocumentColor{0, 0, 1, 1} &&
+        f.transform("sequence-1") == stored && stored_color(f, "sequence-1") == default_object_color,
+        "the commits did not reach cube-1 alone");
+    const auto refused = commit_property(f.operators, f.view, both, "inspector-location-x", "4");
+    check(!refused && refused.reason == "The property is animated. Edit its keys instead." &&
+        f.transform("cube-1").translation.x == 3, "without a registry the driven sequence did not refuse the edit");
+}
+
 // Properties refreshes after every time change while the time plays, so a refresh costs what the selected objects
 // hold, not the document: one selected cube among n and among 8n objects, constant against linear, a bound of 3. The
 // sizes take turns, so both see the same machine; each keeps its fastest of five runs.
@@ -963,6 +1041,8 @@ int main() {
         {"a_driven_commit_runs_the_drivers_commit_operator", a_driven_commit_runs_the_drivers_commit_operator},
         {"a_throwing_commit_operator_changes_nothing", a_throwing_commit_operator_changes_nothing},
         {"fields_cost_what_the_selection_holds", fields_cost_what_the_selection_holds},
+        {"properties_show_spatial_fields_for_spatial_objects", properties_show_spatial_fields_for_spatial_objects},
+        {"driven_routing_covers_the_spatial_objects", driven_routing_covers_the_spatial_objects},
         {"outliner_rebuilds_only_when_its_rows_change", outliner_rebuilds_only_when_its_rows_change},
         {"hidden_types_and_their_subtrees_leave_the_outliner", hidden_types_and_their_subtrees_leave_the_outliner},
         {"outliner_follows_the_object_types", outliner_follows_the_object_types},
