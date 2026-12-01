@@ -5,6 +5,9 @@
 #include "check.hpp"
 
 #include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 using namespace rmlui_visual;
 
@@ -21,15 +24,23 @@ const Transform* transform_of(const Document& document) {
     return value ? std::get_if<Transform>(value) : nullptr;
 }
 
-void add_cube(Document& document) {
+Change add_change() {
     Change change;
     change.create("cube", "mesh", {{"name", std::string("Cube")}, {"transform", moved(1)}});
-    document.apply(change);
+    return change;
 }
+
+void add_cube(Document& document) { document.apply(add_change()); }
 
 Change move_to(double x) {
     Change change;
     change.set("cube", "transform", moved(x));
+    return change;
+}
+
+Change move_to_new_cube(double x) {
+    Change change;
+    change.create("cube", "mesh", {{"name", std::string("Cube")}, {"transform", moved(x)}});
     return change;
 }
 
@@ -281,7 +292,7 @@ void undo_redo_actions() {
     operators.add({"scene.move", "Move", "Scene"}, [](const Document&, const OperatorParams&, const ActionContext&) {
         return move_to(8);
     });
-    check(operators.run("scene.move"), "run");
+    check(bool(operators.run("scene.move")), "run");
     check(*transform_of(document) == moved(8), "moved");
     check(actions.status("edit.undo").enabled, "undo enabled");
     check(actions.invoke("edit.undo"), "invoke undo");
@@ -310,8 +321,121 @@ void undo_and_redo_join_the_palette_and_edit_menu() {
     check(edit_menu.size() == 2 && edit_menu[0].definition.id == "edit.undo" &&
         edit_menu[1].definition.id == "edit.redo", "undo and redo are not the Edit menu's first group");
     check(!actions.status("edit.undo").enabled, "undo enabled before any commit");
-    check(operators.run("scene.add"), "operator ran");
+    check(bool(operators.run("scene.add")), "operator ran");
     check(actions.status("edit.undo").enabled, "undo disabled after a commit");
+}
+
+void save_then_edit_stays_modified() {
+    Document document;
+    UndoStack undo(document);
+    undo.commit("Add", add_change());
+    const auto saved = undo.state();
+    undo.commit("Move", move_to(2));          // an edit while the save job runs
+    undo.mark_saved(saved);
+    check(undo.modified(), "a later edit was marked saved");
+    undo.undo();
+    check(!undo.modified(), "undo back to the saved state still modified");
+}
+
+void merge_into_saved_step_is_modified() {
+    Document document;
+    UndoStack undo(document);
+    undo.commit("Move", move_to_new_cube(1), "drag:1");
+    undo.mark_saved(undo.state());
+    undo.commit("Move", move_to(2), "drag:1");
+    check(undo.modified(), "a merge into the saved step looked saved");
+}
+
+void saved_marker_follows_the_cursor() {
+    Document document;
+    UndoStack undo(document);
+    check(!undo.modified(), "a fresh stack is modified");
+    const auto fresh = undo.state();
+    undo.commit("Add", add_change());
+    check(undo.modified() && undo.state() != fresh, "a commit kept the state");
+    check(undo.undo() && !undo.modified() && undo.state() == fresh, "undo to the base");
+    check(undo.redo() && undo.modified(), "redo");
+    undo.clear();
+    check(!undo.modified() && undo.state() != fresh, "clear starts a new saved base");
+}
+
+void open_group_has_its_own_state() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    const auto before = undo.state();
+    undo.begin_group("Nudge");
+    check(undo.state() != before, "an open group kept the state before it");
+    undo.commit("A", move_to(2));
+    undo.mark_saved(undo.state());
+    undo.commit("B", move_to(3));
+    undo.end_group();
+    check(undo.modified(), "a commit after the save inside the group looked saved");
+    undo.begin_group("Empty");
+    undo.end_group();
+    undo.mark_saved(undo.state());
+    check(!undo.modified(), "an empty group changed the state");
+}
+
+void clear_discards_an_open_group() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    undo.begin_group("Nudge");
+    undo.commit("A", move_to(2));
+    undo.clear();
+    undo.end_group();
+    check(!undo.can_undo() && !undo.modified(), "the discarded group became a step");
+    check(!undo.undo() && *transform_of(document) == moved(2), "undo reverted the cleared state");
+    bool threw = false;
+    try { undo.end_group(); } catch (const std::logic_error&) { threw = true; }
+    check(threw, "an unmatched end_group after the discarded one was accepted");
+    undo.begin_group("Outer");
+    undo.clear();
+    undo.begin_group("Inner");
+    undo.commit("B", move_to(3));
+    undo.end_group();
+    undo.end_group();
+    check(undo.undo_label() == "Inner" && undo.undo() && !undo.can_undo(), "the group after clear");
+}
+
+void noop_commits_record_nothing() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    ActionRegistry actions;
+    OperatorRegistry operators(document, undo, actions);
+    const auto fresh = undo.state();
+    undo.commit("Same", move_to(1));
+    Change absent;
+    absent.unset("cube", "color");
+    undo.commit("Absent", absent);
+    check(!undo.can_undo() && undo.state() == fresh, "a no-op commit recorded a step");
+    undo.begin_group("Nothing");
+    undo.commit("Same", move_to(1));
+    undo.end_group();
+    check(!undo.can_undo() && !undo.modified(), "a group of no-ops recorded a step");
+    undo.commit("Move", move_to(2), "drag:cube");
+    undo.mark_saved(undo.state());
+    undo.commit("Move", move_to(2), "drag:cube");
+    check(!undo.modified(), "a no-op merge renewed the saved step");
+    operators.add({"scene.same", "Same", "Scene"}, [](const Document&, const OperatorParams&, const ActionContext&) {
+        return move_to(2);
+    });
+    check(operators.run("scene.same") && undo.undo_label() == "Move" && !undo.modified(), "a no-op operator");
+    check(undo.undo() && !undo.can_undo(), "one step");
+}
+
+void trimmed_base_keeps_the_saved_state() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document, 2);
+    undo.commit("A", move_to(2));
+    undo.mark_saved(undo.state());
+    undo.commit("B", move_to(3));
+    undo.commit("C", move_to(4));
+    check(undo.undo() && undo.undo() && !undo.can_undo(), "two steps");
+    check(!undo.modified(), "the base after trimming is not the trimmed step's state");
 }
 
 void destructor_removes_actions() {
@@ -329,6 +453,152 @@ void destructor_removes_actions() {
     check(!actions.describe("edit.undo").has_value(), "edit.undo removed");
     check(!actions.describe("edit.redo").has_value(), "edit.redo removed");
     check(!actions.describe("scene.noop").has_value(), "operator action removed");
+}
+
+struct Fixture {
+    Document document;
+    UndoStack undo{document};
+    ActionRegistry actions;
+    OperatorRegistry operators{document, undo, actions};
+};
+
+Change create_named(const OperatorParams& params) {
+    Change change;
+    change.create(std::get<std::string>(params.at("name")), "cube");
+    return change;
+}
+
+void schema_validates_and_fills_initial_values() {
+    Fixture f;   // Document, UndoStack, ActionRegistry, OperatorRegistry
+    OperatorParameter size{"size", "The edge length.", ParameterType::Real, false, DocumentValue(1.0)};
+    OperatorParameter name{"name", "The object name.", ParameterType::String, true};
+    double seen = 0;
+    f.operators.add(OperatorDefinition{{"test.make", "Make", "Test"}, "Makes an object.", {size, name}},
+        [&](const Document&, const OperatorParams& params, const ActionContext&) {
+            seen = std::get<double>(params.at("size"));
+            Change change;
+            change.create(std::get<std::string>(params.at("name")), "cube");
+            return change;
+        });
+    const auto made = f.operators.run("test.make", {{"name", std::string("m")}});
+    check(made && seen == 1.0 && made.created == std::vector<std::string>{"m"}, "initial and created");
+    check(f.operators.run("test.make").reason == "The parameter name is required.", "missing");
+    check(f.operators.run("test.make", {{"name", 3.0}}).reason == "The parameter name has the wrong type.",
+        "type");
+    check(f.operators.run("test.make", {{"name", std::string("n")}, {"nme", true}}).reason ==
+        "The operator has no parameter named nme.", "unknown");
+    check(f.operators.run("test.nothing").reason == "There is no operator test.nothing.", "unknown op");
+
+    OperatorParameter shape{"shape", "The shape.", ParameterType::String, false, DocumentValue(std::string("cube")),
+        {"cube", "sphere"}};
+    std::string reason;
+    double polled = 0;
+    f.operators.add(OperatorDefinition{{"test.shape", "Shape", "Test"}, "Makes a shape.", {shape, size, name}},
+        [](const Document&, const OperatorParams& params, const ActionContext&) { return create_named(params); },
+        [&](const Document&, const OperatorParams& params, const ActionContext&) {
+            polled = std::get<double>(params.at("size"));
+            ActionStatus status;
+            status.enabled = reason.empty();
+            status.disabled_reason = reason == "-" ? std::string() : reason;
+            return status;
+        });
+    check(f.operators.run("test.shape", {{"name", std::string("a")}, {"shape", std::string("cone")}}).reason ==
+        "The value of shape is not one of its choices.", "choices");
+    check(f.operators.run("test.shape", {{"name", 1.0}, {"extra", 1.0}}).reason ==
+        "The operator has no parameter named extra.", "an unknown name before a wrong type");
+    reason = "Nothing selected.";
+    const auto refused = f.operators.run("test.shape", {{"name", std::string("a")}});
+    check(!refused && refused.reason == "Nothing selected." && refused.created.empty() && polled == 1.0,
+        "the poll's reason, with initial values filled");
+    reason = "-";
+    check(f.operators.run("test.shape", {{"name", std::string("a")}}).reason == "The operator is not available.",
+        "the fallback reason");
+    reason.clear();
+    const auto sphere = f.operators.run("test.shape",
+        {{"name", std::string("s")}, {"shape", std::string("sphere")}, {"size", 2.0}});
+    check(sphere && sphere.reason.empty() && sphere.created == std::vector<std::string>{"s"} && polled == 2.0,
+        "a valid run");
+
+    f.operators.add({"test.net", "Net", "Test"}, [](const Document&, const OperatorParams&, const ActionContext&) {
+        Change change;
+        change.create("temp", "cube").create("kept", "cube").remove("temp");
+        return change;
+    });
+    const auto net = f.operators.run("test.net", {{"anything", true}});
+    check(net && net.created == std::vector<std::string>{"kept"}, "undeclared runs, and created lists what remains");
+    f.operators.add({"test.noop", "Noop", "Test"}, [](const Document&, const OperatorParams&, const ActionContext&) {
+        Change change;
+        change.unset("kept", "color");
+        return change;
+    });
+    const auto state = f.undo.state();
+    const auto noop = f.operators.run("test.noop");
+    check(noop && noop.reason.empty() && noop.created.empty() && f.undo.state() == state,
+        "a change that alters nothing succeeds without a step");
+}
+
+void list_describes_declared_and_undeclared_operators() {
+    Fixture f;
+    f.operators.add(OperatorDefinition{{"test.make", "Make", "Test"}, "Makes an object.",
+        {{"size", "The edge length.", ParameterType::Real, false, DocumentValue(1.0)},
+            {"name", "The object name.", ParameterType::String, true}}},
+        [](const Document&, const OperatorParams& params, const ActionContext&) { return create_named(params); });
+    f.operators.add({"test.legacy", "Legacy", "Old"},
+        [](const Document&, const OperatorParams&, const ActionContext&) { return Change(); });
+    const auto listed = f.operators.list();
+    check(listed.size() == 2 && listed[0].id == "test.legacy" && listed[1].id == "test.make", "sorted by ID");
+    check(!listed[0].declared && listed[0].title == "Legacy" && listed[0].category == "Old" &&
+        listed[0].parameters.empty() && listed[0].description.empty(), "undeclared");
+    check(listed[1].declared && listed[1].title == "Make" && listed[1].category == "Test" &&
+        listed[1].description == "Makes an object." && listed[1].parameters.size() == 2, "declared");
+    check(listed[1].parameters[0].name == "size" && listed[1].parameters[1].name == "name" &&
+        listed[1].parameters[1].required, "parameters in declaration order");
+    const auto described = f.operators.describe("test.make");
+    check(described && described->parameters[0].initial == DocumentValue(1.0), "describe");
+    check(!f.operators.describe("test.none"), "describe misses");
+    check(f.operators.remove("test.make") && !f.operators.describe("test.make") && f.operators.list().size() == 1,
+        "removed from the list");
+}
+
+void group_makes_one_undo_step() {
+    Fixture f;
+    f.operators.add(OperatorDefinition{{"test.make", "Make", "Test"}, "Makes an object.",
+        {{"name", "The object name.", ParameterType::String, true}}},
+        [](const Document&, const OperatorParams& params, const ActionContext&) { return create_named(params); });
+    f.operators.begin_group("Edit");
+    check(bool(f.operators.run("test.make", {{"name", std::string("a")}})), "first run");
+    check(bool(f.operators.run("test.make", {{"name", std::string("b")}})), "second run");
+    f.operators.end_group();
+    check(f.document.contains("a") && f.document.contains("b") && f.undo.undo_label() == "Edit", "one step");
+    check(f.undo.undo() && !f.document.contains("a") && !f.document.contains("b") && !f.undo.can_undo(),
+        "one undo removes both");
+    f.operators.begin_group("Cleared");
+    check(bool(f.operators.run("test.make", {{"name", std::string("c")}})), "run in a group");
+    f.undo.clear();
+    f.operators.end_group();
+    check(!f.undo.can_undo() && f.document.contains("c"), "end_group after clear is a no-op");
+}
+
+void bad_definitions_throw() {
+    Fixture f;
+    const auto execute = [](const Document&, const OperatorParams&, const ActionContext&) { return Change(); };
+    const auto refused = [&](std::vector<OperatorParameter> parameters) {
+        try {
+            f.operators.add(OperatorDefinition{{"test.bad", "Bad", "Test"}, "Fails.", std::move(parameters)}, execute);
+        } catch (const std::invalid_argument&) {
+            return !f.operators.describe("test.bad") && !f.actions.describe("test.bad");
+        }
+        return false;
+    };
+    check(refused({{"size", "The size.", ParameterType::Real, false, {}, {"1", "2"}}}), "choices on Real");
+    check(refused({{"name", "The name.", ParameterType::String, false, DocumentValue(1.0)}}), "initial type");
+    check(refused({{"", "No name.", ParameterType::Bool}}), "empty name");
+    check(refused({{"x", "One.", ParameterType::Bool}, {"x", "Two.", ParameterType::Bool}}), "duplicate name");
+    check(refused({{"mode", "The mode.", ParameterType::String, false, DocumentValue(std::string("c")), {"a", "b"}}}),
+        "initial outside its choices");
+    f.operators.add(OperatorDefinition{{"test.good", "Good", "Test"}, "Works.",
+        {{"color", "The color.", ParameterType::Color, false, DocumentValue(DocumentColor{1, 0, 0, 1})}}}, execute);
+    check(f.operators.describe("test.good").has_value(), "a valid definition");
 }
 
 }
@@ -352,5 +622,16 @@ int main() {
         {"undo_redo_actions", undo_redo_actions},
         {"undo_and_redo_join_the_palette_and_edit_menu", undo_and_redo_join_the_palette_and_edit_menu},
         {"destructor_removes_actions", destructor_removes_actions},
+        {"save_then_edit_stays_modified", save_then_edit_stays_modified},
+        {"merge_into_saved_step_is_modified", merge_into_saved_step_is_modified},
+        {"saved_marker_follows_the_cursor", saved_marker_follows_the_cursor},
+        {"open_group_has_its_own_state", open_group_has_its_own_state},
+        {"trimmed_base_keeps_the_saved_state", trimmed_base_keeps_the_saved_state},
+        {"clear_discards_an_open_group", clear_discards_an_open_group},
+        {"noop_commits_record_nothing", noop_commits_record_nothing},
+        {"schema_validates_and_fills_initial_values", schema_validates_and_fills_initial_values},
+        {"list_describes_declared_and_undeclared_operators", list_describes_declared_and_undeclared_operators},
+        {"group_makes_one_undo_step", group_makes_one_undo_step},
+        {"bad_definitions_throw", bad_definitions_throw},
     });
 }

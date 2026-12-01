@@ -1,0 +1,394 @@
+#include <rmlui_visual/document.hpp>
+#include <rmlui_visual/operators.hpp>
+
+#include "check.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+using namespace rmlui_visual;
+
+namespace {
+
+Document tree() {
+    // a { b { c }, d }, e
+    Document document;
+    Change change;
+    change.create("a", "group").create_child("a", "b", "group").create_child("b", "c", "cube")
+        .create_child("a", "d", "cube").create("e", "cube");
+    document.apply(change);
+    return document;
+}
+
+bool throws(Document& document, const Change& change) {
+    try { document.apply(change); } catch (const std::invalid_argument&) { return true; }
+    return false;
+}
+
+std::string message_of(Document& document, const Change& change) {
+    try { document.apply(change); } catch (const std::invalid_argument& error) { return error.what(); }
+    return {};
+}
+
+// Everything observable about the document, in pre-order, so two states compare exactly.
+using Entry = std::tuple<std::string, std::string, std::string, std::vector<std::string>, Properties>;
+struct Snapshot {
+    std::vector<std::string> roots;
+    std::vector<Entry> entries;
+    bool operator==(const Snapshot& other) const { return roots == other.roots && entries == other.entries; }
+};
+
+Properties properties_of(const Document& document, const std::string& id) {
+    Properties properties;
+    for (const auto* name : {"name", "size", "transform"})
+        if (const auto* value = document.get(id, name)) properties.emplace(name, *value);
+    return properties;
+}
+
+Snapshot snapshot(const Document& document) {
+    Snapshot result;
+    result.roots = document.roots();
+    for (const auto& id : document.objects())
+        result.entries.emplace_back(id, std::string(document.type(id)), std::string(document.parent(id)),
+            document.children(id), properties_of(document, id));
+    return result;
+}
+
+// Applies the change, its inverse, the change again and the inverse again, comparing every state.
+void round_trips(const Change& change) {
+    auto document = tree();
+    Change name;
+    name.set("c", "name", std::string("C")).set("a", "size", 3.0);
+    document.apply(name);
+    const auto before = snapshot(document);
+    const auto inverse = document.apply(change);
+    const auto after = snapshot(document);
+    check(!(after == before), "the change did nothing");
+    const auto redo = document.apply(inverse);
+    check(snapshot(document) == before, "undo is not exact");
+    const auto undo = document.apply(redo);
+    check(snapshot(document) == after, "redo is not exact");
+    document.apply(undo);
+    check(snapshot(document) == before, "second undo is not exact");
+}
+
+// The cost tests compare two sizes instead of wall-clock bounds, so a slow machine or a Debug build passes.
+using Seconds = std::chrono::duration<double>;
+
+// The fastest of three runs, so a pause on a busy machine does not count.
+template <typename Run>
+Seconds fastest(Run run) {
+    auto best = run();
+    for (int i = 0; i < 2; ++i) best = std::min(best, run());
+    return best;
+}
+
+std::string numbered(int i) { return "o" + std::to_string(i); }
+
+// 4 000 applies of one Set each, on a document of n roots.
+Seconds small_applies(int n) {
+    Document document;
+    Change create;
+    for (int i = 0; i < n; ++i) create.create(numbered(i), "cube");
+    document.apply(create);
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 4000; ++i) {
+        Change set;
+        set.set(numbered(i % n), "x", double(i));
+        document.apply(set);
+    }
+    return std::chrono::steady_clock::now() - start;
+}
+
+// 4 000 applies of one Set each on a parent of n children.
+Seconds parent_sets(int n) {
+    Document document;
+    Change create;
+    create.create("parent", "group");
+    for (int i = 0; i < n; ++i) create.create_child("parent", numbered(i), "cube");
+    document.apply(create);
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 4000; ++i) {
+        Change set;
+        set.set("parent", "x", double(i));
+        document.apply(set);
+    }
+    return std::chrono::steady_clock::now() - start;
+}
+
+// One apply of k Sets, each on another of k roots.
+Seconds one_apply(int k) {
+    Document document;
+    Change create, set;
+    for (int i = 0; i < k; ++i) create.create(numbered(i), "cube");
+    document.apply(create);
+    for (int i = 0; i < k; ++i) set.set(numbered(i), "x", double(i));
+    const auto start = std::chrono::steady_clock::now();
+    document.apply(set);
+    return std::chrono::steady_clock::now() - start;
+}
+
+}
+
+int main() {
+    return run_cases("document_test.cpp", {
+        {"children_keep_order_and_objects_is_preorder", [] {
+            auto document = tree();
+            check(document.objects() == std::vector<std::string>{"a", "b", "c", "d", "e"}, "pre-order");
+            check(document.children("a") == std::vector<std::string>{"b", "d"}, "children of a");
+            check(document.parent("c") == "b" && document.parent("a").empty(), "parents");
+            check(document.is_ancestor("a", "c") && !document.is_ancestor("c", "a"), "ancestry");
+        }},
+        {"remove_cascades_and_undoes_in_one_step", [] {
+            auto document = tree();
+            Change color;
+            color.set("c", "name", std::string("C"));
+            document.apply(color);
+            Change remove;
+            remove.remove("a");
+            const auto inverse = document.apply(remove);
+            check(document.objects() == std::vector<std::string>{"e"}, "subtree left behind");
+            document.apply(inverse);
+            check(document.objects() == std::vector<std::string>{"a", "b", "c", "d", "e"}, "order not restored");
+            check(std::get<std::string>(*document.get("c", "name")) == "C", "property not restored");
+        }},
+        {"remove_of_a_removed_descendant_is_refused", [] {
+            auto document = tree();
+            Change change;
+            change.remove("a").remove("c");
+            check(throws(document, change) && document.contains("c"), "a failed change touched the document");
+        }},
+        {"move_reparents_and_undoes", [] {
+            auto document = tree();
+            Change move;
+            move.move("e", "b", 0);
+            const auto inverse = document.apply(move);
+            check(document.children("b") == std::vector<std::string>{"e", "c"}, "move position");
+            document.apply(inverse);
+            check(document.roots() == std::vector<std::string>{"a", "e"}, "move not undone");
+        }},
+        {"invalid_edits_leave_the_document_untouched", [] {
+            auto document = tree();
+            Change cycle, orphan, empty;
+            cycle.set("e", "name", std::string("E")).move("a", "c");
+            orphan.create_child("missing", "x", "cube");
+            empty.create("", "cube");
+            check(throws(document, cycle) && !document.get("e", "name"), "cycle applied partly");
+            check(throws(document, orphan) && !document.contains("x"), "orphan created");
+            check(throws(document, empty), "empty ID accepted");
+        }},
+        {"observers_receive_each_object_with_its_properties", [] {
+            auto document = tree();
+            Change name;
+            name.set("c", "name", std::string("C"));
+            document.apply(name);
+            std::vector<ObjectChange> seen;
+            std::vector<std::string> properties;
+            std::uint64_t revision = 0;
+            const auto token = document.subscribe([&](const DocumentChange& change) {
+                seen = change.changes;
+                properties = change.properties;
+                revision = change.revision;
+            });
+            // d gets two properties, e moves, b goes with its child c, and f is new.
+            Change change;
+            change.set("d", "name", std::string("D")).set("d", "size", 2.0).move("e", "a").remove("b")
+                .create("f", "cube", {{"size", 1.0}});
+            document.apply(change);
+            document.unsubscribe(token);
+            const auto flags = [](const ObjectChange& entry, bool created, bool removed, bool moved) {
+                return entry.created == created && entry.removed == removed && entry.moved == moved;
+            };
+            check(seen.size() == 5, "touched objects");
+            check(seen[0].id == "d" && seen[0].properties == std::vector<std::string>{"name", "size"} &&
+                flags(seen[0], false, false, false), "d detail");
+            check(seen[1].id == "e" && seen[1].properties.empty() && flags(seen[1], false, false, true), "e detail");
+            check(seen[2].id == "b" && seen[2].properties.empty() && flags(seen[2], false, true, false), "b detail");
+            check(seen[3].id == "c" && seen[3].properties == std::vector<std::string>{"name"} &&
+                flags(seen[3], false, true, false), "c detail");
+            check(seen[4].id == "f" && seen[4].properties == std::vector<std::string>{"size"} &&
+                flags(seen[4], true, false, false), "f detail");
+            check(properties == std::vector<std::string>{"name", "size"}, "property names");
+            check(revision == document.revision() && revision > 0, "revision");
+        }},
+        {"copies_do_not_carry_listeners", [] {
+            auto document = tree();
+            int calls = 0;
+            document.subscribe([&](const DocumentChange&) { ++calls; });
+            Document copy = document;
+            Change change;
+            change.create("f", "cube");
+            copy.apply(change);
+            check(calls == 0 && copy.size() == 6 && document.size() == 5, "copy shared listeners or data");
+        }},
+        {"many_small_applies_stay_fast", [] {
+            // The same 4 000 single-property sets on 2 500 and on 20 000 roots. Their cost must not grow with
+            // the document, as it would if each apply copied the root list.
+            const auto ratio = fastest([] { return small_applies(20000); }) /
+                fastest([] { return small_applies(2500); });
+            check(ratio < 3, "apply scales with n");
+        }},
+        {"preorder_is_neither_alphabetical_nor_creation_order", [] {
+            auto document = tree();
+            Change change;
+            change.create_child("a", "z", "cube", {}, 0);
+            document.apply(change);
+            check(document.objects() == std::vector<std::string>{"a", "z", "b", "c", "d", "e"}, "pre-order");
+        }},
+        {"hierarchy_is_exact_after_undoing_a_cascade", [] {
+            auto document = tree();
+            Change remove;
+            remove.remove("a");
+            document.apply(document.apply(remove));
+            check(document.roots() == std::vector<std::string>{"a", "e"}, "roots");
+            check(document.children("a") == std::vector<std::string>{"b", "d"}, "children of a");
+            check(document.children("b") == std::vector<std::string>{"c"}, "children of b");
+            check(document.children("c").empty() && document.children("d").empty(), "leaves");
+            check(document.parent("b") == "a" && document.parent("c") == "b" && document.parent("d") == "a" &&
+                document.parent("a").empty() && document.parent("e").empty(), "parents");
+        }},
+        {"mixed_changes_undo_and_redo_exactly", [] {
+            Change create_then_remove_parent, move_in_then_remove_root, remove_then_recreate, move_and_back,
+                within_parent;
+            create_then_remove_parent.create_child("b", "x", "cube", {{"name", std::string("X")}}).remove("b");
+            move_in_then_remove_root.move("e", "b", 0).remove("a");
+            remove_then_recreate.remove("c").create_child("d", "c", "light", {{"size", 1.0}});
+            move_and_back.set("d", "name", std::string("D")).move("d", "", 0).move("d", "a", 1);
+            within_parent.move("b", "a").move("e", "", 0);
+            round_trips(create_then_remove_parent);
+            round_trips(move_in_then_remove_root);
+            round_trips(remove_then_recreate);
+            round_trips(move_and_back);
+            round_trips(within_parent);
+        }},
+        {"redo_through_the_undo_stack_is_exact", [] {
+            auto document = tree();
+            UndoStack undo(document);
+            const auto before = snapshot(document);
+            Change edit;
+            edit.set("c", "name", std::string("C")).move("e", "b", 0);
+            undo.commit("Edit", edit);
+            Change remove;
+            remove.remove("a");
+            undo.commit("Remove", remove);
+            const auto after = snapshot(document);
+            check(undo.undo() && undo.undo() && snapshot(document) == before, "undo");
+            check(undo.redo() && undo.redo() && snapshot(document) == after, "redo");
+            check(undo.undo() && undo.undo() && snapshot(document) == before, "undo after redo");
+        }},
+        {"failed_apply_notifies_nobody_and_changes_nothing", [] {
+            auto document = tree();
+            const auto before = snapshot(document);
+            const auto revision = document.revision();
+            int calls = 0;
+            document.subscribe([&](const DocumentChange&) { ++calls; });
+            Change change;
+            change.set("e", "name", std::string("E")).create_child("e", "f", "cube").remove("b").move("a", "c");
+            check(throws(document, change), "a move under a removed object was accepted");
+            check(calls == 0 && snapshot(document) == before, "a failed apply changed something");
+            check(document.revision() == revision, "a failed apply bumped the revision");
+        }},
+        {"refusals_name_the_offending_id", [] {
+            auto document = tree();
+            Change orphan, duplicate, cycle;
+            orphan.create_child("missing", "x", "cube");
+            duplicate.create("a", "cube");
+            cycle.move("a", "c");
+            check(message_of(document, orphan) == "Unknown parent ID: missing", "unknown parent");
+            check(message_of(document, duplicate) == "Duplicate object ID: a", "duplicate");
+            check(message_of(document, cycle) == "Cannot move an object under itself: a", "cycle");
+        }},
+        {"sets_on_a_large_parent_stay_fast", [] {
+            // The same 4 000 sets on a parent of 2 500 and of 20 000 children. A set must not copy the list.
+            const auto ratio = fastest([] { return parent_sets(20000); }) / fastest([] { return parent_sets(2500); });
+            check(ratio < 3, "apply copies children");
+        }},
+        {"one_large_apply_reports_in_linear_time", [] {
+            // One apply of 10 000 sets against one of 40 000. Linear reporting costs about 4 times as much, and a
+            // linear search per reported ID about 16 times.
+            const auto ratio = fastest([] { return one_apply(40000); }) / fastest([] { return one_apply(10000); });
+            check(ratio < 8, "report is quadratic");
+        }},
+        {"noop_edits_touch_nothing", [] {
+            auto document = tree();
+            Change name;
+            name.set("c", "name", std::string("C"));
+            document.apply(name);
+            const auto revision = document.revision();
+            int calls = 0;
+            DocumentChange seen;
+            document.subscribe([&](const DocumentChange& change) {
+                ++calls;
+                seen = change;
+            });
+            Change same, absent;
+            same.set("c", "name", std::string("C"));
+            absent.unset("c", "size");
+            check(document.apply(same).empty() && document.apply(absent).empty(), "a no-op has an inverse");
+            check(calls == 0 && document.revision() == revision, "a no-op notified or bumped the revision");
+            Change mixed;
+            mixed.set("c", "name", std::string("C")).unset("d", "size").set("e", "size", 1.0);
+            document.apply(mixed);
+            check(calls == 1 && document.revision() == revision + 1, "one notification for the real edit");
+            check(seen.objects == std::vector<std::string>{"e"} &&
+                seen.properties == std::vector<std::string>{"size"} && seen.changes.size() == 1 &&
+                seen.changes[0].id == "e", "a no-op was reported");
+        }},
+        {"move_takes_the_content_and_leaves_the_listeners", [] {
+            auto source = tree();
+            Change name;
+            name.set("c", "name", std::string("C"));
+            source.apply(name);
+            const auto content = snapshot(source);
+            const auto revision = source.revision();
+            int calls = 0;
+            source.subscribe([&](const DocumentChange&) { ++calls; });
+            Document moved(std::move(source));
+            check(snapshot(moved) == content && moved.revision() == revision, "content or revision not moved");
+            check(source.size() == 0 && source.roots().empty(), "the moved-from document kept objects");
+            Change change;
+            change.create("f", "cube");
+            moved.apply(change);
+            check(calls == 0, "the source's listener followed the content");
+            source.apply(change);
+            check(calls == 1, "the source lost its listener");
+        }},
+        {"colors_round_trip_as_values_and_text", [] {
+            Document document;
+            Change change;
+            change.create("c", "cube", {{"color", DocumentColor{1, 0.5, 0, 1}}});
+            document.apply(change);
+            check(std::get<DocumentColor>(*document.get("c", "color")) == DocumentColor{1, 0.5, 0, 1}, "stored color");
+            check(format_color(DocumentColor{1, 0, 0, 1}) == "#FF0000FF", "format");
+            check(parse_color("#ff000080") && parse_color("#FF0000")->a == 1, "parse");
+            check(!parse_color("red") && !parse_color("#FF00") && !parse_color("#GG0000"), "bad text parsed");
+        }},
+        {"color_text_rounds_and_an_equal_color_is_a_no_op", [] {
+            const auto parsed = parse_color("#1a2B3c80");
+            const DocumentColor expected{26 / 255.0, 43 / 255.0, 60 / 255.0, 128 / 255.0};
+            check(parsed && *parsed == expected, "parsed channels");
+            check(format_color(*parsed) == "#1A2B3C80", "format is not upper case or not exact");
+            check(format_color(DocumentColor{0.5, 0.499, 1.5, -1}) == "#807FFF00", "rounding or clamping");
+            check(!parse_color("") && !parse_color("FF0000") && !parse_color("#FF0000F") &&
+                !parse_color("#FF0000FF0") && !parse_color(" #FF0000"), "malformed text parsed");
+            check(DocumentColor{1, 0, 0, 1} != DocumentColor{1, 0, 0, 0.5}, "alpha ignored by equality");
+            check(DocumentColor{} == DocumentColor{0, 0, 0, 1}, "default is not opaque black");
+            Document document;
+            Change create;
+            create.create("c", "cube", {{"color", DocumentColor{1, 0, 0, 1}}});
+            document.apply(create);
+            const auto revision = document.revision();
+            Change same;
+            same.set("c", "color", DocumentColor{1, 0, 0, 1});
+            check(document.apply(same).empty() && document.revision() == revision, "an equal color changed");
+            Change other;
+            other.set("c", "color", DocumentColor{1, 0, 0, 0.5});
+            check(!document.apply(other).empty() && document.revision() == revision + 1, "a new alpha was a no-op");
+        }},
+    });
+}

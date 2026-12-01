@@ -99,7 +99,7 @@ struct Fixture {
     bool move(std::string_view object, const Vec3& translation) {
         Transform moved;
         moved.translation = translation;
-        return operators.run(set_transform_operator, {{"object", std::string(object)}, {"transform", moved}});
+        return bool(operators.run(set_transform_operator, {{"object", std::string(object)}, {"transform", moved}}));
     }
     Transform transform(std::string_view object) const {
         return std::get<Transform>(*document.get(object, object_transform_property));
@@ -288,8 +288,8 @@ int main() {
             Fixture f;
             Transform mirrored;
             mirrored.scale = {-1, 1, 1};
-            check(f.operators.run(set_transform_operator,
-                {{"object", std::string("cube-1")}, {"transform", mirrored}}), "object.set_transform did not run");
+            check(bool(f.operators.run(set_transform_operator,
+                {{"object", std::string("cube-1")}, {"transform", mirrored}})), "object.set_transform did not run");
             TestSceneRenderer renderer(gpu(), f.document, f.selection);
             Target target;
             const auto front = face_on();

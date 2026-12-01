@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -25,24 +26,56 @@ struct Transform {
     bool operator!=(const Transform& other) const { return !(*this == other); }
 };
 
-using DocumentValue = std::variant<bool, std::int64_t, double, std::string, Vec3, Transform>;
+// Straight-alpha RGBA, each channel from 0 to 1.
+struct DocumentColor {
+    double r = 0, g = 0, b = 0, a = 1;
+    bool operator==(const DocumentColor& other) const;
+    bool operator!=(const DocumentColor& other) const;
+};
+
+using DocumentValue = std::variant<bool, std::int64_t, double, std::string, Vec3, Transform, DocumentColor>;
 using Properties = std::map<std::string, DocumentValue, std::less<>>;
 
-// The objects and property names one apply() touched, each listed once.
+// "#RRGGBB" or "#RRGGBBAA", either case. Returns nothing for any other text.
+std::optional<DocumentColor> parse_color(std::string_view text);
+// "#RRGGBBAA" in upper case, each channel rounded to the nearest of 256 steps. A channel outside 0 to 1 is
+// clamped, and NaN writes as 0.
+std::string format_color(const DocumentColor& color);
+
+// One touched object: the properties set or unset on it, in first-touch order, and what happened to it. A
+// created or removed object lists every property it came or went with. One change can remove and re-create an
+// ID, or create and remove it, so both flags can be set; check Document::contains() for the outcome.
+struct ObjectChange {
+    std::string id;
+    std::vector<std::string> properties;
+    bool created = false, removed = false, moved = false;
+};
+
+// The objects and property names one apply() touched, each listed once. A Set to the value already there and
+// an Unset of an absent property touch nothing. The parents whose children lists changed are not listed
+// unless an edit touched them too.
 struct DocumentChange {
     std::vector<std::string> objects, properties;
+    // Each touched object once, in first-touch order.
+    std::vector<ObjectChange> changes;
+    // The document's revision after the change.
+    std::uint64_t revision = 0;
+    // True when the whole content was swapped at once instead of edited.
+    bool replaced = false;
 };
 
 // An ordered list of edits. Document::apply returns the Change that reverses it.
 class Change {
 public:
-    enum class Kind { Create, Remove, Set, Unset };
+    enum class Kind { Create, Remove, Set, Unset, Move };
     struct Edit {
         Kind kind = Kind::Set;
         std::string id, type, property;
+        // Create and Move: the new parent, empty for a root.
+        std::string parent;
         Properties properties;
         DocumentValue value;
-        // Where Create inserts the object in creation order; npos appends. Remove inverses record it.
+        // Create and Move: where the object goes among the parent's children; npos appends.
         std::size_t position = static_cast<std::size_t>(-1);
     };
 
@@ -52,9 +85,15 @@ private:
 public:
     Change& create(std::string id, std::string type, Properties properties = {},
         std::size_t position = static_cast<std::size_t>(-1));
+    Change& create_child(std::string parent, std::string id, std::string type, Properties properties = {},
+        std::size_t position = static_cast<std::size_t>(-1));
+    // Removes the object and every descendant.
     Change& remove(std::string id);
     Change& set(std::string id, std::string property, DocumentValue value);
     Change& unset(std::string id, std::string property);
+    // Moves an object under another parent, or to the roots with an empty parent. The position is the
+    // object's final index among its new siblings, counted with the object already taken out.
+    Change& move(std::string id, std::string parent, std::size_t position = static_cast<std::size_t>(-1));
     Change& append(const Change& other);
     bool empty() const { return edits_.empty(); }
     const std::vector<Edit>& edits() const { return edits_; }
@@ -65,16 +104,41 @@ class Document {
     struct Object {
         std::string type;
         Properties properties;
+        std::string parent;
+        std::vector<std::string> children;
     };
     std::map<std::string, Object, std::less<>> objects_;
-    std::vector<std::string> order_;
+    std::vector<std::string> roots_;
+    std::uint64_t revision_ = 0;
     mutable std::map<std::size_t, std::function<void(const DocumentChange&)>> listeners_;
     mutable std::size_t next_token_ = 1;
 
+    void validate(const Change& change) const;
+    std::vector<std::string>& siblings(const std::string& parent);
+
 public:
+    Document() = default;
+    // Copies or moves the objects and the revision. Listeners stay with the original, and a moved-from
+    // document is empty. There is no assignment, because it would change an observed document silently.
+    Document(const Document& other);
+    Document(Document&& other) noexcept;
+    Document& operator=(const Document& other) = delete;
+
+    // Increases on every apply that touched something.
+    std::uint64_t revision() const { return revision_; }
+    std::size_t size() const { return objects_.size(); }
     bool contains(std::string_view id) const;
     std::string_view type(std::string_view id) const;
+    // Every ID in pre-order, roots first in their order.
     std::vector<std::string> objects() const;
+    // Empty for a root. Throws for an unknown ID. What parent(), children() and roots() return stays valid
+    // until the next apply() that changes the document or a move from it.
+    std::string_view parent(std::string_view id) const;
+    // Throws for an unknown ID.
+    const std::vector<std::string>& children(std::string_view id) const;
+    const std::vector<std::string>& roots() const { return roots_; }
+    // False for unknown IDs and for an object and itself.
+    bool is_ancestor(std::string_view ancestor, std::string_view id) const;
     const DocumentValue* get(std::string_view id, std::string_view property) const;
     // Validates every edit before changing anything, so a throw leaves the document untouched.
     Change apply(const Change& change);
