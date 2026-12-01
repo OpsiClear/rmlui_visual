@@ -144,6 +144,14 @@ on the others. Keep utility actions such as Settings at the bottom.
   The strip's overflow is `$(more_horiz)`. Hosts retain their document state
   and can validate a saved group snapshot with `restore()`. Notes
   demonstrates the same actions on two drafts with matching titles.
+- Pass the editor's actions to `editor_tab_header()` as `Command` items with
+  an icon glyph such as `$(add)` and a title. They follow the overflow at the
+  strip's end as 22 px icon buttons, 4 px apart, with the strip's line under
+  them. Narrowing the strip moves tabs into the overflow and keeps the
+  actions. Dispatch an action when `take_view_commands()` yields its
+  `view_header_id(ViewHeaderAction::Command, id)`. Its accessible name is its
+  title. Notes places **New note** and **More tools** there instead of a
+  toolbar row, so its editor body starts directly below the strip.
 - Mount `PreferencesEditor` when opening Settings or Keyboard Shortcuts.
   Supply the typed values and shortcut profiles, pass the host's physical
   chord to `record()`, and commit a successful edit through the host's normal
@@ -195,9 +203,10 @@ on the others. Keep utility actions such as Settings at the bottom.
   interaction carries the collection scope and action ID. Notes uses these
   controls for **Outline Checks**.
 - Pass an editor title and a localized overflow label to `place_toolbar()`
-  for a single row. `toolbar_overflow()` lists the commands that do not fit.
-  When `take_commands()` yields `toolbar_overflow_id`, present those same
-  commands with the application's normal availability and dispatch. A lower
+  for a single toolbar row outside the editor strips. `toolbar_overflow()`
+  lists the commands that do not fit. When `take_commands()` yields
+  `toolbar_overflow_id`, present those same commands with the application's
+  normal availability and dispatch. A lower
   `Control::overflow_priority` keeps a command visible sooner.
 - Send pointer events and Tab, Enter and Space through `input()`. Respect
   `keyboard_active()` when sharing those keys with host controls. Draw the

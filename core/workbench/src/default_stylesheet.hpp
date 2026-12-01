@@ -64,6 +64,12 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
     color: var(--vscode-icon-foreground); background-color: transparent; }
 .workbench-view-header button.view-command.has-icon, .workbench-view-header button.view-menu.has-icon,
 .workbench-view-header button.view-order.has-icon { width: var(--size-control); padding: 0; }
+/* An editor strip's actions follow its More button, 22 px each, 4 px apart and 8 px from the strip's end, as VS Code's
+   editor title actions are. Their box carries the strip's line under them. */
+.workbench-view-header .editor-actions { display: flex; align-items: center; align-self: stretch; flex-shrink: 0;
+    box-sizing: border-box; padding: 0 var(--space-3) 0 0;
+    border-bottom: var(--border-width) var(--vscode-editorGroupHeader-tabsBorder); }
+.workbench-view-header .editor-actions button.view-command { max-width: none; margin: 0 0 0 var(--space-2); }
 /* A part's title row is one header-height line, as VS Code's part titles are: a title or tabs on the left, then its
    actions, 22 px each and 4 px apart. */
 .workbench-view-header.part-title .view-header-row { flex-wrap: nowrap; overflow: hidden; height: var(--size-header);

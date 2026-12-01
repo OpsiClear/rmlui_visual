@@ -355,6 +355,8 @@ struct HeaderMount {
     std::vector<ViewHeaderItem> menu;
     std::vector<Rml::Element*> buttons;
     std::vector<std::string> commands;
+    // The box that holds an editor strip's actions at its end, or null.
+    Rml::Element* actions_box = nullptr;
     Rect box;
     float maximum_height = 0;
     float measured_scale = 0;
@@ -368,10 +370,14 @@ struct HeaderMount {
         placed_scale = 0;
         std::string markup;
         std::optional<unsigned> row;
-        bool spacer = false;
+        bool spacer = false, actions = false;
+        const bool editor_strip = std::any_of(items.begin(), items.end(), [](const auto& item) {
+            return !item.editor_tab().empty();
+        });
         for (std::size_t idx = 0; idx < items.size(); ++idx) {
             const auto& item = items[idx];
             if (row != item.row) {
+                if (std::exchange(actions, false)) markup += "</div>";
                 if (row) markup += "</div>";
                 markup += "<div class=\"view-header-row\" role=\"group\">";
                 row = item.row;
@@ -380,6 +386,11 @@ struct HeaderMount {
             if (!spacer && !command_center && (item.is_menu() || item.is_command() || item.is_order_action())) {
                 markup += "<span class=\"view-header-spacer\" aria-hidden=\"true\" />";
                 spacer = true;
+            }
+            // An editor strip's actions share one box at its end, which carries the strip's line under them.
+            if (editor_strip && item.is_command() && !actions) {
+                markup += "<div class=\"editor-actions\">";
+                actions = true;
             }
             const auto id = escaped(view_mount_control_id(mount, item.id));
             if (item.is_title()) {
@@ -417,10 +428,9 @@ struct HeaderMount {
             markup += "<button id=\"" + id + "\"" + (classes.empty() ? std::string{} : " class=\"" + classes + "\"") +
                 ">" + label + "</button>";
         }
+        if (actions) markup += "</div>";
         if (row) markup += "</div>";
-        root->SetClass("editor-tabs", std::any_of(items.begin(), items.end(), [](const auto& item) {
-            return !item.editor_tab().empty();
-        }));
+        root->SetClass("editor-tabs", editor_strip);
         root->SetClass("stack-header", std::any_of(items.begin(), items.end(), [](const auto& item) {
             return item.stack_section();
         }));
@@ -429,6 +439,9 @@ struct HeaderMount {
             return item.is_menu() && !item.is_overflow();
         }));
         root->SetInnerRML(markup);
+        Rml::ElementList boxes;
+        root->GetElementsByClassName(boxes, "editor-actions");
+        actions_box = boxes.empty() ? nullptr : boxes.front();
         buttons.clear();
         buttons.reserve(items.size());
         for (const auto& item : items) buttons.push_back(root->GetElementById(view_mount_control_id(mount, item.id)));
@@ -497,7 +510,12 @@ struct HeaderMount {
         const float control = design_metric(*root, "--size-control") * scale;
         // A row's own padding, such as a title row's, narrows the room its items share.
         auto* first_row = root->GetFirstChild();
-        const float available = (first_row ? first_row : root)->GetBox().GetSize(Rml::BoxArea::Content).x;
+        float available = (first_row ? first_row : root)->GetBox().GetSize(Rml::BoxArea::Content).x;
+        // So does the padding of the box that holds an editor strip's actions.
+        if (actions_box) {
+            const auto& actions = actions_box->GetBox();
+            available -= actions.GetSize(Rml::BoxArea::Border).x - actions.GetSize(Rml::BoxArea::Content).x;
+        }
         const auto width = [&](std::size_t i) {
             auto* button = buttons[i];
             const auto& box = button->GetBox();
@@ -551,10 +569,12 @@ struct HeaderMount {
                 row.push_back({i, ideal, margin});
             }
             std::stable_sort(row.begin(), row.end(), [&](const auto& a, const auto& b) {
-                // The menu keeps its place first, then the selected view's tab, then the container's tab or title.
+                // The menu keeps its place first, then the selected view's tab, then the container's tab or title. An
+                // editor strip's actions stay with its overflow, so tabs move into the overflow first.
                 const auto rank = [&](auto i) {
                     const auto& item = items[i];
                     if (item.is_menu() || (item.is_order_action() && !item.glyph.empty())) return 0;
+                    if (item.is_command() && actions_box) return 0;
                     if (item.selected && item.container_tab().empty()) return 1;
                     return item.selected || item.is_title() ? 2 : 3;
                 };

@@ -14,8 +14,11 @@ struct EditorTab {
     bool dirty = false;
 };
 
+// The strip lists the tabs, their overflow and then the actions, which must be Command items. The workbench draws the
+// actions as icon buttons at the strip's end and keeps them while tabs move into the overflow. A strip without tabs
+// has no items.
 std::vector<ViewHeaderItem> editor_tab_header(const std::vector<EditorTab>& tabs,
-    std::string_view more, std::string_view close, bool blocked);
+    std::string_view more, std::string_view close, bool blocked, std::vector<ViewHeaderItem> actions = {});
 
 struct EditorTabGesture {
     std::string mount, tab;
