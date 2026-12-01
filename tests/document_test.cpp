@@ -469,5 +469,15 @@ int main() {
             check(refused && source.contains("x") && target.size() == 0 && target.revision() == 0,
                 "a document took the content of a document that was notifying");
         }},
+        {"properties_lists_every_property_by_name", [] {
+            Document document;
+            document.apply(Change().create("a", "cube", {{"size", 2.0}, {"name", std::string("A")}}));
+            const auto& properties = document.properties("a");
+            check(properties.size() == 2 && properties.begin()->first == "name", "properties by name");
+            check(std::get<double>(properties.at("size")) == 2.0, "property value");
+            bool threw = false;
+            try { document.properties("missing"); } catch (const std::invalid_argument&) { threw = true; }
+            check(threw, "properties of an unknown ID");
+        }},
     });
 }

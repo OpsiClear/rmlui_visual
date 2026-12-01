@@ -176,6 +176,12 @@ const DocumentValue* Document::get(std::string_view id, std::string_view propert
     return value == found->second.properties.end() ? nullptr : &value->second;
 }
 
+const Properties& Document::properties(std::string_view id) const {
+    const auto found = objects_.find(id);
+    if (found == objects_.end()) throw std::invalid_argument("Unknown object ID: " + std::string(id));
+    return found->second.properties;
+}
+
 void Document::validate(const Change& change) const {
     // Replays the structure of every edit on an overlay of the touched IDs, so each edit sees the earlier ones.
     // An entry copies its stored children only when an attach, detach or cascade needs them, so a Set on an

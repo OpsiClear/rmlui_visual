@@ -1,0 +1,288 @@
+#include <rmlui_visual/document.hpp>
+#include <rmlui_visual/project.hpp>
+
+#include "check.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <utility>
+
+using namespace rmlui_visual;
+
+namespace {
+
+namespace fs = std::filesystem;
+
+std::string runtime_message(const std::function<void()>& run) {
+    try {
+        run();
+    } catch (const std::runtime_error& error) {
+        return error.what();
+    }
+    return {};
+}
+
+bool throws_runtime(const std::function<void()>& run) {
+    try {
+        run();
+    } catch (const std::runtime_error&) {
+        return true;
+    }
+    return false;
+}
+
+bool contains(const std::string& text, const std::string& fragment) { return text.find(fragment) != std::string::npos; }
+
+bool fails_with(const fs::path& path, const std::string& fragment) {
+    return contains(runtime_message([&] { load_project(path); }), fragment);
+}
+
+std::string read_message(const std::string& text) { return runtime_message([&] { read_project(text); }); }
+
+std::string project_with(const std::string& objects) {
+    return R"({"format":"rmlui-visual-project","version":1,"objects":)" + objects + "}";
+}
+
+std::string object_with(const std::string& properties) {
+    return project_with(R"([{"id":"a","type":"cube","properties":)" + properties + R"(,"children":[]}])");
+}
+
+std::string read_file(const fs::path& path) {
+    std::ifstream stream(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+}
+
+// A directory unique to this run under the system temp directory, removed with everything in it.
+class TempDirectory {
+    fs::path path_;
+
+public:
+    TempDirectory() {
+        static std::atomic<int> serial{0};
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        path_ = fs::temp_directory_path() /
+            ("rmlui_visual_project_test_" + std::to_string(stamp) + "_" + std::to_string(++serial));
+        fs::create_directories(path_);
+    }
+    TempDirectory(const TempDirectory&) = delete;
+    ~TempDirectory() {
+        std::error_code error;
+        fs::remove_all(path_, error);
+    }
+    const fs::path& path() const { return path_; }
+};
+
+Document sample() {
+    Document document;
+    Change change;
+    change.create("a", "group", {{"name", std::string("A")}}).create_child("a", "b", "cube", {{"size", 2.0}});
+    document.apply(change);
+    return document;
+}
+
+}
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        std::cerr << "usage: project_test <fixture directory>\n";
+        return 2;
+    }
+    const fs::path fixtures = fs::u8path(argv[1]);
+    return run_cases("project_test.cpp", {
+        {"round_trip_keeps_hierarchy_values_and_bytes", [] {
+            Document document;
+            Change change;
+            change.create("a", "group", {{"flag", true}, {"count", std::int64_t(1) << 53}, {"x", 0.1}})
+                .create_child("a", "b", "cube", {{"name", std::string("B\xC3\xA9")}, {"t", Transform{}},
+                    {"c", DocumentColor{0.2, 0.4, 0.6, 1}}, {"v", Vec3{1, 2, 3}}})
+                .create("z", "cube").create_child("a", "c", "cube", {}, 0).create_child("c", "d", "cube");
+            document.apply(change);
+            const auto text = write_project(document);
+            const auto loaded = read_project(text);
+            check(text.rfind("{\n  \"format\": \"rmlui-visual-project\",\n  \"version\": 1,\n  \"objects\": [\n    {\n"
+                "      \"id\": \"a\",\n      \"type\": \"group\",\n      \"properties\": {\n        \"count\": {", 0) == 0,
+                "the layout differs from Decision 1");
+            check(loaded.objects() == document.objects() && loaded.parent("b") == "a", "structure");
+            check(loaded.roots() == document.roots() && loaded.children("a") == document.children("a"),
+                "sibling order");
+            for (const auto& id : document.objects()) {
+                check(loaded.type(id) == document.type(id), "type");
+                check(loaded.properties(id) == document.properties(id), "properties");
+            }
+            check(std::get<std::int64_t>(*loaded.get("a", "count")) == std::int64_t(1) << 53, "int64 exact");
+            check(std::get<double>(*loaded.get("a", "x")) == 0.1, "double exact");
+            check(write_project(loaded) == text, "second write differs");
+        }},
+        {"newer_version_is_refused", [&] {
+            // version2.rvis-project: {"format":"rmlui-visual-project","version":2,"objects":[]}
+            check(fails_with(fixtures / "version2.rvis-project", "newer version: 2"), "newer file accepted");
+            check(read_message(R"({"format":"rmlui-visual-project","version":0,"objects":[]})") ==
+                "Unsupported project version: 0", "version 0 accepted");
+            check(contains(read_message(R"({"format":"rmlui-visual-project","objects":[]})"),
+                "Unsupported project version"), "missing version accepted");
+            check(contains(read_message(R"({"format":"rmlui-visual-project","version":1.0,"objects":[]})"),
+                "Unsupported project version"), "fractional version accepted");
+            check(contains(read_message(R"({"format":"rmlui-visual-project","version":18446744073709551615,)"
+                R"("objects":[]})"), "newer version: 18446744073709551615"), "huge version accepted");
+        }},
+        {"damaged_files_change_nothing", [&] {
+            // damaged.rvis-project: valid JSON with an unknown value tag {"vec4": [0,0,0,0]} on the second object.
+            check(fails_with(fixtures / "damaged.rvis-project", "Unknown value tag: vec4"), "damaged file accepted");
+            check(throws_runtime([] { read_project("{"); }), "truncated JSON accepted");
+            check(throws_runtime([] { read_project(R"({"format":"other","version":1,"objects":[]})"); }), "foreign");
+            check(read_message("[]") == "Not a project file", "a JSON array accepted");
+            auto document = sample();
+            const auto revision = document.revision();
+            try {
+                document.replace(load_project(fixtures / "damaged.rvis-project"));
+            } catch (const std::runtime_error&) {
+            }
+            check(document.revision() == revision && document.objects() == sample().objects(),
+                "a refused load changed the open document");
+        }},
+        {"version1_fixture_loads", [&] {
+            const auto document = load_project(fixtures / "version1.rvis-project");
+            check(document.size() == 2, "the version 1 fixture must load forever");
+            check(document.parent("cube-1") == "group-1", "fixture hierarchy");
+            check(std::get<std::int64_t>(*document.get("cube-1", "segments")) == 4, "fixture int");
+            check(std::get<double>(*document.get("cube-1", "size")) == 1.5, "fixture double");
+            check(std::get<bool>(*document.get("cube-1", "smooth")), "fixture bool");
+            check(std::get<Vec3>(*document.get("cube-1", "pivot")) == Vec3{0, 0.5, 0}, "fixture vec3");
+            check(std::get<Transform>(*document.get("cube-1", "transform")).rotation_degrees == Vec3{0, 45, 0},
+                "fixture transform");
+            check(std::get<DocumentColor>(*document.get("cube-1", "color")) == DocumentColor{0.78, 0.78, 0.78, 1},
+                "fixture color");
+        }},
+        {"non_finite_numbers_refuse_to_save", [] {
+            Document document;
+            Change change;
+            change.create("a", "cube", {{"x", std::numeric_limits<double>::infinity()}});
+            document.apply(change);
+            check(throws_runtime([&] { write_project(document); }), "infinity saved");
+            check(runtime_message([&] { write_project(document); }) == "Cannot save a non-finite number: a.x",
+                "the refusal names the object and property");
+            const auto nan = std::numeric_limits<double>::quiet_NaN();
+            const auto inf = std::numeric_limits<double>::infinity();
+            Transform rotated;
+            rotated.rotation_degrees.y = nan;
+            Transform scaled;
+            scaled.scale.z = -inf;
+            const std::pair<const char*, DocumentValue> cases[] = {
+                {"double", nan}, {"vec3", Vec3{0, inf, 0}}, {"rotation", rotated}, {"scale", scaled},
+                {"red", DocumentColor{nan, 0, 0, 1}}, {"alpha", DocumentColor{0, 0, 0, inf}}};
+            for (const auto& [name, value] : cases) {
+                Document bad;
+                bad.apply(Change().create("good", "cube", {{"size", 1.0}}).create_child("good", "o", "cube",
+                    {{name, value}}));
+                check(runtime_message([&] { write_project(bad); }) ==
+                    std::string("Cannot save a non-finite number: o.") + name, name);
+            }
+            Document bytes;
+            bytes.apply(Change().create("a", "cube", {{"name", std::string("\xFF")}}));
+            check(runtime_message([&] { write_project(bytes); }) == "Cannot save text that is not UTF-8",
+                "text that is not UTF-8 saved");
+            TempDirectory temp;
+            const auto path = temp.path() / "never.rvis-project";
+            check(throws_runtime([&] { save_project(document, path); }), "a non-finite save succeeded");
+            check(fs::is_empty(temp.path()), "a refused save wrote a file");
+        }},
+        {"failed_save_leaves_the_old_file", [] {
+            TempDirectory temp;
+            const auto path = temp.path() / "scene.rvis-project";
+            save_project(sample(), path);
+            const auto missing = temp.path() / "missing" / "dir" / "file";
+            check(contains(runtime_message([&] { save_project(sample(), missing); }),
+                "Cannot write the project file: "), "a save into a missing directory succeeded");
+            check(!fs::exists(temp.path() / "missing"), "a failed save created a directory");
+            // A directory in the way makes the rename fail after the temporary file is written.
+            const auto blocked = temp.path() / "blocked.rvis-project";
+            fs::create_directory(blocked);
+            check(throws_runtime([&] { save_project(sample(), blocked); }), "a save over a directory succeeded");
+            check(!fs::exists(temp.path() / "blocked.rvis-project.tmp"), "a failed rename left the temporary file");
+            check(fs::is_directory(blocked), "a failed rename touched the target");
+            check(load_project(path).objects() == sample().objects(), "the first file no longer loads");
+            check(contains(runtime_message([&] { load_project(temp.path() / "absent.rvis-project"); }),
+                "Cannot read the project file: "), "an absent file loaded");
+        }},
+        {"save_replaces_the_file_at_a_unicode_path", [] {
+            TempDirectory temp;
+            const auto path = temp.path() / fs::u8path("Sz\xC3\xA8ne \xE9\x9B\xAA.rvis-project");
+            save_project(sample(), path);
+            Document larger = sample();
+            larger.apply(Change().create("c", "cube"));
+            save_project(larger, path);
+            check(load_project(path).objects() == larger.objects(), "the second save did not replace the file");
+            check(read_file(path) == write_project(larger), "the file holds other bytes");
+            auto temporary = path;
+            temporary += ".tmp";
+            check(!fs::exists(temporary), "the temporary file remains");
+        }},
+        {"out_of_range_color_channels_round_trip_exactly", [] {
+            // The file keeps each channel as written; only format_color() clamps when the color is shown.
+            Document document;
+            document.apply(Change().create("a", "cube", {{"c", DocumentColor{1.5, -0.25, 0.5, 2}}}));
+            const auto loaded = read_project(write_project(document));
+            check(std::get<DocumentColor>(*loaded.get("a", "c")) == DocumentColor{1.5, -0.25, 0.5, 2},
+                "channels changed");
+            check(format_color(std::get<DocumentColor>(*loaded.get("a", "c"))) == "#FF0080FF", "display clamp");
+        }},
+        {"duplicate_and_ancestor_ids_are_refused", [] {
+            check(read_message(project_with(
+                R"([{"id":"a","type":"cube","properties":{},"children":[]},)"
+                R"({"id":"a","type":"cube","properties":{},"children":[]}])")) == "Duplicate object ID: a",
+                "duplicate root accepted");
+            check(read_message(project_with(
+                R"([{"id":"a","type":"group","properties":{},"children":[)"
+                R"({"id":"b","type":"group","properties":{},"children":[)"
+                R"({"id":"a","type":"cube","properties":{},"children":[]}]}]}])")) == "Duplicate object ID: a",
+                "a child with its ancestor's ID accepted");
+            check(read_message(project_with(R"([{"id":"","type":"cube","properties":{},"children":[]}])")) ==
+                "Invalid project object", "empty ID accepted");
+        }},
+        {"reading_is_strict", [] {
+            check(read_message(R"({"format":"rmlui-visual-project","version":1,"objects":[],"extra":1})") ==
+                "Unknown project key: extra", "unknown top-level key");
+            check(read_message(project_with(
+                R"([{"id":"a","type":"cube","properties":{},"children":[],"note":""}])")) ==
+                "Unknown project key: note", "unknown object key");
+            check(read_message(project_with(R"([{"id":"a","type":"cube","properties":{}}])")) ==
+                "Invalid project object: a", "missing children accepted");
+            check(read_message(project_with(R"({})")) == "Not a project file", "objects is not an array");
+            check(read_message(object_with(R"({"n":{"int":1.5}})")) == "Invalid value for property: a.n",
+                "fractional int");
+            check(read_message(object_with(R"({"n":{"int":9223372036854775808}})")) ==
+                "Invalid value for property: a.n", "int64 overflow");
+            check(read_message(object_with(R"({"n":{"double":"1"}})")) == "Invalid value for property: a.n",
+                "string double");
+            check(read_message(object_with(R"({"n":{"vec3":[1,2]}})")) == "Invalid value for property: a.n",
+                "short vec3");
+            check(throws_runtime([] { read_project(object_with(R"({"n":{"double":1e400}})")); }),
+                "an overflowing number would read as infinity");
+            check(read_message(object_with(R"({"n":{"color":[0,0,0]}})")) == "Invalid value for property: a.n",
+                "short color");
+            check(read_message(object_with(R"({"n":{"bool":true,"int":1}})")) == "Invalid value for property: a.n",
+                "two tags");
+            check(read_message(object_with(R"({"n":{"transform":{"translation":[0,0,0],"scale":[1,1,1]}}})")) ==
+                "Invalid value for property: a.n", "transform without rotation");
+            check(read_message(object_with(R"({"n":{"bool":1}})")) == "Invalid value for property: a.n",
+                "number as bool");
+            check(read_message(object_with(R"({"n":{"int":1},"n":{"int":2}})")) == "Duplicate project key: n",
+                "duplicate property");
+            const auto loaded = read_project(object_with(
+                R"({"d":{"double":2},"i":{"int":-9223372036854775808}})"));
+            check(std::get<double>(*loaded.get("a", "d")) == 2.0, "an integer JSON number reads as a double");
+            check(std::get<std::int64_t>(*loaded.get("a", "i")) == std::numeric_limits<std::int64_t>::min(),
+                "int64 minimum");
+        }},
+    });
+}

@@ -145,6 +145,8 @@ public:
     // False for unknown IDs and for an object and itself.
     bool is_ancestor(std::string_view ancestor, std::string_view id) const;
     const DocumentValue* get(std::string_view id, std::string_view property) const;
+    // Every property of the object, sorted by name. Throws for an unknown ID, and stays valid like children().
+    const Properties& properties(std::string_view id) const;
     // Validates every edit before changing anything, so a throw leaves the document untouched.
     Change apply(const Change& change);
     // The one change that bypasses operators, for New and Open. Takes the other document's objects, keeps this
