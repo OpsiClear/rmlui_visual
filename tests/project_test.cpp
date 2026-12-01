@@ -68,11 +68,38 @@ std::vector<std::string> names_in(const fs::path& directory) {
     return names;
 }
 
+// RFC 3629, so a reason in any language that will be drawn as text is checked.
+bool valid_utf8(const std::string& text) {
+    static constexpr std::uint32_t smallest[] = {0, 0, 0x80, 0x800, 0x10000};
+    for (std::size_t i = 0; i < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        const std::size_t length = lead < 0x80 ? 1 : (lead >> 5) == 0x6 ? 2 : (lead >> 4) == 0xE ? 3 :
+            (lead >> 3) == 0x1E ? 4 : 0;
+        if (length == 0 || length > text.size() - i) return false;
+        std::uint32_t code = length == 1 ? lead : lead & (0x7F >> length);
+        for (std::size_t k = 1; k < length; ++k) {
+            const auto next = static_cast<unsigned char>(text[i + k]);
+            if ((next & 0xC0) != 0x80) return false;
+            code = code << 6 | (next & 0x3F);
+        }
+        if (code < smallest[length] || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) return false;
+        i += length;
+    }
+    return true;
+}
+
+bool ends_with(const std::string& text, const std::string& end) {
+    return text.size() >= end.size() && text.compare(text.size() - end.size(), end.size(), end) == 0;
+}
+
 bool write_failure(const std::string& message) {
-    // "Cannot write the project file: <path> (<reason>)"
-    return message.rfind("Cannot write the project file: ", 0) == 0 && message.size() > 3 &&
-        message.back() == ')' && message.find(" (") != std::string::npos &&
-        message[message.size() - 2] != '(';
+    // "Cannot write the project file: <path> (<reason>)": valid UTF-8 whatever the system's language, with a
+    // reason that does not end in a period, an ideographic full stop or a line break.
+    const auto open = message.rfind(" (");
+    return message.rfind("Cannot write the project file: ", 0) == 0 && valid_utf8(message) &&
+        open != std::string::npos && ends_with(message, ")") && message.size() > open + 3 &&
+        !ends_with(message, ".)") && !ends_with(message, "\xE3\x80\x82)") && !ends_with(message, "\n)") &&
+        !ends_with(message, " )");
 }
 
 Document chain(std::size_t depth) {
@@ -304,6 +331,10 @@ int main(int argc, char** argv) {
             check(read_file(path) == write_project(larger), "the file holds other bytes");
             check(names_in(temp.path()) == std::vector<std::string>{path.filename().u8string()},
                 "the temporary file remains");
+            const auto blocked = temp.path() / fs::u8path("\xE9\x9B\xAA \xE2\x9C\x93.rvis-project");
+            fs::create_directory(blocked);
+            check(write_failure(runtime_message([&] { save_project(larger, blocked); })),
+                "a failed save at a Unicode path gave a reason that is not UTF-8");
         }},
         {"out_of_range_color_channels_round_trip_exactly", [] {
             // The file keeps each channel as written; only format_color() clamps when the color is shown.

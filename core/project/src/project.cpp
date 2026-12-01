@@ -10,9 +10,11 @@
 #include <cstdint>
 #include <fstream>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
 #include <type_traits>
 #include <utility>
@@ -113,10 +115,39 @@ std::error_code write_replacing(const fs::path& temporary, const fs::path& path,
 }
 #endif
 
+// The system's text for the error, in UTF-8. On Windows, std::error_code::message() uses the ANSI code page, so
+// the text comes from FormatMessageW instead.
+std::string system_text(const std::error_code& error) {
+#ifdef _WIN32
+    if (error.category() == std::system_category()) {
+        wchar_t wide[1024];
+        const auto length = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
+            static_cast<DWORD>(error.value()), 0, wide, static_cast<DWORD>(std::size(wide)), nullptr);
+        if (length == 0) return {};
+        const auto size = WideCharToMultiByte(CP_UTF8, 0, wide, static_cast<int>(length), nullptr, 0, nullptr,
+            nullptr);
+        if (size <= 0) return {};
+        std::string text(static_cast<std::size_t>(size), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, wide, static_cast<int>(length), text.data(), size, nullptr, nullptr);
+        return text;
+    }
+#endif
+    return error.message();
+}
+
+// A fragment without the trailing line break, period or ideographic full stop, or the code when there is no text.
 std::string reason(const std::error_code& error) {
-    auto text = error.message();
-    while (!text.empty() && (std::isspace(static_cast<unsigned char>(text.back())) || text.back() == '.'))
-        text.pop_back();
+    static constexpr std::string_view full_stop = "\xE3\x80\x82";
+    auto text = system_text(error);
+    for (;;) {
+        if (text.size() >= full_stop.size() && text.compare(text.size() - full_stop.size(), full_stop.size(),
+                full_stop) == 0)
+            text.resize(text.size() - full_stop.size());
+        else if (!text.empty() && (std::isspace(static_cast<unsigned char>(text.back())) || text.back() == '.'))
+            text.pop_back();
+        else
+            break;
+    }
     return text.empty() ? "error " + std::to_string(error.value()) : text;
 }
 
