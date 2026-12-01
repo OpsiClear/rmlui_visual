@@ -462,10 +462,10 @@ reserved, and registering a control with one of them throws
 `std::invalid_argument`.
 
 Fill `TitleBarContent::menus` with `MenuBarMenu` entries to show a menu bar.
-Each frame, drain `take_menu_bar_request()`, then the open menu's
-`take_quick_pick_result()`, then open the requested menu with
+Each frame, drain `take_menu_bar_request()` and the open menu's
+`take_quick_pick_result()`, in either order, then open the requested menu with
 `open_menu_bar_menu()` and place it with `place_view_menu()` below the
-request's anchor. List the actions on the request's surface, such as
+request's anchor. The studio and Notes drain the request first. List the actions on the request's surface, such as
 `menubar.edit`, with their placement group as the row category so groups
 draw separators. A narrow bar collapses the titles into one `$(menu)` title
 whose request lists the menus. `GlfwInput` focuses the bar on Alt and
@@ -477,8 +477,10 @@ contract, and the studio and Notes show the whole flow.
 
 ### Migrating from the previous look
 
-The look changed for every host. The public API only gained additions, saved
-layouts (version 3) and manifests (versions 1 to 6) load unchanged, and
+The look changed for every host. The public API gained additions and lost
+two things: the `--color-*` role tokens (see **Colors**) and the no-argument
+`design_tokens_stylesheet()` (see **Content documents**). Saved layouts of
+versions 1 to 4 and manifests of versions 1 to 6 load unchanged, and
 `Options::title_bar` defaults to `TitleBar::Native`.
 
 **Colors.** The `--color-*` role tokens are gone, and `body.light` no longer
@@ -528,6 +530,16 @@ the title bar (`--size-window-control`, `--size-menubar-more`,
 `--size-toolbar-separator`, `--radius-xl`, `--radius-xxl`, `--radius-hover`).
 Tokens the library stopped using stay defined.
 
+**Content documents.** The no-argument `design_tokens_stylesheet()` is gone.
+It returned a fixed dark sheet that did not follow the theme. Put
+`Workbench::theme_stylesheet()` first in each content document instead. To
+detect a theme change, compare that string after each `update()` with the
+one the document holds, and when it differs, replace the document's style
+sheet, for example with `Rml::Factory::InstanceStyleSheetString()` and
+`ElementDocument::SetStyleSheetContainer()`. It changes with
+`set_color_theme()`, `set_color_customizations()`, `Frame::light` and
+`Frame::contrast`. The studio does this in `apps/studio/src/studio.cpp`.
+
 **Behavior hosts will notice.**
 
 - Each region has one 35 dp title row, and its view options open as a menu in
@@ -556,11 +568,16 @@ Tokens the library stopped using stay defined.
   width and centers in its limits.
 - Popup shadows are `filter` values in `--vscode-shadow-lg` and
   `--vscode-shadow-xl`. They are `none` on a backend whose
-  `RenderBackend::supports_layers()` returns false and under high contrast.
+  `RenderBackend::supports_layers()` returns false. Popups draw no shadow
+  under high contrast; the tokens keep their values there, so a host sheet
+  that reuses them still casts one.
   A custom backend that supports layers but not filters logs
   "Could not compile filter" through `Options::log`; return false from
   `supports_layers()` there.
 - Control glyphs are icons. Replace single-letter glyphs with `$(name)`.
+- `OperatorRegistry` places Undo and Redo on the `menubar.edit` surface as
+  well as on `palette`. A host that builds its Edit menu from that surface and
+  also lists them by hand shows them twice.
 
 ## Dawn renderer and modules
 
@@ -688,7 +705,10 @@ the contract:
   Dragging orbits the camera, Shift+drag pans and the wheel zooms. Once a
   click has given the view keyboard focus, the arrow keys orbit and the keys
   `+` and `-` zoom. Ctrl+drag moves the selected object as one undo step.
-  Camera input is view state and is never undoable.
+  Camera input is view state and is never undoable. The view clears to
+  (31, 31, 31) unless the host passes another opaque color to
+  `set_clear_color()`. The studio passes `theme_color("editor.background")`
+  and passes it again after a theme change.
 
 Module panes live in the host's content document. Put
 `Workbench::theme_stylesheet()` first in that document, so the panes use the
