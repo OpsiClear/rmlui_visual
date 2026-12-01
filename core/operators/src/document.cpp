@@ -25,6 +25,44 @@ int channel_byte(double value) {
     return static_cast<int>(std::lround(value * 255));
 }
 
+// The removals of direct children from one parent in one apply. When no other edit of the apply touches the
+// parent's children list, the list is compacted once instead of shifting once per removal, and each inverse
+// position is the one a removal at a time records: the original index less the earlier removals before it.
+struct SiblingRemovals {
+    bool pure = true;
+    std::size_t removals = 0;
+    // Built at the first removal. The keys view the parent's list, which nothing changes until compact().
+    std::unordered_map<std::string_view, std::size_t> index;
+    // A Fenwick tree over the original indices, counting the removals so far.
+    std::vector<std::size_t> counts;
+    // Views of the removed IDs in the change's edits.
+    std::unordered_set<std::string_view> removed;
+
+    // Returns the position a removal at a time would record.
+    std::size_t take(std::string_view id, const std::vector<std::string>& list) {
+        if (index.empty()) {
+            index.reserve(list.size());
+            for (std::size_t i = 0; i < list.size(); ++i) index.emplace(list[i], i);
+            counts.assign(list.size() + 1, 0);
+        }
+        const auto original = index.find(id)->second;
+        std::size_t earlier = 0;
+        for (auto i = original; i > 0; i -= i & (std::size_t(0) - i)) earlier += counts[i];
+        for (auto i = original + 1; i < counts.size(); i += i & (std::size_t(0) - i)) ++counts[i];
+        removed.insert(id);
+        return original - earlier;
+    }
+
+    void compact(std::vector<std::string>& list) {
+        list.erase(std::remove_if(list.begin(), list.end(),
+            [&](const std::string& id) { return removed.count(id) != 0; }), list.end());
+        pure = false;
+        index.clear();
+        counts.clear();
+        removed.clear();
+    }
+};
+
 }
 
 bool DocumentColor::operator==(const DocumentColor& other) const {
@@ -121,6 +159,7 @@ Document::Document(Document&& other) noexcept
         : objects_(std::move(other.objects_)), roots_(std::move(other.roots_)), revision_(other.revision_) {
     other.objects_.clear();
     other.roots_.clear();
+    other.invalidate_preorder();
 }
 
 bool Document::contains(std::string_view id) const { return objects_.find(id) != objects_.end(); }
@@ -131,20 +170,24 @@ std::string_view Document::type(std::string_view id) const {
     return found->second.type;
 }
 
-std::vector<std::string> Document::objects() const {
-    std::vector<std::string> ids;
-    ids.reserve(objects_.size());
+const std::vector<std::string>& Document::preorder() const {
+    if (preorder_valid_) return preorder_;
+    preorder_.clear();
+    preorder_.reserve(objects_.size());
     std::vector<const std::string*> pending;
     for (auto it = roots_.rbegin(); it != roots_.rend(); ++it) pending.push_back(&*it);
     while (!pending.empty()) {
         const auto& id = *pending.back();
         pending.pop_back();
-        ids.push_back(id);
+        preorder_.push_back(id);
         const auto& children = objects_.find(id)->second.children;
         for (auto it = children.rbegin(); it != children.rend(); ++it) pending.push_back(&*it);
     }
-    return ids;
+    preorder_valid_ = true;
+    return preorder_;
 }
+
+std::vector<std::string> Document::objects() const { return preorder(); }
 
 std::string_view Document::parent(std::string_view id) const {
     const auto found = objects_.find(id);
@@ -191,6 +234,8 @@ void Document::validate(const Change& change) const {
         bool children_loaded = false;
         std::string parent;
         std::vector<std::string> children;
+        // Stored children detached before the list was loaded, so removing many siblings copies it at most once.
+        std::unordered_set<std::string> detached;
     };
     std::unordered_map<std::string, Overlay> overlay;
     const auto state = [&](const std::string& id) -> Overlay& {
@@ -209,7 +254,14 @@ void Document::validate(const Change& change) const {
     const auto children = [&](const std::string& id) -> std::vector<std::string>& {
         auto& entry = state(id);
         if (!entry.children_loaded) {
-            entry.children = objects_.find(id)->second.children;
+            const auto& stored = objects_.find(id)->second.children;
+            if (entry.detached.empty()) {
+                entry.children = stored;
+            } else {
+                for (const auto& child : stored)
+                    if (!entry.detached.count(child)) entry.children.push_back(child);
+                entry.detached.clear();
+            }
             entry.children_loaded = true;
         }
         return entry.children;
@@ -229,8 +281,12 @@ void Document::validate(const Change& change) const {
     const auto detach = [&](const std::string& id) {
         const auto parent = state(id).parent;
         if (parent.empty()) return;
-        auto& siblings = children(parent);
-        siblings.erase(std::find(siblings.begin(), siblings.end(), id));
+        auto& entry = state(parent);
+        if (!entry.children_loaded) {
+            entry.detached.insert(id);
+            return;
+        }
+        entry.children.erase(std::find(entry.children.begin(), entry.children.end(), id));
     };
     // The depth a child of the parent would have. Every object already obeys the cap, so the walk is bounded by
     // it. A moved object must not be among the ancestors.
@@ -247,7 +303,8 @@ void Document::validate(const Change& change) const {
     const auto height_below = [&](const std::string& id, std::size_t limit) {
         const auto listed = [&](const std::string& member) -> const std::vector<std::string>& {
             const auto found = overlay.find(member);
-            if (found != overlay.end() && found->second.children_loaded) return found->second.children;
+            if (found != overlay.end() && (found->second.children_loaded || !found->second.detached.empty()))
+                return children(member);
             return objects_.find(member)->second.children;
         };
         std::size_t height = 0;
@@ -355,6 +412,23 @@ Change Document::apply(const Change& change) {
         return position;
     };
 
+    // Decision 4: a parent whose children list only Remove edits of its direct children touch is "pure", and its
+    // removals take the batched path once there are two of them. Any other edit of the list makes it sequential.
+    std::unordered_map<std::string, SiblingRemovals> batches;
+    const auto removes = std::count_if(change.edits().begin(), change.edits().end(),
+        [](const Change::Edit& edit) { return edit.kind == Change::Kind::Remove; });
+    if (removes > 1) {
+        for (const auto& edit : change.edits()) {
+            if (edit.kind == Change::Kind::Create || edit.kind == Change::Kind::Move) batches[edit.parent].pure = false;
+            if (edit.kind != Change::Kind::Remove && edit.kind != Change::Kind::Move) continue;
+            const auto stored = objects_.find(edit.id);
+            if (stored == objects_.end()) continue;
+            auto& batch = batches[stored->second.parent];
+            if (edit.kind == Change::Kind::Move) batch.pure = false;
+            else ++batch.removals;
+        }
+    }
+
     for (const auto& edit : change.edits()) {
         Change segment;
         switch (edit.kind) {
@@ -370,12 +444,20 @@ Change Document::apply(const Change& change) {
         case Change::Kind::Remove: {
             // The inverse recreates the subtree in pre-order, each object at its original position.
             const auto parent = objects_.find(edit.id)->second.parent;
-            std::vector<std::pair<std::string, std::size_t>> pending{{edit.id, detach(edit.id, parent)}};
+            const auto batch = batches.empty() ? batches.end() : batches.find(parent);
+            const auto first = batch != batches.end() && batch->second.pure && batch->second.removals > 1 ?
+                batch->second.take(edit.id, siblings(parent)) : detach(edit.id, parent);
+            std::vector<std::pair<std::string, std::size_t>> pending{{edit.id, first}};
             while (!pending.empty()) {
                 const auto [id, position] = std::move(pending.back());
                 pending.pop_back();
                 auto node = objects_.extract(id);
                 auto& object = node.mapped();
+                // A removed parent's list must be compact before the inverse records its children's positions.
+                if (!batches.empty()) {
+                    const auto own = batches.find(id);
+                    if (own != batches.end() && !own->second.removed.empty()) own->second.compact(object.children);
+                }
                 const auto removed = note_object(id);
                 report.changes[removed].removed = true;
                 for (const auto& entry : object.properties) note_property(removed, entry.first);
@@ -417,11 +499,18 @@ Change Document::apply(const Change& change) {
         }
         segments.push_back(std::move(segment));
     }
+    for (auto& entry : batches)
+        if (!entry.second.removed.empty()) entry.second.compact(siblings(entry.first));
 
     Change reverse;
     for (auto it = segments.rbegin(); it != segments.rend(); ++it) reverse.append(*it);
 
     if (!report.changes.empty()) {
+        for (const auto& entry : report.changes)
+            if (entry.created || entry.removed || entry.moved) {
+                invalidate_preorder();
+                break;
+            }
         report.revision = ++revision_;
         notify(report);
     }
@@ -436,11 +525,18 @@ void Document::replace(Document&& other) {
         roots_ = std::move(other.roots_);
         other.objects_.clear();
         other.roots_.clear();
+        other.invalidate_preorder();
     }
+    invalidate_preorder();
     DocumentChange report;
     report.revision = revision_ = std::max(revision_, other.revision_) + 1;
     report.replaced = true;
     notify(report);
+}
+
+void Document::invalidate_preorder() {
+    preorder_.clear();
+    preorder_valid_ = false;
 }
 
 void Document::notify(const DocumentChange& change) {

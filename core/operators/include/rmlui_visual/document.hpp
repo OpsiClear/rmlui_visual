@@ -116,6 +116,8 @@ class Document {
     std::map<std::string, Object, std::less<>> objects_;
     std::vector<std::string> roots_;
     std::uint64_t revision_ = 0;
+    mutable std::vector<std::string> preorder_;
+    mutable bool preorder_valid_ = false;
     mutable std::map<std::size_t, std::function<void(const DocumentChange&)>> listeners_;
     mutable std::size_t next_token_ = 1;
     bool notifying_ = false;
@@ -123,6 +125,7 @@ class Document {
     void validate(const Change& change) const;
     std::vector<std::string>& siblings(const std::string& parent);
     void notify(const DocumentChange& change);
+    void invalidate_preorder();
 
 public:
     Document() = default;
@@ -139,7 +142,9 @@ public:
     std::size_t size() const { return objects_.size(); }
     bool contains(std::string_view id) const;
     std::string_view type(std::string_view id) const;
-    // Every ID in pre-order, roots first in their order.
+    // Every ID in pre-order, roots first. Valid until the next apply() that changes the document, a replace() or a
+    // move from it. objects() returns a copy of it.
+    const std::vector<std::string>& preorder() const;
     std::vector<std::string> objects() const;
     // Empty for a root. Throws for an unknown ID. What parent(), children() and roots() return stays valid
     // until the next apply() that changes the document, a replace() or a move from it.

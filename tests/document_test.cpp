@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
+#include <map>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -147,6 +150,61 @@ Seconds root_reorders(int n) {
         document.apply(move);
     }
     return std::chrono::steady_clock::now() - start;
+}
+
+// The fastest of three runs, in seconds. Sizes are chosen so the small run takes at least 2 ms in Release.
+double fastest(const std::function<void()>& setup, const std::function<void()>& run) {
+    double best = 1e9;
+    for (int i = 0; i < 3; ++i) {
+        setup();
+        const auto start = std::chrono::steady_clock::now();
+        run();
+        best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    }
+    return best;
+}
+
+// Every object with its type, parent, children and every property, in pre-order, after the roots.
+struct ExactState {
+    std::vector<std::string> roots;
+    std::vector<std::tuple<std::string, std::string, std::string, std::vector<std::string>, Properties>> entries;
+    bool operator==(const ExactState& other) const { return roots == other.roots && entries == other.entries; }
+};
+
+ExactState exact_state(const Document& document) {
+    ExactState state;
+    state.roots = document.roots();
+    for (const auto& id : document.preorder())
+        state.entries.emplace_back(id, std::string(document.type(id)), std::string(document.parent(id)),
+            document.children(id), document.properties(id));
+    return state;
+}
+
+bool same_edits(const Change& left, const Change& right) {
+    if (left.edits().size() != right.edits().size()) return false;
+    for (std::size_t i = 0; i < left.edits().size(); ++i) {
+        const auto& a = left.edits()[i];
+        const auto& b = right.edits()[i];
+        if (a.kind != b.kind || a.id != b.id || a.type != b.type || a.property != b.property ||
+            a.parent != b.parent || a.properties != b.properties || !(a.value == b.value) || a.position != b.position)
+            return false;
+    }
+    return true;
+}
+
+// A forest of count objects named n0, n1, ..., each under a random earlier object or at a random root position.
+Document random_forest(std::mt19937& random, int count) {
+    Document document;
+    Change change;
+    for (int i = 0; i < count; ++i) {
+        Properties properties;
+        if (random() % 3 == 0) properties.emplace("size", double(i));
+        const auto position = random() % 2 ? static_cast<std::size_t>(-1) : std::size_t(random() % 4);
+        if (i == 0 || random() % 4 == 0) change.create(numbered(i), "group", properties, position);
+        else change.create_child(numbered(int(random() % i)), numbered(i), "cube", properties, position);
+    }
+    document.apply(change);
+    return document;
 }
 
 }
@@ -552,6 +610,139 @@ int main() {
             bool threw = false;
             try { document.properties("missing"); } catch (const std::invalid_argument&) { threw = true; }
             check(threw, "properties of an unknown ID");
+        }},
+        {"preorder_is_cached_and_follows_changes", [] {
+            auto document = tree();                         // a { b { c }, d }, e
+            const auto* first = &document.preorder();
+            check(&document.preorder() == first, "preorder is rebuilt without a change");
+            Change move;
+            move.move("e", "b", 0);
+            document.apply(move);
+            check(document.preorder() == std::vector<std::string>{"a", "b", "e", "c", "d"}, "stale preorder");
+        }},
+        {"preorder_follows_creates_removes_and_replaces", [] {
+            auto document = tree();
+            check(document.preorder() == document.objects(), "objects() is not a copy of preorder()");
+            document.apply(Change().set("c", "size", 1.0));
+            check(document.preorder() == std::vector<std::string>{"a", "b", "c", "d", "e"}, "a set changed it");
+            document.apply(Change().create_child("b", "x", "cube", {}, 0));
+            check(document.preorder() == std::vector<std::string>{"a", "b", "x", "c", "d", "e"}, "after a create");
+            document.apply(Change().remove("b"));
+            check(document.preorder() == std::vector<std::string>{"a", "d", "e"}, "after a remove");
+            Document copy(document);
+            check(copy.preorder() == document.preorder(), "copy");
+            document.replace(tree());
+            check(document.preorder() == std::vector<std::string>{"a", "b", "c", "d", "e"}, "after a replace");
+            Document moved(std::move(document));
+            check(moved.preorder().size() == 5 && document.preorder().empty(), "a move kept a stale preorder");
+        }},
+        {"batched_removal_undoes_to_the_same_positions", [] {
+            Document document;
+            Change make;
+            for (const char* id : {"p", "q"}) make.create(id, "group");
+            for (int i = 0; i < 8; ++i) make.create_child("p", "c" + std::to_string(i), "cube");
+            document.apply(make);
+            const auto before = document.children("p");
+            Change remove;
+            remove.remove("c5").remove("c1").remove("c6").remove("c0");
+            const auto inverse = document.apply(remove);
+            check(document.children("p") == std::vector<std::string>{"c2", "c3", "c4", "c7"}, "compaction");
+            document.apply(inverse);
+            check(document.children("p") == before, "positions not restored");
+        }},
+        {"removing_a_tenth_of_many_siblings_is_linear", [] {
+            const auto cost = [](int n) {
+                Document document;
+                Change make, remove;
+                for (int i = 0; i < n; ++i) make.create("r" + std::to_string(i), "cube");
+                for (int i = 0; i < n; i += 10) remove.remove("r" + std::to_string(i));
+                document.apply(make);
+                Change inverse;
+                return fastest([&] { if (!inverse.empty()) document.apply(inverse); },
+                    [&] { inverse = document.apply(remove); });
+            };
+            check(cost(20000) / cost(10000) < 3, "removing siblings is quadratic");
+        }},
+        {"removing_a_tenth_of_many_children_is_linear", [] {
+            // As above, under one parent, whose list validation also replays.
+            const auto cost = [](int n) {
+                Document document;
+                Change make, remove;
+                make.create("p", "group");
+                for (int i = 0; i < n; ++i) make.create_child("p", "r" + std::to_string(i), "cube");
+                for (int i = 0; i < n; i += 10) remove.remove("r" + std::to_string(i));
+                document.apply(make);
+                Change inverse;
+                return fastest([&] { if (!inverse.empty()) document.apply(inverse); },
+                    [&] { inverse = document.apply(remove); });
+            };
+            check(cost(20000) / cost(10000) < 3, "removing children is quadratic");
+        }},
+        {"batched_and_one_at_a_time_removal_agree", [] {
+            // Random changes, half of them removals only, applied in one apply and one edit per apply. The states
+            // after the change, after undo and after redo, and the inverses, must be the same.
+            std::mt19937 random(1);
+            int batched_rounds = 0;
+            for (int round = 0; round < 300; ++round) {
+                const int count = 40 + round % 80;
+                const auto original = random_forest(random, count);
+                const bool removals_only = round % 2 == 0;
+                Document sequential(original);
+                Change change;
+                std::vector<Change> edits, inverses;
+                const int wanted = 1 + int(random() % 40);
+                for (int e = 0; e < wanted && sequential.size() > 0; ++e) {
+                    const auto& ids = sequential.preorder();
+                    const auto pick = [&] { return ids[random() % ids.size()]; };
+                    const auto parent = [&] { return random() % 4 == 0 ? std::string() : pick(); };
+                    const auto position = [&] {
+                        return random() % 2 ? static_cast<std::size_t>(-1) : std::size_t(random() % 4);
+                    };
+                    Change edit;
+                    switch (removals_only ? 0 : random() % 6) {
+                    case 0: case 1: case 2: edit.remove(pick()); break;
+                    case 3: edit.create_child(parent(), numbered(int(random() % (count + 10))), "cube",
+                        {{"size", 1.0}}, position()); break;
+                    case 4: edit.move(pick(), parent(), position()); break;
+                    default: edit.set(pick(), "size", double(random() % 3)); break;
+                    }
+                    try {
+                        inverses.push_back(sequential.apply(edit));
+                    } catch (const std::invalid_argument&) {
+                        continue;
+                    }
+                    change.append(edit);
+                    edits.push_back(std::move(edit));
+                }
+                if (removals_only) {
+                    std::map<std::string, int> removals;
+                    for (const auto& edit : change.edits()) ++removals[std::string(original.parent(edit.id))];
+                    for (const auto& entry : removals)
+                        if (entry.second > 1) {
+                            ++batched_rounds;
+                            break;
+                        }
+                }
+                Change sequential_inverse;
+                for (auto it = inverses.rbegin(); it != inverses.rend(); ++it) sequential_inverse.append(*it);
+
+                Document batched(original);
+                const auto inverse = batched.apply(change);
+                const auto after = exact_state(sequential);
+                check(exact_state(batched) == after, "the batched apply left another state");
+                check(same_edits(inverse, sequential_inverse), "the batched apply returned another inverse");
+                check(batched.preorder() == Document(batched).objects(), "a stale preorder after the change");
+
+                batched.apply(inverse);
+                for (auto it = inverses.rbegin(); it != inverses.rend(); ++it) sequential.apply(*it);
+                check(exact_state(batched) == exact_state(original), "the batched undo is not exact");
+                check(exact_state(sequential) == exact_state(original), "the one-at-a-time undo is not exact");
+
+                batched.apply(change);
+                for (const auto& edit : edits) sequential.apply(edit);
+                check(exact_state(batched) == after && exact_state(sequential) == after, "redo is not exact");
+            }
+            check(batched_rounds > 100, "too few rounds remove two siblings in one change");
         }},
     });
 }
