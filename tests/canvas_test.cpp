@@ -1686,6 +1686,15 @@ void click(CanvasHarness& h, int button = 0, int modifiers = 0) {
 
 using Type = CanvasEventType;
 
+// The queued events without Move, for the cases about presses, wheels and keys.
+Events presses(Canvas& canvas) {
+    auto events = canvas.take_events();
+    events.erase(std::remove_if(events.begin(), events.end(), [](const CanvasEvent& event) {
+        return event.type == Type::Move;
+    }), events.end());
+    return events;
+}
+
 void hit_picks_the_topmost_item() {
     CanvasHarness h(1, 640, 400);
     Canvas canvas(h.body(), "c");
@@ -1757,7 +1766,7 @@ void hit_matches_drawn_pixels() {
         for (const int x : {first, last, first - 1, last + 1}) {
             move_to(h, x, y);
             click(h);
-            const auto events = canvas.take_events();
+            const auto events = presses(canvas);
             const bool inside = x == first || x == last;
             check(events.size() == 3 && events[0].type == Type::Down && (events[0].item == id) == inside,
                 "the pointer did not hit the item exactly where it drew");
@@ -1795,11 +1804,11 @@ void hit_respects_clipping_and_cover() {
     for (const auto& [x, y] : {std::pair<int, int>{250, 50}, {150, 150}, {60, 30}}) {
         move_to(h, x, y);
         click(h);
-        check(canvas.take_events().empty(), "a press outside the clip box or on a covering element reached the canvas");
+        check(presses(canvas).empty(), "a press outside the clip box or on a covering element reached the canvas");
     }
     move_to(h, 150, 50);
     click(h);
-    check(types(canvas.take_events()).size() == 3, "a press on the visible canvas was not reported");
+    check(types(presses(canvas)).size() == 3, "a press on the visible canvas was not reported");
     check(h.log.empty(), "RmlUi logged a message");
 }
 
@@ -1833,35 +1842,35 @@ void pointer_events_report_content_points() {
         move_to(h, 50 * ratio, 20 * ratio);
         h.context().ProcessMouseButtonDown(0, Rml::Input::KM_CTRL);
         move_to(h, 51 * ratio, 20 * ratio);
-        auto events = canvas.take_events();
+        auto events = presses(canvas);
         check(events.size() == 1 && events[0].type == Type::Down && events[0].item == "r" && events[0].ctrl &&
             !events[0].shift && events[0].button == 0, "the press did not give one Down on the item");
         check(same_point(events[0].view, {50, 20}) && same_point(events[0].content, content({50, 20})),
             "the Down is not at the pointer's view and content point");
         move_to(h, 55 * ratio, 20 * ratio);
-        events = canvas.take_events();
+        events = presses(canvas);
         check(events.size() == 1 && events[0].type == Type::Drag && events[0].item == "r",
             "a move past the slop did not give one Drag");
         check(same_point(events[0].view, {55, 20}) && same_point(events[0].start, {50, 20}) &&
             same_point(events[0].content, content({55, 20})), "the Drag is not at the pointer");
         h.context().ProcessMouseButtonUp(0, 0);
-        events = canvas.take_events();
+        events = presses(canvas);
         check((types(events) == std::vector<Type>{Type::Up}) && events[0].item == "r" &&
             same_point(events[0].start, {50, 20}), "the release after a drag did not give one Up");
         click(h);
-        events = canvas.take_events();
+        events = presses(canvas);
         check((types(events) == std::vector<Type>{Type::Down, Type::Up, Type::Click}) && events[2].item == "r",
             "a press and release without movement did not click");
         // Another button during a primary press is ignored; alone, it is a press of its own.
         h.context().ProcessMouseButtonDown(0, 0);
         click(h, 1);
         h.context().ProcessMouseButtonUp(0, 0);
-        events = canvas.take_events();
+        events = presses(canvas);
         check((types(events) == std::vector<Type>{Type::Down, Type::Up, Type::Click}) && events[0].button == 0 &&
             events[2].button == 0, "a second button during a press was reported");
         for (const int button : {1, 2}) {
             click(h, button);
-            events = canvas.take_events();
+            events = presses(canvas);
             check((types(events) == std::vector<Type>{Type::Down, Type::Up, Type::Click}) &&
                 events[0].button == button && events[2].button == button, "another button did not press alone");
         }
@@ -1904,16 +1913,17 @@ void capture_ends_with_the_gesture() {
         move_to(h, 500, 300);
     };
     const std::vector<Type> ended{Type::Down, Type::Drag, Type::Drag, Type::Up};
+    const auto cancelled_end = [&](const Events& events) { return types(events) == ended && events[3].cancelled; };
     drag_out();
     h.context().ProcessMouseButtonUp(0, 0);
-    auto events = canvas->take_events();
-    check(types(events) == ended && same_point(events[3].view, {500, 300}),
+    auto events = presses(*canvas);
+    check(types(events) == ended && same_point(events[3].view, {500, 300}) && !events[3].cancelled,
         "the drag did not go on outside the canvas until the release");
     drag_out();
     other->Focus();
     move_to(h, 520, 300);
     h.context().ProcessMouseButtonUp(0, 0);
-    check(types(canvas->take_events()) == ended, "losing focus did not end the press");
+    check(cancelled_end(presses(*canvas)), "losing focus did not end the press cancelled");
     // Without focus on the canvas, hiding it or removing it blurs nothing, so that alone ends the press.
     canvas->element()->SetProperty("focus", "none");
     h.frame();
@@ -1923,21 +1933,32 @@ void capture_ends_with_the_gesture() {
     h.frame();
     move_to(h, 520, 300);
     h.context().ProcessMouseButtonUp(0, 0);
-    check(types(canvas->take_events()) == ended, "hiding the canvas did not end the press");
+    check(cancelled_end(presses(*canvas)), "hiding the canvas did not end the press cancelled");
     canvas->element()->RemoveProperty("visibility");
     h.frame();
     drag_out();
     auto kept = pane->RemoveChild(canvas->element());
     move_to(h, 520, 300);
     h.context().ProcessMouseButtonUp(0, 0);
-    check(types(canvas->take_events()) == ended && canvas->attached(), "leaving the parent did not end the press");
+    check(cancelled_end(presses(*canvas)) && canvas->attached(), "leaving the parent did not end the press cancelled");
     pane->AppendChild(std::move(kept));
     canvas->element()->RemoveProperty("focus");
     h.frame();
     move_to(h, 100, 100);
     click(h);
-    check((types(canvas->take_events()) == std::vector<Type>{Type::Down, Type::Up, Type::Click}),
+    check((types(presses(*canvas)) == std::vector<Type>{Type::Down, Type::Up, Type::Click}),
         "a press after the others did not click");
+    // A press whose release RmlUi sent to another element ends, cancelled, at the next press.
+    move_to(h, 100, 100);
+    h.context().ProcessMouseButtonDown(1, 0);
+    move_to(h, 500, 300);
+    h.context().ProcessMouseButtonUp(1, 0);
+    move_to(h, 100, 100);
+    click(h);
+    events = presses(*canvas);
+    check((types(events) == std::vector<Type>{Type::Down, Type::Up, Type::Down, Type::Up, Type::Click}) &&
+        events[1].cancelled && events[1].button == 1 && !events[3].cancelled,
+        "a press whose release went elsewhere did not end cancelled at the next press");
     drag_out();
     canvas.reset();
     move_to(h, 520, 320);
@@ -1957,7 +1978,7 @@ void capture_ends_with_the_gesture() {
     pane->RemoveEventListener("mousedown", &destroyer, true);
     h.frame();
     check(!canvas && pane->GetNumChildren() == 0, "the listener did not destroy the canvas");
-    // A canvas whose element RmlUi destroyed mid-drag drops its queue.
+    // A canvas whose element RmlUi destroyed mid-drag ends the press cancelled, and then queues nothing.
     canvas = std::make_unique<Canvas>(*pane, "c");
     fill();
     h.frame();
@@ -1965,7 +1986,10 @@ void capture_ends_with_the_gesture() {
     h.body().RemoveChild(pane);
     h.context().ProcessMouseButtonUp(0, 0);
     h.frame();
-    check(!canvas->attached() && canvas->take_events().empty(), "a detached canvas drained events");
+    check(!canvas->attached() && cancelled_end(presses(*canvas)), "destroying the element did not end the press");
+    move_to(h, 100, 100);
+    click(h);
+    check(canvas->take_events().empty(), "a detached canvas queued events");
     check(h.log.empty(), "RmlUi logged a message");
 }
 
@@ -1987,7 +2011,7 @@ void wheel_is_reported_and_stopped() {
     move_to(h, 100, 100);
     const bool passed = h.context().ProcessMouseWheel(Rml::Vector2f{0, 2}, Rml::Input::KM_CTRL);
     for (int k = 0; k < 5; ++k) h.frame();
-    const auto events = canvas.take_events();
+    const auto events = presses(canvas);
     check(events.size() == 1 && events[0].type == Type::Wheel && events[0].ctrl && events[0].wheel_y == 2 &&
         events[0].wheel_x == 0 && same_point(events[0].view, {100, 100}), "Ctrl+wheel did not give one Wheel");
     check(!passed && h.body().GetScrollTop() == 0, "the wheel over the canvas scrolled the document");
@@ -1995,7 +2019,7 @@ void wheel_is_reported_and_stopped() {
     move_to(h, 100, 300);
     h.context().ProcessMouseWheel(Rml::Vector2f{0, 2}, 0);
     for (int k = 0; k < 5; ++k) h.frame();
-    check(h.body().GetScrollTop() > 0 && canvas.take_events().empty(), "the fixture document did not scroll");
+    check(h.body().GetScrollTop() > 0 && presses(canvas).empty(), "the fixture document did not scroll");
     check(h.log.empty(), "RmlUi logged a message");
 }
 
@@ -2026,7 +2050,7 @@ void keys_are_reported_and_enter_activates() {
     h.context().ProcessKeyDown(Rml::Input::KI_SPACE, 0);
     h.context().ProcessKeyDown(Rml::Input::KI_RETURN, 0);
     h.context().ProcessKeyDown(Rml::Input::KI_DELETE, 0);
-    const auto events = canvas.take_events();
+    const auto events = presses(canvas);
     check((types(events) == std::vector<Type>{Type::Key, Type::Key, Type::Activate, Type::Key}),
         "the keys did not give Key, Key, Activate and Key");
     check(events[0].key == CanvasKey::Right && events[0].shift && events[1].key == CanvasKey::Space &&
@@ -2037,6 +2061,106 @@ void keys_are_reported_and_enter_activates() {
     check(canvas.focused_item() == "b", "a key moved item focus");
     canvas.set_layer("a", 0, layer_of({}));
     check(canvas.focused_item().empty(), "a removed item kept focus");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+std::vector<int> click_counts(const Events& events) {
+    std::vector<int> counts;
+    for (const auto& event : events)
+        if (event.type == Type::Click) counts.push_back(event.clicks);
+    return counts;
+}
+
+// RmlUi's dblclick on the second press makes its Click a double on the same item; on another item it stays single.
+void double_clicks_count_on_one_item() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, layer_of({rect("a", 10, 10, 50, 40, "charts.blue"), rect("b", 50, 10, 90, 40,
+        "charts.red")}));
+    h.frame();
+    move_to(h, 30, 20);
+    click(h);
+    click(h);
+    click(h);
+    auto events = presses(canvas);
+    check((click_counts(events) == std::vector<int>{1, 2, 1}), "a double click on one item did not count two");
+    for (const auto& event : events)
+        check(event.type == Type::Click || event.clicks == 0, "an event other than Click counted clicks");
+    h.frame();
+    // One pixel apart, within RmlUi's double-click distance, across the edge between a and b.
+    move_to(h, 70, 20);
+    h.frame();
+    move_to(h, 49, 20);
+    click(h);
+    move_to(h, 50, 20);
+    click(h);
+    events = presses(canvas);
+    check((click_counts(events) == std::vector<int>{1, 1}) && events[2].item == "a" && events[5].item == "b",
+        "two clicks on different items counted as a double");
+    // A right click is never a double.
+    click(h, 1);
+    click(h, 1);
+    check((click_counts(presses(canvas)) == std::vector<int>{1, 1}), "a right click counted as a double");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// Moves without a button report the item under the pointer, coalesced to one queued Move, and one leave.
+void moves_report_hover_and_leave() {
+    CanvasHarness h(1, 640, 400);
+    fill_body(h);
+    Canvas canvas(h.body(), "c");
+    canvas.element()->SetProperty("width", "300px");
+    canvas.element()->SetProperty("height", "200px");
+    canvas.set_layer("a", 0, layer_of({rect("a", 10, 10, 50, 40, "charts.blue"), rect("b", 60, 10, 100, 40,
+        "charts.red")}));
+    h.frame();
+    move_to(h, 200, 150);
+    move_to(h, 20, 20);
+    h.context().ProcessMouseMove(30, 25, Rml::Input::KM_SHIFT);
+    auto events = canvas.take_events();
+    check(events.size() == 1 && events[0].type == Type::Move && events[0].item == "a" && events[0].shift &&
+        !events[0].left && same_point(events[0].view, {30, 25}) && same_point(events[0].content, {30, 25}),
+        "moves were not coalesced into one Move on the item");
+    // The item changes at the pixel where the hit test changes: a's last column is 49.
+    for (int x = 47; x <= 52; ++x) {
+        move_to(h, x, 20);
+        events = canvas.take_events();
+        const auto expected = canvas.hit({x + 0.5, 20.5}).value_or("");
+        check(events.size() == 1 && events[0].item == expected && expected == (x < 50 ? "a" : ""),
+            "a Move did not report the item the hit test finds");
+    }
+    // Pressing stops the Moves; Drag covers the press.
+    move_to(h, 80, 20);
+    canvas.take_events();
+    h.context().ProcessMouseButtonDown(0, 0);
+    move_to(h, 90, 20);
+    move_to(h, 100, 30);
+    h.context().ProcessMouseButtonUp(0, 0);
+    events = canvas.take_events();
+    check((types(events) == std::vector<Type>{Type::Down, Type::Drag, Type::Drag, Type::Up}),
+        "a press reported Moves");
+    move_to(h, 400, 300);
+    move_to(h, 420, 320);
+    events = canvas.take_events();
+    check(events.size() == 1 && events[0].type == Type::Move && events[0].left && events[0].item.empty(),
+        "leaving the canvas did not report one leave");
+    // A press released outside reports its Up and then the leave, which replaces the Move queued before the press.
+    move_to(h, 80, 20);
+    h.context().ProcessMouseButtonDown(0, 0);
+    move_to(h, 400, 300);
+    h.context().ProcessMouseButtonUp(0, 0);
+    events = canvas.take_events();
+    check((types(events) == std::vector<Type>{Type::Down, Type::Drag, Type::Up, Type::Move}) && events[3].left,
+        "a press released outside did not end with a leave");
+    // A Move costs the items near the pointer.
+    canvas.set_layer("a", 0, grid_layer("g", 200, 100));
+    h.frame();
+    canvas_index_visits = 0;
+    move_to(h, 32 * 3 + 12, 32 * 2 + 12);
+    events = canvas.take_events();
+    check(events.size() == 1 && events[0].item == "g2.3" && canvas_index_visits <= 64,
+        "a Move visited more than the items near the pointer");
     check(h.log.empty(), "RmlUi logged a message");
 }
 
@@ -2201,10 +2325,10 @@ void mouse_down_on_a_widget_is_not_a_canvas_press() {
     check(h.context().GetFocusElement() == input, "the click did not focus the widget");
     h.context().ProcessKeyDown(Rml::Input::KI_LEFT, 0);
     h.context().ProcessKeyDown(Rml::Input::KI_DELETE, 0);
-    check(canvas.take_events().empty(), "a press or key on the widget reached the canvas");
+    check(presses(canvas).empty(), "a press or key on the widget reached the canvas");
     move_to(h, 300, 65);
     click(h);
-    const auto events = canvas.take_events();
+    const auto events = presses(canvas);
     check((types(events) == std::vector<Type>{Type::Down, Type::Up, Type::Click}) && events[0].item.empty(),
         "a press beside the widget was not a canvas press");
     check(h.context().GetFocusElement() == canvas.element(), "the press beside the widget did not focus the canvas");
@@ -2276,6 +2400,8 @@ int main() {
         {"wheel_is_reported_and_stopped", wheel_is_reported_and_stopped},
         {"keys_are_reported_and_enter_activates", keys_are_reported_and_enter_activates},
         {"neighbours_step_by_position_within_a_row", neighbours_step_by_position_within_a_row},
+        {"double_clicks_count_on_one_item", double_clicks_count_on_one_item},
+        {"moves_report_hover_and_leave", moves_report_hover_and_leave},
         {"widgets_exist_only_for_visible_items", widgets_exist_only_for_visible_items},
         {"widget_follows_its_item_while_panning", widget_follows_its_item_while_panning},
         {"focused_widget_survives_culling", focused_widget_survives_culling},

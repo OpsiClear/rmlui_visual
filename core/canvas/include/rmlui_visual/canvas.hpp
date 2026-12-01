@@ -107,7 +107,7 @@ struct CanvasStats {
 inline constexpr float canvas_hit_slop = 3;   // dp, for markers, polylines and curves
 inline constexpr float canvas_drag_slop = 3;  // dp
 
-enum class CanvasEventType { Down, Drag, Up, Click, Wheel, Key, Focus, Activate };
+enum class CanvasEventType { Down, Drag, Up, Click, Wheel, Key, Focus, Activate, Move };
 enum class CanvasKey { Other, Escape, Delete, Backspace, Enter, Space, Left, Right, Up, Down, Home, End };
 
 // What the canvas saw, queued until take_events(). Points are computed with the view as it was when RmlUi dispatched
@@ -119,13 +119,21 @@ struct CanvasEvent {
     CanvasPoint view, content;
     // Drag, Up and Click: the view point of the Down.
     CanvasPoint start;
-    // Down: the topmost item under the pointer; Drag, Up and Click repeat it; Key, Focus, Activate: the focused item.
+    // Down and Move: the topmost item under the pointer; Drag, Up and Click repeat the Down's; Key, Focus, Activate: the
+    // focused item.
     std::string item;
     int button = 0;
     // Wheel: RmlUi's wheel deltas in lines, positive y scrolling down.
     double wheel_x = 0, wheel_y = 0;
     CanvasKey key = CanvasKey::Other;
     bool shift = false, ctrl = false, alt = false;
+    // Up: the press ended without a release over the live canvas (see take_events()), so the host reverts what the
+    // gesture changed instead of committing it.
+    bool cancelled = false;
+    // Click: 1, or 2 for the second click of a double click on the same item.
+    int clicks = 0;
+    // Move: the pointer left the canvas; the item is empty.
+    bool left = false;
 };
 
 // The canvas draws its tiles under scissors in framebuffer pixels, so a CSS transform on the canvas or an ancestor is
@@ -182,11 +190,25 @@ public:
     // covered by another element, a widget included, never reaches the canvas. A press of any button on the visible
     // content box gives Down; the primary button's Drag follows once the pointer leaves canvas_drag_slop, and goes on
     // outside the canvas until the release, which gives Up, and Click when no Drag came and the release is within the
-    // slop. Another button pressed during a primary press is ignored, and a press whose release RmlUi sent elsewhere
-    // ends with Up at the next press. A press ends with Up and no Click when the canvas loses keyboard focus, is hidden
-    // or leaves its parent. A wheel over the canvas gives Wheel and does not scroll anything; the canvas never changes
-    // its view. Keys reach the canvas while its element has keyboard focus: Enter on a focused item gives Activate,
-    // and every other key gives Key. A detached canvas drops what it queued and returns nothing.
+    // slop. Another button pressed during a primary press is ignored. Every Down gets exactly one Up. The Up is
+    // cancelled, with no Click, when the press ends because:
+    // - the canvas loses keyboard focus;
+    // - the canvas, or an ancestor, is hidden, or the release arrives while it is hidden;
+    // - the canvas element leaves its parent;
+    // - RmlUi destroys the canvas element (the canvas then queues nothing more, and take_events() still returns what
+    //   it queued, that Up last);
+    // - RmlUi sent the release to another element, as it does for a button other than the primary one, so the press
+    //   ends at the next press on the canvas.
+    // Escape is a Key like any other: the host decides whether it cancels its gesture.
+    // A Click counts 2 when RmlUi reports the press as a double click (dblclick: the primary button pressed within
+    // 0.5 s and 3 dp of the previous primary press on the canvas) and the previous press was a single Click on the same
+    // item; a third press counts 1 again. Other buttons always count 1.
+    // With no press in progress, pointer moves over the canvas give Move with the item under the pointer, at most one
+    // queued between drains (a newer one replaces it), and leaving the canvas gives one Move with left set, after the
+    // Up when a press ends outside. Moves over a widget are the widget's.
+    // A wheel over the canvas gives Wheel and does not scroll anything; the canvas never changes its view. Keys reach
+    // the canvas while its element has keyboard focus: Enter on a focused item gives Activate, and every other key gives
+    // Key.
     std::vector<CanvasEvent> take_events();
     // Empty when no item is focused or the focused item is gone.
     std::string_view focused_item() const;

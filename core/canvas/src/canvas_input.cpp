@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <tuple>
 #include <utility>
 
@@ -265,11 +266,17 @@ void Canvas::Impl::release(Rml::Event& event) {
     up.start = press.start;
     const bool click = !press.dragging &&
         !(std::hypot(framebuffer.x - press.start_px.x, framebuffer.y - press.start_px.y) > slop_px());
+    const int clicks = press.button == 0 && press.double_click ? 2 : 1;
     press = {};
+    last_click.reset();
     events.push_back(up);
-    if (!click) return;
-    up.type = CanvasEventType::Click;
-    events.push_back(std::move(up));
+    if (click) {
+        if (up.button == 0 && clicks == 1) last_click = up.item;
+        up.type = CanvasEventType::Click;
+        up.clicks = clicks;
+        events.push_back(std::move(up));
+    }
+    leave_after_press();
 }
 
 void Canvas::Impl::cancel_press() {
@@ -281,8 +288,55 @@ void Canvas::Impl::cancel_press() {
     up.start = press.start;
     up.item = std::move(press.item);
     up.button = press.button;
+    up.cancelled = true;
     press = {};
-    if (element) events.push_back(std::move(up));
+    last_click.reset();
+    if (!element) return;
+    events.push_back(std::move(up));
+    leave_after_press();
+}
+
+// RmlUi sends dblclick to the element under the pointer during the second press, after its mousedown.
+void Canvas::Impl::double_click(Rml::Event&) {
+    if (press.active && press.button == 0 && last_click && *last_click == press.item) press.double_click = true;
+}
+
+void Canvas::Impl::queue_move(CanvasEvent move) {
+    if (queued_move) events.erase(events.begin() + static_cast<std::ptrdiff_t>(*queued_move));
+    queued_move = events.size();
+    events.push_back(std::move(move));
+}
+
+// A move over the canvas with no press in progress; Drag reports the moves of a press.
+void Canvas::Impl::hover(Rml::Event& event) {
+    if (press.active) return;
+    const auto framebuffer = pointer(event);
+    const auto at = placement();
+    const auto* item = at ? scene.hit(*at, framebuffer) : nullptr;
+    auto move = pointer_event(CanvasEventType::Move, view_point(framebuffer), event);
+    if (item) move.item = item->id;
+    hovering = true;
+    queue_move(std::move(move));
+}
+
+void Canvas::Impl::leave(Rml::Event& event) {
+    leave_point = view_point(pointer(event));
+    if (press.active) pending_leave = true;
+    else if (hovering) {
+        pending_leave = true;
+        leave_after_press();
+    }
+}
+
+void Canvas::Impl::leave_after_press() {
+    if (!std::exchange(pending_leave, false) || !hovering) return;
+    hovering = false;
+    CanvasEvent move;
+    move.type = CanvasEventType::Move;
+    move.view = leave_point;
+    move.content = view.to_content(leave_point);
+    move.left = true;
+    queue_move(std::move(move));
 }
 
 // The canvas never scrolls: RmlUi scrolls the closest scrollable container only while the event propagates, and it
@@ -351,6 +405,18 @@ void Canvas::Impl::process(Rml::Event& event) {
     case Rml::EventId::Blur:
         if (own) cancel_press();
         break;
+    case Rml::EventId::Dblclick:
+        if (own) double_click(event);
+        break;
+    case Rml::EventId::Mousemove:
+        if (own) hover(event);
+        break;
+    case Rml::EventId::Mouseover:
+        if (own) pending_leave = false;
+        break;
+    case Rml::EventId::Mouseout:
+        if (own) leave(event);
+        break;
     default: break;
     }
 }
@@ -383,10 +449,7 @@ std::optional<Rect> Canvas::item_bounds(std::string_view id) const {
 }
 
 std::vector<CanvasEvent> Canvas::take_events() {
-    if (!impl_->element) {
-        impl_->events.clear();
-        return {};
-    }
+    impl_->queued_move.reset();
     return std::exchange(impl_->events, {});
 }
 

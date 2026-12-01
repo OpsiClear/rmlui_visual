@@ -50,6 +50,8 @@ struct CanvasPress {
     bool active = false;
     // Whether a Drag was reported, so the release is no Click.
     bool dragging = false;
+    // Whether RmlUi reported the press as the second of a double click on the previous Click's item.
+    bool double_click = false;
     int button = 0;
     std::string item;
     // View points of the Down and of the latest pointer position.
@@ -72,6 +74,13 @@ struct Canvas::Impl {
     std::function<void(const CanvasItem&, Rml::Element&)> widget_builder;
     // The widget containers by item ID.
     std::map<std::string, Rml::ObserverPtr<Rml::Element>, std::less<>> widgets;
+    // The item of the last single Click, which a double click must repeat.
+    std::optional<std::string> last_click;
+    // Where the queued Move is, so a newer one replaces it.
+    std::optional<std::size_t> queued_move;
+    // Whether a Move over the canvas was reported since the last leave, and whether the pointer left during a press.
+    bool hovering = false, pending_leave = false;
+    CanvasPoint leave_point;
 
     void render();
     // The element was destroyed: drop what belongs to it.
@@ -96,6 +105,13 @@ struct Canvas::Impl {
     void release(Rml::Event& event);
     void wheel(Rml::Event& event);
     void key(Rml::Event& event);
+    void double_click(Rml::Event& event);
+    void hover(Rml::Event& event);
+    void leave(Rml::Event& event);
+    // Reports the leave that waited for the press to end.
+    void leave_after_press();
+    // Queues a Move in place of a queued one.
+    void queue_move(CanvasEvent move);
 };
 
 }

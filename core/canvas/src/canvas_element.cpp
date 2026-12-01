@@ -10,7 +10,7 @@ namespace {
 
 // dragstart starts no Drag by itself, since it comes at the press point, but it is a move like drag.
 constexpr const char* listened_events[] = {"mousedown", "mouseup", "dragstart", "drag", "dragend", "mousescroll",
-    "keydown", "blur"};
+    "keydown", "blur", "dblclick", "mousemove", "mouseover", "mouseout"};
 
 }
 

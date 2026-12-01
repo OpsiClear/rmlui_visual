@@ -54,12 +54,15 @@ void Canvas::Impl::render() {
         if (container) ++stats.widgets;
 }
 
+// The press in progress ends with a cancelled Up, which take_events() still returns; nothing is queued afterwards.
 void Canvas::Impl::detach() {
+    pending_leave = false;
+    cancel_press();
     scene.drop_tiles();
     element = nullptr;
-    events.clear();
     press = {};
     widgets.clear();
+    hovering = pending_leave = false;
 }
 
 Canvas::Canvas(Rml::Element& parent, std::string id) : impl_(std::make_unique<Impl>()) {
