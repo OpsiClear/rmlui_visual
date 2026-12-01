@@ -3182,6 +3182,8 @@ void Workbench::open_quick_pick(QuickPickPrompt prompt) {
 
 bool Workbench::quick_pick_open() const { return impl_->quick_pick && impl_->quick_pick->is_open(); }
 
+std::uint64_t Workbench::quick_pick_session() const { return impl_->picker_session; }
+
 void Workbench::update_quick_pick(QuickPickPrompt prompt, const QuickPickHeader& header,
         std::optional<std::string_view> query) {
     if (quick_pick_open()) impl_->quick_pick->update(prompt, header, query);

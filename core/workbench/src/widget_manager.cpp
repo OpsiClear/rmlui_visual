@@ -493,16 +493,14 @@ void WorkbenchController::dispatch(Workbench& workbench) {
 }
 
 void WorkbenchController::flush_pending_focus(Workbench& workbench) {
-    if (pending_focus_view_.empty() || workbench.quick_pick_open()) return;
+    // An editor view's tab may not exist until place_editors() runs, which then takes the focus request.
+    if (pending_focus_view_.empty() || workbench.quick_pick_open() || editor_view(pending_focus_view_)) return;
     const auto view = std::exchange(pending_focus_view_, {});
     if (focus_stack_view(workbench, view)) return;
     const auto it = views_.find(view);
     if (it != views_.end() && it->second.descriptor.on_focus && it->second.descriptor.on_focus()) return;
     if (workbench.focus_view_tab(view)) return;
-    if (!layout_.has_view(view)) {
-        if (const auto group = editors_.location(view)) workbench.focus_control(editor_tab_control(*group, view));
-        return;
-    }
+    if (!layout_.has_view(view)) return;
     // A lone view has no tab of its own, so its region's header takes the focus.
     switch (layout_.area(view)) {
     case ViewArea::PrimarySideBar: workbench.focus_view_header(primary_mount_); break;
@@ -672,6 +670,7 @@ void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) 
     workbench.set_editor_drop_zones(std::move(drops));
     workbench.place_sashes(editor_sash_mount, sashes);
     place_tab_menu(workbench);
+    flush_editor_focus(workbench);
 
     for (const auto& [view, body] : bodies) {
         const auto it = views_.find(view);
@@ -697,15 +696,32 @@ void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) 
     }
 }
 
+void WorkbenchController::flush_editor_focus(Workbench& workbench) {
+    if (!editor_view(pending_focus_view_) || workbench.quick_pick_open()) return;
+    const auto view = std::exchange(pending_focus_view_, {});
+    const auto it = views_.find(view);
+    if (it != views_.end() && it->second.descriptor.on_focus) {
+        const auto on_focus = it->second.descriptor.on_focus;
+        if (on_focus()) return;
+    }
+    if (const auto group = editors_.location(view)) workbench.focus_control(editor_tab_control(*group, view));
+}
+
+bool WorkbenchController::editor_menu_open() const {
+    return tab_menu_ && tab_menu_->workbench->quick_pick_open() &&
+        tab_menu_->workbench->quick_pick_session() == tab_menu_->session;
+}
+
 // Places the open tab menu under its tab. A lone tab whose view can be copied offers the splits that
-// editor_tab_menu() leaves out.
+// editor_tab_menu() leaves out. A menu whose Quick Pick closed or another picker replaced is forgotten untouched.
 void WorkbenchController::place_tab_menu(Workbench& workbench) {
     if (!tab_menu_) return;
-    if (!workbench.quick_pick_open()) {
+    if (!editor_menu_open()) {
         tab_menu_.reset();
         return;
     }
-    const auto [group, tab] = *tab_menu_;
+    const auto group = tab_menu_->group;
+    const auto tab = tab_menu_->tab;
     if (editors_.location(tab) != group) {
         workbench.close_quick_pick();
         tab_menu_.reset();
@@ -735,23 +751,23 @@ void WorkbenchController::place_tab_menu(Workbench& workbench) {
 // commands and gestures.
 void WorkbenchController::dispatch_editors(Workbench& workbench) {
     if (!std::exchange(editors_placed_, false)) {
-        if (std::exchange(tab_menu_, std::nullopt) && workbench.quick_pick_open()) workbench.close_quick_pick();
+        if (editor_menu_open()) workbench.close_quick_pick();
+        tab_menu_.reset();
         return;
     }
+    if (tab_menu_ && !editor_menu_open()) tab_menu_.reset();
     if (tab_menu_) {
         if (const auto picked = workbench.take_quick_pick_result()) {
-            const auto [group, tab] = *std::exchange(tab_menu_, std::nullopt);
-            if (!picked->dismissed()) {
-                if (picked->id == "split-right") split_editor(tab, SplitDirection::Right);
-                else if (picked->id == "split-down") split_editor(tab, SplitDirection::Down);
+            const auto menu = *std::exchange(tab_menu_, std::nullopt);
+            if (!picked->dismissed() && editors_.location(menu.tab) == menu.group) {
+                if (picked->id == "split-right") split_editor(menu.tab, SplitDirection::Right);
+                else if (picked->id == "split-down") split_editor(menu.tab, SplitDirection::Down);
                 else {
                     const auto before = open_editors(editors_);
-                    if (apply_editor_tab_action(editors_, tab, group, picked->id)) closed_editors(before);
+                    if (apply_editor_tab_action(editors_, menu.tab, menu.group, picked->id)) closed_editors(before);
                 }
             }
             if (const auto& active = editors_.active(); !active.empty()) pending_focus_view_ = active;
-        } else if (!workbench.quick_pick_open()) {
-            tab_menu_.reset();
         }
     }
     const auto overflow = view_header_id(ViewHeaderAction::Overflow, {});
@@ -793,7 +809,7 @@ void WorkbenchController::dispatch_editors(Workbench& workbench) {
                 std::string("No available tab actions.");
             workbench.open_quick_pick({title, empty, QuickPickPresentation::Menu});
             if (!workbench.quick_pick_open()) continue;
-            tab_menu_.emplace(*source, gesture.tab);
+            tab_menu_ = TabMenu{*source, gesture.tab, workbench.quick_pick_session(), &workbench};
             place_tab_menu(workbench);
         } else if (gesture.split_direction && target) {
             // A lone tab dropped on its own group's edge splits through its copy, as VS Code copies the editor.

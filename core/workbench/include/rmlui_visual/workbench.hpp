@@ -325,6 +325,9 @@ public:
     void open_quick_pick(QuickPickPrompt prompt);
     void update_quick_pick(QuickPickPrompt, const QuickPickHeader&, std::optional<std::string_view> query = {});
     bool quick_pick_open() const;
+    // Each picker or menu that opens in the Quick Pick starts a new session. An owner keeps the session it opened
+    // and compares it to tell whether the open Quick Pick is still its own.
+    std::uint64_t quick_pick_session() const;
     std::string_view quick_pick_query() const;
     void close_quick_pick();
     // Limits are in logical coordinates. Returns the actual popup height.

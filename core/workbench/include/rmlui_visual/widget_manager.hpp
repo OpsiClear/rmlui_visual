@@ -9,6 +9,7 @@
 #include <rmlui_visual/view_stack.hpp>
 #include <rmlui_visual/workbench.hpp>
 #include <rmlui_visual/workbench_layout.hpp>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -42,8 +43,8 @@ struct ViewPaneDescriptor {
     // Editor-area views: registers a copy of this view and returns its ID, or nothing when it cannot. Split Right
     // and Split Down open the copy beside the original.
     std::function<std::optional<std::string>()> duplicate;
-    // Editor-area views: runs after the view's tab closed, unless unregister_view() closed it. A copy made by
-    // duplicate unregisters itself here.
+    // Editor-area views: runs after the view's tab closed. A copy made by duplicate unregisters itself here.
+    // unregister_view() closes the tab without running it.
     std::function<void()> on_close;
 };
 
@@ -55,6 +56,13 @@ class WorkbenchController {
         ViewPaneDescriptor descriptor;
         std::optional<WhenClause> when_clause;
         bool last_visible = false;
+    };
+    // The tab whose context menu holds the Quick Pick, and the Quick Pick session the menu opened.
+    struct TabMenu {
+        std::size_t group = 0;
+        std::string tab;
+        std::uint64_t session = 0;
+        const Workbench* workbench = nullptr;
     };
 
     ViewLayout& layout_;
@@ -85,13 +93,13 @@ class WorkbenchController {
     Rect editor_area_{}, viewport_{};
     std::size_t editor_mounts_ = 0;
     bool editors_placed_ = false;
-    // The tab whose context menu holds the Quick Pick, and its group.
-    std::optional<std::pair<std::size_t, std::string>> tab_menu_;
+    std::optional<TabMenu> tab_menu_;
 
     void notify_visibility();
     bool editor_view(std::string_view id) const;
     void closed_editors(const std::vector<std::string>& before);
     void place_tab_menu(Workbench& workbench);
+    void flush_editor_focus(Workbench& workbench);
     void dispatch_editors(Workbench& workbench);
 
 public:
@@ -142,15 +150,25 @@ public:
     const WorkbenchLayout& last_layout() const { return last_layout_; }
 
     // Views registered with ViewArea::Editor stay out of the ViewLayout and open as tabs in editor groups that the
-    // controller owns, in the focused group when open_by_default is set. place_editors() lays them out inside area,
-    // in logical coordinates: a tab strip per group, sashes between groups, and each selected view's body through
-    // on_layout. Hosts that draw their own editors never call it, and then dispatch() leaves editor tab gestures to
-    // them. Call it after present(), whose scale, blocked state and translation it uses, and before dispatch().
+    // controller owns, in the focused group when open_by_default is set. They ignore when, collection, container and
+    // move_targets. Their tabs are not persisted and are not part of ViewLayout::serialize(). unregister_view()
+    // closes a view's tab, reports on_visibility_changed(false) when it showed, and does not run on_close.
+    // place_editors() lays them out inside area, in logical coordinates: a tab strip per group, sashes between
+    // groups, and each selected view's body through on_layout. Call it after present(), whose scale, blocked state
+    // and translate it uses, and before dispatch(); that translate must stay valid through dispatch(). Hosts that
+    // draw their own editors never call it, and then dispatch() leaves editor tab gestures to them. On a frame that
+    // calls it, dispatch() drains every editor tab gesture, so the host draws no editor tab strips of its own.
     void place_editors(Workbench& workbench, const Rect& area);
+    // Opens the view's tab in the focused group, or selects it where it is open.
     bool open_editor(std::string_view view);
+    // Closes the view's tab and runs its on_close.
     bool close_editor(std::string_view view);
+    // Splits the view's group, moving the view out, or through duplicate when the view is its group's only tab.
     bool split_editor(std::string_view view, SplitDirection direction);
     const EditorGroups<std::string>& editors() const { return editors_; }
+    // True while a tab's context menu holds the Quick Pick. Meanwhile the host neither places the Quick Pick nor
+    // takes its result.
+    bool editor_menu_open() const;
 };
 
 }
