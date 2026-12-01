@@ -100,10 +100,12 @@ class EvaluatedView {
 public:
     explicit EvaluatedView(const Document& document);
     EvaluatedView(Document&&) = delete;
-    // A copy would report its source's revision, so a view is not copied. It moves as before.
+    // A copy would report its source's revision, and a moved-from view the moved-to one's, so a view neither copies nor
+    // moves.
     EvaluatedView(const EvaluatedView&) = delete;
     EvaluatedView& operator=(const EvaluatedView&) = delete;
-    EvaluatedView(EvaluatedView&&) = default;
+    EvaluatedView(EvaluatedView&&) = delete;
+    EvaluatedView& operator=(EvaluatedView&&) = delete;
     const Document& document() const;
     // Throws std::invalid_argument: "Empty provider ID", "Duplicate provider: " + id,
     // "A provider needs an evaluate function: " + id.
