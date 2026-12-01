@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <utility>
+#include <vector>
 
 namespace rmlui_visual {
 namespace {
@@ -27,12 +29,12 @@ void add_quad(Rml::Mesh& mesh, float left, float top, float right, float bottom,
     mesh.indices.insert(mesh.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
 }
 
-// The color of a --vscode-* variable on the element, transparent when the element has none or its value is not a
-// color.
-Rml::ColourbPremultiplied variable_color(Rml::Element& element, const Rml::String& variable) {
+// The color of a --vscode-* variable on the element, transparent when its value is not a color, or none when the
+// element has no such variable or RmlUi cannot resolve it.
+std::optional<Rml::ColourbPremultiplied> variable_color(Rml::Element& element, const Rml::String& variable) {
     const Rml::ColourbPremultiplied transparent(0, 0);
     const auto* property = element.GetProperty(variable);
-    if (!property) return transparent;
+    if (!property) return {};
     Rml::PropertyDictionary dictionary;
     if (!Rml::StyleSheetSpecification::ParsePropertyDeclaration(dictionary, "color", property->ToString()))
         return transparent;
@@ -41,11 +43,14 @@ Rml::ColourbPremultiplied variable_color(Rml::Element& element, const Rml::Strin
     return color->Get<Rml::Colourb>().ToPremultiplied();
 }
 
+// The track's outline under high contrast.
+constexpr float scrubber_outline = 1; // dp
+
 struct ScrubberColors {
-    Rml::ColourbPremultiplied track, range, handle;
+    Rml::ColourbPremultiplied track, range, handle, outline;
 
     bool operator==(const ScrubberColors& other) const {
-        return track == other.track && range == other.range && handle == other.handle;
+        return track == other.track && range == other.range && handle == other.handle && outline == other.outline;
     }
 };
 
@@ -55,17 +60,27 @@ class ScrubberElement final : private Rml::EventListener, public Rml::Element {
     Rml::Vector2f previous_size_{};
     float previous_scale_ = 0;
     ScrubberColors previous_colors_{};
+    // Variables that did not resolve. RmlUi logs an error on every read of one, so it is read again only after the
+    // document's style sheet or the element's properties change.
+    std::vector<Rml::String> missing_;
     int count_ = 0;
     bool enabled_ = false, dragging_ = false, dirty_ = true;
+
+    Rml::ColourbPremultiplied color(const Rml::String& variable) {
+        const Rml::ColourbPremultiplied transparent(0, 0);
+        if (std::find(missing_.begin(), missing_.end(), variable) != missing_.end()) return transparent;
+        const auto read = variable_color(*this, variable);
+        if (!read) missing_.push_back(variable);
+        return read.value_or(transparent);
+    }
 
     // Read when the scrubber renders, so a theme, a customization or a host's own variable shows in the next frame.
     ScrubberColors colors() {
         const bool focused = IsPseudoClassSet("focus");
-        return {variable_color(*this, "--vscode-input-background"),
-            variable_color(*this, enabled_ ? "--vscode-scrollbarSlider-activeBackground"
-                                           : "--vscode-scrollbarSlider-background"),
-            variable_color(*this, !enabled_ ? "--vscode-disabledForeground"
-                                            : focused ? "--vscode-focusBorder" : "--vscode-foreground")};
+        return {color("--vscode-input-background"),
+            color(enabled_ ? "--vscode-scrollbarSlider-activeBackground" : "--vscode-scrollbarSlider-background"),
+            color(!enabled_ ? "--vscode-disabledForeground" : focused ? "--vscode-focusBorder" : "--vscode-foreground"),
+            color("--vscode-contrastBorder")};
     }
 
     float scale() {
@@ -134,6 +149,17 @@ public:
         dirty_ = true;
     }
 
+    void OnPropertyChange(const Rml::PropertyIdSet& changed) override {
+        Element::OnPropertyChange(changed);
+        missing_.clear();
+    }
+
+    // RmlUi calls this when the document's compiled style sheet changes, as SetStyleSheetContainer() does.
+    void OnStyleSheetChange() override {
+        Element::OnStyleSheetChange();
+        missing_.clear();
+    }
+
     void OnRender() override {
         const auto size = GetBox().GetSize(Rml::BoxArea::Content);
         if (size.x <= 0 || size.y <= 0) return;
@@ -144,6 +170,14 @@ public:
             const float center = size.y / 2;
             const float top = center - 2 * density, bottom = center + 2 * density;
             Rml::Mesh mesh;
+            // Only high-contrast themes give contrastBorder a color, so other themes draw no outline.
+            if (palette.outline.alpha > 0) {
+                const float line = scrubber_outline * density;
+                add_quad(mesh, track.left - line, top - line, track.right + line, top, palette.outline);
+                add_quad(mesh, track.left - line, bottom, track.right + line, bottom + line, palette.outline);
+                add_quad(mesh, track.left - line, top, track.left, bottom, palette.outline);
+                add_quad(mesh, track.right, top, track.right + line, bottom, palette.outline);
+            }
             add_quad(mesh, track.left, top, track.right, bottom, palette.track);
             if (count_ > 0) {
                 add_quad(mesh, track.x(scrubber_.first()), top, track.x(scrubber_.last() + 1), bottom, palette.range);

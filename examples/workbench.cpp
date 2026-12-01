@@ -4059,6 +4059,42 @@ void verify_scrubber(GLFWwindow* window, const std::vector<unsigned char>& font)
     draw();
     check_enabled("Dark 2026, enabled again");
 
+    // A host variable that RmlUi cannot resolve logs an error on each read, so the scrubber reads it once per sheet
+    // and draws nothing for that part until the sheet changes.
+    const auto count_substitution_errors = [] {
+        const auto found = std::count_if(logged_messages.begin(), logged_messages.end(),
+            [](const std::string& message) { return message.find("Invalid substitution") != std::string::npos; });
+        logged_messages.clear();
+        return found;
+    };
+    document->SetStyleSheetContainer(Rml::Factory::InstanceStyleSheetString(theme_sheet +
+        "body { --vscode-scrollbarSlider-activeBackground: var(--undefined); }"));
+    for (int index = 0; index < 10; ++index) draw();
+    check(count_substitution_errors() <= 1, "Scrubber: an unresolved color was read again in every frame");
+    check(within(pixel_at(range_x, centre_y), stacked({"input.background"}), 2),
+        "Scrubber: an unresolved range color drew something");
+    document->SetStyleSheetContainer(Rml::Factory::InstanceStyleSheetString(theme_sheet));
+    draw();
+    check(count_substitution_errors() == 0, "Scrubber: a fixed sheet still logged a substitution error");
+    check_enabled("Dark 2026, sheet fixed");
+
+    // Under high contrast the track has a 1 dp outline in contrastBorder, which no other theme colors. The track spans
+    // rows 9 to 12 of the 22 dp content box and columns 8 to 207, so the outline holds row 8, row 13 and columns 7
+    // and 208.
+    const auto check_outline = [&](bool contrast, const char* theme) {
+        const std::string where = std::string(" (") + theme + ")";
+        const auto expected = contrast ? stacked({"contrastBorder"}) : stacked({});
+        const float left = offset.x + 7.5f, right = offset.x + 208.5f;
+        for (const auto& [x, y] : {std::pair{track_x, centre_y - 3}, std::pair{track_x, centre_y + 2},
+                std::pair{left, centre_y}, std::pair{right, centre_y}})
+            check(within(pixel_at(x, y), expected, contrast ? 2 : 0),
+                ("Scrubber: the track's outline does not read contrastBorder" + where).c_str());
+        check(within(pixel_at(track_x, centre_y - 4), stacked({}), 0) &&
+            within(pixel_at(offset.x + 6.5f, centre_y), stacked({}), 0),
+            ("Scrubber: the track's outline is wider than 1 dp" + where).c_str());
+    };
+    check_outline(false, "Dark 2026");
+
     // The same element follows each theme in the frame that replaces the sheet, with no option update between.
     const std::pair<BuiltinTheme, const char*> themes[] = {{BuiltinTheme::Light2026, "Light 2026"},
         {BuiltinTheme::HighContrastDark, "Dark High Contrast"}, {BuiltinTheme::HighContrastLight,
@@ -4067,6 +4103,7 @@ void verify_scrubber(GLFWwindow* window, const std::vector<unsigned char>& font)
         workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(theme)));
         draw();
         check_enabled(name);
+        check_outline(theme == BuiltinTheme::HighContrastDark || theme == BuiltinTheme::HighContrastLight, name);
     }
     workbench.set_color_customizations({{"scrollbarSlider.activeBackground", parse_theme_color("#d0402080")},
         {"foreground", parse_theme_color("#20c040")}});
