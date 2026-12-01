@@ -24,6 +24,10 @@ namespace rmlui_visual {
 inline constexpr int canvas_min_text_px = 6, canvas_max_text_px = 96;
 inline constexpr std::size_t canvas_max_text_sizes = 8;
 
+// The byte offsets where elision may cut the text: 0 and the start of every code point that does not attach to the one
+// before it (a combining mark, a variation selector or the zero width joiner), in ascending order.
+std::vector<std::size_t> elision_cuts(std::string_view text);
+
 // The pixel sizes one canvas draws text at, each a face of the element's font family from RmlUi's font engine. Faces
 // live for the process and each adds an atlas, so a canvas keeps at most canvas_max_text_sizes of them per dp ratio.
 // The default font engine draws one glyph per code point, left to right, without shaping: right-to-left runs draw in

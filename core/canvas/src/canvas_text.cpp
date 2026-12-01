@@ -46,6 +46,14 @@ bool attaches_to_previous(char32_t c) {
 
 }
 
+std::vector<std::size_t> elision_cuts(std::string_view text) {
+    std::vector<std::size_t> cuts{0};
+    for (std::size_t i = 1; i < text.size(); ++i)
+        if (!continuation(static_cast<unsigned char>(text[i])) && !attaches_to_previous(code_point_at(text, i)))
+            cuts.push_back(i);
+    return cuts;
+}
+
 bool CanvasText::use(Rml::Element& element, float ratio) {
     const auto& values = element.GetComputedValues();
     auto family = Rml::StringUtilities::ToLower(values.font_family());
@@ -104,10 +112,7 @@ std::string CanvasText::elide(const Size& size, std::string_view text, float max
     if (width(size, text) <= max_width) return std::string(text);
     const std::string_view mark =
         Rml::GetFontEngineInterface()->GetFontMetrics(size.face).has_ellipsis ? "\xE2\x80\xA6" : "...";
-    std::vector<std::size_t> cuts{0};
-    for (std::size_t i = 1; i < text.size(); ++i)
-        if (!continuation(static_cast<unsigned char>(text[i])) && !attaches_to_previous(code_point_at(text, i)))
-            cuts.push_back(i);
+    const auto cuts = elision_cuts(text);
     std::string line;
     const auto fits = [&](std::size_t cut) {
         line.assign(text.substr(0, cut));

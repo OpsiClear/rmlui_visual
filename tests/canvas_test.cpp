@@ -1131,6 +1131,41 @@ void elision_keeps_code_points_and_marks() {
     check(h.log.empty(), "RmlUi logged a message");
 }
 
+std::string utf8(char32_t c) {
+    if (c < 0x80) return std::string(1, static_cast<char>(c));
+    if (c < 0x800) return {static_cast<char>(0xC0 | (c >> 6)), static_cast<char>(0x80 | (c & 0x3F))};
+    if (c < 0x10000)
+        return {static_cast<char>(0xE0 | (c >> 12)), static_cast<char>(0x80 | ((c >> 6) & 0x3F)),
+            static_cast<char>(0x80 | (c & 0x3F))};
+    return {static_cast<char>(0xF0 | (c >> 18)), static_cast<char>(0x80 | ((c >> 12) & 0x3F)),
+        static_cast<char>(0x80 | ((c >> 6) & 0x3F)), static_cast<char>(0x80 | (c & 0x3F))};
+}
+
+// Every elision cut starts a code point, and none separates U+0301 COMBINING ACUTE ACCENT, U+FE0F VARIATION
+// SELECTOR-16 or U+200D ZERO WIDTH JOINER from the code point before it; every other code point start is a cut.
+void elision_cuts_keep_attached_code_points() {
+    const std::vector<char32_t> code_points{U'a', 0x0301, U'b', 0x2764, 0xFE0F, U' ', 0x1F469, 0x200D, 0x1F4BB, 0xE9,
+        U'e', 0x0301, 0x0301, U'z', 0x200D, 0xFE0F, U'!'};
+    std::string text;
+    std::vector<std::size_t> starts;
+    std::set<std::size_t> attached;
+    for (const auto c : code_points) {
+        if (c == 0x0301 || c == 0xFE0F || c == 0x200D) attached.insert(text.size());
+        starts.push_back(text.size());
+        text += utf8(c);
+    }
+    const auto cuts = elision_cuts(text);
+    check(std::is_sorted(cuts.begin(), cuts.end()) && !cuts.empty() && cuts.front() == 0, "the cuts do not start at 0");
+    for (const auto cut : cuts) {
+        check(std::find(starts.begin(), starts.end(), cut) != starts.end(), "a cut is not at the start of a code point");
+        check(!attached.count(cut), "a cut sits before U+0301, U+FE0F or U+200D");
+    }
+    for (const auto start : starts)
+        check(attached.count(start) || std::find(cuts.begin(), cuts.end(), start) != cuts.end(),
+            "a code point that attaches to nothing is not a cut");
+    check(elision_cuts("").size() == 1 && elision_cuts("ab").size() == 2, "plain text cuts are wrong");
+}
+
 // Once eight sizes from 40 px up are kept, an item asking for 8 dp draws at 40 px. Its glyphs then reach across the
 // tile boundary at content y = 512 further than its own size would, and must draw as the same item inside one tile.
 void fallback_text_reaches_across_tile_edges() {
@@ -1290,6 +1325,7 @@ int main() {
         {"text_crosses_tile_edges_without_seams", text_crosses_tile_edges_without_seams},
         {"dense_text_stops_at_the_vertex_cap", dense_text_stops_at_the_vertex_cap},
         {"elision_keeps_code_points_and_marks", elision_keeps_code_points_and_marks},
+        {"elision_cuts_keep_attached_code_points", elision_cuts_keep_attached_code_points},
         {"fallback_text_reaches_across_tile_edges", fallback_text_reaches_across_tile_edges},
         {"huge_text_keeps_tile_queries_small", huge_text_keeps_tile_queries_small},
         {"stale_tiles_ask_for_another_frame", stale_tiles_ask_for_another_frame},
