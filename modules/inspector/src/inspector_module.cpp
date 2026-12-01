@@ -96,7 +96,7 @@ void InspectorModule::attach(ModuleContext& context) {
             outliner_.reset();
         }
         if (!document.contains(anchor_)) anchor_.clear();
-        if (removes_objects(change)) outliner_selection_.prune(document);
+        if (removes_objects(change)) outliner_selection_.prune(document, change);
         if (!pane_) return;
         if (change.replaced) pane_->drop_drafts();
         else pane_->mark_dirty();

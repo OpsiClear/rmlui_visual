@@ -606,8 +606,9 @@ void check_anchor_after_delete(Studio& studio) {
 }
 
 // Foreign ID. A host may select an ID the document never held. Only a change that removes an object prunes the
-// selection and the Outliner's copy of it, so the two stay equal across a transform change and across a removal of
-// another object, and a Shift+click still ranges from the anchor rather than from the primary.
+// selection and the Outliner's copy of it, and only of the objects it removed, so the two stay equal across a transform
+// change and across a removal of another object, and a Shift+click still ranges from the anchor rather than from the
+// primary.
 void check_anchor_with_a_foreign_id(Studio& studio) {
     using Objects = std::vector<std::string>;
     add_four_cubes(studio, "Foreign ID: the document did not hold cube-1 to cube-4");
@@ -634,8 +635,8 @@ void check_anchor_with_a_foreign_id(Studio& studio) {
         "Foreign ID: a Shift+click after a transform change did not range from the anchor cube-2");
     anchor_on_cube_2("Foreign ID: the Ctrl+clicks did not leave ghost and cube-1 selected again");
     check(bool(studio.operators.run(delete_object_operator, {{"object", std::string("cube-4")}})) &&
-        studio.selection.objects() == Objects{"cube-1"},
-        "Foreign ID: the removal of cube-4 did not run or did not prune the ghost");
+        studio.selection.objects() == Objects{"ghost", "cube-1"},
+        "Foreign ID: the removal of cube-4 did not run or pruned more than the removed objects");
     draw(studio);
     click_row(studio, outliner_bounds(studio, "cube-3"), false, true);
     check(studio.selection.objects() == Objects{"cube-2", "cube-3"},

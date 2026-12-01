@@ -510,7 +510,7 @@ void SceneModule::attach(ModuleContext& context) {
             added_actions.push_back(clear_selection_action);
         }
         subscription_ = context.document.subscribe([&context](const DocumentChange& change) {
-            if (removes_objects(change)) context.selection.prune(context.document);
+            if (removes_objects(change)) context.selection.prune(context.document, change);
         });
     } catch (...) {
         for (const auto& id : added_operators) operators.remove(id);

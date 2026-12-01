@@ -6,8 +6,10 @@
 
 #include "check.hpp"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -735,6 +737,80 @@ int main() {
             check(selection.prune(document) && selection.objects() == std::vector<std::string>{"a", "c"} &&
                 selection.primary() == "c" && selection.contains("a") && selection.contains("c") &&
                 !selection.contains("b"), "the prune did not keep a and c in order");
+        }},
+        {"prune_from_a_change_matches_a_full_prune", [] {
+            std::mt19937 random(1);
+            const auto below = [&random](int bound) { return static_cast<int>(random() % unsigned(bound)); };
+            const auto id = [](int i) { return "o" + std::to_string(i); };
+            for (int round = 0; round < 200; ++round) {
+                Document document;
+                Change make;
+                for (int i = 0; i < 24; ++i) {
+                    if (i < 4 || below(3) == 0) make.create(id(i), "cube");
+                    else make.create_child(id(below(i)), id(i), "cube");
+                }
+                document.apply(make);
+                Selection selection;
+                std::vector<std::string> chosen;
+                for (int i = 0; i < 24; ++i)
+                    if (below(2)) chosen.push_back(id(i));
+                std::shuffle(chosen.begin(), chosen.end(), random);
+                const auto primary = chosen.empty() ? std::string() : chosen[std::size_t(below(int(chosen.size())))];
+                selection.replace(chosen, primary);
+                // Removals with their cascades, a re-created ID, a create that is removed again, sets and moves.
+                Change edit;
+                std::vector<bool> gone(24, false);
+                const auto remove = [&](int i) {
+                    edit.remove(id(i));
+                    for (const auto& object : document.objects())
+                        if (object == id(i) || document.is_ancestor(id(i), object))
+                            gone[std::size_t(std::stoi(object.substr(1)))] = true;
+                };
+                for (int i = 0; i < 24; ++i) {
+                    if (gone[std::size_t(i)]) continue;
+                    switch (below(6)) {
+                        case 0: remove(i); break;
+                        case 1: edit.set(id(i), "x", double(round)); break;
+                        case 2:
+                            remove(i);
+                            edit.create(id(i), "cube");
+                            break;
+                        default: break;
+                    }
+                }
+                edit.create("fresh", "cube").remove("fresh");
+                DocumentChange reported;
+                const auto subscription = document.subscribe([&](const DocumentChange& change) { reported = change; });
+                document.apply(edit);
+                document.unsubscribe(subscription);
+                auto full = selection, from_change = selection;
+                const bool full_changed = full.prune(document);
+                const auto revision = from_change.revision();
+                const bool changed = from_change.prune(document, reported);
+                check(changed == full_changed && from_change == full && (revision != from_change.revision()) == changed,
+                    "a prune from the change differs from a full prune");
+                for (const auto& object : from_change.objects())
+                    check(from_change.contains(object), "the index lost a kept ID");
+            }
+        }},
+        {"prune_from_a_change_passes_the_primary_on", [] {
+            Document document;
+            document.apply(Change().create("a", "cube").create("b", "cube").create("c", "cube"));
+            Selection selection;
+            selection.replace({"a", "b", "c"});
+            DocumentChange reported;
+            const auto subscription = document.subscribe([&](const DocumentChange& change) { reported = change; });
+            document.apply(Change().remove("c"));
+            check(selection.prune(document, reported) && selection.primary() == "b" &&
+                selection.objects() == std::vector<std::string>{"a", "b"}, "the primary was not passed on");
+            check(!selection.prune(document, reported), "a second prune changed the selection");
+            Document other;
+            other.apply(Change().create("b", "cube"));
+            document.replace(std::move(other));
+            document.unsubscribe(subscription);
+            check(reported.replaced && selection.prune(document, reported) &&
+                selection.objects() == std::vector<std::string>{"b"} && selection.primary() == "b",
+                "a replace did not prune in full");
         }},
         {"a_moved_from_selection_is_empty", [] {
             Selection selection;

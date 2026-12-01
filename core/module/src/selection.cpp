@@ -1,6 +1,7 @@
 #include <rmlui_visual/selection.hpp>
 #include <rmlui_visual/document.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <utility>
 
@@ -144,6 +145,32 @@ bool Selection::prune(const Document& document) {
         order_.resize(kept);
         position_.clear();
         reindex(0);
+    }
+    if (primary_.empty() ? !order_.empty() : !position_.count(primary_)) {
+        primary_ = order_.empty() ? std::string() : order_.back();
+        pruned = true;
+    }
+    if (pruned) changed();
+    return pruned;
+}
+
+bool Selection::prune(const Document& document, const DocumentChange& change) {
+    if (change.replaced) return prune(document);
+    // Members are never empty, so an emptied entry marks one that goes, and the order compacts once from the first.
+    auto first = order_.size();
+    for (const auto& object : change.changes) {
+        if (!object.removed || (object.created && document.contains(object.id))) continue;
+        const auto found = position_.find(object.id);
+        if (found == position_.end()) continue;
+        first = std::min(first, found->second);
+        order_[found->second].clear();
+        position_.erase(found);
+    }
+    bool pruned = first != order_.size();
+    if (pruned) {
+        order_.erase(std::remove_if(order_.begin() + static_cast<std::ptrdiff_t>(first), order_.end(),
+            [](const std::string& id) { return id.empty(); }), order_.end());
+        reindex(first);
     }
     if (primary_.empty() ? !order_.empty() : !position_.count(primary_)) {
         primary_ = order_.empty() ? std::string() : order_.back();

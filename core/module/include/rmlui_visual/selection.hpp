@@ -10,6 +10,7 @@
 namespace rmlui_visual {
 
 class Document;
+struct DocumentChange;
 
 // View state that modules share: an ordered set of object IDs with a primary. It is never undoable and never stored
 // in the Document.
@@ -52,6 +53,10 @@ public:
     // Drops IDs the document no longer holds. A removed or missing primary passes to the last remaining ID.
     // Returns whether anything changed.
     bool prune(const Document& document);
+    // The same prune from the change the document reported, for a listener: a replace prunes in full, and otherwise
+    // only the IDs that the change removed and that the document no longer holds go, at a cost in proportion to the
+    // change and the part of the order after the first ID that goes. An ID the document never held stays.
+    bool prune(const Document& document, const DocumentChange& change);
     bool operator==(const Selection& other) const;
     bool operator!=(const Selection& other) const;
 };

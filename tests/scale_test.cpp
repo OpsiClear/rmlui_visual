@@ -177,6 +177,38 @@ int main() {
                 });
             });
         }},
+        {"pruning_one_deleted_object_does_not_walk_the_selection", [] {
+            // Every object is selected, and the change removed the one selected last. Each run puts it back and prunes
+            // it again from the same change.
+            struct Pruned {
+                Document document;
+                Selection selection;
+                DocumentChange removal;
+                explicit Pruned(int n) {
+                    Change cubes;
+                    for (int i = 1; i <= n; ++i) cubes.create("cube-" + std::to_string(i), cube_object_type);
+                    document.apply(cubes);
+                    selection.replace(document.preorder());
+                    const auto subscription = document.subscribe([this](const DocumentChange& change) {
+                        removal = change;
+                    });
+                    document.apply(Change().remove("cube-" + std::to_string(n)));
+                    document.unsubscribe(subscription);
+                }
+            };
+            constant("pruning one deleted object walks the selection", [](int n) {
+                auto p = std::make_shared<Pruned>(n);
+                const auto last = "cube-" + std::to_string(n);
+                return timed([] {}, [p, n, last] {
+                    for (int i = 0; i < 20000; ++i) {
+                        p->selection.add(last);
+                        p->selection.prune(p->document, p->removal);
+                    }
+                    check(p->selection.size() == static_cast<std::size_t>(n - 1) && !p->selection.contains(last),
+                        "the prune did not drop the deleted object alone");
+                });
+            });
+        }},
         {"world_matrices_are_linear", [] {
             // Chains 64 deep, each object moved by one along x from its parent, read children first so most reads
             // walk up to a cached ancestor. Each run starts with an empty cache.
