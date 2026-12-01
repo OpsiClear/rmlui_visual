@@ -1,6 +1,7 @@
 #include <rmlui_visual/scene.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <stdexcept>
@@ -22,6 +23,8 @@ constexpr auto unchanged_reason = "The objects are already under the parent.";
 constexpr auto clear_parent_reason = "Select an object that has a parent.";
 constexpr auto missing_object_reason = "The object does not exist.";
 constexpr auto missing_parent_reason = "The parent does not exist.";
+constexpr auto non_finite_transform_reason = "A transform must hold finite numbers.";
+constexpr auto non_finite_color_reason = "A color must hold finite numbers.";
 
 const std::string* string_parameter(const OperatorParams& params, std::string_view name) {
     const auto found = params.find(name);
@@ -209,12 +212,25 @@ const Transform* transform_of(const OperatorParams& params) {
     return found == params.end() ? nullptr : std::get_if<Transform>(&found->second);
 }
 
+bool finite(const Vec3& vector) {
+    return std::isfinite(vector.x) && std::isfinite(vector.y) && std::isfinite(vector.z);
+}
+
+// A project file cannot hold a non-finite number, so a document never does.
+bool finite(const Transform& transform) {
+    return finite(transform.translation) && finite(transform.rotation_degrees) && finite(transform.scale);
+}
+
+bool finite(const DocumentColor& color) {
+    return std::isfinite(color.r) && std::isfinite(color.g) && std::isfinite(color.b) && std::isfinite(color.a);
+}
+
 // An unchanged value gives an empty change, which adds no undo step and keeps the redo steps.
 Change set_transform(const Document& document, const OperatorParams& params, const ActionContext& context) {
     Change change;
     const auto object = target_of(params, context);
     const auto* transform = transform_of(params);
-    if (!transform || !document.contains(object)) return change;
+    if (!transform || !finite(*transform) || !document.contains(object)) return change;
     const auto* stored = document.get(object, object_transform_property);
     const auto* current = stored ? std::get_if<Transform>(stored) : nullptr;
     if (!current || *current != *transform) change.set(object, object_transform_property, *transform);
@@ -253,7 +269,7 @@ Change set_color(const Document& document, const OperatorParams& params, const A
         const Selection& selection) {
     Change change;
     const auto* color = color_of(params);
-    if (!color) return change;
+    if (!color || !finite(*color)) return change;
     for (const auto& object : targets(document, params, context, selection)) {
         const auto* stored = document.get(object, object_color_property);
         const auto* current = stored ? std::get_if<DocumentColor>(stored) : nullptr;
@@ -322,7 +338,9 @@ void SceneModule::attach(ModuleContext& context) {
             // A palette or menu has no transform to pass, so only a run with one is enabled.
             [text](const Document& document, const OperatorParams& params, const ActionContext& run) {
                 if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
-                if (!transform_of(params)) return disabled(text("Set Transform needs a transform."));
+                const auto* transform = transform_of(params);
+                if (!transform) return disabled(text("Set Transform needs a transform."));
+                if (!finite(*transform)) return disabled(text(non_finite_transform_reason));
                 return document.contains(target_of(params, run)) ? ActionStatus() : disabled(text("Select an object."));
             },
             set_transform_merge_key);
@@ -378,7 +396,9 @@ void SceneModule::attach(ModuleContext& context) {
             // A palette or menu has no color to pass, so only a run with one is enabled.
             [&selection, text](const Document& document, const OperatorParams& params, const ActionContext& run) {
                 if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
-                if (!color_of(params)) return disabled(text("Set Color needs a color."));
+                const auto* color = color_of(params);
+                if (!color) return disabled(text("Set Color needs a color."));
+                if (!finite(*color)) return disabled(text(non_finite_color_reason));
                 return targets(document, params, run, selection).empty() ? disabled(text("Select an object."))
                                                                          : ActionStatus();
             });

@@ -3,6 +3,7 @@
 #include "check.hpp"
 
 #include <cmath>
+#include <limits>
 
 using namespace rmlui_visual;
 
@@ -616,6 +617,36 @@ void equal_color_adds_no_step() {
         f.color("cube-2") == red, "a selection with one equal color did not change the other alone");
 }
 
+// A document holding a non-finite number cannot be saved, so the polls of Set Color and Set Transform refuse one
+// with a reason, which the run result carries.
+void non_finite_numbers_are_refused() {
+    Fixture f;
+    f.add(1);
+    const auto revision = f.document.revision();
+    const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+    for (const auto& color : {DocumentColor{nan, 0, 0, 1}, DocumentColor{0, inf, 0, 1}, DocumentColor{0, 0, -inf, 1},
+             DocumentColor{0, 0, 0, nan}}) {
+        const auto result = f.paint(color, "cube-1");
+        check(!result && result.reason == "A color must hold finite numbers.",
+            "a non-finite color is not refused with its reason");
+    }
+    f.selection.select("cube-1");
+    check(f.paint({nan, 0, 0, 1}).reason == "A color must hold finite numbers.",
+        "a non-finite color on the selection is not refused");
+    for (int component = 0; component < 9; ++component) {
+        Transform transform;
+        Vec3* groups[] = {&transform.translation, &transform.rotation_degrees, &transform.scale};
+        auto& group = *groups[component / 3];
+        (component % 3 == 0 ? group.x : component % 3 == 1 ? group.y : group.z) = component % 2 ? inf : nan;
+        const OperatorParams params{{"object", std::string("cube-1")}, {"transform", transform}};
+        const auto result = f.operators.run(set_transform_operator, params);
+        check(!result && result.reason == "A transform must hold finite numbers.",
+            "a non-finite transform is not refused with its reason");
+    }
+    check(f.document.revision() == revision && !f.undo.can_undo() && f.color("cube-1") == default_object_color &&
+        f.transform("cube-1") == Transform{}, "a refused non-finite number changed the document");
+}
+
 struct Declared {
     std::string name;
     ParameterType type;
@@ -699,5 +730,6 @@ int main() {
         {"set_parent_stops_at_the_depth_cap", set_parent_stops_at_the_depth_cap},
         {"set_color_on_the_selection_is_one_step", set_color_on_the_selection_is_one_step},
         {"equal_color_adds_no_step", equal_color_adds_no_step},
+        {"non_finite_numbers_are_refused", non_finite_numbers_are_refused},
     });
 }

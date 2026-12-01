@@ -56,7 +56,9 @@ Matrix4 parent_world_matrix(const Document& document, std::string_view object);
 //   object.delete         Removes the targets with their descendants in one change. Disabled with "Select an
 //                         object to delete." without a target.
 //   object.set_transform  Parameters "object", "transform" (Transform) and an optional "gesture" (int64).
-//                         Disabled without a transform. Commits that share a gesture merge into one undo step.
+//                         Disabled without a transform, and with "A transform must hold finite numbers." for a
+//                         transform holding NaN or an infinity. Commits that share a gesture merge into one undo
+//                         step.
 //   object.rename         Parameters "object" and "name". The name is trimmed; an empty one changes nothing.
 //   object.set_parent     Moves "object" to the end of the children of "parent", or of the selection's primary
 //                         without one ("Set Parent needs a parent." when that is missing or the object itself).
@@ -70,8 +72,9 @@ Matrix4 parent_world_matrix(const Document& document, std::string_view object);
 //   object.clear_parent   Moves each target that has a parent to the end of the roots. Disabled with "Select an
 //                         object that has a parent." when none has one.
 //   object.set_color      Parameters "object" and "color" (DocumentColor). Colors every target in one change.
-//                         Disabled with "Set Color needs a color." without a color and with "Select an object."
-//                         without a target.
+//                         Disabled with "Set Color needs a color." without a color, with "A color must hold finite
+//                         numbers." for a channel that is NaN or an infinity and with "Select an object." without a
+//                         target.
 // A transform, name or color equal to the stored one changes nothing, so it adds no undo step and keeps the redo steps.
 // The selection drops the objects that stop existing.
 // With ModuleContext::actions it also registers two view-state actions, which add no undo step:
