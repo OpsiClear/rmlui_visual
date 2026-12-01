@@ -1,0 +1,470 @@
+#include "canvas_scene.hpp"
+
+#include <rmlui_visual/color_theme.hpp>
+
+#include "canvas_mesh.hpp"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/Log.h>
+#include <RmlUi/Core/PropertyDictionary.h>
+#include <RmlUi/Core/RenderManager.h>
+#include <RmlUi/Core/StyleSheetSpecification.h>
+
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <limits>
+#include <stdexcept>
+#include <utility>
+
+namespace rmlui_visual {
+
+namespace {
+
+using Color = Rml::ColourbPremultiplied;
+using Vec = Rml::Vector2f;
+
+// Past 2^52 device pixels from 0 a double no longer holds whole pixels, so a view there draws nothing.
+inline constexpr double max_device_px = 4503599627370496.0;
+// What any item may draw past its extent_dp, in device pixels: the feather, a feathered miter, an end cap and a
+// snapped edge.
+inline constexpr double fixed_extent_px = 4;
+
+bool finite(CanvasPoint p) { return std::isfinite(p.x) && std::isfinite(p.y); }
+
+bool point_count_fits(const CanvasItem& item) {
+    const auto n = item.points.size();
+    switch (item.shape) {
+    case CanvasShape::Rect:
+    case CanvasShape::RoundedRect:
+    case CanvasShape::Text: return n == 2;
+    case CanvasShape::Polyline: return n >= 2;
+    case CanvasShape::Bezier: return n == 4;
+    case CanvasShape::Marker: return n == 1;
+    }
+    return false;
+}
+
+void validate(const CanvasItem& item) {
+    if (!point_count_fits(item)) throw std::invalid_argument("Wrong point count for canvas item: " + item.id);
+    for (const auto& point : item.points)
+        if (!finite(point)) throw std::invalid_argument("Non-finite value in canvas item: " + item.id);
+    for (const float size : {item.style.stroke_dp, item.radius_dp, item.size_dp}) {
+        if (!std::isfinite(size)) throw std::invalid_argument("Non-finite value in canvas item: " + item.id);
+        if (size < 0) throw std::invalid_argument("Negative size in canvas item: " + item.id);
+    }
+    const auto& registry = vscode_color_registry();
+    const auto& style = item.style;
+    for (const auto* id : {&style.fill, &style.stroke, &style.selected_fill, &style.selected_stroke})
+        if (!id->empty() && !registry.contains(*id)) throw std::invalid_argument("Unknown color ID: " + *id);
+}
+
+ContentRect item_bounds(const CanvasItem& item) {
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    ContentRect bounds{inf, inf, -inf, -inf};
+    for (const auto& point : item.points) {
+        bounds.left = std::min(bounds.left, point.x);
+        bounds.top = std::min(bounds.top, point.y);
+        bounds.right = std::max(bounds.right, point.x);
+        bounds.bottom = std::max(bounds.bottom, point.y);
+    }
+    return bounds;
+}
+
+double item_extent_dp(const CanvasItem& item) {
+    switch (item.shape) {
+    case CanvasShape::Marker: return item.size_dp / 2.0;
+    // A miter reaches four half widths.
+    case CanvasShape::Polyline:
+    case CanvasShape::Bezier: return 2.0 * item.style.stroke_dp;
+    default: return 0;
+    }
+}
+
+bool meets(const ContentRect& a, const ContentRect& b) {
+    return a.left <= b.right && b.left <= a.right && a.top <= b.bottom && b.top <= a.bottom;
+}
+
+// The cell of v in a span split into g cells, clamped to the span.
+int cell(double v, double low, double high, int g) {
+    const double span = high - low;
+    if (!(span > 0) || !std::isfinite(span)) return 0;
+    const double at = std::floor((v - low) / span * g);
+    if (!(at >= 0)) return 0;
+    return at > g - 1 ? g - 1 : static_cast<int>(at);
+}
+
+std::optional<Rml::Colourb> resolve_color(Rml::Element& element, std::string_view id) {
+    std::string name = "--vscode-";
+    for (const char c : id) name += c == '.' ? '-' : c;
+    const auto* property = element.GetProperty(name);
+    if (!property) return {};
+    Rml::PropertyDictionary dictionary;
+    if (!Rml::StyleSheetSpecification::ParsePropertyDeclaration(dictionary, "color", property->ToString())) return {};
+    const auto* color = dictionary.GetProperty(Rml::PropertyId::Color);
+    if (!color) return {};
+    return color->Get<Rml::Colourb>();
+}
+
+// Maps content to the pixels of one tile: S(p) minus the tile's origin, in doubles.
+struct TileSpace {
+    double sx = 1, sy = 1, ox = 0, oy = 0, ratio = 1;
+
+    CanvasPoint px(CanvasPoint p) const { return {p.x * sx - ox, p.y * sy - oy}; }
+};
+
+// Keeps a coordinate within the tile grown by pad, so a shape far larger than the tile keeps float precision. The
+// parts that move lie outside the tile's scissor.
+float near_tile(double v, double pad) { return static_cast<float>(std::clamp(v, -pad, canvas_tile_px + pad)); }
+
+// The part of the segment from a to b inside the square [low, high]², as parameters along it.
+bool clip_segment(CanvasPoint a, CanvasPoint b, double low, double high, double& t0, double& t1) {
+    t0 = 0;
+    t1 = 1;
+    const double start[] = {a.x, a.y}, delta[] = {b.x - a.x, b.y - a.y};
+    for (int axis = 0; axis < 2; ++axis) {
+        if (!std::isfinite(delta[axis])) return false;
+        for (const auto& [p, q] : {std::pair<double, double>{-delta[axis], start[axis] - low},
+                 {delta[axis], high - start[axis]}}) {
+            if (p == 0) {
+                if (q < 0) return false;
+                continue;
+            }
+            const double t = q / p;
+            if (p < 0) t0 = std::max(t0, t);
+            else t1 = std::min(t1, t);
+            if (t0 > t1) return false;
+        }
+    }
+    return true;
+}
+
+// A stroke along points in tile pixels, cut to the tile grown by its miter, so far points keep float precision.
+void add_clipped_polyline(Rml::Mesh& mesh, const std::vector<CanvasPoint>& points, double width, Color color) {
+    const double pad = 2 * width + 8, low = -pad, high = canvas_tile_px + pad;
+    std::vector<Vec> run;
+    const auto flush = [&] {
+        if (run.size() >= 2) add_feathered_polyline(mesh, run, static_cast<float>(width), color);
+        run.clear();
+    };
+    const auto at = [](CanvasPoint a, CanvasPoint b, double t) {
+        return Vec{static_cast<float>(a.x + (b.x - a.x) * t), static_cast<float>(a.y + (b.y - a.y) * t)};
+    };
+    for (std::size_t k = 0; k + 1 < points.size(); ++k) {
+        const auto& a = points[k];
+        const auto& b = points[k + 1];
+        double t0 = 0, t1 = 1;
+        if (!finite(a) || !finite(b) || !clip_segment(a, b, low, high, t0, t1)) {
+            flush();
+            continue;
+        }
+        if (run.empty() || t0 > 0) {
+            flush();
+            run.push_back(at(a, b, t0));
+        }
+        run.push_back(at(a, b, t1));
+        if (t1 < 1) flush();
+    }
+    flush();
+}
+
+void add_rect(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, std::optional<Color> fill,
+        std::optional<Color> stroke) {
+    const auto a = space.px(item.points[0]), b = space.px(item.points[1]);
+    double left = std::round(std::min(a.x, b.x)), right = std::round(std::max(a.x, b.x));
+    double top = std::round(std::min(a.y, b.y)), bottom = std::round(std::max(a.y, b.y));
+    // A rectangle thinner than a pixel keeps one.
+    if (right == left && a.x != b.x) right = left + 1;
+    if (bottom == top && a.y != b.y) bottom = top + 1;
+    const double stroke_px = std::max(1.0, std::round(item.style.stroke_dp * space.ratio)), pad = stroke_px + 4;
+    const auto rect = Rml::Rectanglef::FromCorners({near_tile(left, pad), near_tile(top, pad)},
+        {near_tile(right, pad), near_tile(bottom, pad)});
+    if (fill) add_snapped_rect(mesh, rect, *fill);
+    if (stroke && item.style.stroke_dp > 0) add_snapped_rect_stroke(mesh, rect, static_cast<float>(stroke_px), *stroke);
+}
+
+void add_rounded_rect(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, std::optional<Color> fill,
+        std::optional<Color> stroke) {
+    const auto a = space.px(item.points[0]), b = space.px(item.points[1]);
+    const double width = stroke ? item.style.stroke_dp * space.ratio : 0;
+    const double left = std::min(a.x, b.x), right = std::max(a.x, b.x);
+    const double top = std::min(a.y, b.y), bottom = std::max(a.y, b.y);
+    const double radius = std::min({item.radius_dp * space.ratio, (right - left) / 2, (bottom - top) / 2});
+    // Corners within reach of the tile keep their radius after the clamp.
+    const double pad = 3 * std::min(radius, 1e6) + std::min(width, 1e6) + 4;
+    const auto rect = Rml::Rectanglef::FromCorners({near_tile(left, pad), near_tile(top, pad)},
+        {near_tile(right, pad), near_tile(bottom, pad)});
+    if (!(rect.Width() > 0) || !(rect.Height() > 0)) return;
+    const float r = std::min({static_cast<float>(radius), rect.Width() / 2, rect.Height() / 2});
+    const auto outline = rounded_rect_outline(rect, r);
+    if (fill) add_feathered_fill(mesh, outline, *fill);
+    if (!stroke || !(width > 0)) return;
+    const float half = static_cast<float>(width / 2);
+    if (2 * half >= rect.Width() || 2 * half >= rect.Height()) add_feathered_fill(mesh, outline, *stroke);
+    else add_feathered_polyline(mesh, rounded_rect_outline(rect.Extend(-half), std::max(0.f, r - half)),
+        static_cast<float>(width), *stroke, true);
+}
+
+void add_marker(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, std::optional<Color> fill,
+        std::optional<Color> stroke) {
+    const auto centre = space.px(item.points[0]);
+    const double half = std::min(item.size_dp * space.ratio / 2, 1e6);
+    if (!finite(centre) || !(half > 0)) return;
+    const float x = near_tile(centre.x, half + 4), y = near_tile(centre.y, half + 4), h = static_cast<float>(half);
+    const std::vector<Vec> diamond{{x, y - h}, {x + h, y}, {x, y + h}, {x - h, y}};
+    if (fill) add_feathered_fill(mesh, diamond, *fill);
+    const double width = item.style.stroke_dp * space.ratio;
+    if (!stroke || !(width > 0)) return;
+    // The diamond's inradius is half its width over the square root of 2.
+    if (width / 2 >= half / std::sqrt(2.0)) add_feathered_fill(mesh, diamond, *stroke);
+    else add_feathered_polyline(mesh, offset_outline(diamond, static_cast<float>(-width / 2)),
+        static_cast<float>(width), *stroke, true);
+}
+
+void add_line(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, std::optional<Color> stroke) {
+    const double width = item.style.stroke_dp * space.ratio;
+    if (!stroke || !(width > 0)) return;
+    std::vector<CanvasPoint> points{space.px(item.points[0])};
+    if (item.shape == CanvasShape::Bezier)
+        flatten_bezier(points[0], space.px(item.points[1]), space.px(item.points[2]), space.px(item.points[3]), points);
+    else for (std::size_t k = 1; k < item.points.size(); ++k) points.push_back(space.px(item.points[k]));
+    add_clipped_polyline(mesh, points, std::min(width, 1e6), *stroke);
+}
+
+}
+
+void LayerIndex::build(const std::vector<CanvasItem>& items) {
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    const auto n = items.size();
+    bounds.clear();
+    bounds.reserve(n);
+    extent = {inf, inf, -inf, -inf};
+    for (const auto& item : items) {
+        const auto& b = bounds.emplace_back(item_bounds(item));
+        extent = {std::min(extent.left, b.left), std::min(extent.top, b.top), std::max(extent.right, b.right),
+            std::max(extent.bottom, b.bottom)};
+    }
+    g = std::clamp(static_cast<int>(std::sqrt(n / 4.0)), 1, 256);
+    buckets.assign(static_cast<std::size_t>(g) * g, {});
+    large.clear();
+    stamps.assign(n, 0);
+    stamp = 0;
+    for (std::size_t k = 0; k < n; ++k) {
+        const auto& b = bounds[k];
+        const int c0 = cell(b.left, extent.left, extent.right, g), c1 = cell(b.right, extent.left, extent.right, g);
+        const int r0 = cell(b.top, extent.top, extent.bottom, g), r1 = cell(b.bottom, extent.top, extent.bottom, g);
+        const auto id = static_cast<std::uint32_t>(k);
+        if (static_cast<std::size_t>(c1 - c0 + 1) * static_cast<std::size_t>(r1 - r0 + 1) > large_item_buckets) {
+            large.push_back(id);
+            continue;
+        }
+        for (int r = r0; r <= r1; ++r)
+            for (int c = c0; c <= c1; ++c) buckets[static_cast<std::size_t>(r) * g + c].push_back(id);
+    }
+}
+
+void LayerIndex::query(const ContentRect& r, std::vector<std::size_t>& out) const {
+    out.clear();
+    if (bounds.empty() || !meets(r, extent)) return;
+    if (++stamp == 0) {
+        std::fill(stamps.begin(), stamps.end(), 0);
+        stamp = 1;
+    }
+    const auto visit = [&](std::uint32_t k) {
+        if (stamps[k] == stamp) return;
+        stamps[k] = stamp;
+        if (meets(bounds[k], r)) out.push_back(k);
+    };
+    const int c0 = cell(r.left, extent.left, extent.right, g), c1 = cell(r.right, extent.left, extent.right, g);
+    const int r0 = cell(r.top, extent.top, extent.bottom, g), r1 = cell(r.bottom, extent.top, extent.bottom, g);
+    for (int row = r0; row <= r1; ++row)
+        for (int c = c0; c <= c1; ++c)
+            for (const auto k : buckets[static_cast<std::size_t>(row) * g + c]) visit(k);
+    for (const auto k : large) visit(k);
+    std::sort(out.begin(), out.end());
+}
+
+void CanvasScene::set_layer(std::string_view name, int order, CanvasLayer items) {
+    if (name.empty()) throw std::invalid_argument("Empty canvas layer name");
+    if (!items) throw std::invalid_argument("Null canvas layer: " + std::string(name));
+    const auto existing = layers_.find(name);
+    if (existing != layers_.end() && existing->second.items == items) {
+        existing->second.order = order;
+        return;
+    }
+    SceneLayer layer;
+    layer.order = order;
+    layer.positions.reserve(items->size());
+    for (std::size_t k = 0; k < items->size(); ++k) {
+        const auto& item = (*items)[k];
+        if (item.id.empty()) throw std::invalid_argument("Empty canvas item ID in layer: " + std::string(name));
+        if (!layer.positions.emplace(item.id, k).second)
+            throw std::invalid_argument("Duplicate canvas item ID: " + item.id);
+        for (const auto& [other_name, other] : layers_)
+            if (other_name != name && other.positions.count(item.id))
+                throw std::invalid_argument("Duplicate canvas item ID: " + item.id);
+        validate(item);
+        layer.extent_dp = std::max(layer.extent_dp, item_extent_dp(item));
+    }
+    layer.index.build(*items);
+    layer.items = std::move(items);
+    if (existing != layers_.end()) existing->second = std::move(layer);
+    else layers_.emplace(std::string(name), std::move(layer));
+}
+
+bool CanvasScene::remove_layer(std::string_view name) {
+    const auto found = layers_.find(name);
+    if (found == layers_.end()) return false;
+    layers_.erase(found);
+    return true;
+}
+
+void CanvasScene::set_selection(std::vector<std::string> ids) {
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    std::vector<std::string> changed;
+    std::set_symmetric_difference(selection_.begin(), selection_.end(), ids.begin(), ids.end(),
+        std::back_inserter(changed));
+    selection_ = std::move(ids);
+    for (const auto& id : changed)
+        for (auto& [name, layer] : layers_) {
+            const auto found = layer.positions.find(id);
+            if (found != layer.positions.end()) drop_item_tiles(layer, found->second);
+        }
+}
+
+void CanvasScene::drop_item_tiles(SceneLayer& layer, std::size_t position) {
+    if (layer.tiles.empty()) return;
+    const auto& b = layer.index.bounds[position];
+    const double sx = scale_x_ * ratio_, sy = scale_y_ * ratio_, grow = layer.extent_dp * ratio_ + fixed_extent_px;
+    const double i0 = std::floor((b.left * sx - grow) / canvas_tile_px);
+    const double i1 = std::floor((b.right * sx + grow) / canvas_tile_px);
+    const double j0 = std::floor((b.top * sy - grow) / canvas_tile_px);
+    const double j1 = std::floor((b.bottom * sy + grow) / canvas_tile_px);
+    for (auto tile = layer.tiles.begin(); tile != layer.tiles.end();) {
+        const double i = static_cast<double>(tile->first.i), j = static_cast<double>(tile->first.j);
+        if (i >= i0 && i <= i1 && j >= j0 && j <= j1) tile = layer.tiles.erase(tile);
+        else ++tile;
+    }
+}
+
+void CanvasScene::drop_tiles() {
+    for (auto& [name, layer] : layers_) layer.tiles.clear();
+    manager_ = nullptr;
+}
+
+std::optional<Rml::ColourbPremultiplied> CanvasScene::color(Rml::Element& element, const std::string& id) {
+    if (id.empty()) return {};
+    const auto [found, inserted] = colors_.try_emplace(id);
+    if (inserted)
+        if (const auto resolved = resolve_color(element, id); resolved && resolved->alpha > 0)
+            found->second = resolved->ToPremultiplied();
+    return found->second;
+}
+
+void CanvasScene::build(Rml::Element& element, Rml::RenderManager& manager, SceneLayer& layer, TileKey key,
+        Tile& tile, CanvasStats& stats, const std::string& canvas_id) {
+    const TileSpace space{scale_x_ * ratio_, scale_y_ * ratio_, static_cast<double>(key.i) * canvas_tile_px,
+        static_cast<double>(key.j) * canvas_tile_px, ratio_};
+    const double grow = layer.extent_dp * ratio_ + fixed_extent_px;
+    layer.index.query({(space.ox - grow) / space.sx, (space.oy - grow) / space.sy,
+        (space.ox + canvas_tile_px + grow) / space.sx, (space.oy + canvas_tile_px + grow) / space.sy}, found_);
+    ++stats.tiles_built;
+    Rml::Mesh mesh;
+    const auto& items = *layer.items;
+    for (std::size_t k = 0; k < found_.size(); ++k) {
+        const auto& item = items[found_[k]];
+        const bool selected = std::binary_search(selection_.begin(), selection_.end(), item.id);
+        const auto& style = item.style;
+        const auto fill = color(element, selected && !style.selected_fill.empty() ? style.selected_fill : style.fill);
+        const auto stroke = color(element,
+            selected && !style.selected_stroke.empty() ? style.selected_stroke : style.stroke);
+        const auto vertices = mesh.vertices.size(), indices = mesh.indices.size();
+        switch (item.shape) {
+        case CanvasShape::Rect: add_rect(mesh, space, item, fill, stroke); break;
+        case CanvasShape::RoundedRect: add_rounded_rect(mesh, space, item, fill, stroke); break;
+        case CanvasShape::Marker: add_marker(mesh, space, item, fill, stroke); break;
+        case CanvasShape::Polyline:
+        case CanvasShape::Bezier: add_line(mesh, space, item, stroke); break;
+        case CanvasShape::Text: break;
+        }
+        if (mesh.vertices.size() > canvas_max_mesh_vertices) {
+            mesh.vertices.resize(vertices);
+            mesh.indices.resize(indices);
+            stats.dropped_items += found_.size() - k;
+            if (!layer.warned)
+                Rml::Log::Message(Rml::Log::LT_WARNING, "Canvas tile exceeds the vertex limit: %s", canvas_id.c_str());
+            layer.warned = true;
+            break;
+        }
+        ++stats.items_built;
+    }
+    stats.vertices_built += mesh.vertices.size();
+    if (!mesh.vertices.empty()) tile.shapes = manager.MakeGeometry(std::move(mesh));
+}
+
+void CanvasScene::render(Rml::Element& element, const CanvasView& view, CanvasStats& stats,
+        const std::string& canvas_id) {
+    auto* context = element.GetContext();
+    if (!context) return;
+    auto& manager = context->GetRenderManager();
+    const double ratio = context->GetDensityIndependentPixelRatio();
+    if (&manager != manager_ || ratio != ratio_ || view.scale_x != scale_x_ || view.scale_y != scale_y_) {
+        drop_tiles();
+        manager_ = &manager;
+        ratio_ = ratio;
+        scale_x_ = view.scale_x;
+        scale_y_ = view.scale_y;
+    }
+    const auto size = element.GetBox().GetSize(Rml::BoxArea::Content);
+    if (layers_.empty() || !(size.x > 0) || !(size.y > 0)) return;
+    const double sx = view.scale_x * ratio, sy = view.scale_y * ratio, tile = canvas_tile_px;
+    const double left = view.origin.x * sx, top = view.origin.y * sy, margin = canvas_cull_margin * ratio;
+    if (!(std::abs(left) + size.x + margin < max_device_px) || !(std::abs(top) + size.y + margin < max_device_px))
+        return;
+    const auto first = [tile](double at) { return static_cast<std::int64_t>(std::floor(at / tile)); };
+    const auto i0 = first(left - margin), i1 = first(left + size.x + margin);
+    const auto j0 = first(top - margin), j1 = first(top + size.y + margin);
+    stats.visible_tiles = static_cast<std::size_t>((i1 - i0 + 1) * (j1 - j0 + 1));
+    // The element's own clip, narrowed to the content box, where view coordinates start.
+    const auto offset = element.GetAbsoluteOffset(Rml::BoxArea::Content);
+    const auto canvas_clip = manager.GetScissorRegion();
+    auto clip = Rml::Rectanglei::FromCorners(
+        {static_cast<int>(std::round(offset.x)), static_cast<int>(std::round(offset.y))},
+        {static_cast<int>(std::round(offset.x + size.x)), static_cast<int>(std::round(offset.y + size.y))});
+    if (canvas_clip.Valid()) clip = clip.Intersect(canvas_clip);
+    // Every tile moves by the same whole-pixel translation, rounded once, so neighbouring tiles meet exactly.
+    const double base_x = std::round(offset.x - left), base_y = std::round(offset.y - top);
+    colors_.clear();
+    std::vector<SceneLayer*> order;
+    for (auto& [name, layer] : layers_) order.push_back(&layer);
+    std::stable_sort(order.begin(), order.end(), [](const SceneLayer* a, const SceneLayer* b) {
+        return a->order < b->order;
+    });
+    for (auto* layer : order) {
+        for (auto j = j0; j <= j1; ++j)
+            for (auto i = i0; i <= i1; ++i) {
+                const auto [found, inserted] = layer->tiles.try_emplace(TileKey{i, j});
+                if (inserted) build(element, manager, *layer, found->first, found->second, stats, canvas_id);
+                const auto& geometry = found->second.shapes;
+                if (!geometry) continue;
+                const Rml::Vector2i at{static_cast<int>(base_x + static_cast<double>(i) * tile),
+                    static_cast<int>(base_y + static_cast<double>(j) * tile)};
+                const auto region = Rml::Rectanglei::FromPositionSize(at, Rml::Vector2i(static_cast<int>(tile)));
+                if (!region.Intersects(clip)) continue;
+                manager.SetScissorRegion(region.Intersect(clip));
+                geometry.Render(Rml::Vector2f(at));
+                ++stats.draws;
+            }
+        for (auto tile_entry = layer->tiles.begin(); tile_entry != layer->tiles.end();) {
+            const auto& key = tile_entry->first;
+            if (key.i < i0 - 2 || key.i > i1 + 2 || key.j < j0 - 2 || key.j > j1 + 2)
+                tile_entry = layer->tiles.erase(tile_entry);
+            else ++tile_entry;
+        }
+    }
+    manager.SetScissorRegion(canvas_clip);
+}
+
+}

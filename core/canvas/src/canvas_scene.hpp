@@ -1,0 +1,103 @@
+#pragma once
+
+#include <rmlui_visual/canvas.hpp>
+
+#include <RmlUi/Core/Colour.h>
+#include <RmlUi/Core/Geometry.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace Rml {
+class Element;
+class RenderManager;
+}
+
+namespace rmlui_visual {
+
+// A rectangle in content coordinates, edges included.
+struct ContentRect {
+    double left = 0, top = 0, right = 0, bottom = 0;
+};
+
+// A uniform grid of g x g buckets over a layer's content bounds, g = std::clamp(int(std::sqrt(n / 4.0)), 1, 256).
+// Each item is in every bucket its bounds meet, except that an item meeting more than large_item_buckets buckets
+// goes in a list every query reads, so identical or very long items cannot multiply the index.
+struct LayerIndex {
+    static constexpr std::size_t large_item_buckets = 32;
+
+    std::vector<ContentRect> bounds;
+    ContentRect extent;
+    int g = 1;
+    std::vector<std::vector<std::uint32_t>> buckets;
+    std::vector<std::uint32_t> large;
+    mutable std::vector<std::uint32_t> stamps;
+    mutable std::uint32_t stamp = 0;
+
+    void build(const std::vector<CanvasItem>& items);
+    // The items whose bounds meet r, in ascending order.
+    void query(const ContentRect& r, std::vector<std::size_t>& out) const;
+};
+
+// One tile's geometry in tile-local device pixels.
+struct Tile {
+    Rml::Geometry shapes;
+};
+
+struct TileKey {
+    std::int64_t i = 0, j = 0;
+    bool operator==(const TileKey& other) const { return i == other.i && j == other.j; }
+};
+
+struct TileKeyHash {
+    std::size_t operator()(const TileKey& key) const {
+        return std::hash<std::int64_t>()(key.i) ^ (std::hash<std::int64_t>()(key.j) * 0x9e3779b97f4a7c15ull);
+    }
+};
+
+struct SceneLayer {
+    int order = 0;
+    CanvasLayer items;
+    LayerIndex index;
+    // Item ID to position, viewing the IDs of items.
+    std::unordered_map<std::string_view, std::size_t> positions;
+    // The largest extent in dp that an item draws past its points: half a marker, a stroke's miter.
+    double extent_dp = 0;
+    bool warned = false;
+    std::unordered_map<TileKey, Tile, TileKeyHash> tiles;
+};
+
+// The layers of one canvas and their retained tiles.
+class CanvasScene {
+    std::map<std::string, SceneLayer, std::less<>> layers_;
+    std::vector<std::string> selection_;
+    // The state the built tiles belong to; a change drops them all.
+    Rml::RenderManager* manager_ = nullptr;
+    double ratio_ = 0, scale_x_ = 0, scale_y_ = 0;
+    std::unordered_map<std::string, std::optional<Rml::ColourbPremultiplied>> colors_;
+    std::vector<std::size_t> found_;
+
+    // The theme color of an ID, premultiplied, resolved once per frame; none for an empty ID or a transparent color.
+    std::optional<Rml::ColourbPremultiplied> color(Rml::Element& element, const std::string& id);
+    void drop_item_tiles(SceneLayer& layer, std::size_t position);
+    void build(Rml::Element& element, Rml::RenderManager& manager, SceneLayer& layer, TileKey key, Tile& tile,
+            CanvasStats& stats, const std::string& canvas_id);
+
+public:
+    void set_layer(std::string_view name, int order, CanvasLayer items);
+    bool remove_layer(std::string_view name);
+    void set_selection(std::vector<std::string> ids);
+    // Releases every tile's geometry, which belongs to the element's render manager.
+    void drop_tiles();
+    // Draws the visible tiles of every layer, building those that are missing.
+    void render(Rml::Element& element, const CanvasView& view, CanvasStats& stats, const std::string& canvas_id);
+};
+
+}

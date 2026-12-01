@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace Rml { class Element; }
 
@@ -26,13 +28,47 @@ struct CanvasView {
     CanvasPoint to_content(CanvasPoint view) const;
     // Multiplies the scale, clamped to the limits, keeping the content under the view coordinate in place. A product
     // that underflows to 0 clamps to the minimum and one that overflows clamps to the maximum. A factor that is not
-    // positive and finite, or a view coordinate that is not finite, changes nothing.
+    // positive and finite, a view coordinate that is not finite, or one so large that the new origin is not finite,
+    // changes nothing.
     void zoom_x_at(double view_x, double factor);
     void zoom_y_at(double view_y, double factor);
     // Moves the content by a view distance: a positive view_dx moves it right and a positive view_dy down, as a drag
     // does.
     void pan(double view_dx, double view_dy);
 };
+
+enum class CanvasShape { Rect, RoundedRect, Polyline, Bezier, Marker, Text };
+
+// Colors are VS Code color IDs such as "charts.blue", read from the element's --vscode-* variables. An empty ID draws
+// nothing. The selected colors apply while the item is selected; empty keeps the plain ones.
+struct CanvasStyle {
+    std::string fill, stroke, selected_fill, selected_stroke;
+    float stroke_dp = 1;
+};
+
+struct CanvasItem {
+    std::string id;
+    CanvasShape shape = CanvasShape::Rect;
+    // Rect, RoundedRect and Text: two opposite corners. Polyline: two or more points. Bezier: start, two controls and
+    // end. Marker: its centre.
+    std::vector<CanvasPoint> points;
+    CanvasStyle style;
+    float radius_dp = 0;
+    // Marker: the diamond's width. Text: the font size.
+    float size_dp = 0;
+    std::string text;
+    // Published as a host control, and reachable with the arrow keys, when not empty.
+    std::string accessible_name;
+    bool hit_testable = true;
+    // Asks the widget builder for a child element over the item while it is visible.
+    bool widget = false;
+};
+
+using CanvasLayer = std::shared_ptr<const std::vector<CanvasItem>>;
+
+inline constexpr std::size_t canvas_max_mesh_vertices = std::size_t(1) << 20;
+inline constexpr float canvas_cull_margin = 64; // dp
+inline constexpr float canvas_tile_px = 512;
 
 struct CanvasStats {
     std::size_t visible_tiles = 0, tiles_built = 0, items_built = 0, vertices_built = 0, draws = 0;
@@ -57,11 +93,20 @@ public:
     // stored state, and nothing draws.
     bool attached() const;
     Rml::Element* element() const;
-    // The content box in dp, as of the last layout.
+    // The content box in dp, as of the last layout; empty while the element is outside a context.
     CanvasPoint view_size() const;
     // Throws std::invalid_argument for a non-finite origin or a scale outside the limits.
     void set_view(const CanvasView& view);
     const CanvasView& view() const;
+    // Replaces a layer's items. Layers draw in ascending order, then by name; items in vector order. The same pointer
+    // again changes nothing but the order. Throws std::invalid_argument for an empty layer name, a null layer, an
+    // empty or duplicate item ID ("Duplicate canvas item ID: " + id, across all layers), a wrong point count ("Wrong
+    // point count for canvas item: " + id), a non-finite point or size, a negative size, or an unknown color ID
+    // ("Unknown color ID: " + id), and then keeps the previous items.
+    void set_layer(std::string_view layer, int order, CanvasLayer items);
+    bool remove_layer(std::string_view layer);
+    // The IDs of the selected items, which draw with their selected colors. IDs of no item are kept and ignored.
+    void set_selection(std::vector<std::string> ids);
     // The last rendered frame.
     const CanvasStats& stats() const;
 };

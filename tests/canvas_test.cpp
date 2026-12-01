@@ -4,11 +4,17 @@
 #include "check.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 using namespace rmlui_visual;
 
@@ -86,19 +92,30 @@ void zoom_ignores_invalid_input() {
         view.zoom_y_at(at, 2);
         check(same(view, start), "zoom accepted a non-finite view coordinate");
     }
-    // A finite positive factor whose product underflows to 0 or overflows to infinity clamps.
+    // A finite positive factor whose product underflows to 0 or overflows to infinity clamps. The scales start away
+    // from the limits, so a zoom that is ignored instead of clamped fails.
     CanvasView small = start;
-    small.scale_x = small.scale_y = canvas_min_scale;
+    small.scale_x = small.scale_y = 0.25;
     small.zoom_x_at(100, std::numeric_limits<double>::denorm_min());
     small.zoom_y_at(100, std::numeric_limits<double>::denorm_min());
     check(small.scale_x == canvas_min_scale && small.scale_y == canvas_min_scale && std::isfinite(small.origin.x) &&
         std::isfinite(small.origin.y), "an underflowing zoom did not clamp to the minimum");
     CanvasView large = start;
-    large.scale_x = large.scale_y = canvas_max_scale;
+    large.scale_x = large.scale_y = 2;
     large.zoom_x_at(100, 1e308);
     large.zoom_y_at(100, 1e308);
     check(large.scale_x == canvas_max_scale && large.scale_y == canvas_max_scale && std::isfinite(large.origin.x) &&
         std::isfinite(large.origin.y), "an overflowing zoom did not clamp to the maximum");
+    // A finite view coordinate whose anchor overflows (1e303 / 1e-6 is infinite) changes nothing.
+    CanvasView tiny{{10, 5}, canvas_min_scale, canvas_min_scale};
+    const auto kept = tiny;
+    tiny.zoom_x_at(1e303, 2);
+    tiny.zoom_y_at(-1e303, 0.5);
+    check(same(tiny, kept), "zoom stored a non-finite origin for a huge view coordinate");
+    // Here the anchor is finite and the new origin (1e303 / 1e-6 again) is not.
+    CanvasView unit{{10, 5}, 1, 1};
+    unit.zoom_x_at(1e303, 1e-6);
+    check(same(unit, CanvasView{{10, 5}, 1, 1}), "zoom stored a non-finite origin after zooming out");
 }
 
 void element_follows_its_box_and_ratio() {
@@ -244,6 +261,365 @@ void markup_cannot_make_a_canvas() {
     }
 }
 
+// An element kept alive outside the tree has no context, so no dp ratio and no size.
+void view_size_needs_a_context() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    canvas.element()->SetProperty("width", "300px");
+    canvas.element()->SetProperty("height", "200px");
+    h.frame();
+    check(canvas.view_size().x == 300, "the fixture canvas has no size");
+    auto loose = h.body().RemoveChild(canvas.element());
+    check(loose && !loose->GetContext() && canvas.attached(), "the fixture element is still in the context");
+    const auto size = canvas.view_size();
+    check(size.x == 0 && size.y == 0, "view_size reported a size without a context");
+    h.frame();
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+using Rgba = std::array<std::uint8_t, 4>;
+
+bool same_rgb(const Rgba& a, const Rgba& b) { return a[0] == b[0] && a[1] == b[1] && a[2] == b[2]; }
+
+Rgba pixel_at(const std::vector<std::uint8_t>& pixels, int width, int x, int y) {
+    const auto at = (static_cast<std::size_t>(y) * width + x) * 4;
+    return {pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]};
+}
+
+CanvasLayer layer_of(std::vector<CanvasItem> items) {
+    return std::make_shared<const std::vector<CanvasItem>>(std::move(items));
+}
+
+CanvasItem shape(std::string id, CanvasShape kind, std::vector<CanvasPoint> points, std::string fill,
+        std::string stroke = {}, float stroke_dp = 1) {
+    CanvasItem item;
+    item.id = std::move(id);
+    item.shape = kind;
+    item.points = std::move(points);
+    item.style.fill = std::move(fill);
+    item.style.stroke = std::move(stroke);
+    item.style.stroke_dp = stroke_dp;
+    return item;
+}
+
+CanvasItem rect(std::string id, double x0, double y0, double x1, double y1, std::string fill) {
+    return shape(std::move(id), CanvasShape::Rect, {{x0, y0}, {x1, y1}}, std::move(fill));
+}
+
+// The body fills the frame with the editor background.
+void fill_body(CanvasHarness& h) {
+    h.body().SetProperty("display", "block");
+    h.body().SetProperty("width", "100%");
+    h.body().SetProperty("height", "100%");
+    h.body().SetProperty("background-color", "var(--vscode-editor-background)");
+}
+
+// The canvas fills the frame, over a body filled with the editor background.
+void fill_frame(CanvasHarness& h, Canvas& canvas) {
+    fill_body(h);
+    canvas.element()->SetProperty("width", "100%");
+    canvas.element()->SetProperty("height", "100%");
+}
+
+std::string refusal(Canvas& canvas, std::string_view layer, std::vector<CanvasItem> items) {
+    try {
+        canvas.set_layer(layer, 0, layer_of(std::move(items)));
+    } catch (const std::invalid_argument& error) {
+        return error.what();
+    }
+    return {};
+}
+
+void bad_layers_are_refused() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, layer_of({rect("x", 10, 10, 110, 50, "charts.blue")}));
+    h.frame();
+    const auto blue = h.theme_color("charts.blue");
+    check(same_rgb(h.pixel(60, 30), blue), "the first layer did not draw");
+    check(refusal(canvas, "", {rect("y", 0, 0, 1, 1, "charts.red")}) == "Empty canvas layer name",
+        "an empty layer name was not refused");
+    check(refusal(canvas, "a", {rect("", 0, 0, 1, 1, "charts.red")}) == "Empty canvas item ID in layer: a",
+        "an empty item ID was not refused");
+    check(refusal(canvas, "b", {rect("x", 0, 0, 1, 1, "charts.red")}) == "Duplicate canvas item ID: x",
+        "an ID used by another layer was not refused");
+    check(refusal(canvas, "a", {rect("y", 0, 0, 1, 1, "charts.red"), rect("y", 0, 0, 1, 1, "charts.red")}) ==
+        "Duplicate canvas item ID: y", "an ID used twice in a layer was not refused");
+    check(refusal(canvas, "a", {shape("one", CanvasShape::Rect, {{0, 0}}, "charts.red")}) ==
+        "Wrong point count for canvas item: one", "a Rect with one point was not refused");
+    check(refusal(canvas, "a", {shape("curve", CanvasShape::Bezier, {{0, 0}, {1, 1}, {2, 2}}, {}, "charts.red")}) ==
+        "Wrong point count for canvas item: curve", "a Bezier with three points was not refused");
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    check(refusal(canvas, "a", {rect("nan", 0, nan, 1, 1, "charts.red")}) == "Non-finite value in canvas item: nan",
+        "a NaN point was not refused");
+    auto wide = shape("wide", CanvasShape::Polyline, {{0, 0}, {1, 1}}, {}, "charts.red");
+    wide.style.stroke_dp = std::numeric_limits<float>::infinity();
+    check(refusal(canvas, "a", {wide}) == "Non-finite value in canvas item: wide", "an infinite size was not refused");
+    check(refusal(canvas, "a", {rect("odd", 0, 0, 1, 1, "no.such.color")}) == "Unknown color ID: no.such.color",
+        "an unknown color ID was not refused");
+    check(canvas.remove_layer("b") == false, "remove_layer removed a layer that does not exist");
+    h.frame();
+    check(same_rgb(h.pixel(60, 30), blue), "a refused layer replaced the previous one");
+    check(canvas.remove_layer("a"), "remove_layer did not remove the layer");
+    h.frame();
+    check(same_rgb(h.pixel(60, 30), h.theme_color("editor.background")), "a removed layer still draws");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+void rect_pixels_take_the_theme_color() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, layer_of({rect("r", 10, 10, 110, 50, "charts.blue")}));
+    h.frame();
+    const auto pixels = h.pixels();
+    const auto blue = h.theme_color("charts.blue"), background = h.theme_color("editor.background");
+    check(blue[3] == 255 && !same_rgb(blue, background), "the fixture colors do not differ");
+    for (int y = 9; y <= 50; ++y)
+        for (int x = 9; x <= 110; ++x) {
+            const bool inside = x >= 10 && x < 110 && y >= 10 && y < 50;
+            check(same_rgb(pixel_at(pixels, 640, x, y), inside ? blue : background),
+                inside ? "a pixel inside the Rect is not the theme color" : "a pixel next to the Rect is drawn");
+        }
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// The canvas has padding and a border; nothing draws outside its content box (finding 6).
+void drawing_stays_inside_the_canvas() {
+    CanvasHarness h(1, 640, 400);
+    fill_body(h);
+    Canvas canvas(h.body(), "c");
+    auto& element = *canvas.element();
+    for (const auto& [name, value] : {std::pair<const char*, const char*>{"position", "absolute"}, {"left", "100px"},
+            {"top", "120px"}, {"width", "300px"}, {"height", "200px"}, {"box-sizing", "border-box"},
+            {"padding", "10px"}, {"border-width", "3px"}, {"border-color", "var(--vscode-focusBorder)"}})
+        element.SetProperty(name, value);
+    h.frame();
+    const auto before = h.pixels();
+    const double w = canvas.view_size().x, hh = canvas.view_size().y;
+    check(w == 274 && hh == 174, "the fixture canvas has the wrong content box");
+    canvas.set_layer("fill", 0, layer_of({shape("back", CanvasShape::Rect, {{-500, -500}, {w + 500, hh + 500}},
+        "charts.blue", "charts.red", 4)}));
+    auto round = shape("round", CanvasShape::RoundedRect, {{-500, -500}, {w + 500, hh + 500}}, "charts.green",
+        "charts.yellow", 3);
+    round.radius_dp = 20;
+    auto marker = shape("marker", CanvasShape::Marker, {{0, 0}}, "charts.purple");
+    marker.size_dp = 60;
+    canvas.set_layer("shapes", 1, layer_of({round,
+        shape("line", CanvasShape::Polyline, {{-500, -400}, {w + 500, hh + 500}, {-500, hh + 500}}, {},
+            "charts.yellow", 3),
+        shape("curve", CanvasShape::Bezier, {{-500, hh + 500}, {200, -900}, {300, 900}, {w + 500, -500}}, {},
+            "charts.orange", 2),
+        marker}));
+    h.frame();
+    const auto after = h.pixels();
+    const int left = 113, top = 133, right = 387, bottom = 307;
+    bool drawn = false;
+    for (int y = 0; y < 400; ++y)
+        for (int x = 0; x < 640; ++x) {
+            const bool inside = x >= left && x < right && y >= top && y < bottom;
+            const auto old = pixel_at(before, 640, x, y), now = pixel_at(after, 640, x, y);
+            if (inside) drawn = drawn || !same_rgb(old, now);
+            else check(same_rgb(old, now), x >= 100 && x < 400 && y >= 120 && y < 320 ?
+                "the canvas drew into its padding or border" : "the canvas drew outside its box");
+        }
+    check(drawn, "the canvas drew nothing inside its content box");
+    for (const auto& [x, y] : {std::pair<int, int>{left, top}, {right - 1, top}, {left, bottom - 1},
+            {right - 1, bottom - 1}})
+        check(!same_rgb(pixel_at(before, 640, x, y), pixel_at(after, 640, x, y)), "a content box corner is empty");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// A translucent RoundedRect across the tile boundary at x = 512 px has no gap and no double blend there.
+void items_cross_tile_edges_without_seams() {
+    CanvasHarness h(1, 640, 400);
+    h.workbench().set_color_customizations({{"charts.green", ThemeColor{134, 207, 134, 0.5}}});
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto round = shape("round", CanvasShape::RoundedRect, {{400, 100}, {700, 200}}, "charts.green");
+    round.radius_dp = 8;
+    canvas.set_layer("a", 0, layer_of({round}));
+    const auto background = h.theme_color("editor.background");
+    for (const double origin : {0.0, 0.3, 0.5}) {
+        canvas.set_view({{origin, 0}, 1, 1});
+        h.frame();
+        const auto pixels = h.pixels();
+        for (const int y : {110, 150, 190}) {
+            const auto seam = pixel_at(pixels, 640, 512, y);
+            check(!same_rgb(seam, background), "the RoundedRect left a gap at the tile boundary");
+            for (const int x : {508, 510, 511, 513, 514, 516})
+                check(same_rgb(pixel_at(pixels, 640, x, y), seam), "the tile boundary differs from its neighbours");
+        }
+    }
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+void feathered_edges_have_coverage_levels() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    const double angle = 30 * 3.14159265358979 / 180;
+    canvas.set_layer("a", 0, layer_of({
+        shape("line", CanvasShape::Polyline, {{100, 300}, {100 + 300 * std::cos(angle), 300 - 300 * std::sin(angle)}},
+            {}, "charts.blue", 1.5f),
+        rect("box", 420.3, 40.6, 520.7, 90.2, "charts.blue")}));
+    h.frame();
+    const auto pixels = h.pixels();
+    const auto blue = h.theme_color("charts.blue"), background = h.theme_color("editor.background");
+    std::set<Rgba> partial;
+    for (int y = 160; y < 300; ++y)
+        for (int x = 120; x < 360; ++x) {
+            const auto p = pixel_at(pixels, 640, x, y);
+            if (!same_rgb(p, blue) && !same_rgb(p, background)) partial.insert({p[0], p[1], p[2], 0});
+        }
+    check(partial.size() >= 8, "the sloped Polyline has fewer than 8 coverage levels");
+    for (int y = 30; y < 100; ++y)
+        for (int x = 410; x < 530; ++x) {
+            const auto p = pixel_at(pixels, 640, x, y);
+            check(same_rgb(p, blue) || same_rgb(p, background), "the snapped Rect has a partial pixel");
+        }
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// Rects of 16 dp on a 32 dp pitch, so none crosses a tile boundary at ratio 1.
+CanvasLayer grid_layer(const std::string& prefix, int columns, int rows) {
+    std::vector<CanvasItem> items;
+    items.reserve(static_cast<std::size_t>(columns) * rows);
+    for (int r = 0; r < rows; ++r)
+        for (int c = 0; c < columns; ++c)
+            items.push_back(rect(prefix + std::to_string(r) + "." + std::to_string(c), 32.0 * c + 8, 32.0 * r + 8,
+                32.0 * c + 24, 32.0 * r + 24, "charts.blue"));
+    return layer_of(std::move(items));
+}
+
+void pan_translates_retained_tiles() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, grid_layer("a", 40, 20));
+    canvas.set_layer("b", 1, grid_layer("b", 40, 20));
+    h.frame();
+    const auto visible = canvas.stats().visible_tiles;
+    check(visible > 0 && canvas.stats().tiles_built == 2 * visible, "the first frame did not build every tile");
+    canvas.set_view({{0.3, 0.2}, 1, 1});
+    h.frame();
+    check(canvas.stats().tiles_built == 0 && canvas.stats().vertices_built == 0 && canvas.stats().draws > 0,
+        "a pan rebuilt tiles");
+    canvas.set_view({{0.3, 0.2}, 1.5, 1});
+    h.frame();
+    check(canvas.stats().tiles_built == 2 * canvas.stats().visible_tiles, "a zoom did not rebuild the visible tiles");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+std::size_t items_built_for(CanvasHarness& h, int rows) {
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, grid_layer("a", 200, rows));
+    h.frame();
+    return canvas.stats().items_built;
+}
+
+void culling_builds_only_visible_items() {
+    CanvasHarness h(1, 640, 400);
+    // The visible tiles: the 640 x 400 content box grown by the margin, rounded out to whole tiles.
+    const double margin = canvas_cull_margin, tile = canvas_tile_px;
+    const double right = (std::floor((640 + margin) / tile) + 1) * tile;
+    const double bottom = (std::floor((400 + margin) / tile) + 1) * tile;
+    std::size_t expected = 0;
+    for (int r = 0; r < 100; ++r)
+        for (int c = 0; c < 200; ++c)
+            if (32.0 * c + 8 < right && 32.0 * r + 8 < bottom) ++expected;
+    const auto small = items_built_for(h, 100);
+    check(small > 0 && small <= expected, "culling built items outside the visible tiles");
+    check(items_built_for(h, 200) == small, "a larger layer of the same density built more items");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+std::size_t vertex_warnings(const CanvasHarness& h) {
+    return static_cast<std::size_t>(std::count_if(h.log.begin(), h.log.end(), [](const std::string& message) {
+        return message.find("Canvas tile exceeds the vertex limit") != std::string::npos;
+    }));
+}
+
+void dense_tile_stops_at_the_vertex_cap() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "dense");
+    fill_frame(h, canvas);
+    const auto dense_layer = [] {
+        std::vector<CanvasItem> items;
+        for (int i = 0; i < 20000; ++i) {
+            auto item = shape("r" + std::to_string(i), CanvasShape::RoundedRect, {{20, 20}, {120, 80}}, "charts.blue");
+            item.radius_dp = 12;
+            items.push_back(std::move(item));
+        }
+        return layer_of(std::move(items));
+    };
+    canvas.set_layer("a", 0, dense_layer());
+    h.frame();
+    const auto stats = canvas.stats();
+    check(stats.vertices_built <= canvas_max_mesh_vertices, "a tile passed the vertex cap");
+    check(stats.vertices_built > 65535, "the dense mesh did not pass 65,535 vertices");
+    check(stats.dropped_items > 0 && stats.items_built + stats.dropped_items == 20000,
+        "the items past the cap were not counted");
+    check(same_rgb(h.pixel(70, 50), h.theme_color("charts.blue")), "the dense tile did not draw what fits");
+    check(h.log.size() == 1 && vertex_warnings(h) == 1, "the cap did not log exactly one warning");
+    h.frame();
+    canvas.set_view({{0, 0}, 1.01, 1});
+    h.frame();
+    check(canvas.stats().dropped_items > 0, "a rebuilt dense tile did not count dropped items");
+    check(h.log.size() == 1, "the cap logged again without a new layer");
+    canvas.set_layer("a", 0, dense_layer());
+    h.frame();
+    check(h.log.size() == 2 && vertex_warnings(h) == 2, "a new layer did not warn again");
+}
+
+// Selecting an item rebuilds only the tiles it meets, which draw it in its selected colors.
+void selection_rebuilds_its_tiles() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto first = rect("near", 10, 10, 110, 50, "charts.blue"), second = rect("far", 540, 10, 600, 50, "charts.blue");
+    first.style.selected_fill = second.style.selected_fill = "charts.red";
+    canvas.set_layer("a", 0, layer_of({first, second}));
+    h.frame();
+    const auto blue = h.theme_color("charts.blue"), red = h.theme_color("charts.red");
+    check(same_rgb(h.pixel(60, 30), blue) && same_rgb(h.pixel(570, 30), blue), "the items did not draw");
+    canvas.set_selection({"near", "missing"});
+    h.frame();
+    check(canvas.stats().tiles_built == 1, "a selection did not rebuild exactly the tile its item meets");
+    check(same_rgb(h.pixel(60, 30), red) && same_rgb(h.pixel(570, 30), blue), "the selection did not draw");
+    canvas.set_selection({"far", "missing"});
+    h.frame();
+    check(canvas.stats().tiles_built == 2, "a changed selection did not rebuild both items' tiles");
+    check(same_rgb(h.pixel(60, 30), blue) && same_rgb(h.pixel(570, 30), red), "the new selection did not draw");
+    canvas.set_selection({"missing", "far"});
+    h.frame();
+    check(canvas.stats().tiles_built == 0, "the same selection rebuilt tiles");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// Content x = 1e7 at scale 1e6 and ratio 2 is about 2e13 device pixels from 0, past 32-bit tile indices.
+void draws_far_from_the_origin() {
+    CanvasHarness h(2, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, layer_of({rect("far", 1e7, 10, 1e7 + 50e-6, 50, "charts.blue")}));
+    canvas.set_view({{1e7 - 10e-6, 0}, 1e6, 1});
+    h.frame();
+    const auto blue = h.theme_color("charts.blue"), background = h.theme_color("editor.background");
+    check(canvas.stats().visible_tiles > 0 && canvas.stats().draws > 0, "nothing was drawn far from the origin");
+    check(same_rgb(h.pixel(21, 22), blue) && same_rgb(h.pixel(119, 98), blue), "the far Rect is not in place");
+    check(same_rgb(h.pixel(19, 60), background) && same_rgb(h.pixel(120, 60), background) &&
+        same_rgb(h.pixel(60, 19), background) && same_rgb(h.pixel(60, 100), background),
+        "the far Rect is not in place");
+    canvas.set_view({{1e7 - 10.5e-6, 0}, 1e6, 1});
+    h.frame();
+    check(canvas.stats().tiles_built == 0 && same_rgb(h.pixel(21, 60), blue) && same_rgb(h.pixel(20, 60), background),
+        "a pan far from the origin did not translate the tiles");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
 }
 
 int main() {
@@ -261,5 +637,16 @@ int main() {
         {"markup_cannot_make_a_canvas", markup_cannot_make_a_canvas},
         {"canvas_outlives_its_parent", canvas_outlives_its_parent},
         {"canvas_outlives_its_context", canvas_outlives_its_context},
+        {"view_size_needs_a_context", view_size_needs_a_context},
+        {"bad_layers_are_refused", bad_layers_are_refused},
+        {"rect_pixels_take_the_theme_color", rect_pixels_take_the_theme_color},
+        {"drawing_stays_inside_the_canvas", drawing_stays_inside_the_canvas},
+        {"items_cross_tile_edges_without_seams", items_cross_tile_edges_without_seams},
+        {"feathered_edges_have_coverage_levels", feathered_edges_have_coverage_levels},
+        {"pan_translates_retained_tiles", pan_translates_retained_tiles},
+        {"culling_builds_only_visible_items", culling_builds_only_visible_items},
+        {"dense_tile_stops_at_the_vertex_cap", dense_tile_stops_at_the_vertex_cap},
+        {"selection_rebuilds_its_tiles", selection_rebuilds_its_tiles},
+        {"draws_far_from_the_origin", draws_far_from_the_origin},
     });
 }

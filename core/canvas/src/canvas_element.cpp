@@ -12,7 +12,9 @@ CanvasElement::CanvasElement(const Rml::String& tag) : Rml::Element(tag) {
 }
 
 CanvasElement::~CanvasElement() {
-    if (owner_) owner_->element = nullptr;
+    if (!owner_) return;
+    owner_->scene.drop_tiles();
+    owner_->element = nullptr;
 }
 
 void CanvasElement::set_owner(Canvas::Impl* owner) { owner_ = owner; }

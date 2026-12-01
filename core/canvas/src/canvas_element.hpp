@@ -2,6 +2,8 @@
 
 #include <rmlui_visual/canvas.hpp>
 
+#include "canvas_scene.hpp"
+
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/EventListener.h>
 
@@ -37,6 +39,7 @@ struct Canvas::Impl {
     CanvasElement* element = nullptr;
     CanvasView view;
     CanvasStats stats;
+    CanvasScene scene;
 
     void render();
 };

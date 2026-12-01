@@ -16,12 +16,15 @@ namespace {
 bool valid_scale(double scale) { return scale >= canvas_min_scale && scale <= canvas_max_scale; }
 
 // The new origin keeps the content at the view coordinate in place. A product that underflows to 0 or overflows to
-// infinity clamps like any other.
+// infinity clamps like any other. A view coordinate so large that the origin would not be finite changes nothing.
 void zoom_axis(double& origin, double& scale, double view, double factor) {
     if (!std::isfinite(view) || !std::isfinite(factor) || !(factor > 0)) return;
     const auto anchor = view / scale + origin;
-    scale = std::clamp(scale * factor, canvas_min_scale, canvas_max_scale);
-    origin = anchor - view / scale;
+    const auto next_scale = std::clamp(scale * factor, canvas_min_scale, canvas_max_scale);
+    const auto next_origin = anchor - view / next_scale;
+    if (!std::isfinite(anchor) || !std::isfinite(next_origin)) return;
+    scale = next_scale;
+    origin = next_origin;
 }
 
 }
@@ -43,7 +46,10 @@ void CanvasView::pan(double view_dx, double view_dy) {
     origin.y -= view_dy / scale_y;
 }
 
-void Canvas::Impl::render() { stats = {}; }
+void Canvas::Impl::render() {
+    stats = {};
+    if (element) scene.render(*element, view, stats, id);
+}
 
 Canvas::Canvas(Rml::Element& parent, std::string id) : impl_(std::make_unique<Impl>()) {
     if (id.empty()) throw std::invalid_argument("Empty canvas ID");
@@ -57,6 +63,7 @@ Canvas::Canvas(Rml::Element& parent, std::string id) : impl_(std::make_unique<Im
 Canvas::~Canvas() {
     auto* element = impl_->element;
     if (!element) return;
+    impl_->scene.drop_tiles();
     element->set_owner(nullptr);
     if (auto* parent = element->GetParentNode()) parent->RemoveChild(element);
 }
@@ -68,9 +75,10 @@ Rml::Element* Canvas::element() const { return impl_->element; }
 CanvasPoint Canvas::view_size() const {
     if (!impl_->element) return {};
     auto& element = *impl_->element;
-    const auto size = element.GetBox().GetSize(Rml::BoxArea::Content);
     const auto* context = element.GetContext();
-    const double ratio = context ? context->GetDensityIndependentPixelRatio() : 1;
+    if (!context) return {};
+    const auto size = element.GetBox().GetSize(Rml::BoxArea::Content);
+    const double ratio = context->GetDensityIndependentPixelRatio();
     return {size.x / ratio, size.y / ratio};
 }
 
@@ -83,6 +91,14 @@ void Canvas::set_view(const CanvasView& view) {
 }
 
 const CanvasView& Canvas::view() const { return impl_->view; }
+
+void Canvas::set_layer(std::string_view layer, int order, CanvasLayer items) {
+    impl_->scene.set_layer(layer, order, std::move(items));
+}
+
+bool Canvas::remove_layer(std::string_view layer) { return impl_->scene.remove_layer(layer); }
+
+void Canvas::set_selection(std::vector<std::string> ids) { impl_->scene.set_selection(std::move(ids)); }
 
 const CanvasStats& Canvas::stats() const { return impl_->stats; }
 
