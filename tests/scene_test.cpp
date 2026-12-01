@@ -808,6 +808,40 @@ void operators_act_on_hidden_objects() {
         "undo did not restore seq-1 and its hidden descendants");
 }
 
+void deleting_an_animated_cube_undoes_whole() {
+    Fixture f;
+    f.add(1);
+    f.document.apply(Change().create("seq", "sequence").create_child("seq", "chan", "channel",
+        {{"target", Ref{"cube-1"}}}));                // setup outside undo, as Fixture::add clears undo
+    f.selection.select("cube-1");
+    check(bool(f.operators.run(delete_object_operator)), "Delete refused an animated cube");
+    check(!f.document.contains("chan"), "the channel outlived its cube");
+    check(f.undo.undo() && f.document.referrers("cube-1").size() == 1, "undo");
+    check(f.undo.redo() && f.undo.undo() && f.document.contains("chan"), "redo then undo");
+}
+
+// A hidden referrer of a hidden descendant goes with the deleted parent in one step, wherever it sits, and a selected
+// referrer leaves the selection.
+void delete_takes_the_referrers_of_hidden_descendants() {
+    ObjectTypes types;
+    Fixture f(true, nullptr, true, &types);
+    types.add("key", {"Key", false});
+    types.add("channel", {"Channel", false});
+    f.add(2);
+    f.document.apply(Change().create_child("cube-1", "key-1", "key").create("seq", "sequence")
+        .create_child("seq", "chan", "channel", {{"target", Ref{"key-1"}}})
+        .create_child("cube-2", "pin", "key", {{"on", Ref{"chan"}}}));
+    f.selection.select("pin");
+    const OperatorParams cube{{"object", std::string("cube-1")}};
+    check(f.operators.poll(delete_object_operator, cube) && f.operators.run(delete_object_operator, cube),
+        "Delete refused cube-1");
+    check(f.document.objects() == Objects({"cube-2", "seq"}) && f.selection.empty(),
+        "Delete did not take the channel and the key that refers to it");
+    check(f.undo.undo() && !f.undo.can_undo() &&
+        f.document.objects() == Objects({"cube-1", "key-1", "cube-2", "pin", "seq", "chan"}),
+        "one undo did not restore everything");
+}
+
 }
 
 int main() {
@@ -849,5 +883,7 @@ int main() {
         {"select_all_selects_shown_objects", select_all_selects_shown_objects},
         {"the_scene_registers_cubes_while_attached", the_scene_registers_cubes_while_attached},
         {"operators_act_on_hidden_objects", operators_act_on_hidden_objects},
+        {"deleting_an_animated_cube_undoes_whole", deleting_an_animated_cube_undoes_whole},
+        {"delete_takes_the_referrers_of_hidden_descendants", delete_takes_the_referrers_of_hidden_descendants},
     });
 }

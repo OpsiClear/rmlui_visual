@@ -53,8 +53,9 @@ Matrix4 parent_world_matrix(const Document& document, std::string_view object);
 // Ctrl+drag follow it. Set Color does not, because a child does not inherit its parent's color.
 //   object.add            Creates cube-N, with the smallest unused N >= 1, named "Cube N", with an identity
 //                         transform and default_object_color. A "name" parameter overrides the name.
-//   object.delete         Removes the targets with their descendants in one change. Disabled with "Select an
-//                         object to delete." without a target.
+//   object.delete         Removes the targets with their descendants and, through remove_with_referrers(), every
+//                         object that refers to a removed one, in one change. Disabled with "Select an object to
+//                         delete." without a target.
 //   object.set_transform  Parameters "object", "transform" (Transform) and an optional "gesture" (int64).
 //                         Disabled without a transform, and with "A transform must hold finite numbers." for a
 //                         transform holding NaN or an infinity. Commits that share a gesture merge into one undo

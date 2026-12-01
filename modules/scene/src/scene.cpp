@@ -381,13 +381,11 @@ void SceneModule::attach(ModuleContext& context) {
             "Adds a cube named after its ID with an identity transform, or with the given name.",
             {parameter("name", "The new cube's name.", ParameterType::String)}, add_cube);
         add({delete_object_operator, text("Delete Object"), category, "", "", {{"palette", 1, 1}}},
-            "Deletes objects together with their descendants as one undo step.",
+            "Deletes objects together with their descendants and the objects that refer to them as one undo step.",
             {parameter("object", "The object to delete; when omitted, the operator deletes the selected objects, or "
                 "the context item alone when that item is not selected.", ParameterType::String)},
             [&selection](const Document& document, const OperatorParams& params, const ActionContext& run) {
-                Change change;
-                for (const auto& object : deletions(document, params, run, selection)) change.remove(object);
-                return change;
+                return remove_with_referrers(document, deletions(document, params, run, selection));
             },
             [&selection, text, memo = std::make_shared<PollMemo>()](const Document& document,
                     const OperatorParams& params, const ActionContext& run) {

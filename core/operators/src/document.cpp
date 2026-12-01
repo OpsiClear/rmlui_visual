@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <map>
@@ -702,5 +703,50 @@ std::size_t Document::subscribe(std::function<void(const DocumentChange&)> liste
 }
 
 void Document::unsubscribe(std::size_t token) const { listeners_.erase(token); }
+
+// Each object taken out, first the IDs and then the referrers, walks its subtree once, and the referrers of that
+// subtree that are not out yet are taken out after it. An object walked before, whose subtree is already out, is
+// carried by the object whose walk reaches it, so only the objects nothing carries are removed by name. Every object
+// is walked once and every reference followed once, so the cost is what the change removes.
+Change remove_with_referrers(const Document& document, const std::vector<std::string>& ids) {
+    std::deque<std::string> order;
+    std::unordered_set<std::string> queued, removed, carried;
+    for (const auto& id : ids)
+        if (document.contains(id) && queued.insert(id).second) order.push_back(id);
+    const auto given = order.size();
+    std::vector<std::string_view> stack, walked;
+    for (std::size_t next = 0; next < order.size(); ++next) {
+        const auto& top = order[next];
+        if (removed.count(top)) continue;
+        walked.clear();
+        stack.assign(1, top);
+        while (!stack.empty()) {
+            const auto at = stack.back();
+            stack.pop_back();
+            if (!removed.emplace(at).second) {
+                carried.emplace(at);
+                continue;
+            }
+            if (at != top) carried.emplace(at);
+            walked.push_back(at);
+            for (const auto& child : document.children(at)) stack.push_back(child);
+        }
+        for (const auto object : walked) {
+            auto referrers = document.referrers(object);
+            std::sort(referrers.begin(), referrers.end(), [](const Referrer& left, const Referrer& right) {
+                return std::tie(left.object, left.property) < std::tie(right.object, right.property);
+            });
+            for (auto& referrer : referrers)
+                if (!removed.count(referrer.object) && queued.insert(referrer.object).second)
+                    order.push_back(std::move(referrer.object));
+        }
+    }
+    Change change;
+    for (std::size_t i = given; i < order.size(); ++i)
+        if (!carried.count(order[i])) change.remove(order[i]);
+    for (std::size_t i = 0; i < given; ++i)
+        if (!carried.count(order[i])) change.remove(order[i]);
+    return change;
+}
 
 }

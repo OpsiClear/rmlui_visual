@@ -227,4 +227,8 @@ public:
     std::size_t listener_count() const { return listeners_.size(); }
 };
 
+// Removes the objects and every object that refers to one of them, transitively, in one change. A referrer that
+// is a descendant of a removed object is left to the cascade. Unknown IDs are skipped.
+Change remove_with_referrers(const Document& document, const std::vector<std::string>& ids);
+
 }

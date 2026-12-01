@@ -11,6 +11,7 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -1433,6 +1434,132 @@ int main() {
                 });
             };
             check(cost(40000) / cost(5000) < 3, "removing a referenced object scans the document");
+        }},
+        {"remove_with_referrers_takes_chains", [] {
+            Document document;
+            document.apply(Change().create("a", "x").create("b", "x", {{"to", Ref{"a"}}})
+                .create("c", "x", {{"to", Ref{"b"}}}).create("g", "x").create_child("g", "d", "x", {{"to", Ref{"a"}}}));
+            document.apply(remove_with_referrers(document, {"a"}));
+            check(document.objects() == std::vector<std::string>{"g"}, "a chain or a child referrer was left");
+        }},
+        {"remove_with_referrers_orders_its_removals", [] {
+            // b and d refer to a and c to b; e refers to g's child f, and g's child h to g.
+            Document document;
+            document.apply(Change().create("a", "x").create("d", "x", {{"to", Ref{"a"}}})
+                .create("b", "x", {{"to", Ref{"a"}}}).create("c", "x", {{"to", Ref{"b"}}}).create("g", "x")
+                .create_child("g", "f", "x").create_child("g", "h", "x", {{"to", Ref{"g"}}})
+                .create("e", "x", {{"to", Ref{"f"}}}).create("k", "x"));
+            const auto before = exact_state(document);
+            check(remove_with_referrers(document, {"zz"}).empty(), "an unknown ID removed something");
+            const auto change = remove_with_referrers(document, {"zz", "g", "a", "f", "a"});
+            std::vector<std::string> removed;
+            for (const auto& edit : change.edits()) {
+                check(edit.kind == Change::Kind::Remove, "the change does more than remove");
+                removed.push_back(edit.id);
+            }
+            // The referrers in discovery order, each target's sorted by object, then the IDs given, without the
+            // unknown one, the repeat and the descendant that g's removal carries.
+            check(removed == std::vector<std::string>{"e", "b", "d", "c", "g", "a"}, "the removals' order");
+            auto undo = document.apply(change);
+            check(document.objects() == std::vector<std::string>{"k"} && index_is_whole(document, {"a", "g"}),
+                "the removal left an object or a reference");
+            document.apply(undo);
+            check(exact_state(document) == before && index_is_whole(document), "undo did not restore everything");
+        }},
+        {"remove_with_referrers_ends_on_cycles", [] {
+            // p refers to its child q, q to p and to itself, and r to q.
+            Document document;
+            document.apply(Change().create("p", "x", {{"to", Ref{"q"}}})
+                .create_child("p", "q", "x", {{"to", Ref{"p"}}, {"self", Ref{"q"}}})
+                .create("r", "x", {{"to", Ref{"q"}}}).create("s", "x"));
+            const auto change = remove_with_referrers(document, {"q"});
+            // q is not removed by name, because the removal of its parent p carries it.
+            check(change.edits().size() == 2 && change.edits()[0].id == "p" && change.edits()[1].id == "r",
+                "an ancestor that refers to the target is not removed alone");
+            document.apply(change);
+            check(document.objects() == std::vector<std::string>{"s"} && index_is_whole(document, {"p", "q"}),
+                "the cycle was not removed whole");
+        }},
+        {"remove_with_referrers_removes_the_smallest_closed_set", [] {
+            // Against a fixed point: the subtrees of the IDs, grown by the subtree of every object with a Ref into
+            // them until nothing changes.
+            std::mt19937 random(1);
+            for (int round = 0; round < 300; ++round) {
+                Document document = random_reference_forest(random, 30);
+                const auto before = exact_state(document);
+                std::vector<std::string> ids;
+                for (int i = 1 + int(random() % 3); i > 0; --i) ids.push_back(numbered(int(random() % 32)));
+                std::set<std::string> gone;
+                const auto take = [&](const std::string& id) {
+                    std::vector<std::string> stack{id};
+                    while (!stack.empty()) {
+                        auto at = std::move(stack.back());
+                        stack.pop_back();
+                        for (const auto& child : document.children(at)) stack.push_back(child);
+                        gone.insert(std::move(at));
+                    }
+                };
+                for (const auto& id : ids)
+                    if (document.contains(id)) take(id);
+                for (bool grew = true; grew;) {
+                    grew = false;
+                    for (const auto& object : document.preorder()) {
+                        if (gone.count(object)) continue;
+                        for (const auto& entry : document.properties(object)) {
+                            const auto* ref = std::get_if<Ref>(&entry.second);
+                            if (ref && gone.count(ref->id)) {
+                                take(object);
+                                grew = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                std::vector<std::string> kept;
+                for (const auto& object : document.preorder())
+                    if (!gone.count(object)) kept.push_back(object);
+                const auto change = remove_with_referrers(document, ids);
+                std::set<std::string> named;
+                for (const auto& edit : change.edits())
+                    check(edit.kind == Change::Kind::Remove && named.insert(edit.id).second,
+                        "an object is removed twice");
+                const auto undo = document.apply(change);
+                check(document.objects() == kept && index_is_whole(document), "the removal is not the closed set");
+                document.apply(undo);
+                check(exact_state(document) == before, "undo did not restore the forest");
+            }
+        }},
+        {"remove_with_referrers_costs_what_it_removes", [] {
+            // The same removal, a target with 10 referrers, among n and 8n other objects: about the same cost, where
+            // a scan of the document costs about 8 times as much.
+            const auto among = [](int n) {
+                Document document;
+                Change make;
+                make.create("hub", "x");
+                for (int i = 0; i < 10; ++i) make.create("r" + std::to_string(i), "x", {{"to", Ref{"hub"}}});
+                for (int i = 0; i < n; ++i) make.create(numbered(i), "x", {{"to", Ref{numbered(n - 1 - i)}}});
+                document.apply(make);
+                return fastest([] {}, [&] {
+                    for (int i = 0; i < 2000; ++i) remove_with_referrers(document, {"hub"});
+                });
+            };
+            check(among(40000) / among(5000) < 3, "remove_with_referrers scans the document");
+            // A chain of n and 4n objects, each referring to the one before: about 4 times the cost when linear, and
+            // about 16 when each step rescans what it removed.
+            const auto chain = [](int n) {
+                Document document;
+                Change make;
+                make.create(numbered(0), "x");
+                for (int i = 1; i < n; ++i) make.create(numbered(i), "x", {{"to", Ref{numbered(i - 1)}}});
+                document.apply(make);
+                std::size_t size = 0;
+                const auto cost = fastest([] {}, [&] {
+                    size = remove_with_referrers(document, {numbered(0)}).edits().size();
+                });
+                check(size == static_cast<std::size_t>(n), "the chain was not removed whole");
+                return cost;
+            };
+            check(chain(80000) / chain(20000) < 8, "remove_with_referrers is not linear");
         }},
     });
 }
