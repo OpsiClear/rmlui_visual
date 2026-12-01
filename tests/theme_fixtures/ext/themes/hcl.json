@@ -1,0 +1,8 @@
+{
+    "name": "HC Light",
+    "type": "hcLight",
+    "colors": {
+        "sideBar.background": "#ffffff",
+        "contrastBorder": "#0f4a85"
+    }
+}

@@ -1,0 +1,7 @@
+{
+    // Included by dark.json, which overrides the side bar.
+    "colors": {
+        "editor.background": "#101820",
+        "sideBar.background": "#ff0000"
+    }
+}

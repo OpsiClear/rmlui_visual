@@ -1,0 +1,8 @@
+{
+    "name": "HC Dark",
+    "type": "hc",
+    "colors": {
+        "sideBar.background": "#000000",
+        "contrastBorder": "#6fc3df"
+    }
+}

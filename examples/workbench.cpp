@@ -416,6 +416,49 @@ Pixel toolbar_pixel(Workbench& workbench, const Frame& frame, const std::vector<
     return read_pixel(frame, 880, reset.y + reset.height * .5f);
 }
 
+// Loads a theme that an unpacked VS Code extension contributes: the one whose ID is given, or the first. Prints the
+// extension's or the file's error and the file's diagnostics.
+std::optional<ColorTheme> load_theme_folder(const std::filesystem::path& folder, std::string_view id) {
+    const auto extension = read_theme_extension(folder);
+    if (!extension.error.empty()) {
+        std::fprintf(stderr, "%s\n", extension.error.c_str());
+        return std::nullopt;
+    }
+    const auto found = std::find_if(extension.themes.begin(), extension.themes.end(),
+        [&](const ThemeContribution& theme) { return id.empty() || theme.id == id; });
+    if (found == extension.themes.end()) {
+        std::fprintf(stderr, "The extension contributes no theme with the ID \"%.*s\".\n", int(id.size()), id.data());
+        return std::nullopt;
+    }
+    auto load = load_color_theme(found->file, found->type, found->label);
+    for (const auto& diagnostic : load.diagnostics) std::fprintf(stderr, "%s\n", diagnostic.c_str());
+    if (!load.theme) std::fprintf(stderr, "%s\n", load.error.c_str());
+    return std::move(load.theme);
+}
+
+// A theme read from an extension folder recolors the side bar. In --check mode the folder is the test fixture
+// extension, or the one --theme names.
+void verify_theme_folder(GLFWwindow* window, const std::vector<unsigned char>& font,
+        const std::filesystem::path& folder, std::string_view id) {
+    auto options = check_options(font);
+    const std::vector<ControlState> states(options.controls.size());
+    Workbench workbench(window, std::move(options));
+    const Frame frame{900, 600};
+    const auto builtin = toolbar_pixel(workbench, frame, states);
+    auto loaded = load_theme_folder(folder, id);
+    check(loaded.has_value(), "The theme extension folder did not load");
+    const auto found = loaded->colors.find("sideBar.background");
+    check(found != loaded->colors.end(), "The theme extension's theme has no side bar color");
+    const auto side_bar = found->second;
+    workbench.set_color_theme(std::make_shared<const ColorTheme>(std::move(*loaded)));
+    const auto pixel = toolbar_pixel(workbench, frame, states);
+    check(!close_to(builtin, rgb(side_bar)) && close_to(pixel, rgb(side_bar)) &&
+        workbench.theme_color("sideBar.background") == side_bar,
+        "A theme loaded from an extension folder did not recolor the side bar");
+    check_no_messages();
+    std::puts("A theme loaded from an extension folder recolored the side bar");
+}
+
 // The six classes a theme type sets on a document body, in a fixed order.
 std::string theme_classes(Rml::Element* body) {
     std::string classes;
@@ -3471,11 +3514,13 @@ struct Events {
     bool alt_alone = false, menu_bar = false;
 };
 
-void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify_only) {
+void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify_only,
+        std::shared_ptr<const ColorTheme> theme) {
     auto options = verify_only ? check_options(font) : sample_options(font);
     // The interactive example draws VS Code's title bar in place of the native caption.
     if (!verify_only) options.title_bar = TitleBar::Custom;
     Workbench workbench(window, std::move(options));
+    if (!verify_only) workbench.set_color_theme(std::move(theme));
     std::vector<ControlState> states = {
         {"Explorer", true, true}, {"Find"}, {"Switch appearance"}, {"Toggle details"}, {"Reset layout"}, {"Inspector"}
     };
@@ -3644,12 +3689,31 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
 }
 
 int main(int argc, char** argv) {
-    if (argc < 2 || argc > 3 || (argc == 3 && std::string_view(argv[2]) != "--check")) {
-        std::fprintf(stderr, "Usage: rmlui_visual_example font-file [--check]\n");
+    bool verify = false, usage = argc < 2;
+    std::filesystem::path theme_folder;
+    std::string theme_id;
+    for (int i = 2; i < argc && !usage; ++i) {
+        const std::string_view argument = argv[i];
+        if (argument == "--check") verify = true;
+        else if (argument == "--theme" && i + 1 < argc) theme_folder = std::filesystem::u8path(argv[++i]);
+        else if (argument == "--theme-id" && i + 1 < argc) theme_id = argv[++i];
+        else usage = true;
+    }
+#ifdef RMLUI_VISUAL_THEME_FIXTURE
+    // The check reads the test fixture extension unless --theme names another folder.
+    if (verify && theme_folder.empty()) theme_folder = std::filesystem::u8path(RMLUI_VISUAL_THEME_FIXTURE);
+#endif
+    if (usage || (!theme_id.empty() && theme_folder.empty())) {
+        std::fprintf(stderr, "Usage: rmlui_visual_example font-file [--check] [--theme folder [--theme-id id]]\n");
         return 2;
     }
-    const bool verify = argc == 3;
     try {
+        std::shared_ptr<const ColorTheme> theme;
+        if (!verify && !theme_folder.empty()) {
+            auto loaded = load_theme_folder(theme_folder, theme_id);
+            check(loaded.has_value(), "The --theme folder did not load a theme");
+            theme = std::make_shared<const ColorTheme>(std::move(*loaded));
+        }
         std::ifstream input(std::filesystem::u8path(argv[1]), std::ios::binary);
         const std::vector<unsigned char> font{std::istreambuf_iterator<char>(input), {}};
         check(!font.empty(), "Supply a readable TTF or OTF font file");
@@ -3668,11 +3732,13 @@ int main(int argc, char** argv) {
         check(bool(window), "Cannot create an OpenGL window");
         glfwMakeContextCurrent(window.get());
         glfwSwapInterval(1);
-        run(window.get(), font, verify);
+        run(window.get(), font, verify, std::move(theme));
         if (verify) {
             verify_editor_context(window.get(), font);
             verify_token_override(window.get(), font);
             verify_color_themes(window.get(), font);
+            check(!theme_folder.empty(), "The check needs a theme extension folder: pass --theme");
+            verify_theme_folder(window.get(), font, theme_folder, theme_id);
             verify_activity_badges(window.get(), font);
             verify_states(window.get(), font);
             verify_part_colors(window.get(), font);

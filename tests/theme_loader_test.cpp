@@ -57,5 +57,19 @@ int main(int argc, char** argv) {
             const auto missing = read_theme_extension(fixtures / "nope");
             check(!missing.error.empty(), "missing folder errors");
         }},
+        {"theme_extension_loads_every_contribution", [] {
+            const auto ext = read_theme_extension(fixtures / "ext");
+            check(ext.error.empty() && ext.themes.size() == 5, "the fixture extension lists five themes");
+            const char* const side_bars[] = {"#f3e9dc", "#1b2a3a", "#000000", "#ffffff", "#2d1b3a"};
+            for (size_t i = 0; i < ext.themes.size(); ++i) {
+                const auto& contribution = ext.themes[i];
+                const auto load = load_color_theme(contribution.file, contribution.type, contribution.label);
+                check(load.theme && load.error.empty() && load.diagnostics.empty(), "a contribution did not load");
+                check(load.theme->label == contribution.label && load.theme->type == contribution.type,
+                    "a contribution's theme lost its label or type");
+                check(load.theme->colors.at("sideBar.background") == *parse_theme_color(side_bars[i]),
+                    "a contribution's theme has the wrong side bar color");
+            }
+        }},
     });
 }
