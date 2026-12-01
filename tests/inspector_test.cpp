@@ -4,6 +4,7 @@
 #include <rmlui_visual/scene.hpp>
 
 #include "check.hpp"
+#include "cost.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -609,10 +610,8 @@ void driven_routing_covers_the_spatial_objects() {
 }
 
 // Properties refreshes after every time change while the time plays, so a refresh costs what the selected objects
-// hold, not the document: one selected cube among n and among 8n objects, constant against linear, a bound of 3. The
-// sizes take turns, so both see the same machine; each keeps its fastest of five runs.
+// hold, not the document: one selected cube among n and among 8n objects, constant against linear.
 void fields_cost_what_the_selection_holds() {
-    using Seconds = std::chrono::duration<double>;
     struct Setup {
         Fixture f;
         std::int64_t time = 0;
@@ -637,13 +636,14 @@ void fields_cost_what_the_selection_holds() {
     };
     constexpr int n = 2000, refreshes = 5000;
     auto small = std::make_unique<Setup>(n), large = std::make_unique<Setup>(8 * n);
-    auto fast_small = small->run(refreshes), fast_large = large->run(refreshes);
-    for (int i = 0; i < 4; ++i) {
-        fast_small = std::min(fast_small, small->run(refreshes));
-        fast_large = std::min(fast_large, large->run(refreshes));
-    }
-    check(fast_small.count() >= 0.002, "the small run is too short to time");
-    check(fast_large / fast_small < 3, "a refresh grows with the document");
+    auto fastest_small = Seconds::max();
+    const bool constant = constant_cost([&] {
+        const auto taken = small->run(refreshes);
+        fastest_small = std::min(fastest_small, taken);
+        return taken;
+    }, [&] { return large->run(refreshes); });
+    check(fastest_small.count() >= 0.002, "the small run is too short to time");
+    check(constant, "a refresh grows with the document");
 }
 
 using Objects = std::vector<std::string>;
