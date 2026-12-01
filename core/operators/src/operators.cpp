@@ -5,10 +5,14 @@
 #include <set>
 #include <stdexcept>
 #include <utility>
+#include <variant>
 
 namespace rmlui_visual {
 
 namespace {
+
+static_assert(std::variant_size_v<DocumentValue> == 7,
+    "A new DocumentValue alternative needs a ParameterType value and a case in has_type");
 
 bool has_type(ParameterType type, const DocumentValue& value) {
     switch (type) {
@@ -115,6 +119,8 @@ void OperatorRegistry::add(OperatorDefinition definition, Execute execute, Poll 
             throw std::invalid_argument("Initial value of the wrong type: " + id + " " + name);
         if (parameter.initial && !is_choice(parameter, *parameter.initial))
             throw std::invalid_argument("Initial value outside the choices: " + id + " " + name);
+        if (parameter.initial && parameter.required)
+            throw std::invalid_argument("Required parameter with an initial value: " + id + " " + name);
     }
     OperatorDescription description;
     description.description = std::move(definition.description);
@@ -172,10 +178,10 @@ OperatorResult OperatorRegistry::run(std::string_view id, const OperatorParams& 
     if (change.empty()) return result;
     undo_.commit(entry->title, change, entry->merge_key ? entry->merge_key(filled, context) : std::string());
     // A change can create an ID and remove it again, so only the IDs that remain count as created.
+    std::set<std::string_view> listed;
     for (const auto& edit : change.edits()) {
         if (edit.kind != Change::Kind::Create || !document_.contains(edit.id)) continue;
-        if (std::find(result.created.begin(), result.created.end(), edit.id) == result.created.end())
-            result.created.push_back(edit.id);
+        if (listed.insert(edit.id).second) result.created.push_back(edit.id);
     }
     return result;
 }
@@ -183,5 +189,17 @@ OperatorResult OperatorRegistry::run(std::string_view id, const OperatorParams& 
 void OperatorRegistry::begin_group(std::string label) { undo_.begin_group(std::move(label)); }
 
 void OperatorRegistry::end_group() { undo_.end_group(); }
+
+OperatorGroup::OperatorGroup(OperatorRegistry& operators, std::string label) : operators_(operators) {
+    operators_.begin_group(std::move(label));
+}
+
+OperatorGroup::~OperatorGroup() {
+    // Only an unbalanced end_group() inside the scope makes this throw, and that call already closed the group.
+    try {
+        operators_.end_group();
+    } catch (const std::logic_error&) {
+    }
+}
 
 }
