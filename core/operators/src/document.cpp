@@ -452,7 +452,8 @@ void Document::validate(const Change& change) const {
                 if (target && !exists_at_end(*target)) throw dangling(object, property);
         }
     // A removed target leaves no stored Ref behind: each referrer is gone, created anew or rewritten. The refusal
-    // names the smallest dangling referrer, so it does not depend on the order of the index.
+    // names the smallest dangling referrer among the stored referrers, so it does not depend on the order of the
+    // index. A Ref the change writes is judged above and may be named first.
     const Referrer* first = nullptr;
     for (const auto& id : removed_targets) {
         if (exists_at_end(id)) continue;

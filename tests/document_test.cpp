@@ -341,6 +341,16 @@ std::vector<std::string> reference_ids(int count) {
     return ids;
 }
 
+// One Set of a "to" or "on" property of a random reference forest's object: a Ref to one of its objects, or a
+// number.
+Change random_set(std::mt19937& random, int count) {
+    const auto object = numbered(int(random() % count));
+    const std::string property = random() % 3 ? "to" : "on";
+    const auto pick = random() % 4;
+    const auto target = numbered(int(random() % count));
+    return Change().set(object, property, pick ? DocumentValue(Ref{target}) : DocumentValue(1.0));
+}
+
 // One to six random edits of a random reference forest, which may be refused or leave a dangling reference.
 Change random_reference_change(std::mt19937& random, int count) {
     const auto existing = [&] { return numbered(int(random() % count)); };
@@ -1255,8 +1265,20 @@ int main() {
         {"references_stay_whole_through_random_undo_steps", [] {
             // Two or three random valid changes committed as separate steps, merged by one key or in one group,
             // then undone, redone and undone again; each undo and redo reaches the state its step started from.
+            // Merged rounds where two consecutive commits only set and unset, one of them a Ref, so a coalesced
+            // slot holds a Ref.
             std::mt19937 random(1);
-            int separate = 0, merged = 0, grouped = 0;
+            int separate = 0, merged = 0, grouped = 0, coalesced_refs = 0;
+            const auto sets_only = [](const Change& change) {
+                return std::all_of(change.edits().begin(), change.edits().end(), [](const Change::Edit& edit) {
+                    return edit.kind == Change::Kind::Set || edit.kind == Change::Kind::Unset;
+                });
+            };
+            const auto sets_ref = [](const Change& change) {
+                return std::any_of(change.edits().begin(), change.edits().end(), [](const Change::Edit& edit) {
+                    return edit.kind == Change::Kind::Set && std::holds_alternative<Ref>(edit.value);
+                });
+            };
             for (int round = 0; round < 300; ++round) {
                 const int count = 8 + round % 24;
                 Document document(random_reference_forest(random, count));
@@ -1266,10 +1288,14 @@ int main() {
                 std::vector<ExactState> checkpoints{exact_state(document)};
                 if (mode == 2) undo.begin_group("Group");
                 const int commits = 2 + int(random() % 2);
+                std::optional<Change> previous;
+                bool coalesced_ref = false;
                 for (int k = 0; k < commits; ++k) {
                     std::optional<Change> valid;
                     for (int attempt = 0; attempt < 1000 && !valid; ++attempt) {
-                        auto change = random_reference_change(random, count);
+                        // Merged rounds favor a single Set, often of a Ref, so their commits coalesce.
+                        auto change = mode == 1 && random() % 2 ? random_set(random, count) :
+                            random_reference_change(random, count);
                         Document probe(document);
                         try {
                             probe.apply(change);
@@ -1284,9 +1310,14 @@ int main() {
                     if (undo.state() == state) continue;
                     if (mode == 0 || checkpoints.size() == 1) checkpoints.push_back(exact_state(document));
                     else checkpoints.back() = exact_state(document);
+                    if (mode == 1 && previous && sets_only(*previous) && sets_only(*valid) &&
+                            (sets_ref(*previous) || sets_ref(*valid)))
+                        coalesced_ref = true;
+                    previous = std::move(valid);
                 }
                 if (mode == 2) undo.end_group();
                 (mode == 0 ? separate : mode == 1 ? merged : grouped) += checkpoints.size() > 1;
+                coalesced_refs += coalesced_ref;
                 const auto steps = checkpoints.size() - 1;
                 for (int pass = 0; pass < 3; ++pass) {
                     const bool undoing = pass != 1;
@@ -1301,6 +1332,8 @@ int main() {
                 }
             }
             check(separate > 50 && merged > 50 && grouped > 50, "too few rounds changed the document");
+            check(coalesced_refs > 10, ("only " + std::to_string(coalesced_refs) +
+                " merged rounds coalesced a Ref").c_str());
         }},
         {"a_refusal_names_the_smallest_dangling_referrer", [] {
             // Whatever order the referrers were created in, and after undo and redo rebuild the index.
