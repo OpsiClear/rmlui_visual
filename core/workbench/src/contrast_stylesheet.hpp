@@ -23,6 +23,11 @@ body.contrast .workbench-view-header button.view-close.active-tab {
     border-top-color: var(--vscode-contrastActiveBorder); border-right-color: var(--vscode-contrastActiveBorder);
     border-bottom-color: var(--vscode-contrastActiveBorder);
 }
+/* High contrast gives focus, hover, selection and checks one color, so keyboard focus draws at the indicator width. */
+body.contrast.keyboard-navigation button:focus,
+body.contrast.keyboard-navigation .workbench-collection .collection-status:focus {
+    border-width: var(--border-indicator);
+}
 body.contrast button:disabled, body.contrast button:disabled:hover, body.contrast button:disabled:active {
     opacity: 1; color: var(--vscode-disabledForeground); background-color: transparent; border-color: transparent;
 }

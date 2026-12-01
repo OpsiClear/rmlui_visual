@@ -53,8 +53,11 @@ inline constexpr char status_bar_stylesheet[] = R"rcss(
 .workbench-status button { cursor: pointer; background-color: transparent; }
 .workbench-status .status-alert { color: var(--vscode-statusBarItem-warningForeground);
     background-color: var(--vscode-statusBarItem-warningBackground); }
-.workbench-status button:hover { background-color: var(--vscode-statusBarItem-hoverBackground); }
+.workbench-status button:hover { color: var(--vscode-statusBarItem-hoverForeground);
+    background-color: var(--vscode-statusBarItem-hoverBackground); }
 .workbench-status button:active { background-color: var(--vscode-statusBarItem-activeBackground); }
+/* High-contrast themes keep the hover fill on a pressed item, as VS Code's do. */
+body.contrast .workbench-status button:active { background-color: var(--vscode-statusBarItem-hoverBackground); }
 .workbench-status button:disabled { cursor: default; opacity: var(--opacity-disabled); background-color: transparent; }
 .keyboard-navigation .workbench-status button:focus { border-color: var(--vscode-focusBorder); }
 )rcss";

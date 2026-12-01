@@ -384,6 +384,9 @@ struct HeaderMount {
         root->SetClass("editor-tabs", std::any_of(items.begin(), items.end(), [](const auto& item) {
             return !item.editor_tab().empty();
         }));
+        root->SetClass("stack-header", std::any_of(items.begin(), items.end(), [](const auto& item) {
+            return item.stack_section();
+        }));
         root->SetInnerRML(markup);
         buttons.clear();
         buttons.reserve(items.size());

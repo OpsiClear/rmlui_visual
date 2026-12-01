@@ -78,8 +78,11 @@ constexpr char styles[] = R"rcss(
 #quick-pick .quick-pick-row.available:hover { background-color: var(--vscode-list-hoverBackground); }
 #quick-pick .quick-pick-row.selected { background-color: var(--vscode-quickInputList-focusBackground);
     color: var(--vscode-quickInputList-focusForeground); border-left-color: var(--vscode-focusBorder); }
+/* Menus select with the list hover colors, as VS Code's do, and outline the keyboard-selected item in
+   menu.selectionBorder. */
 #quick-pick.view-menu .quick-pick-row.available:hover, #quick-pick.view-menu .quick-pick-row.selected {
-    background-color: var(--vscode-menu-selectionBackground); color: var(--vscode-menu-selectionForeground); }
+    background-color: var(--vscode-list-hoverBackground); color: var(--vscode-list-hoverForeground); }
+#quick-pick.view-menu .quick-pick-row.selected { border-color: var(--vscode-menu-selectionBorder); }
 #quick-pick .quick-pick-row.unavailable { color: var(--vscode-disabledForeground); focus: none; }
 #quick-pick .quick-pick-caption { display: flex; align-items: center; }
 #quick-pick .quick-pick-label { flex: 1; min-width: 0; padding-right: var(--space-3); }
@@ -108,7 +111,7 @@ constexpr char styles[] = R"rcss(
     background-color: var(--vscode-quickInputList-focusForeground); }
 #quick-pick.view-menu .quick-pick-row.selected .quick-pick-category,
 #quick-pick.view-menu .quick-pick-row.selected .quick-pick-reason,
-#quick-pick.view-menu .quick-pick-row.selected .quick-pick-shortcut { color: var(--vscode-menu-selectionForeground); }
+#quick-pick.view-menu .quick-pick-row.selected .quick-pick-shortcut { color: var(--vscode-list-hoverForeground); }
 body.contrast #quick-pick-controls button.current, body.contrast #quick-pick-controls button:hover,
 body.contrast #quick-pick-submit:hover { border-color: var(--vscode-contrastActiveBorder); }
 body.contrast #quick-pick-controls button:focus, body.contrast #quick-pick-submit:focus { border-width: var(--border-indicator); }

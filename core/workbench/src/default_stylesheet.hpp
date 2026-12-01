@@ -45,7 +45,8 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
 .workbench-view-header button.editor-tab { color: var(--vscode-tab-inactiveForeground);
     background-color: var(--vscode-tab-inactiveBackground); padding: 0 var(--space-2) 0 var(--space-tab);
     border-right: 0; border-bottom-color: var(--vscode-editorGroupHeader-tabsBorder); }
-.workbench-view-header button.editor-tab:hover { color: var(--vscode-tab-activeForeground);
+/* Hover changes only inactive tabs: the selected tab's rule comes after it, as VS Code never hovers that tab. */
+.workbench-view-header button.editor-tab:hover { color: var(--vscode-tab-hoverForeground);
     background-color: var(--vscode-tab-hoverBackground); }
 .workbench-view-header button.editor-tab.selected { color: var(--vscode-tab-activeForeground);
     background-color: var(--vscode-tab-activeBackground); border-top-color: var(--vscode-tab-activeBorderTop);
@@ -56,7 +57,10 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
 .workbench-view-header button.view-order { height: var(--size-control);
     border-top-width: var(--border-width); line-height: var(--line-control); border-radius: var(--radius-l);
     color: var(--vscode-icon-foreground); background-color: transparent; }
-/* A section header's top border, carried past its title by the spacer, separates it from the section above. */
+/* A section header's band blends over the header's own sideBar.background, as VS Code's pane header does over the side
+   bar. Its top border, carried past its title by the spacer, separates it from the section above. */
+.workbench-view-header.stack-header .view-header-row {
+    background-color: var(--vscode-sideBarSectionHeader-background); }
 .workbench-view-header button.stack-section { height: var(--size-row); line-height: var(--line-row);
     border-top-width: var(--border-width); border-top-color: var(--vscode-sideBarSectionHeader-border);
     color: var(--vscode-sideBarSectionHeader-foreground); }
@@ -69,14 +73,12 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
     border-top-width: var(--border-indicator); border-right: var(--border-width) var(--vscode-tab-border);
     border-bottom-color: var(--vscode-editorGroupHeader-tabsBorder); border-radius: 0;
     color: transparent; text-align: center; background-color: var(--vscode-tab-inactiveBackground); }
+.workbench-view-header button.view-close.dirty { color: var(--vscode-tab-inactiveForeground); }
+.workbench-view-header button.view-close:hover { background-color: var(--vscode-tab-hoverBackground);
+    color: var(--vscode-tab-hoverForeground); }
 .workbench-view-header button.view-close.active-tab { background-color: var(--vscode-tab-activeBackground);
     border-top-color: var(--vscode-tab-activeBorderTop); border-bottom-color: var(--vscode-tab-activeBorder);
     color: var(--vscode-tab-activeForeground); }
-.workbench-view-header button.view-close:hover,
-.workbench-view-header button.view-close.active-tab:hover { background-color: var(--vscode-tab-hoverBackground);
-    color: var(--vscode-tab-activeForeground); }
-.workbench-view-header button.view-close.dirty { color: var(--vscode-tab-inactiveForeground); }
-.workbench-view-header button.view-close.active-tab.dirty { color: var(--vscode-tab-activeForeground); }
 .workbench-view-header button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; }
 .workbench-view-header scrollbarvertical, .activity-views scrollbarvertical,
 .workbench-collection scrollbarvertical { width: var(--size-scrollbar); pointer-events: auto; }
@@ -107,7 +109,8 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
     border: var(--border-indicator) var(--vscode-focusBorder);
     background-color: var(--vscode-list-activeSelectionBackground); }
 .workbench-view-sash, .workbench-sash { position: absolute; pointer-events: none; }
-.workbench-view-sash { background-color: var(--vscode-sideBarSectionHeader-border); }
+/* A view sash is invisible at rest, as VS Code's are: the section headers carry the separator. */
+.workbench-view-sash { background-color: transparent; }
 .workbench-sash { background-color: var(--vscode-sideBar-border); }
 .workbench-sash.hovered, .workbench-sash.active,
 .workbench-view-sash.hovered, .workbench-view-sash.active { background-color: var(--vscode-sash-hoverBorder); }
@@ -258,8 +261,8 @@ button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; }
     border-radius: var(--radius-badge); font-size: var(--font-micro); font-weight: bold; line-height: var(--line-badge); text-align: center;
     pointer-events: none; background-color: var(--vscode-activityBarBadge-background);
     color: var(--vscode-activityBarBadge-foreground); }
-.activity .activity-badge.alert { background-color: var(--vscode-statusBarItem-warningBackground);
-    color: var(--vscode-statusBarItem-warningForeground); }
+.activity .activity-badge.alert { background-color: var(--vscode-activityWarningBadge-background);
+    color: var(--vscode-activityWarningBadge-foreground); }
 .activity.top .activity-badge { right: var(--space-1); top: auto; bottom: var(--space-1); min-width: var(--size-badge-s);
     height: var(--size-badge-s); border-radius: var(--radius-badge-s); line-height: var(--line-badge-s); }
 #tooltip { display: none; position: absolute; padding: var(--space-2) var(--space-3); max-width: var(--size-popup-max);

@@ -556,6 +556,57 @@ std::vector<ViewHeaderItem> probe_editor_tabs() {
         "Close", false);
 }
 
+// The pixels of a box within 48 per channel of a color, such as the cores of glyphs drawn in that color.
+int pixels_near(const Frame& frame, const Rect& box, const ThemeColor& color) {
+    const int x = static_cast<int>(box.x), y = static_cast<int>(box.y);
+    const int width = static_cast<int>(box.width), height = static_cast<int>(box.height);
+    std::vector<unsigned char> pixels(static_cast<std::size_t>(width) * height * 4);
+    glReadPixels(x, frame.height - y - height, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    const auto target = rgb(color);
+    int count = 0;
+    for (std::size_t i = 0; i < pixels.size(); i += 4)
+        count += std::abs(pixels[i] - target[0]) <= 48 && std::abs(pixels[i + 1] - target[1]) <= 48 &&
+            std::abs(pixels[i + 2] - target[2]) <= 48;
+    return count;
+}
+
+// An alert badge draws in activityWarningBadge.*, as VS Code's warning badge does. A theme that leaves
+// activityWarningBadge.background undefined, as High Contrast does, shows the activity bar's badge background.
+void verify_activity_badges(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto options = check_options(font);
+    options.controls.clear();
+    Workbench workbench(window, std::move(options));
+    const Frame frame{900, 600};
+    workbench.update(frame, {});
+    workbench.set_activity({{"act-1", "Explorer", "E", true, "3", false}, {"act-2", "Search", "S", false, "!", true}});
+    workbench.place_rail(0, 0, 600);
+    const auto alert_badge_pixel = [&] {
+        render_frame(workbench, frame);
+        Rml::ElementList badges;
+        Rml::GetContext("rmlui-visual-workbench")->GetDocument(0)->GetElementsByClassName(badges, "activity-badge");
+        const auto alert = std::find_if(badges.begin(), badges.end(),
+            [](Rml::Element* badge) { return badge->IsClassSet("alert"); });
+        check(alert != badges.end(), "The alert activity badge is missing");
+        const auto offset = (*alert)->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const auto size = (*alert)->GetBox().GetSize(Rml::BoxArea::Border);
+        return read_pixel(frame, offset.x + 3, offset.y + size.y * .5f);
+    };
+    const auto color = [&](const char* id) {
+        const auto found = workbench.theme_color(id);
+        check(found.has_value(), "A registered color the check reads has no value");
+        return *found;
+    };
+    check(close_to(alert_badge_pixel(), rgb(color("activityWarningBadge.background"))),
+        "An alert activity badge does not draw activityWarningBadge.background");
+    workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(BuiltinTheme::HighContrastDark)));
+    workbench.set_color_customizations({{"activityBarBadge.background", parse_theme_color("#3a5a7a")}});
+    check(!workbench.theme_color("activityWarningBadge.background") &&
+        close_to(alert_badge_pixel(), {0x3a, 0x5a, 0x7a}),
+        "Without activityWarningBadge.background an alert badge does not draw activityBarBadge.background");
+    check_no_messages();
+    std::puts("Alert badges drew the warning badge colors");
+}
+
 // Each part reads the color ID of its VS Code counterpart. The built-in themes give several of these IDs one value, so
 // the check customizes each to its own opaque color: a part that read a neighbor's ID would draw the wrong one.
 void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& font) {
@@ -565,14 +616,27 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     const char* const parts[] = {"activityBar.background", "activityBar.border", "sideBar.background",
         "sideBarSectionHeader.border", "editor.background", "editorGroupHeader.tabsBackground",
         "editorGroupHeader.tabsBorder", "tab.activeBackground", "tab.activeBorder", "tab.inactiveBackground",
-        "statusBar.background", "statusBar.border", "list.activeSelectionBackground", "quickInput.background",
-        "quickInputList.focusBackground", "menu.background"};
+        "tab.hoverBackground", "statusBar.background", "statusBar.border", "statusBarItem.hoverBackground",
+        "statusBarItem.activeBackground", "list.activeSelectionBackground", "list.hoverBackground",
+        "quickInput.background", "quickInputList.focusBackground", "menu.background", "menu.selectionBorder",
+        "editorWidget.border"};
     ColorCustomizations distinct;
     double step = 0;
     for (const char* id : parts) {
-        distinct[id] = ThemeColor{30 + 13 * step, 220 - 11 * step, 60 + 7 * step, 1};
+        distinct[id] = ThemeColor{40 + 6 * step, 200 - 5 * step, 70 + 4 * step, 1};
         ++step;
     }
+    // Text colors lie outside the range above, so the pixels near one of them are glyphs drawn in it. The section
+    // header background is translucent, as its registry default is.
+    distinct["tab.inactiveForeground"] = ThemeColor{250, 250, 0, 1};
+    distinct["tab.activeForeground"] = ThemeColor{0, 0, 255, 1};
+    distinct["statusBar.foreground"] = ThemeColor{0, 255, 255, 1};
+    distinct["statusBarItem.hoverForeground"] = ThemeColor{255, 128, 0, 1};
+    distinct["sideBarSectionHeader.background"] = ThemeColor{128, 128, 128, .2};
+    // Undefined, as in many themes: VS Code then keeps the inactive tab color on hover and shows editorWidget.border
+    // around menus.
+    distinct["tab.hoverForeground"] = std::nullopt;
+    distinct["menu.border"] = std::nullopt;
     workbench.set_color_customizations(distinct);
     const Frame frame{900, 600};
     const auto expect = [&](float x, float y, const char* id, const char* message) {
@@ -604,6 +668,21 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
         view_header_id(ViewHeaderAction::StackSection, "section")));
     expect(section.x + 4, section.y + .5f, "sideBarSectionHeader.border",
         "A section header does not draw sideBarSectionHeader.border along its top");
+    const auto section_header = workbench.view_header_bounds("part-section");
+    const auto color = [&](const char* id) {
+        const auto found = workbench.theme_color(id);
+        check(found.has_value(), "A registered color the check reads has no value");
+        return *found;
+    };
+    check(close_to(read_pixel(frame, section_header.x + section_header.width - 10,
+        section_header.y + section_header.height * .5f),
+        over(color("sideBarSectionHeader.background"), color("sideBar.background"))),
+        "A section header does not draw sideBarSectionHeader.background over sideBar.background");
+    // A view sash is invisible at rest, as VS Code's sashes are; the section headers carry the separator.
+    workbench.place_view_sashes("part-sash", {{60, 120, 300, 1}});
+    render_frame(workbench, frame);
+    expect(200, 120.5f, "sideBar.background", "A resting view sash draws a line");
+    workbench.place_view_sashes("part-sash", {});
     const auto tab_bounds = [&](ViewHeaderAction action, const char* id) {
         return workbench.bounds(view_mount_control_id("part-editor", view_header_id(action, id)));
     };
@@ -631,6 +710,40 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     expect(600, 578.5f, "statusBar.border", "The status bar does not draw statusBar.border along its top");
     expect(600, 590, "statusBar.background", "The status bar does not draw statusBar.background");
 
+    // A hovered inactive tab takes tab.hoverBackground and keeps its text color, since tab.hoverForeground is
+    // undefined. VS Code never hovers the active tab, so its close slot keeps tab.activeBackground.
+    const auto point = [&](const Rect& box) { workbench.input({box.x + box.width * .5f, box.y + box.height * .5f}); };
+    point(inactive);
+    render_frame(workbench, frame);
+    expect(inactive.x + 4, inactive.y + inactive.height * .5f, "tab.hoverBackground",
+        "A hovered inactive tab does not draw tab.hoverBackground");
+    check(pixels_near(frame, inactive, color("tab.inactiveForeground")) > 0 &&
+        pixels_near(frame, inactive, color("tab.activeForeground")) == 0,
+        "A hovered inactive tab changed its text color without tab.hoverForeground");
+    const auto active_close = tab_bounds(ViewHeaderAction::EditorClose, "doc-1");
+    point(active_close);
+    render_frame(workbench, frame);
+    expect(active_close.x + 3, active_close.y + active_close.height * .5f, "tab.activeBackground",
+        "Hovering the active tab's close slot changed its background");
+    // A hovered status item draws statusBarItem.hoverForeground on statusBarItem.hoverBackground, and a pressed one
+    // statusBarItem.activeBackground.
+    const auto status_item = workbench.bounds(status_control_id("ready"));
+    point(status_item);
+    render_frame(workbench, frame);
+    expect(status_item.x + 2, status_item.y + status_item.height * .5f, "statusBarItem.hoverBackground",
+        "A hovered status item does not draw statusBarItem.hoverBackground");
+    check(pixels_near(frame, status_item, color("statusBarItem.hoverForeground")) > 0 &&
+        pixels_near(frame, status_item, color("statusBar.foreground")) == 0,
+        "A hovered status item does not draw statusBarItem.hoverForeground");
+    const float status_x = status_item.x + status_item.width * .5f, status_y = status_item.y + status_item.height * .5f;
+    workbench.input({status_x, status_y, 0, true});
+    render_frame(workbench, frame);
+    expect(status_item.x + 2, status_item.y + status_item.height * .5f, "statusBarItem.activeBackground",
+        "A pressed status item does not draw statusBarItem.activeBackground");
+    workbench.input({status_x, status_y, 0, false, true});
+    workbench.take_status_actions();
+    workbench.input({380, 250});
+
     workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
     workbench.place_quick_pick({{"alpha", "Alpha", "", ""}, {"beta", "Beta", "", ""}}, {0, 0, 900, 600});
     render_frame(workbench, frame);
@@ -641,17 +754,33 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     expect(pick.x + pick.width - 8, pick.y + pick.height * .5f, "quickInputList.focusBackground",
         "The selected Quick Pick row does not draw quickInputList.focusBackground");
     workbench.close_quick_pick();
+    // A menu selects with list.hoverBackground, as VS Code's do, and outlines the keyboard-selected item in
+    // menu.selectionBorder. Without menu.border its border is editorWidget.border.
     workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
-    const auto menu = workbench.place_view_menu({{"a", "Go", "", ""}}, {800, 10, 20, 20}, {0, 0, 900, 600});
+    const auto menu = workbench.place_view_menu({{"a", "Go", "", ""}, {"b", "Stop", "", ""}}, {800, 10, 20, 20},
+        {0, 0, 900, 600});
     render_frame(workbench, frame);
     expect(menu.x + menu.width * .5f, menu.y + 2, "menu.background", "A view menu does not draw menu.background");
+    expect(menu.x + menu.width * .5f, menu.y + .5f, "editorWidget.border",
+        "Without menu.border a view menu does not draw editorWidget.border");
+    const auto item = workbench.quick_pick_bounds("a");
+    expect(item.x + item.width - 8, item.y + item.height * .5f, "list.hoverBackground",
+        "A selected menu item does not draw list.hoverBackground");
+    expect(item.x + item.width * .5f, item.y + .5f, "menu.selectionBorder",
+        "A selected menu item does not draw menu.selectionBorder");
     workbench.close_quick_pick();
-    // Without tab.activeBorder, VS Code draws no bottom border, so the active tab joins its editor.
+    // editorGroupHeader.tabsBorder runs under the active tab unless tab.activeBorder covers it. Without either, the
+    // active tab joins its editor.
     distinct["tab.activeBorder"] = std::nullopt;
     workbench.set_color_customizations(distinct);
     render_frame(workbench, frame);
+    expect(active.x + 4, active.y + active.height - .5f, "editorGroupHeader.tabsBorder",
+        "Without tab.activeBorder the active editor tab does not draw editorGroupHeader.tabsBorder");
+    distinct["editorGroupHeader.tabsBorder"] = std::nullopt;
+    workbench.set_color_customizations(distinct);
+    render_frame(workbench, frame);
     expect(active.x + 4, active.y + active.height - .5f, "tab.activeBackground",
-        "Without tab.activeBorder the active editor tab does not join its editor");
+        "Without tab.activeBorder and tabsBorder the active editor tab does not join its editor");
     check_no_messages();
     std::puts("Each part drew the VS Code color ID of its counterpart");
 }
@@ -688,6 +817,37 @@ void verify_contrast_outlines(GLFWwindow* window, const std::vector<unsigned cha
         view_header_id(ViewHeaderAction::View, "doc-1")));
     check(close_to(read_pixel(frame, tab.x + tab.width * .5f, tab.y + tab.height - .5f), outline),
         "The active editor tab under a high-contrast theme has no contrastActiveBorder outline");
+    // High contrast leaves editorGroupHeader.tabsBorder undefined, and VS Code draws the strip's line in tab.border.
+    const auto other = workbench.bounds(view_mount_control_id("outline-editor",
+        view_header_id(ViewHeaderAction::View, "doc-2")));
+    check(!workbench.theme_color("editorGroupHeader.tabsBorder") &&
+        close_to(read_pixel(frame, other.x + 4, other.y + other.height - .5f), rgb(color("tab.border"))),
+        "The editor tab strip under a high-contrast theme has no tab.border line");
+    // Keyboard focus draws twice as wide as the selection outline, since high contrast gives both the same color.
+    check(workbench.focus_collection("outline"), "The outline collection did not take focus");
+    Input next;
+    next.collection_navigation = CollectionNavigation::Next;
+    workbench.input(next);
+    render_frame(workbench, frame);
+    const auto focused = workbench.bounds(collection_control_id("outline", "b", "outline"));
+    const auto focus_edge = read_pixel(frame, focused.x + focused.width * .5f, focused.y + 1.5f);
+    check(close_to(focus_edge, rgb(color("list.focusOutline"))) &&
+        close_to(read_pixel(frame, row.x + row.width * .5f, row.y + 1.5f), rgb(color("editor.background"))),
+        "A focused row under a high-contrast theme looks like a selected one");
+    workbench.clear_focus();
+    // A pressed status item keeps its hover fill under high contrast, as in VS Code.
+    workbench.place_status_bar({0, 578, 900, 22}, {"outline/status", "Status Bar", {{"ready", "Ready"}}});
+    const auto status_item = workbench.bounds(status_control_id("ready"));
+    const float status_x = status_item.x + status_item.width * .5f, status_y = status_item.y + status_item.height * .5f;
+    workbench.input({status_x, status_y});
+    workbench.input({status_x, status_y, 0, true});
+    render_frame(workbench, frame);
+    check(close_to(read_pixel(frame, status_item.x + 2, status_y),
+        over(color("statusBarItem.hoverBackground"), color("editor.background"))),
+        "A pressed status item under a high-contrast theme drew statusBarItem.activeBackground");
+    workbench.input({status_x, status_y, 0, false, true});
+    workbench.take_status_actions();
+    workbench.place_status_bar({}, {});
     const auto declares = [&](const char* declaration) {
         return workbench.theme_stylesheet().find(declaration) != std::string::npos;
     };
@@ -1464,6 +1624,7 @@ int main(int argc, char** argv) {
             verify_editor_context(window.get(), font);
             verify_token_override(window.get(), font);
             verify_color_themes(window.get(), font);
+            verify_activity_badges(window.get(), font);
             verify_part_colors(window.get(), font);
             verify_contrast_outlines(window.get(), font);
             verify_custom_backend(window.get(), font);
