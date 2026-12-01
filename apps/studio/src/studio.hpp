@@ -18,18 +18,33 @@
 #include <rmlui_visual/workbench.hpp>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 struct GLFWwindow;
 namespace Rml { class Context; }
 
 namespace rmlui_visual {
+
+inline constexpr auto new_action = "studio.new";          // Ctrl+N
+inline constexpr auto open_action = "studio.open";        // Ctrl+O, prompts for a path
+inline constexpr auto save_action = "studio.save";        // Ctrl+S, Save As without a path
+inline constexpr auto save_as_action = "studio.save_as";  // Ctrl+Shift+S, prompts for a path
+// The questions that New, Open and Save As ask in the Quick Pick: Save, Don't Save or Cancel for unsaved changes, and
+// Replace or Cancel for an existing file. They have no placements.
+inline constexpr auto unsaved_changes_action = "studio.unsaved_changes";
+inline constexpr auto replace_file_action = "studio.replace_file";
+
+// The file job that runs. There is at most one at a time.
+enum class FileOperation { None, Save, Open };
 
 struct StudioOptions {
     // Frames go to an offscreen texture instead of the window, as in the check.
@@ -52,6 +67,12 @@ struct StudioShown {
     bool light = false;
     float scale = 1;
     std::optional<ContrastColors> contrast;
+    // The document title in the command center, and the file job in the status bar.
+    std::string title;
+    FileOperation file_operation = FileOperation::None;
+    // The toolbar's labels and enabled states as the frame's update() received them, before present() synced the
+    // context keys that their enablement may read.
+    std::vector<std::pair<std::string, bool>> tools;
 };
 
 // The loop's wait after a frame, in seconds: 0 draws the next frame at once, and infinity waits for input alone. A
@@ -119,6 +140,16 @@ struct Studio {
     std::uint64_t alert_state = 0;
     // Counts the refusals shown as the alert, so a frame that took one asks for the next frame, which takes the next.
     std::uint64_t reports = 0;
+    // The file the document was opened from or last saved to, as an absolute path; empty for an untitled document.
+    std::filesystem::path path;
+    // Increments on every replace of the document, so a save that completes after one does not mark it saved.
+    std::uint64_t generation = 0;
+    std::size_t replace_subscription = 0;
+    // The running save or load. New, Open, Save and Save As are disabled until its completion has run.
+    JobHandle file_job;
+    FileOperation file_operation = FileOperation::None;
+    // The document title that the last frame showed in the command center and set as the window title.
+    std::string caption;
     SceneModule scene;
     InspectorModule inspector;
     ViewportModule viewport;
@@ -156,12 +187,23 @@ struct Studio {
     // should close, wait for events after an empty size, retry shortly after a frame the surface could not take, and
     // otherwise poll, wait or wait with a timeout as idle_timeout() says.
     LoopDecision next_step(bool drawn, bool empty) const;
-    // The GlfwInputOptions::key handler. Ctrl+Z runs edit.undo, Ctrl+Shift+Z runs edit.redo and Ctrl+Shift+P opens the
-    // Command Palette. Undo and redo run through the prompt's guard, so an exception shows as the alert. Returns true
-    // for those keys.
+    // The GlfwInputOptions::key handler. Ctrl+Z runs edit.undo, Ctrl+Shift+Z edit.redo, Ctrl+N New, Ctrl+O Open, Ctrl+S
+    // Save and Ctrl+Shift+S Save As, and Ctrl+Shift+P opens the Command Palette. The actions run through the prompt's
+    // guard, so an exception shows as the alert. Returns true for those keys.
     bool shortcut(int key, int action, int mods);
     // Captures the palette actions with the selected object as their item and opens them in Quick Pick.
     void open_palette();
+    // Start a load or a save of a file and return true, or return false and start nothing while a file job runs or for
+    // a path without a file name. A relative path resolves against the working directory, and save_as() appends project_extension
+    // to a path without it. Neither asks anything: the Open and Save As actions call them after their questions.
+    // The load's completion replaces the document, sets path, increments generation and prunes the selection. The
+    // save's completion sets path and marks the undo state that the save copied as saved, unless the document was
+    // replaced meanwhile. A failure shows "Could not open <file>: <reason>" or "Could not save <file>: <reason>" as the
+    // alert and changes nothing.
+    bool open(const std::filesystem::path& file);
+    bool save_as(const std::filesystem::path& file);
+    // The file's name without its extension, or "Untitled", after "● " while the document has unsaved changes.
+    std::string document_title() const;
     // Attaches a module of the studio and records it as attached. Attaching an attached module throws, and a module
     // whose attach() throws is detached again, so none of its contributions remain.
     void attach(Module& module);

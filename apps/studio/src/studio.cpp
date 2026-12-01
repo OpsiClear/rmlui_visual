@@ -2,6 +2,7 @@
 
 #include <rmlui_visual/collection.hpp>
 #include <rmlui_visual/design_tokens.hpp>
+#include <rmlui_visual/project.hpp>
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/status_bar.hpp>
 #include <rmlui_visual/workbench_layout.hpp>
@@ -19,7 +20,9 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <filesystem>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -43,6 +46,8 @@ constexpr auto secondary_side_bar_action = "studio.toggle-secondary-side-bar";
 constexpr auto viewport_action = "studio.viewport";
 constexpr auto last_operator_item = "studio.last-operator";
 constexpr auto alert_item = "studio.alert";
+constexpr auto file_job_item = "studio.file-job";
+constexpr auto unsaved_marker = "● ";
 constexpr float status_bar_height = 22;  // dp
 constexpr float palette_margin = 12;     // dp beside the palette
 constexpr float palette_top = 6;         // dp, over the command center
@@ -160,6 +165,17 @@ void remove_window_wakes(Studio& studio) {
     window_wakes().erase(found);
 }
 
+// The toolbar's labels and enabled states: the actions' titles and availability, and an unregistered action disabled
+// without a label.
+std::vector<std::pair<std::string, bool>> toolbar_tools(const Studio& studio) {
+    std::vector<std::pair<std::string, bool>> tools;
+    for (const auto& control : toolbar_controls) {
+        const auto tool = studio.actions.describe(control.id);
+        tools.emplace_back(tool ? tool->definition.title : std::string(), tool && tool->status.enabled);
+    }
+    return tools;
+}
+
 // What the parts placed before a frame's dispatch would show now.
 StudioShown shown_now(const Studio& studio) {
     StudioShown shown;
@@ -175,13 +191,17 @@ StudioShown shown_now(const Studio& studio) {
     shown.light = studio.frame.light;
     shown.scale = studio.frame.scale;
     shown.contrast = studio.frame.contrast;
+    shown.title = studio.document_title();
+    shown.file_operation = studio.file_operation;
+    shown.tools = toolbar_tools(studio);
     return shown;
 }
 
 bool same(const StudioShown& a, const StudioShown& b) {
     return a.revision == b.revision && a.undo_state == b.undo_state && a.keys == b.keys && a.reports == b.reports &&
         a.quick_pick == b.quick_pick && a.selection == b.selection && a.alert == b.alert && a.layout == b.layout &&
-        a.pending_focus == b.pending_focus && a.light == b.light && a.scale == b.scale && a.contrast == b.contrast;
+        a.pending_focus == b.pending_focus && a.light == b.light && a.scale == b.scale && a.contrast == b.contrast &&
+        a.title == b.title && a.file_operation == b.file_operation && a.tools == b.tools;
 }
 
 // Seconds before a frame that the window surface could not take is tried again.
@@ -200,6 +220,7 @@ void shut_down(Studio& studio) {
     studio.input.reset();
     remove_window_wakes(studio);
     studio.operators.set_prompt({});
+    studio.document.unsubscribe(studio.replace_subscription);
     while (!studio.attached.empty()) studio.detach(*studio.attached.back());
     studio.context.content = nullptr;
     if (studio.content) Rml::RemoveContext(content_name);
@@ -243,8 +264,19 @@ void add_studio_actions(Studio& studio) {
         });
 }
 
-// The last operator, and the alert of the last refusal while there is one. A click on the alert dismisses it.
-StatusBarSnapshot status_bar(const UndoStack& undo, const std::string& alert) {
+// A label's text whose own $( shows as text instead of an icon.
+std::string escape_icons(std::string_view text) {
+    std::string escaped;
+    for (std::size_t at = 0; at < text.size(); ++at) {
+        if (text.compare(at, 2, "$(") == 0) escaped += '\\';
+        escaped += text[at];
+    }
+    return escaped;
+}
+
+// The last operator, the running file job, and the alert of the last refusal while there is one. A click on the alert
+// dismisses it.
+StatusBarSnapshot status_bar(const UndoStack& undo, const std::string& alert, const std::string& file_job) {
     StatusItem item;
     item.id = last_operator_item;
     item.label = undo.can_undo() ? std::string(undo.undo_label()) : "No changes";
@@ -252,16 +284,18 @@ StatusBarSnapshot status_bar(const UndoStack& undo, const std::string& alert) {
     item.target = undo_action;
     item.enabled = undo.can_undo();
     StatusBarSnapshot snapshot{"studio/status", "Status Bar", {std::move(item)}};
+    if (!file_job.empty()) {
+        StatusItem job;
+        job.id = file_job_item;
+        job.label = escape_icons(file_job);
+        job.action = false;
+        snapshot.items.push_back(std::move(job));
+    }
     if (alert.empty()) return snapshot;
     StatusItem warning;
     warning.id = alert_item;
     // A reason's own $( is text, so it is escaped before the warning icon goes in front.
-    std::string escaped;
-    for (std::size_t at = 0; at < alert.size(); ++at) {
-        if (alert.compare(at, 2, "$(") == 0) escaped += '\\';
-        escaped += alert[at];
-    }
-    warning.label = "$(warning) " + escaped;
+    warning.label = "$(warning) " + escape_icons(alert);
     warning.description = "Dismiss";
     warning.alert = true;
     snapshot.items.push_back(std::move(warning));
@@ -343,10 +377,280 @@ void begin_prompt(Studio& studio, std::string_view id, const ActionContext& cont
     if (studio.prompt.begin(id, context)) ask(studio);
 }
 
-TitleBarContent title_bar() {
+std::string translated(const Studio& studio, std::string_view english) {
+    const auto* translate = studio.context.translate;
+    return translate && *translate ? (*translate)(english) : std::string(english);
+}
+
+OperatorResult done() {
+    OperatorResult result;
+    result.done = true;
+    return result;
+}
+
+// Shows a reason as the alert, as a refused run does.
+void refuse(Studio& studio, std::string reason) {
+    OperatorResult result;
+    result.reason = std::move(reason);
+    report(studio, result);
+}
+
+// Exception messages are fragments, while an alert is a sentence.
+std::string sentence(std::string text) {
+    if (!text.empty() && text.back() != '.' && text.back() != '!' && text.back() != '?') text += '.';
+    return text;
+}
+
+bool file_busy(const Studio& studio) { return studio.file_operation != FileOperation::None; }
+
+// New, Open, Save and Save As wait for the running file job, so a stale save can never mark an opened document.
+ActionStatus file_status(const Studio& studio) {
+    ActionStatus status;
+    if (!file_busy(studio)) return status;
+    status.enabled = false;
+    status.disabled_reason = translated(studio, "A file operation is in progress.");
+    return status;
+}
+
+// The polls refuse a file job while one runs, so a run that passes them always starts its job.
+void started(bool job) {
+    if (!job) throw std::logic_error("A file job is already running");
+}
+
+// The path that a question's UTF-8 answer names. Blanks around it and one pair of double quotes, as a copied Windows
+// path has, are dropped.
+std::filesystem::path typed_path(std::string_view text) {
+    constexpr std::string_view blanks = " \t\r\n";
+    const auto first = text.find_first_not_of(blanks);
+    if (first == std::string_view::npos) return {};
+    text = text.substr(first, text.find_last_not_of(blanks) - first + 1);
+    if (text.size() >= 2 && text.front() == '"' && text.back() == '"') text = text.substr(1, text.size() - 2);
+    return std::filesystem::u8path(text);
+}
+
+// A path resolved against the working directory, or empty for an empty path or one without a file name.
+std::filesystem::path absolute_path(const std::filesystem::path& file) {
+    if (file.empty() || file.filename().empty()) return {};
+    std::error_code error;
+    auto absolute = std::filesystem::absolute(file, error);
+    return error ? std::filesystem::path() : absolute;
+}
+
+bool has_project_extension(const std::filesystem::path& file) {
+    const auto extension = file.extension().u8string();
+    const std::string_view wanted = project_extension;
+    return extension.size() == wanted.size() && std::equal(extension.begin(), extension.end(), wanted.begin(),
+        [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == b; });
+}
+
+// The file that Save As writes: absolute, with the project extension.
+std::filesystem::path project_path(const std::filesystem::path& file) {
+    auto target = absolute_path(file);
+    if (!target.empty() && !has_project_extension(target)) target += project_extension;
+    return target;
+}
+
+bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
+    if (a.empty() || b.empty()) return false;
+    std::error_code error;
+    return a == b || std::filesystem::equivalent(a, b, error);
+}
+
+std::string file_name(const std::filesystem::path& file) { return file.filename().u8string(); }
+
+// What a file command does once its question is answered or its save completes: New, or Open of open_path. A
+// question's context carries it, since the prompt hands its run the context that begin() captured: the scope names
+// the command, the document item the file to open and the document scope the file that Replace or Cancel asks about,
+// in UTF-8. A context from elsewhere, such as the palette's, carries nothing.
+struct FileRequest {
+    std::string then, open_path, save_path;
+};
+
+ActionContext carry(const FileRequest& request) {
+    ActionContext context;
+    context.scope = request.then;
+    context.document_item = request.open_path;
+    context.document_scope = request.save_path;
+    return context;
+}
+
+FileRequest carried(const ActionContext& context) {
+    FileRequest request;
+    if (context.scope == new_action || context.scope == open_action) {
+        request.then = context.scope;
+        request.open_path = context.document_item;
+    }
+    request.save_path = context.document_scope;
+    return request;
+}
+
+// Runs a file job's completion inside drain(), which no exception may leave: one becomes the alert and the log.
+void complete(Studio& studio, const std::function<void()>& completion) {
+    const auto result = run_guarded(studio.operators, [&] {
+        completion();
+        return done();
+    }, studio.context.translate);
+    if (!result) report(studio, result);
+}
+
+// Replaces the document, as New and a completed load do. A listener that throws leaves the document replaced, which
+// the new path follows, and its exception shows as the alert and goes to the log.
+void replace_document(Studio& studio, Document&& next, const std::filesystem::path& file) {
+    const auto revision = studio.document.revision();
+    auto result = run_guarded(studio.operators, [&] {
+        studio.document.replace(std::move(next));
+        return done();
+    }, studio.context.translate);
+    if (studio.document.revision() != revision) {
+        studio.path = file;
+        studio.selection.prune(studio.document);
+    }
+    report(studio, result);
+}
+
+void request_new(Studio& studio);
+void request_open(Studio& studio, const std::filesystem::path& file);
+
+void continue_with(Studio& studio, const FileRequest& request) {
+    if (request.then == new_action) request_new(studio);
+    else if (request.then == open_action) request_open(studio, std::filesystem::u8path(request.open_path));
+}
+
+// Starts a save job, which gets a copy of the document taken now on the UI thread. Its completion marks the state the
+// copy had as saved, so edits made while the job runs stay unsaved, and then continues with the request.
+bool save_to(Studio& studio, const std::filesystem::path& file, const FileRequest& then) {
+    if (file_busy(studio) || file.empty()) return false;
+    const auto snapshot = std::make_shared<const Document>(studio.document);
+    const auto state = studio.undo.state();
+    const auto generation = studio.generation;
+    studio.file_job = studio.jobs.submit<bool>([snapshot, file](JobProgress&) {
+        save_project(*snapshot, file);
+        return true;
+    }, [&studio, file, state, generation, then](JobResult<bool> result) {
+        studio.file_operation = FileOperation::None;
+        if (result.cancelled) return;
+        complete(studio, [&] {
+            if (!result.value) {
+                refuse(studio, translated(studio, "Could not save") + " " + file_name(file) + ": " +
+                    sentence(result.error));
+                return;
+            }
+            // File jobs run one at a time, so no load completes while a save runs. This guards against a replace that
+            // another path makes.
+            if (studio.generation != generation) return;
+            studio.path = file;
+            studio.undo.mark_saved(state);
+            studio.alert.clear();
+            continue_with(studio, then);
+        });
+    });
+    studio.file_operation = FileOperation::Save;
+    return true;
+}
+
+void request_new(Studio& studio) {
+    if (studio.undo.modified()) return begin_prompt(studio, unsaved_changes_action, carry({new_action}));
+    replace_document(studio, Document(), {});
+}
+
+void request_open(Studio& studio, const std::filesystem::path& file) {
+    if (studio.undo.modified())
+        return begin_prompt(studio, unsaved_changes_action, carry({open_action, file.u8string()}));
+    started(studio.open(file));
+}
+
+// Save writes the document's file even without changes, and asks for a path as Save As does for an untitled one.
+void request_save(Studio& studio, const FileRequest& then) {
+    if (studio.path.empty()) return begin_prompt(studio, save_as_action, carry(then));
+    started(save_to(studio, studio.path, then));
+}
+
+// Save As asks before it replaces a file other than the document's own.
+void request_save_as(Studio& studio, const std::filesystem::path& typed, FileRequest then) {
+    const auto target = project_path(typed);
+    std::error_code error;
+    if (!same_file(target, studio.path) && std::filesystem::exists(target, error)) {
+        then.save_path = target.u8string();
+        return begin_prompt(studio, replace_file_action, carry(then));
+    }
+    started(save_to(studio, target, then));
+}
+
+// The studio's file commands. Open, Save As and the two questions are operators whose runs change nothing in the
+// document, so the parameter prompt asks for their path or choice in the Quick Pick; each run then starts a file job
+// or asks the next question. Their polls refuse while a file job runs, and a path without a file name.
+void add_file_actions(Studio& studio) {
+    auto& actions = studio.actions;
+    auto& operators = studio.operators;
+    const auto text = [&studio](std::string_view english) { return translated(studio, english); };
+    const auto status = [&studio] { return file_status(studio); };
+    const auto poll = [&studio, text](const Document&, const OperatorParams& params, const ActionContext&) {
+        auto status = file_status(studio);
+        const auto path = params.find("path");
+        if (status.enabled && path != params.end() &&
+                absolute_path(typed_path(std::get<std::string>(path->second))).empty()) {
+            status.enabled = false;
+            status.disabled_reason = text("Type a file name.");
+        }
+        return status;
+    };
+    const auto file = text("File");
+    actions.add({new_action, text("New"), file, "Ctrl+N", "", {{"menubar.file", 0, 0}, {"palette", 3, 0}}},
+        [&studio] { request_new(studio); }, status);
+    operators.add({{open_action, text("Open..."), file, "Ctrl+O", "", {{"menubar.file", 0, 1}, {"palette", 3, 1}}},
+        text("Opens a project file in place of the document."),
+        {{"path", text("The project file to open, relative to the working directory."), ParameterType::String,
+            true}}},
+        [&studio](const Document&, const OperatorParams& params, const ActionContext&) {
+            request_open(studio, typed_path(std::get<std::string>(params.at("path"))));
+            return Change();
+        }, poll);
+    actions.add({save_action, text("Save"), file, "Ctrl+S", "", {{"menubar.file", 1, 0}, {"palette", 3, 2}}},
+        [&studio] { request_save(studio, {}); }, status);
+    operators.add({{save_as_action, text("Save As..."), file, "Ctrl+Shift+S", "",
+            {{"menubar.file", 1, 1}, {"palette", 3, 3}}},
+        text("Saves the document to a project file, which it then belongs to."),
+        {{"path", text("The project file to save to, relative to the working directory."), ParameterType::String,
+            true}}},
+        [&studio](const Document&, const OperatorParams& params, const ActionContext& context) {
+            request_save_as(studio, typed_path(std::get<std::string>(params.at("path"))), carried(context));
+            return Change();
+        }, poll);
+    const auto save = text("Save"), dont_save = text("Don't Save"), replace = text("Replace"), cancel = text("Cancel");
+    operators.add({{unsaved_changes_action, text("Save Changes"), file, "", "", {}},
+        text("Asks whether to save the document's changes before New or Open replaces it."),
+        {{"choice", text("Do you want to save the changes to the document?"), ParameterType::String, true,
+            std::nullopt, {save, dont_save, cancel}}}},
+        [&studio, save, dont_save](const Document&, const OperatorParams& params, const ActionContext& context) {
+            const auto& choice = std::get<std::string>(params.at("choice"));
+            const auto request = carried(context);
+            if (choice == save) {
+                request_save(studio, request);
+            } else if (choice == dont_save) {
+                if (request.then == new_action) replace_document(studio, Document(), {});
+                else if (request.then == open_action) started(studio.open(std::filesystem::u8path(request.open_path)));
+            }
+            return Change();
+        }, poll);
+    operators.add({{replace_file_action, text("Replace File"), file, "", "", {}},
+        text("Asks whether Save As replaces an existing file."),
+        {{"choice", text("Do you want to replace the existing file?"), ParameterType::String, true, std::nullopt,
+            {replace, cancel}}}},
+        [&studio, replace](const Document&, const OperatorParams& params, const ActionContext& context) {
+            auto request = carried(context);
+            const auto file = std::filesystem::u8path(std::exchange(request.save_path, {}));
+            if (std::get<std::string>(params.at("choice")) == replace && !file.empty())
+                started(save_to(studio, file, request));
+            return Change();
+        }, poll);
+}
+
+// The command center shows the document title where VS Code shows the workspace name. The compact caption is a glyph,
+// so a file name's own $( is escaped there.
+TitleBarContent title_bar(std::string_view caption, std::string_view compact_caption) {
     TitleBarContent title;
     title.app_icon = "$(deployed_code)";
-    title.labels = {"Search", "Search", "Command Palette", "Commands"};
+    title.labels = {caption, compact_caption, "Command Palette", "Commands"};
     for (const auto& control : toolbar_controls)
         if (control.layout) title.layout_controls.push_back(control.id);
     title.menus = menu_bar();
@@ -463,7 +767,11 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
     // Actions' when and enablement clauses, such as Clear Selection's, read the studio's context keys.
     actions.use_context_keys(&keys);
     add_studio_actions(*this);
+    add_file_actions(*this);
     operators.set_prompt([this](std::string_view id, const ActionContext& at) { begin_prompt(*this, id, at); });
+    replace_subscription = document.subscribe([this](const DocumentChange& change) {
+        if (change.replaced) ++generation;
+    });
     content = Rml::CreateContext(content_name, {1, 1});
     if (!content) throw std::runtime_error("The studio content context was not created");
     try {
@@ -508,21 +816,24 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     }
 
     // The buttons show their actions' titles and availability. Layout controls are hidden in the toolbar.
-    std::vector<std::optional<ActionPresentation>> tools;
-    for (const auto& control : toolbar_controls) tools.push_back(actions.describe(control.id));
+    const auto tools = toolbar_tools(*this);
     std::vector<ControlState> states;
     for (std::size_t i = 0; i < tools.size(); ++i) {
-        const auto& tool = tools[i];
         ControlState state;
-        if (tool) state.label = tool->definition.title;
-        state.enabled = tool && tool->status.enabled;
+        state.label = tools[i].first;
+        state.enabled = tools[i].second;
         state.visible = !toolbar_controls[i].layout;
         states.push_back(state);
     }
     workbench.update(frame, states);
     follow_theme(*this);
     workbench.take_accessibility_requests();
-    title_height = workbench.place_title_bar(title_bar());
+    // The window title follows the document title, which the command center shows too.
+    if (auto title = document_title(); title != caption) {
+        glfwSetWindowTitle(window, title.c_str());
+        caption = std::move(title);
+    }
+    title_height = workbench.place_title_bar(title_bar(caption, escape_icons(caption)));
     const auto geometry = controller.present(workbench, frame, {title_height, 0, status_bar_height * frame.scale},
         {}, true, true);
 
@@ -533,9 +844,15 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     // A change of the undo state, such as a later edit or an undo, outdates the alert.
     if (!alert.empty() && undo.state() != alert_state) alert.clear();
     // The parts placed before the dispatch show this, and frame_needed() asks for another frame when it changes. It is
-    // taken after present() synced the context keys and after the outdated alert went, which this frame shows.
+    // taken after present() synced the context keys and after the outdated alert went, which this frame shows. The
+    // toolbar shows the states that update() received, before present() synced the keys, so a key that present()
+    // changed and an enablement reads asks for the next frame.
     shown = shown_now(*this);
-    workbench.place_status_bar(geometry.status_bar, status_bar(undo, alert));
+    shown.tools = tools;
+    std::string file_job;
+    if (file_operation == FileOperation::Save) file_job = translated(*this, "Saving…");
+    else if (file_operation == FileOperation::Open) file_job = translated(*this, "Opening…");
+    workbench.place_status_bar(geometry.status_bar, status_bar(undo, alert, file_job));
 
     run_commands(*this);
     controller.dispatch(workbench);
@@ -614,7 +931,42 @@ bool Studio::shortcut(int key, int action, int mods) {
         if (action == GLFW_PRESS) open_palette();
         return true;
     }
-    return false;
+    // A held key does not repeat a file command.
+    const char* command = nullptr;
+    if (held == GLFW_MOD_CONTROL && key == GLFW_KEY_N) command = new_action;
+    else if (held == GLFW_MOD_CONTROL && key == GLFW_KEY_O) command = open_action;
+    else if (held == GLFW_MOD_CONTROL && key == GLFW_KEY_S) command = save_action;
+    else if (held == (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT) && key == GLFW_KEY_S) command = save_as_action;
+    if (!command) return false;
+    if (action == GLFW_PRESS) run_action(*this, command);
+    return true;
+}
+
+bool Studio::open(const std::filesystem::path& file) {
+    const auto target = absolute_path(file);
+    if (file_busy(*this) || target.empty()) return false;
+    file_job = jobs.submit<Document>([target](JobProgress&) { return load_project(target); },
+        [this, target](JobResult<Document> result) {
+            file_operation = FileOperation::None;
+            if (result.cancelled) return;
+            complete(*this, [&] {
+                if (!result.value) {
+                    refuse(*this, translated(*this, "Could not open") + " " + file_name(target) + ": " +
+                        sentence(result.error));
+                    return;
+                }
+                replace_document(*this, std::move(*result.value), target);
+            });
+        });
+    file_operation = FileOperation::Open;
+    return true;
+}
+
+bool Studio::save_as(const std::filesystem::path& file) { return save_to(*this, project_path(file), {}); }
+
+std::string Studio::document_title() const {
+    auto title = path.empty() ? translated(*this, "Untitled") : path.stem().u8string();
+    return undo.modified() ? unsaved_marker + title : title;
 }
 
 void Studio::attach(Module& module) {
