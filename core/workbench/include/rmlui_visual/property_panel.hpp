@@ -50,6 +50,10 @@ struct PropertyValidation {
 
 // Render native RmlUi controls with stable IDs. A host can style .property
 // and .field-label and handle value changes and inclusion by control ID.
+// A Vector field's row adds .property-vector and a Color field's row
+// .property-color, and their inputs sit in a .property-controls row. A Color
+// field starts that row with a .property-swatch filled with the draft's
+// color, which has no size until the host's sheet gives it one.
 std::string property_panel_markup(const std::vector<PropertyField>& fields);
 std::string property_field_markup(const PropertyField& field);
 

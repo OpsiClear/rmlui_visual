@@ -3,9 +3,10 @@
 namespace rmlui_visual {
 
 // The content document's sheet, which follows Workbench::theme_stylesheet(). It reads only the metric tokens and the
-// --vscode-* colors that sheet defines. Module panes are the direct children of #studio-panes. The viewport's pane
-// fills the editor area, and the Properties pane, in a side bar, holds the workbench's property_panel_markup(). The
-// viewport's box selection marquee has the focus border's outline over the translucent selection fill.
+// --vscode-* colors that sheet defines. Module panes are the direct children of #studio-panes. Each viewport pane
+// fills its editor group below the tab strip, and the Properties pane, in a side bar, holds the workbench's
+// property_panel_markup(), whose color swatch takes its size from here. The viewport's box selection marquee has the
+// focus border's outline over the translucent selection fill.
 inline constexpr char studio_stylesheet[] = R"rcss(
 body { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; font-size: var(--font-body);
     color: var(--vscode-foreground); background-color: var(--vscode-editor-background); }
