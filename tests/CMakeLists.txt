@@ -48,6 +48,10 @@ if(TARGET rmlui_visual::workbench)
   add_executable(extensions_manifest_test extensions_manifest_test.cpp)
   target_link_libraries(extensions_manifest_test PRIVATE rmlui_visual::workbench)
   add_test(NAME extensions_manifest COMMAND extensions_manifest_test)
+
+  add_executable(property_panel_test property_panel_test.cpp)
+  target_link_libraries(property_panel_test PRIVATE rmlui_visual::workbench)
+  add_test(NAME property_panel COMMAND property_panel_test)
 endif()
 
 if(RMLUI_VISUAL_BUILD_MODULES AND RMLUI_VISUAL_BUILD_DAWN)
