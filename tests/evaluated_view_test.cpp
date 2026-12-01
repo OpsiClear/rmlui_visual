@@ -497,14 +497,18 @@ int main() {
             mover.id = "mover";
             mover.evaluate = [&view](const Document&, Time, OverrideSink&) { view.set_time(Time{9}); };
             view.add_provider(std::move(mover));
+            EvaluationProvider keys;
+            keys.id = "keys";
+            keys.evaluate = [&view](const Document&, Time, OverrideSink&) { view.keying(); };
+            view.add_provider(std::move(keys));
             check(std::get<double>(*view.get("b", "x")) == 1 && !view.driver("b", "x"), "a re-entrant override");
             check(std::get<double>(*view.get("a", "x")) == 3, "the good provider lost its override");
             check(view.state("a", "x") == PropertyState::Animated && view.time() == Time{}, "state or time");
             const std::string message = "EvaluatedView used from one of its providers";
             auto errors = view.take_errors();
             std::sort(errors.begin(), errors.end());
-            check(errors == std::vector<std::string>{"asks: " + message, "counter: " + message, "loop: " + message,
-                    "mover: " + message}, "errors");
+            check(errors == std::vector<std::string>{"asks: " + message, "counter: " + message, "keys: " + message,
+                    "loop: " + message, "mover: " + message}, "errors");
         }},
         {"two_views_never_share_a_revision", [] {
             Document document;

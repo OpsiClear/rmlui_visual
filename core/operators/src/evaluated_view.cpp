@@ -245,6 +245,7 @@ const EvaluationProvider* EvaluatedView::driver(std::string_view object, std::st
 }
 
 const EvaluationProvider* EvaluatedView::keying() const {
+    guard();
     for (auto index = ordered_.rbegin(); index != ordered_.rend(); ++index)
         if (!providers_[*index].key_operator.empty()) return &providers_[*index];
     return nullptr;
