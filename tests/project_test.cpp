@@ -372,10 +372,9 @@ int main(int argc, char** argv) {
             check(std::get<Ref>(*document.get("channel-1", "target")) == Ref{"cube-1"} &&
                 std::get<Time>(*document.get("clip-1", "start")) == Time{-705600000} &&
                 std::get<Time>(*document.get("clip-1", "duration")) == Time{2822400000}, "the fixture's values");
-            // The fixture is what the writer produced. A checkout may turn its line breaks into CRLF.
-            auto bytes = read_file(path);
-            bytes.erase(std::remove(bytes.begin(), bytes.end(), '\r'), bytes.end());
-            check(write_project(document) == bytes, "the fixture does not save back byte for byte");
+            // The fixture is what the writer produced, and .gitattributes keeps a checkout from converting it. A
+            // format change regenerates it with the new writer.
+            check(write_project(document) == read_file(path), "the fixture does not save back byte for byte");
         }},
         {"reference_and_time_tags_are_strict", [] {
             const auto invalid = [](const std::string& value) {

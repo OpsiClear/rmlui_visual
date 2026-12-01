@@ -2148,10 +2148,10 @@ void check_version2_fixture(Studio& studio, std::vector<std::string>& logged, co
     const auto copy = dir / "version2.rvis-project";
     fs::copy_file(fs::u8path(RMLUI_VISUAL_PROJECT_FIXTURES) / "version2.rvis-project", copy);
     std::ifstream stream(copy, std::ios::binary);
-    std::string fixture{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    // The fixture is what the writer produced, and .gitattributes keeps a checkout from converting it, so the three
+    // comparisons below are byte for byte. A format version bump regenerates the fixture with the new writer.
+    const std::string fixture{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
     stream.close();
-    // A checkout may turn the fixture's line breaks into CRLF; the writer uses LF.
-    fixture.erase(std::remove(fixture.begin(), fixture.end(), '\r'), fixture.end());
 
     studio.alert.clear();
     check(studio.open(copy), "Version 2: open() did not start");
