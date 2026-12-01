@@ -70,10 +70,10 @@ void linear(const char* what, const std::function<double(int)>& cost) {
     check(large / small < 8, what);
 }
 
-// Four times the size may cost at most twice as long: constant work takes about 1, linear about 4.
+// Eight times the size may cost at most three times as long: constant work takes about 1, linear about 8.
 void constant(const char* what, const std::function<double(int)>& cost) {
-    const double small = cost(2500), large = cost(10000);
-    check(large / small < 2, what);
+    const double small = cost(2500), large = cost(20000);
+    check(large / small < 3, what);
 }
 
 }
@@ -101,6 +101,16 @@ int main() {
                 Fixture f(n, 10);
                 std::vector<std::string> chosen;
                 for (int i = 2; i <= n; i += 10) chosen.push_back("cube-" + std::to_string(i));
+                return fastest([&] { f.undo.undo(); f.selection.replace(chosen); },
+                    [&] { f.operators.run(delete_object_operator); });
+            });
+        }},
+        {"delete_of_a_tenth_of_the_roots_is_linear", [] {
+            // Every tenth root goes in one change, which the document compacts from its roots once.
+            linear("deleting a tenth of the roots is not linear", [](int n) {
+                Fixture f(n);
+                std::vector<std::string> chosen;
+                for (int i = 1; i <= n; i += 10) chosen.push_back("cube-" + std::to_string(i));
                 return fastest([&] { f.undo.undo(); f.selection.replace(chosen); },
                     [&] { f.operators.run(delete_object_operator); });
             });
