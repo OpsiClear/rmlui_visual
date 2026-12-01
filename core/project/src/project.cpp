@@ -41,8 +41,11 @@ using OrderedJson = nlohmann::ordered_json;
 
 inline constexpr auto project_format = "rmlui-visual-project";
 
-// Step N - 1 rewrites version-N JSON as version N + 1 JSON. Version 1 is the first format, so there is none yet.
-const std::vector<void (*)(Json&)> migrations;
+// Version 2 adds the ref and time tags, so a version 1 file reads unchanged.
+void migrate_1(Json& root) { root["version"] = 2; }
+
+// Step N - 1 rewrites version-N JSON as version N + 1 JSON.
+const std::vector<void (*)(Json&)> migrations = {&migrate_1};
 
 std::atomic<unsigned> temporary_serial{0};
 
@@ -208,6 +211,10 @@ OrderedJson value_json(const DocumentValue& value) {
             transform["rotation_degrees"] = vec3_json(v.rotation_degrees);
             transform["scale"] = vec3_json(v.scale);
             result["transform"] = std::move(transform);
+        } else if constexpr (std::is_same_v<T, Ref>) {
+            result["ref"] = v.id;
+        } else if constexpr (std::is_same_v<T, Time>) {
+            result["time"] = v.flicks;
         } else {
             static_assert(std::is_same_v<T, DocumentColor>);
             result["color"] = OrderedJson::array({v.r, v.g, v.b, v.a});
@@ -229,7 +236,8 @@ OrderedJson object_json(const Document& document, const std::string& id, std::si
         if (!valid_utf8(name)) throw not_utf8("a property name of " + id);
         if (!finite(value)) throw std::runtime_error("Cannot save a non-finite number: " + id + "." + name);
         const auto* text = std::get_if<std::string>(&value);
-        if (text && !valid_utf8(*text)) throw not_utf8(id + "." + name);
+        const auto* ref = std::get_if<Ref>(&value);
+        if ((text && !valid_utf8(*text)) || (ref && !valid_utf8(ref->id))) throw not_utf8(id + "." + name);
         properties[name] = value_json(value);
     }
     OrderedJson children = OrderedJson::array();
@@ -298,7 +306,8 @@ bool read_vec3(const Json& json, Vec3& out) {
         read_number(json[2], out.z);
 }
 
-DocumentValue read_value(const Json& value, const std::string& id, const std::string& name) {
+// The file's own version, before any migration, decides which tags it may hold: ref and time came in version 2.
+DocumentValue read_value(const Json& value, const std::string& id, const std::string& name, std::size_t version) {
     const auto invalid = [&] { return std::runtime_error("Invalid value for property: " + id + "." + name); };
     if (!value.is_object() || value.size() != 1) throw invalid();
     const auto entry = value.begin();
@@ -308,7 +317,8 @@ DocumentValue read_value(const Json& value, const std::string& id, const std::st
         if (!content.is_boolean()) throw invalid();
         return content.get<bool>();
     }
-    if (tag == "int") {
+    // A JSON integer within int64. The parser keeps one above INT64_MAX as unsigned.
+    const auto integer = [&] {
         if (content.is_number_unsigned()) {
             const auto number = content.get<std::uint64_t>();
             if (number > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) throw invalid();
@@ -316,6 +326,13 @@ DocumentValue read_value(const Json& value, const std::string& id, const std::st
         }
         if (!content.is_number_integer()) throw invalid();
         return content.get<std::int64_t>();
+    };
+    if (tag == "int") return integer();
+    if ((tag == "time" || tag == "ref") && version < 2) throw invalid();
+    if (tag == "time") return Time{integer()};
+    if (tag == "ref") {
+        if (!content.is_string()) throw invalid();
+        return Ref{content.get<std::string>()};
     }
     if (tag == "double") {
         double number = 0;
@@ -374,7 +391,8 @@ std::string write_project(const Document& document) {
 
 Document read_project(std::string_view text) {
     auto root = parse(text);
-    for (auto version = file_version(root); version < static_cast<std::size_t>(project_version); ++version)
+    const auto original = file_version(root);
+    for (auto version = original; version < static_cast<std::size_t>(project_version); ++version)
         migrations.at(version - 1)(root);
     check_keys(root, {"format", "version", "objects"});
     const auto objects = root.find("objects");
@@ -414,7 +432,7 @@ Document read_project(std::string_view text) {
             throw std::runtime_error("Invalid project object: " + name);
         Properties values;
         for (const auto& entry : properties->items())
-            values.emplace(entry.key(), read_value(entry.value(), name, entry.key()));
+            values.emplace(entry.key(), read_value(entry.value(), name, entry.key(), original));
         change.create_child(parent, name, type->get<std::string>(), std::move(values));
         for (std::size_t index = 0; index < children->size(); ++index)
             pending.push_back({&(*children)[index], name, depth + 1, index});

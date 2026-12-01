@@ -7,6 +7,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <variant>
 #include <vector>
 
@@ -38,7 +40,36 @@ struct DocumentColor {
     bool operator!=(const DocumentColor& other) const;
 };
 
-using DocumentValue = std::variant<bool, std::int64_t, double, std::string, Vec3, Transform, DocumentColor>;
+// A reference to another object by ID, or to the object itself. Document::apply refuses a change that leaves a Ref
+// naming an object that does not exist, so an empty ID never holds.
+struct Ref {
+    std::string id;
+    bool operator==(const Ref& other) const { return id == other.id; }
+    bool operator!=(const Ref& other) const { return id != other.id; }
+};
+
+// A time in flicks. Overflow is the caller's to avoid: every value inside time_limit stays far from it.
+struct Time {
+    std::int64_t flicks = 0;
+    bool operator==(Time other) const { return flicks == other.flicks; }
+    bool operator!=(Time other) const { return flicks != other.flicks; }
+    bool operator<(Time other) const { return flicks < other.flicks; }
+    bool operator<=(Time other) const { return flicks <= other.flicks; }
+    bool operator>(Time other) const { return flicks > other.flicks; }
+    bool operator>=(Time other) const { return flicks >= other.flicks; }
+    Time operator+(Time other) const { return {flicks + other.flicks}; }
+    Time operator-(Time other) const { return {flicks - other.flicks}; }
+    Time operator*(std::int64_t factor) const { return {flicks * factor}; }
+};
+
+inline constexpr std::int64_t flicks_per_second = 705'600'000;
+// Operators refuse a time beyond it; the evaluator ignores one. 2^52 flicks is about 74 days.
+inline constexpr std::int64_t time_limit = std::int64_t(1) << 52;
+// True from -time_limit to time_limit, both included.
+bool within_time_limit(Time time);
+
+using DocumentValue = std::variant<bool, std::int64_t, double, std::string, Vec3, Transform, DocumentColor, Ref,
+    Time>;
 using Properties = std::map<std::string, DocumentValue, std::less<>>;
 
 // "#RRGGBB" or "#RRGGBBAA", either case. Returns nothing for any other text.
@@ -46,6 +77,17 @@ std::optional<DocumentColor> parse_color(std::string_view text);
 // "#RRGGBBAA" in upper case, each channel rounded to the nearest of 256 steps. A channel outside 0 to 1 is
 // clamped, and NaN writes as 0.
 std::string format_color(const DocumentColor& color);
+
+// An object and its property whose Ref names another object, or the object itself.
+struct Referrer {
+    std::string object, property;
+    bool operator==(const Referrer& other) const;
+    bool operator!=(const Referrer& other) const;
+};
+
+struct ReferrerHash {
+    std::size_t operator()(const Referrer& referrer) const;
+};
 
 // One touched object: the properties set or unset on it, in first-touch order, and what happened to it. A
 // created or removed object lists every property it came or went with. One change can remove and re-create an
@@ -116,20 +158,27 @@ class Document {
     std::map<std::string, Object, std::less<>> objects_;
     std::vector<std::string> roots_;
     std::uint64_t revision_ = 0;
+    // Target -> who refers to it. Every target exists, and every entry matches a stored Ref.
+    std::unordered_map<std::string, std::unordered_set<Referrer, ReferrerHash>> referrers_;
+    mutable std::vector<std::string> preorder_;
+    mutable bool preorder_valid_ = false;
     mutable std::map<std::size_t, std::function<void(const DocumentChange&)>> listeners_;
     mutable std::size_t next_token_ = 1;
     bool notifying_ = false;
 
     void validate(const Change& change) const;
     std::vector<std::string>& siblings(const std::string& parent);
+    void refer(const std::string& object, const std::string& property, const DocumentValue& value);
+    void unrefer(const std::string& object, const std::string& property, const DocumentValue& value);
     void notify(const DocumentChange& change);
+    void invalidate_preorder();
 
 public:
     Document() = default;
-    // Copies or moves the objects and the revision. Listeners stay with the original, and a moved-from
-    // document is empty. There is no assignment, because it would change an observed document silently. Do not
-    // move from a document that has listeners, because they would see it empty without a notification; call
-    // replace() on the destination instead.
+    // Copies or moves the objects, their reverse reference index and the revision. Listeners stay with the
+    // original, and a moved-from document is empty. There is no assignment, because it would change an observed
+    // document silently. Do not move from a document that has listeners, because they would see it empty without
+    // a notification; call replace() on the destination instead.
     Document(const Document& other);
     Document(Document&& other) noexcept;
     Document& operator=(const Document& other) = delete;
@@ -139,7 +188,10 @@ public:
     std::size_t size() const { return objects_.size(); }
     bool contains(std::string_view id) const;
     std::string_view type(std::string_view id) const;
-    // Every ID in pre-order, roots first in their order.
+    // Every ID in pre-order, roots first. Valid until the next apply() that changes the document, a replace() or a
+    // move from it. objects() returns a copy of it. Both fill a cache, so unlike the other const members, two threads
+    // must not call them on one document at the same time.
+    const std::vector<std::string>& preorder() const;
     std::vector<std::string> objects() const;
     // Empty for a root. Throws for an unknown ID. What parent(), children() and roots() return stays valid
     // until the next apply() that changes the document, a replace() or a move from it.
@@ -152,11 +204,16 @@ public:
     const DocumentValue* get(std::string_view id, std::string_view property) const;
     // Every property of the object, sorted by name. Throws for an unknown ID, and stays valid like children().
     const Properties& properties(std::string_view id) const;
-    // Validates every edit before changing anything, so a throw leaves the document untouched.
+    // The objects and properties whose Ref names the ID, in no set order. Empty for an unreferenced ID.
+    std::vector<Referrer> referrers(std::string_view id) const;
+    // Validates every edit before changing anything, so a throw leaves the document untouched. References are
+    // judged on the state after the whole change: a change may create a target after its referrer, or remove a
+    // target with its referrers in any order, but it may not leave a Ref naming a missing object. That throws
+    // std::invalid_argument("Dangling reference: <object>.<property>").
     Change apply(const Change& change);
-    // The one change that bypasses operators, for New and Open. Takes the other document's objects, keeps this
-    // document's listeners, increases the revision past both documents' revisions and notifies with
-    // DocumentChange::replaced set. The other document should have no listeners: it is left empty and is not
+    // The one change that bypasses operators, for New and Open. Takes the other document's objects and reverse
+    // index, keeps this document's listeners, increases the revision past both documents' revisions and notifies
+    // with DocumentChange::replaced set. The other document should have no listeners: it is left empty and is not
     // notified. Replacing a document with itself keeps the content and still notifies, so an UndoStack clears
     // and marks it saved. Throws std::logic_error while either document notifies its listeners.
     void replace(Document&& other);

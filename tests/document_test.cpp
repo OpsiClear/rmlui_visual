@@ -5,10 +5,17 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <map>
+#include <optional>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace rmlui_visual;
@@ -147,6 +154,233 @@ Seconds root_reorders(int n) {
         document.apply(move);
     }
     return std::chrono::steady_clock::now() - start;
+}
+
+// The fastest of three runs, in seconds. Sizes are chosen so the small run takes at least 2 ms in Release.
+double fastest(const std::function<void()>& setup, const std::function<void()>& run) {
+    double best = 1e9;
+    for (int i = 0; i < 3; ++i) {
+        setup();
+        const auto start = std::chrono::steady_clock::now();
+        run();
+        best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    }
+    return best;
+}
+
+std::vector<Referrer> sorted(std::vector<Referrer> referrers) {
+    std::sort(referrers.begin(), referrers.end(), [](const Referrer& left, const Referrer& right) {
+        return std::tie(left.object, left.property) < std::tie(right.object, right.property);
+    });
+    return referrers;
+}
+
+// The referrers of the ID, rebuilt by walking every object and property, sorted.
+std::vector<Referrer> oracle(const Document& document, const std::string& id) {
+    std::vector<Referrer> referrers;
+    for (const auto& object : document.objects())
+        for (const auto& entry : document.properties(object))
+            if (const auto* ref = std::get_if<Ref>(&entry.second); ref && ref->id == id)
+                referrers.push_back({object, entry.first});
+    return sorted(std::move(referrers));
+}
+
+// True when no stored reference dangles and referrers() of every object, every target and each extra ID equals a
+// rebuild from the properties.
+bool index_is_whole(const Document& document, const std::vector<std::string>& extra = {}) {
+    std::map<std::string, std::vector<Referrer>> rebuilt;
+    for (const auto& object : document.preorder())
+        for (const auto& entry : document.properties(object))
+            if (const auto* ref = std::get_if<Ref>(&entry.second)) rebuilt[ref->id].push_back({object, entry.first});
+    for (const auto& entry : rebuilt)
+        if (!document.contains(entry.first)) return false;
+    auto ids = document.objects();
+    ids.insert(ids.end(), extra.begin(), extra.end());
+    for (const auto& id : ids) {
+        const auto found = rebuilt.find(id);
+        const auto expected = found == rebuilt.end() ? std::vector<Referrer>() : sorted(found->second);
+        if (sorted(document.referrers(id)) != expected) return false;
+    }
+    return true;
+}
+
+// Every object with its type, parent, children, every property and its sorted referrers, in pre-order, after the
+// roots.
+struct ExactState {
+    std::vector<std::string> roots;
+    std::vector<std::tuple<std::string, std::string, std::string, std::vector<std::string>, Properties,
+        std::vector<Referrer>>> entries;
+    bool operator==(const ExactState& other) const { return roots == other.roots && entries == other.entries; }
+};
+
+ExactState exact_state(const Document& document) {
+    ExactState state;
+    state.roots = document.roots();
+    for (const auto& id : document.preorder())
+        state.entries.emplace_back(id, std::string(document.type(id)), std::string(document.parent(id)),
+            document.children(id), document.properties(id), sorted(document.referrers(id)));
+    return state;
+}
+
+bool same_edits(const Change& left, const Change& right) {
+    if (left.edits().size() != right.edits().size()) return false;
+    for (std::size_t i = 0; i < left.edits().size(); ++i) {
+        const auto& a = left.edits()[i];
+        const auto& b = right.edits()[i];
+        if (a.kind != b.kind || a.id != b.id || a.type != b.type || a.property != b.property ||
+            a.parent != b.parent || a.properties != b.properties || !(a.value == b.value) || a.position != b.position)
+            return false;
+    }
+    return true;
+}
+
+// A forest of count objects named n0, n1, ..., each under a random earlier object or at a random root position.
+Document random_forest(std::mt19937& random, int count) {
+    Document document;
+    Change change;
+    for (int i = 0; i < count; ++i) {
+        Properties properties;
+        if (random() % 3 == 0) properties.emplace("size", double(i));
+        const auto position = random() % 2 ? static_cast<std::size_t>(-1) : std::size_t(random() % 4);
+        if (i == 0 || random() % 4 == 0) change.create(numbered(i), "group", properties, position);
+        else change.create_child(numbered(int(random() % i)), numbered(i), "cube", properties, position);
+    }
+    document.apply(change);
+    return document;
+}
+
+// Applies the edits in one apply and one per apply, and checks that both reach the same state after the change,
+// after undo and after redo, with the same inverse.
+void agrees_with_one_edit_per_apply(const Document& original, const std::vector<Change>& edits) {
+    Change change;
+    for (const auto& edit : edits) change.append(edit);
+    Document batched(original), sequential(original);
+    std::vector<Change> inverses;
+    for (const auto& edit : edits) inverses.push_back(sequential.apply(edit));
+    Change sequential_inverse;
+    for (auto it = inverses.rbegin(); it != inverses.rend(); ++it) sequential_inverse.append(*it);
+    const auto inverse = batched.apply(change);
+    const auto after = exact_state(sequential);
+    check(exact_state(batched) == after, "the batched apply left another state");
+    check(same_edits(inverse, sequential_inverse), "the batched apply returned another inverse");
+    batched.apply(inverse);
+    check(exact_state(batched) == exact_state(original), "the batched undo is not exact");
+    batched.apply(change);
+    check(exact_state(batched) == after, "the batched redo is not exact");
+}
+
+// A Ref as the text "@" and its ID, which the document does not check.
+DocumentValue plain_value(const DocumentValue& value) {
+    if (const auto* ref = std::get_if<Ref>(&value)) return std::string("@") + ref->id;
+    return value;
+}
+
+Properties plain_properties(const Properties& properties) {
+    Properties result;
+    for (const auto& entry : properties) result.emplace(entry.first, plain_value(entry.second));
+    return result;
+}
+
+Change plain_change(const Change& change) {
+    Change result;
+    for (const auto& edit : change.edits()) {
+        switch (edit.kind) {
+        case Change::Kind::Create:
+            result.create_child(edit.parent, edit.id, edit.type, plain_properties(edit.properties), edit.position);
+            break;
+        case Change::Kind::Remove: result.remove(edit.id); break;
+        case Change::Kind::Set: result.set(edit.id, edit.property, plain_value(edit.value)); break;
+        case Change::Kind::Unset: result.unset(edit.id, edit.property); break;
+        case Change::Kind::Move: result.move(edit.id, edit.parent, edit.position); break;
+        }
+    }
+    return result;
+}
+
+// The same hierarchy with every Ref stored as text, so it replays changes without reference checks.
+Document plain_copy(const Document& document) {
+    Change make;
+    for (const auto& id : document.preorder())
+        make.create_child(std::string(document.parent(id)), id, std::string(document.type(id)),
+            plain_properties(document.properties(id)));
+    Document copy;
+    copy.apply(make);
+    return copy;
+}
+
+// p { c0 .. c5 } under a, beside b, and the root q.
+Document family() {
+    Document document;
+    Change make;
+    make.create("a", "group").create_child("a", "p", "group").create("q", "group").create_child("a", "b", "cube");
+    for (int i = 0; i < 6; ++i) make.create_child("p", "c" + std::to_string(i), "cube", {{"size", double(i)}});
+    document.apply(make);
+    return document;
+}
+
+// A forest of count objects o0, o1, ..., some of whose "to" and "on" properties refer to one of them.
+Document random_reference_forest(std::mt19937& random, int count) {
+    Document document;
+    Change make;
+    for (int i = 0; i < count; ++i) {
+        Properties properties;
+        if (random() % 2) properties.emplace("to", Ref{numbered(int(random() % count))});
+        if (random() % 4 == 0) properties.emplace("on", Ref{numbered(int(random() % count))});
+        if (random() % 3 == 0) properties.emplace("size", double(i));
+        if (i == 0 || random() % 4 == 0) make.create(numbered(i), "group", properties);
+        else make.create_child(numbered(int(random() % i)), numbered(i), "cube", properties);
+    }
+    document.apply(make);
+    return document;
+}
+
+// Every ID a random reference change can name, the empty one included.
+std::vector<std::string> reference_ids(int count) {
+    std::vector<std::string> ids{"", "x0", "x1", "x2", numbered(count)};
+    for (int i = 0; i < count; ++i) ids.push_back(numbered(i));
+    return ids;
+}
+
+// One Set of a "to" or "on" property of a random reference forest's object: a Ref to one of its objects, or a
+// number.
+Change random_set(std::mt19937& random, int count) {
+    const auto object = numbered(int(random() % count));
+    const std::string property = random() % 3 ? "to" : "on";
+    const auto pick = random() % 4;
+    const auto target = numbered(int(random() % count));
+    return Change().set(object, property, pick ? DocumentValue(Ref{target}) : DocumentValue(1.0));
+}
+
+// One to six random edits of a random reference forest, which may be refused or leave a dangling reference.
+Change random_reference_change(std::mt19937& random, int count) {
+    const auto existing = [&] { return numbered(int(random() % count)); };
+    const auto fresh = [&] { return "x" + std::to_string(random() % 3); };
+    const auto target = [&]() -> DocumentValue {
+        const auto pick = random() % 16;
+        if (pick == 0) return Ref{""};
+        if (pick < 4) return Ref{fresh()};
+        return Ref{numbered(int(random() % (count + 1)))};
+    };
+    Change change;
+    const int edits = 1 + int(random() % 6);
+    for (int e = 0; e < edits; ++e) {
+        const std::string property = random() % 3 ? "to" : "on";
+        const auto parent = [&] { return random() % 3 ? std::string() : existing(); };
+        switch (random() % 7) {
+        case 0: case 1: change.remove(random() % 6 ? existing() : fresh()); break;
+        case 2: {
+            Properties properties;
+            if (random() % 2) properties.emplace("to", target());
+            change.create_child(parent(), random() % 6 ? fresh() : existing(), "cube", properties);
+            break;
+        }
+        case 3: change.set(existing(), property, target()); break;
+        case 4: change.set(existing(), property, 1.0); break;
+        case 5: change.unset(existing(), property); break;
+        default: change.move(existing(), parent()); break;
+        }
+    }
+    return change;
 }
 
 }
@@ -552,6 +786,653 @@ int main() {
             bool threw = false;
             try { document.properties("missing"); } catch (const std::invalid_argument&) { threw = true; }
             check(threw, "properties of an unknown ID");
+        }},
+        {"preorder_is_cached_and_follows_changes", [] {
+            auto document = tree();                         // a { b { c }, d }, e
+            const auto* first = &document.preorder();
+            check(&document.preorder() == first, "preorder is rebuilt without a change");
+            Change move;
+            move.move("e", "b", 0);
+            document.apply(move);
+            check(document.preorder() == std::vector<std::string>{"a", "b", "e", "c", "d"}, "stale preorder");
+        }},
+        {"preorder_follows_creates_removes_and_replaces", [] {
+            auto document = tree();
+            check(document.preorder() == document.objects(), "objects() is not a copy of preorder()");
+            document.apply(Change().set("c", "size", 1.0));
+            check(document.preorder() == std::vector<std::string>{"a", "b", "c", "d", "e"}, "a set changed it");
+            document.apply(Change().create_child("b", "x", "cube", {}, 0));
+            check(document.preorder() == std::vector<std::string>{"a", "b", "x", "c", "d", "e"}, "after a create");
+            document.apply(Change().remove("b"));
+            check(document.preorder() == std::vector<std::string>{"a", "d", "e"}, "after a remove");
+            Document copy(document);
+            check(copy.preorder() == document.preorder(), "copy");
+            document.replace(tree());
+            check(document.preorder() == std::vector<std::string>{"a", "b", "c", "d", "e"}, "after a replace");
+            Document moved(std::move(document));
+            check(moved.preorder().size() == 5 && document.preorder().empty(), "a move kept a stale preorder");
+        }},
+        {"batched_removal_undoes_to_the_same_positions", [] {
+            Document document;
+            Change make;
+            for (const char* id : {"p", "q"}) make.create(id, "group");
+            for (int i = 0; i < 8; ++i) make.create_child("p", "c" + std::to_string(i), "cube");
+            document.apply(make);
+            const auto before = document.children("p");
+            Change remove;
+            remove.remove("c5").remove("c1").remove("c6").remove("c0");
+            const auto inverse = document.apply(remove);
+            check(document.children("p") == std::vector<std::string>{"c2", "c3", "c4", "c7"}, "compaction");
+            document.apply(inverse);
+            check(document.children("p") == before, "positions not restored");
+        }},
+        {"removing_a_tenth_of_many_siblings_is_linear", [] {
+            // n against 4n: linear costs about 4 times as much, quadratic about 16. Each run starts from a copy of
+            // the prebuilt document, because undoing a large removal costs more than the removal.
+            const auto cost = [](int n) {
+                Document prebuilt;
+                Change make, remove;
+                for (int i = 0; i < n; ++i) make.create("r" + std::to_string(i), "cube");
+                for (int i = 0; i < n; i += 10) remove.remove("r" + std::to_string(i));
+                prebuilt.apply(make);
+                std::optional<Document> document;
+                return fastest([&] { document.emplace(prebuilt); }, [&] { document->apply(remove); });
+            };
+            check(cost(80000) / cost(20000) < 8, "removing siblings is quadratic");
+        }},
+        {"removing_a_tenth_of_many_children_is_linear", [] {
+            // As above, under one parent, whose list validation also replays.
+            const auto cost = [](int n) {
+                Document prebuilt;
+                Change make, remove;
+                make.create("p", "group");
+                for (int i = 0; i < n; ++i) make.create_child("p", "r" + std::to_string(i), "cube");
+                for (int i = 0; i < n; i += 10) remove.remove("r" + std::to_string(i));
+                prebuilt.apply(make);
+                std::optional<Document> document;
+                return fastest([&] { document.emplace(prebuilt); }, [&] { document->apply(remove); });
+            };
+            check(cost(80000) / cost(20000) < 8, "removing children is quadratic");
+        }},
+        {"batched_and_one_at_a_time_removal_agree", [] {
+            // Random changes, half of them removals only, applied in one apply and one edit per apply. The states
+            // after the change, after undo and after redo, and the inverses, must be the same.
+            std::mt19937 random(1);
+            int batched_rounds = 0;
+            for (int round = 0; round < 300; ++round) {
+                const int count = 40 + round % 80;
+                const auto original = random_forest(random, count);
+                const bool removals_only = round % 2 == 0;
+                Document sequential(original);
+                Change change;
+                std::vector<Change> edits, inverses;
+                const int wanted = 1 + int(random() % 40);
+                for (int e = 0; e < wanted && sequential.size() > 0; ++e) {
+                    const auto& ids = sequential.preorder();
+                    const auto pick = [&] { return ids[random() % ids.size()]; };
+                    const auto parent = [&] { return random() % 4 == 0 ? std::string() : pick(); };
+                    const auto position = [&] {
+                        return random() % 2 ? static_cast<std::size_t>(-1) : std::size_t(random() % 4);
+                    };
+                    Change edit;
+                    switch (removals_only ? 0 : random() % 6) {
+                    case 0: case 1: case 2: edit.remove(pick()); break;
+                    case 3: edit.create_child(parent(), numbered(int(random() % (count + 10))), "cube",
+                        {{"size", 1.0}}, position()); break;
+                    case 4: edit.move(pick(), parent(), position()); break;
+                    default: edit.set(pick(), "size", double(random() % 3)); break;
+                    }
+                    try {
+                        inverses.push_back(sequential.apply(edit));
+                    } catch (const std::invalid_argument&) {
+                        continue;
+                    }
+                    change.append(edit);
+                    edits.push_back(std::move(edit));
+                }
+                if (removals_only) {
+                    std::map<std::string, int> removals;
+                    for (const auto& edit : change.edits()) ++removals[std::string(original.parent(edit.id))];
+                    for (const auto& entry : removals)
+                        if (entry.second > 1) {
+                            ++batched_rounds;
+                            break;
+                        }
+                }
+                Change sequential_inverse;
+                for (auto it = inverses.rbegin(); it != inverses.rend(); ++it) sequential_inverse.append(*it);
+
+                Document batched(original);
+                const auto inverse = batched.apply(change);
+                const auto after = exact_state(sequential);
+                check(exact_state(batched) == after, "the batched apply left another state");
+                check(same_edits(inverse, sequential_inverse), "the batched apply returned another inverse");
+                check(batched.preorder() == Document(batched).objects(), "a stale preorder after the change");
+
+                batched.apply(inverse);
+                for (auto it = inverses.rbegin(); it != inverses.rend(); ++it) sequential.apply(*it);
+                check(exact_state(batched) == exact_state(original), "the batched undo is not exact");
+                check(exact_state(sequential) == exact_state(original), "the one-at-a-time undo is not exact");
+
+                batched.apply(change);
+                for (const auto& edit : edits) sequential.apply(edit);
+                check(exact_state(batched) == after && exact_state(sequential) == after, "redo is not exact");
+            }
+            check(batched_rounds > 100, "too few rounds remove two siblings in one change");
+        }},
+        {"equal_ref_and_time_sets_are_no_ops", [] {
+            Document document;
+            Change make;
+            make.create("a", "x", {{"at", Time{3}}, {"to", Ref{"a"}}}).create("b", "x");
+            document.apply(make);
+            const auto revision = document.revision();
+            Change same;
+            same.set("a", "at", Time{3}).set("a", "to", Ref{"a"});
+            check(document.apply(same).empty() && document.revision() == revision,
+                "an equal set changed the document");
+            Change other;
+            other.set("a", "at", Time{4}).set("a", "to", Ref{"b"});
+            const auto inverse = document.apply(other);
+            check(document.revision() == revision + 1 && inverse.edits().size() == 2, "a different set did nothing");
+            check(std::get<Time>(*document.get("a", "at")) == Time{4} &&
+                std::get<Ref>(*document.get("a", "to")).id == "b", "a different set was not stored");
+            check(!(DocumentValue(Time{3}) == DocumentValue(std::int64_t(3))), "a Time equals an integer");
+            check(!(DocumentValue(Ref{"a"}) == DocumentValue(std::string("a"))), "a Ref equals a string");
+        }},
+        {"times_compare_and_add", [] {
+            check(Time{2} + Time{3} == Time{5} && Time{2} - Time{3} == Time{-1} && Time{4} * 3 == Time{12},
+                "arithmetic");
+            check(Time{1} < Time{2} && Time{2} <= Time{2} && Time{3} > Time{2} && Time{2} >= Time{2} &&
+                Time{1} != Time{2} && !(Time{2} < Time{2}), "comparison");
+            check(flicks_per_second == 705'600'000 && time_limit == std::int64_t(1) << 52, "constants");
+            check(within_time_limit(Time{time_limit}) && within_time_limit(Time{-time_limit}) &&
+                within_time_limit(Time{0}), "inside the limit");
+            check(!within_time_limit(Time{time_limit + 1}) && !within_time_limit(Time{-time_limit - 1}) &&
+                !within_time_limit(Time{std::numeric_limits<std::int64_t>::min()}) &&
+                !within_time_limit(Time{std::numeric_limits<std::int64_t>::max()}), "beyond the limit");
+        }},
+        {"removing_a_recreated_id_again_agrees", [] {
+            // c1 leaves p, comes back under q and leaves again, so its stored parent is not where it goes from.
+            agrees_with_one_edit_per_apply(family(),
+                {Change().remove("c1"), Change().create_child("q", "c1", "cube"), Change().remove("c1")});
+            agrees_with_one_edit_per_apply(family(), {Change().remove("c1"), Change().remove("c3"),
+                Change().create_child("q", "c1", "cube", {}, 0), Change().remove("c4"), Change().remove("c1")});
+        }},
+        {"removing_children_then_their_parent_or_ancestor_agrees", [] {
+            agrees_with_one_edit_per_apply(family(),
+                {Change().remove("c1"), Change().remove("c4"), Change().remove("c2"), Change().remove("p")});
+            agrees_with_one_edit_per_apply(family(),
+                {Change().remove("c4"), Change().remove("c0"), Change().remove("a")});
+            agrees_with_one_edit_per_apply(family(), {Change().remove("c5"), Change().remove("c3"),
+                Change().remove("b"), Change().remove("p"), Change().remove("q")});
+        }},
+        {"batched_removal_reports_each_object", [] {
+            auto document = family();
+            document.apply(Change().create_child("c3", "g", "cube", {{"name", std::string("G")}}));
+            std::vector<DocumentChange> seen;
+            document.subscribe([&](const DocumentChange& change) { seen.push_back(change); });
+            const auto revision = document.revision();
+            document.apply(Change().remove("c3").remove("c1").remove("c5"));
+            check(seen.size() == 1, "one apply notified more than once");
+            const auto& report = seen.front();
+            check(report.objects == std::vector<std::string>{"c3", "g", "c1", "c5"}, "objects or their order");
+            check(report.properties == std::vector<std::string>{"size", "name"}, "properties or their order");
+            check(report.changes.size() == 4 && report.revision == revision + 1 && !report.replaced, "the summary");
+            for (std::size_t i = 0; i < report.changes.size(); ++i) {
+                const auto& entry = report.changes[i];
+                check(entry.id == report.objects[i] && entry.removed && !entry.created && !entry.moved, "the flags");
+                check(entry.properties == std::vector<std::string>{entry.id == "g" ? "name" : "size"},
+                    "an object's properties");
+            }
+        }},
+        {"a_bad_edit_after_many_removals_changes_nothing", [] {
+            Document document;
+            Change make, change;
+            make.create("p", "group").create("kept", "cube");
+            for (int i = 0; i < 1000; ++i) make.create_child("p", numbered(i), "cube");
+            document.apply(make);
+            for (int i = 0; i < 1000; ++i) change.remove(numbered(i));
+            change.move("kept", "missing");
+            const auto before = exact_state(document);
+            const auto revision = document.revision();
+            int notified = 0;
+            document.subscribe([&](const DocumentChange&) { ++notified; });
+            check(message_of(document, change) == "Unknown parent ID: missing", "the bad move was not refused");
+            check(exact_state(document) == before && document.revision() == revision && notified == 0,
+                "a refused change touched the document");
+        }},
+        {"removing_children_then_their_parent_and_its_ancestor_agrees", [] {
+            agrees_with_one_edit_per_apply(family(),
+                {Change().remove("c1"), Change().remove("c4"), Change().remove("p"), Change().remove("a")});
+        }},
+        {"dangling_references_are_refused", [] {
+            Document document;
+            Change make;
+            make.create("cube", "cube").create("chan", "channel", {{"target", Ref{"cube"}}});
+            document.apply(make);
+            Change remove_target, point_away, both;
+            remove_target.remove("cube");
+            point_away.set("chan", "target", Ref{"missing"});
+            both.remove("chan").remove("cube");
+            check(throws(document, remove_target) && document.contains("cube"), "a referenced object was removed");
+            check(throws(document, point_away), "a Ref to a missing object was set");
+            check(document.referrers("cube") == std::vector<Referrer>{{"chan", "target"}}, "index");
+            document.apply(both);
+            check(document.referrers("cube").empty(), "the index kept a removed referrer");
+        }},
+        {"undo_and_redo_keep_references_whole", [] {
+            Document document;
+            UndoStack undo(document);
+            undo.commit("Make", Change().create("cube", "cube"));
+            undo.commit("Channel", Change().create("chan", "channel", {{"target", Ref{"cube"}}}));
+            undo.commit("Delete", Change().remove("chan").remove("cube"));
+            for (int i = 0; i < 3; ++i) {
+                check(undo.undo(), "undo");
+                for (const char* id : {"cube", "chan"})
+                    check(sorted(document.referrers(id)) == oracle(document, id), "the index differs from a rebuild");
+            }
+            check(!document.contains("cube") && document.referrers("cube").empty(), "after three undos");
+            for (int i = 0; i < 3; ++i) check(undo.redo(), "redo");
+            check(!document.contains("cube") && !document.contains("chan"), "after three redos");
+        }},
+        {"replace_and_copies_carry_the_index", [] {
+            Document document, other;
+            other.apply(Change().create("a", "x").create("b", "x", {{"to", Ref{"a"}}}));
+            document.replace(std::move(other));
+            const Document copy(document);
+            check(document.referrers("a") == std::vector<Referrer>{{"b", "to"}} &&
+                copy.referrers("a") == document.referrers("a"), "replace or a copy lost the index");
+        }},
+        {"referrer_lookup_does_not_scan", [] {
+            // n against 8n referrers of one hub: an edit that finds its entry in O(1) costs about the same, one
+            // that scans the hub's referrers about 8 times as much.
+            const auto cost = [](int n) {
+                Document document;
+                Change make;
+                make.create("hub", "x").create("other", "x");
+                for (int i = 0; i < n; ++i) make.create("r" + std::to_string(i), "x", {{"to", Ref{"hub"}}});
+                document.apply(make);
+                return fastest([] {}, [&] {
+                    for (int i = 0; i < 4000; ++i)
+                        document.apply(Change().set("r0", "to", Ref{i % 2 ? "hub" : "other"}));
+                });
+            };
+            check(cost(40000) / cost(5000) < 3, "a reference edit scans the referrers");
+        }},
+        {"references_are_judged_on_the_final_state", [] {
+            // t is the target, r refers to it, u is another object.
+            const auto base = [] {
+                Document document;
+                document.apply(Change().create("t", "x").create("u", "x").create("r", "x", {{"to", Ref{"t"}}}));
+                return document;
+            };
+            const std::vector<std::string> ids{"t", "u", "r", "late", "new", "s", "kid", "missing", ""};
+            const std::vector<Change> valid{
+                Change().create("late", "x", {{"to", Ref{"new"}}}).create("new", "x"),
+                Change().remove("t").create("t", "y"),
+                Change().remove("r").remove("t"),
+                Change().remove("t").remove("r"),
+                Change().set("r", "to", Ref{"u"}).remove("t"),
+                Change().remove("t").set("r", "to", Ref{"u"}),
+                Change().set("r", "to", 1.0).remove("t"),
+                Change().remove("t").unset("r", "to"),
+                Change().remove("r").create("r", "x").remove("t"),
+                Change().set("r", "to", Ref{"missing"}).remove("r"),
+                Change().create("s", "x", {{"me", Ref{"s"}}}),
+                Change().create_child("t", "kid", "x", {{"up", Ref{"t"}}}).remove("r").remove("t"),
+                Change().create("late", "x", {{"to", Ref{"t"}}}).remove("late").create("late", "x").remove("r")
+                    .remove("t"),
+            };
+            for (std::size_t i = 0; i < valid.size(); ++i) {
+                auto document = base();
+                const auto before = exact_state(document);
+                Change inverse;
+                try {
+                    inverse = document.apply(valid[i]);
+                } catch (const std::invalid_argument& error) {
+                    check(false, ("valid change " + std::to_string(i) + " refused: " + error.what()).c_str());
+                }
+                const auto after = exact_state(document);
+                check(index_is_whole(document, ids), ("index after change " + std::to_string(i)).c_str());
+                const auto redo = document.apply(inverse);
+                check(exact_state(document) == before && index_is_whole(document, ids),
+                    ("undo of change " + std::to_string(i)).c_str());
+                document.apply(redo);
+                check(exact_state(document) == after && index_is_whole(document, ids),
+                    ("redo of change " + std::to_string(i)).c_str());
+            }
+            const std::vector<std::pair<Change, std::string>> refused{
+                {Change().remove("t"), "r.to"},
+                {Change().set("r", "to", 1.0).set("r", "to", Ref{"t"}).remove("t"), "r.to"},
+                {Change().remove("r").create("r", "x", {{"to", Ref{"t"}}}).remove("t"), "r.to"},
+                {Change().remove("t").create_child("u", "t", "x").remove("u"), "r.to"},
+                {Change().create("e", "x", {{"to", Ref{""}}}), "e.to"},
+                {Change().set("u", "to", Ref{""}), "u.to"},
+                {Change().set("u", "to", Ref{"gone"}).create("gone", "x").remove("gone"), "u.to"},
+                {Change().create("n", "x", {{"to", Ref{"t"}}}).set("r", "to", Ref{"u"}).remove("t"), "n.to"},
+                {Change().set("u", "to", Ref{"u"}).remove("u").create("u", "x", {{"to", Ref{"w"}}}), "u.to"},
+            };
+            for (std::size_t i = 0; i < refused.size(); ++i) {
+                auto document = base();
+                const auto before = exact_state(document);
+                const auto revision = document.revision();
+                int notified = 0;
+                document.subscribe([&](const DocumentChange&) { ++notified; });
+                check(message_of(document, refused[i].first) == "Dangling reference: " + refused[i].second,
+                    ("refusal " + std::to_string(i)).c_str());
+                check(exact_state(document) == before && document.revision() == revision && notified == 0,
+                    ("refusal " + std::to_string(i) + " touched the document").c_str());
+            }
+        }},
+        {"references_move_with_sets_and_unsets", [] {
+            Document document;
+            document.apply(Change().create("t", "x").create("u", "x")
+                .create("r", "x", {{"a", Ref{"t"}}, {"b", Ref{"t"}}}));
+            check(sorted(document.referrers("t")) == std::vector<Referrer>{{"r", "a"}, {"r", "b"}}, "two properties");
+            const auto unset = document.apply(Change().unset("r", "a"));
+            check(document.referrers("t") == std::vector<Referrer>{{"r", "b"}}, "an unset kept its entry");
+            check(message_of(document, Change().remove("t")) == "Dangling reference: r.b", "the other property");
+            const auto moved = document.apply(Change().set("r", "b", Ref{"u"}));
+            check(document.referrers("t").empty() && document.referrers("u") == std::vector<Referrer>{{"r", "b"}},
+                "a Ref overwritten by a Ref");
+            const auto plain = document.apply(Change().set("r", "b", std::string("u")));
+            check(document.referrers("u").empty() && index_is_whole(document), "a Ref overwritten by text");
+            document.apply(plain);
+            check(document.referrers("u") == std::vector<Referrer>{{"r", "b"}}, "undo of the text");
+            document.apply(moved);
+            check(document.referrers("u").empty() && document.referrers("t") == std::vector<Referrer>{{"r", "b"}},
+                "undo of the new Ref");
+            document.apply(unset);
+            check(sorted(document.referrers("t")) == std::vector<Referrer>{{"r", "a"}, {"r", "b"}} &&
+                index_is_whole(document), "undo of the unset");
+        }},
+        {"moves_and_replaces_keep_the_index", [] {
+            Document source;
+            source.apply(Change().create("a", "x").create("b", "x", {{"to", Ref{"a"}}}));
+            Document moved(std::move(source));
+            check(moved.referrers("a") == std::vector<Referrer>{{"b", "to"}} && source.referrers("a").empty(),
+                "a move lost or left the index");
+            check(message_of(moved, Change().remove("a")) == "Dangling reference: b.to", "the moved index");
+            // A stale entry would make b a referrer of a in the moved-from document and refuse the removal.
+            source.apply(Change().create("a", "x").create("b", "x"));
+            check(!throws(source, Change().remove("a")), "the moved-from document kept its index");
+            Document target;
+            target.apply(Change().create("z", "x", {{"self", Ref{"z"}}}));
+            target.replace(std::move(moved));
+            check(target.referrers("z").empty() && target.referrers("a") == std::vector<Referrer>{{"b", "to"}},
+                "replace kept the old index or lost the new one");
+            check(moved.referrers("a").empty() && moved.size() == 0, "the replaced-from document kept its index");
+            target.replace(std::move(target));
+            check(target.referrers("a") == std::vector<Referrer>{{"b", "to"}} && index_is_whole(target, {"z"}),
+                "a replace with itself lost the index");
+            Document copy(target);
+            copy.apply(Change().remove("b").remove("a"));
+            check(target.referrers("a").size() == 1 && copy.referrers("a").empty() && index_is_whole(copy, {"a"}),
+                "a copy shares the index");
+            check(throws(target, Change().remove("a")), "the original lost its index to the copy");
+        }},
+        {"batched_removal_with_referrers_among_the_siblings", [] {
+            // a { p { c0 .. c5 }, b }, q, where c1 refers to c4, c3 to c5, q to c2 and c0 to itself.
+            auto document = family();
+            document.apply(Change().set("c1", "to", Ref{"c4"}).set("c3", "to", Ref{"c5"}).set("q", "to", Ref{"c2"})
+                .set("c0", "to", Ref{"c0"}));
+            const auto before = exact_state(document);
+            check(message_of(document, Change().remove("c5").remove("c4").remove("c1")) == "Dangling reference: c3.to",
+                "a batched removal left a referrer");
+            check(message_of(document, Change().remove("c1").remove("c2").remove("c4")) == "Dangling reference: q.to",
+                "a batched removal left an outside referrer");
+            check(exact_state(document) == before, "a refused batch touched the document");
+            agrees_with_one_edit_per_apply(document,
+                {Change().remove("c1"), Change().remove("c4"), Change().remove("c3"), Change().remove("c5"),
+                    Change().remove("c0")});
+            agrees_with_one_edit_per_apply(document,
+                {Change().remove("q"), Change().remove("c1"), Change().remove("c3"), Change().remove("p"),
+                    Change().remove("a")});
+            Document batched(document);
+            const auto inverse = batched.apply(Change().remove("c5").remove("c3").remove("c0").remove("c4")
+                .remove("c1"));
+            check(batched.children("p") == std::vector<std::string>{"c2"} &&
+                index_is_whole(batched, {"c0", "c1", "c3", "c4", "c5"}), "the index after a batched removal");
+            batched.apply(inverse);
+            check(exact_state(batched) == before && index_is_whole(batched), "the index after its undo");
+        }},
+        {"references_agree_with_a_rebuild_in_random_changes", [] {
+            // Random changes on random forests with references. A copy that stores each Ref as text replays the
+            // structure without reference checks, so it predicts the outcome: its own refusal, a dangling reference
+            // at the end, or success with the same state. Every accepted change undoes and redoes exactly.
+            std::mt19937 random(1);
+            int accepted = 0, dangling = 0;
+            for (int round = 0; round < 600; ++round) {
+                const int count = 8 + round % 24;
+                const auto original = random_reference_forest(random, count);
+                const auto ids = reference_ids(count);
+                check(index_is_whole(original, ids), "the index after a random make");
+                const auto change = random_reference_change(random, count);
+
+                auto model = plain_copy(original);
+                std::string predicted;
+                try { model.apply(plain_change(change)); } catch (const std::invalid_argument& error) {
+                    predicted = error.what();
+                }
+                std::vector<std::string> dangles;
+                if (predicted.empty())
+                    for (const auto& id : model.preorder())
+                        for (const auto& entry : model.properties(id)) {
+                            const auto* text = std::get_if<std::string>(&entry.second);
+                            if (text && !model.contains(text->substr(1))) dangles.push_back(id + "." + entry.first);
+                        }
+
+                Document document(original);
+                const auto before = exact_state(document);
+                const auto revision = document.revision();
+                std::string message;
+                Change inverse;
+                try { inverse = document.apply(change); } catch (const std::invalid_argument& error) {
+                    message = error.what();
+                }
+                if (!predicted.empty() || !dangles.empty()) {
+                    const std::string prefix = "Dangling reference: ";
+                    if (predicted.empty()) {
+                        check(message.compare(0, prefix.size(), prefix) == 0 && std::find(dangles.begin(),
+                            dangles.end(), message.substr(prefix.size())) != dangles.end(),
+                            ("round " + std::to_string(round) + " named no dangling reference: " + message).c_str());
+                        ++dangling;
+                    } else {
+                        check(message == predicted, ("round " + std::to_string(round) + " refused with " + message +
+                            " instead of " + predicted).c_str());
+                    }
+                    check(exact_state(document) == before && document.revision() == revision,
+                        "a refused change touched the document");
+                    continue;
+                }
+                check(message.empty(), ("round " + std::to_string(round) + " refused: " + message).c_str());
+                ++accepted;
+                const auto after = exact_state(document);
+                check(exact_state(plain_copy(document)) == exact_state(model), "the change left another state");
+                check(index_is_whole(document, ids), "the index after a random change");
+                Change redo;
+                try { redo = document.apply(inverse); } catch (const std::invalid_argument& error) {
+                    check(false, ("round " + std::to_string(round) + " undo refused: " + error.what()).c_str());
+                }
+                check(exact_state(document) == before && index_is_whole(document, ids), "a random undo");
+                try { document.apply(redo); } catch (const std::invalid_argument& error) {
+                    check(false, ("round " + std::to_string(round) + " redo refused: " + error.what()).c_str());
+                }
+                check(exact_state(document) == after && index_is_whole(document, ids), "a random redo");
+            }
+            check(accepted > 100 && dangling > 100, "too few rounds accepted or refused a dangling reference");
+        }},
+        {"references_stay_whole_through_random_undo_steps", [] {
+            // Two or three random valid changes committed as separate steps, merged by one key or in one group,
+            // then undone, redone and undone again; each undo and redo reaches the state its step started from.
+            // Merged rounds where two consecutive commits only set and unset, one of them a Ref, so a coalesced
+            // slot holds a Ref.
+            std::mt19937 random(1);
+            int separate = 0, merged = 0, grouped = 0, coalesced_refs = 0;
+            const auto sets_only = [](const Change& change) {
+                return std::all_of(change.edits().begin(), change.edits().end(), [](const Change::Edit& edit) {
+                    return edit.kind == Change::Kind::Set || edit.kind == Change::Kind::Unset;
+                });
+            };
+            const auto sets_ref = [](const Change& change) {
+                return std::any_of(change.edits().begin(), change.edits().end(), [](const Change::Edit& edit) {
+                    return edit.kind == Change::Kind::Set && std::holds_alternative<Ref>(edit.value);
+                });
+            };
+            for (int round = 0; round < 300; ++round) {
+                const int count = 8 + round % 24;
+                Document document(random_reference_forest(random, count));
+                const auto ids = reference_ids(count);
+                UndoStack undo(document);
+                const int mode = round % 3;
+                std::vector<ExactState> checkpoints{exact_state(document)};
+                if (mode == 2) undo.begin_group("Group");
+                const int commits = 2 + int(random() % 2);
+                std::optional<Change> previous;
+                bool coalesced_ref = false;
+                for (int k = 0; k < commits; ++k) {
+                    std::optional<Change> valid;
+                    for (int attempt = 0; attempt < 1000 && !valid; ++attempt) {
+                        // Merged rounds favor a single Set, often of a Ref, so their commits coalesce.
+                        auto change = mode == 1 && random() % 2 ? random_set(random, count) :
+                            random_reference_change(random, count);
+                        Document probe(document);
+                        try {
+                            probe.apply(change);
+                            valid = std::move(change);
+                        } catch (const std::invalid_argument&) {
+                        }
+                    }
+                    check(valid.has_value(), ("round " + std::to_string(round) + " found no valid change").c_str());
+                    const auto state = undo.state();
+                    undo.commit("Edit", *valid, mode == 1 ? "drag" : "");
+                    check(index_is_whole(document, ids), "the index after a commit");
+                    if (undo.state() == state) continue;
+                    if (mode == 0 || checkpoints.size() == 1) checkpoints.push_back(exact_state(document));
+                    else checkpoints.back() = exact_state(document);
+                    if (mode == 1 && previous && sets_only(*previous) && sets_only(*valid) &&
+                            (sets_ref(*previous) || sets_ref(*valid)))
+                        coalesced_ref = true;
+                    previous = std::move(valid);
+                }
+                if (mode == 2) undo.end_group();
+                (mode == 0 ? separate : mode == 1 ? merged : grouped) += checkpoints.size() > 1;
+                coalesced_refs += coalesced_ref;
+                const auto steps = checkpoints.size() - 1;
+                for (int pass = 0; pass < 3; ++pass) {
+                    const bool undoing = pass != 1;
+                    for (std::size_t i = 0; i < steps; ++i) {
+                        const auto reached = undoing ? steps - 1 - i : i + 1;
+                        check(undoing ? undo.undo() : undo.redo(), "a step is missing");
+                        check(exact_state(document) == checkpoints[reached] && index_is_whole(document, ids),
+                            ("round " + std::to_string(round) + " pass " + std::to_string(pass) + " step " +
+                                std::to_string(i) + " is not exact").c_str());
+                    }
+                    check(undoing ? !undo.can_undo() : !undo.can_redo(), "an extra step");
+                }
+            }
+            check(separate > 50 && merged > 50 && grouped > 50, "too few rounds changed the document");
+            check(coalesced_refs > 10, ("only " + std::to_string(coalesced_refs) +
+                " merged rounds coalesced a Ref").c_str());
+        }},
+        {"a_refusal_names_the_smallest_dangling_referrer", [] {
+            // Whatever order the referrers were created in, and after undo and redo rebuild the index.
+            Document document;
+            UndoStack undo(document);
+            undo.commit("Target", Change().create("t", "x"));
+            undo.commit("First", Change().create("r1", "x", {{"to", Ref{"t"}}}));
+            undo.commit("Second", Change().create("r0", "x", {{"to", Ref{"t"}}}));
+            for (int cycle = 0; cycle < 4; ++cycle) {
+                check(message_of(document, Change().remove("t")) == "Dangling reference: r0.to",
+                    ("cycle " + std::to_string(cycle)).c_str());
+                for (int i = 0; i < 1 + cycle % 2; ++i) check(undo.undo(), "undo");
+                for (int i = 0; i < 1 + cycle % 2; ++i) check(undo.redo(), "redo");
+            }
+            Document many;
+            Change make;
+            make.create("t", "x").create("u", "x");
+            for (int i = 63; i > 0; --i)
+                make.create("r" + std::to_string(i), "x", {{i % 2 ? "b" : "a", Ref{i % 3 ? "t" : "u"}}});
+            make.create("r0", "y", {{"z", Ref{"t"}}, {"b", Ref{"u"}}});
+            many.apply(make);
+            check(message_of(many, Change().remove("t")) == "Dangling reference: r0.z", "one target");
+            check(message_of(many, Change().remove("u").remove("t")) == "Dangling reference: r0.b", "two targets");
+            check(message_of(many, Change().remove("t").remove("u")) == "Dangling reference: r0.b",
+                "two targets in the other order");
+            check(message_of(many, Change().remove("r0").remove("t")) == "Dangling reference: r1.b",
+                "the smallest remaining referrer");
+        }},
+        {"group_commits_are_each_consistent_and_undo_whole", [] {
+            // Each commit in a group is applied by itself and must leave no dangling reference, so the channel
+            // goes before its target. Undo and redo apply the whole group at once and are never refused.
+            Document document;
+            UndoStack undo(document);
+            undo.commit("Make", Change().create("cube", "cube").create("other", "cube")
+                .create("chan", "channel", {{"target", Ref{"cube"}}}));
+            const auto made = exact_state(document);
+            undo.begin_group("Delete");
+            const auto refusal = [&] {
+                try {
+                    undo.commit("Delete Cube", Change().remove("cube"));
+                } catch (const std::invalid_argument& error) {
+                    return std::string(error.what());
+                }
+                return std::string();
+            }();
+            undo.end_group();
+            check(refusal == "Dangling reference: chan.target" && exact_state(document) == made &&
+                undo.undo_label() == "Make", "a group removed a referenced cube before its channel");
+            undo.begin_group("Delete");
+            undo.commit("Delete Channel", Change().remove("chan"));
+            undo.commit("Delete Cube", Change().remove("cube"));
+            undo.end_group();
+            const auto deleted = exact_state(document);
+            undo.begin_group("Retarget");
+            undo.commit("Add", Change().create("a", "x"));
+            undo.commit("Aim", Change().set("other", "to", Ref{"a"}));
+            undo.commit("Aim", Change().set("other", "to", Ref{"other"}));
+            undo.commit("Remove", Change().remove("a"));
+            undo.end_group();
+            const auto retargeted = exact_state(document);
+            for (int cycle = 0; cycle < 2; ++cycle) {
+                check(undo.undo() && exact_state(document) == deleted && index_is_whole(document, {"a"}), "undo 1");
+                check(undo.undo() && exact_state(document) == made && index_is_whole(document), "undo 2");
+                check(undo.redo() && exact_state(document) == deleted && index_is_whole(document), "redo 1");
+                check(undo.redo() && exact_state(document) == retargeted && index_is_whole(document, {"a"}),
+                    "redo 2");
+            }
+        }},
+        {"removing_a_hub_with_its_referrers_is_linear", [] {
+            // One change removes n referrers of a hub, then the hub: n against 4n, where linear costs about 4 times
+            // as much and a scan of the referrers or of the document per removal about 16.
+            const auto cost = [](int n) {
+                Document prebuilt;
+                Change make, remove;
+                make.create("hub", "x");
+                for (int i = 0; i < n; ++i) make.create("r" + std::to_string(i), "x", {{"to", Ref{"hub"}}});
+                for (int i = 0; i < n; ++i) remove.remove("r" + std::to_string(i));
+                remove.remove("hub");
+                prebuilt.apply(make);
+                std::optional<Document> document;
+                return fastest([&] { document.emplace(prebuilt); }, [&] { document->apply(remove); });
+            };
+            check(cost(80000) / cost(20000) < 8, "removing referrers is quadratic");
+        }},
+        {"removing_a_referenced_object_does_not_scan_the_document", [] {
+            // The same 2 000 removals of a target with its referrer, each undone, among n and 8n other objects.
+            const auto cost = [](int n) {
+                Document document;
+                Change make;
+                make.create("g", "group").create_child("g", "hub", "x")
+                    .create_child("g", "ref", "x", {{"to", Ref{"hub"}}});
+                for (int i = 0; i < n; ++i) make.create(numbered(i), "x", {{"to", Ref{numbered(n - 1 - i)}}});
+                document.apply(make);
+                const auto remove = Change().remove("hub").remove("ref");
+                return fastest([] {}, [&] {
+                    for (int i = 0; i < 2000; ++i) document.apply(document.apply(remove));
+                });
+            };
+            check(cost(40000) / cost(5000) < 3, "removing a referenced object scans the document");
         }},
     });
 }

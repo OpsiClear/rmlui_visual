@@ -37,6 +37,7 @@
 #include <functional>
 #include <future>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <random>
 #include <stdexcept>
@@ -2132,6 +2133,61 @@ void check_draft_frames(Studio& studio, GLFWwindow* window, const std::string& t
     expect_settles(studio, "Draft frames: the studio did not settle after the undos");
 }
 
+// The version 2 fixture, copied into the check's directory: objects of types the studio does not know, holding
+// references and times at the limits of int64, open, show in the Outliner and Properties without an alert or a log
+// line, can be selected without a change, and save back to the same bytes. The clean document at `back` is opened
+// again afterwards.
+void check_version2_fixture(Studio& studio, std::vector<std::string>& logged, const std::filesystem::path& dir,
+        const std::filesystem::path& back) {
+    namespace fs = std::filesystem;
+    const auto& document = studio.document;
+    const auto& undo = studio.undo;
+    check(!undo.modified() && studio.file_operation == FileOperation::None, "Version 2: the document is not clean");
+    const auto restored = write_project(document);
+    const auto logged_before = logged.size();
+    const auto copy = dir / "version2.rvis-project";
+    fs::copy_file(fs::u8path(RMLUI_VISUAL_PROJECT_FIXTURES) / "version2.rvis-project", copy);
+    std::ifstream stream(copy, std::ios::binary);
+    std::string fixture{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    stream.close();
+    // A checkout may turn the fixture's line breaks into CRLF; the writer uses LF.
+    fixture.erase(std::remove(fixture.begin(), fixture.end(), '\r'), fixture.end());
+
+    studio.alert.clear();
+    check(studio.open(copy), "Version 2: open() did not start");
+    finish_file_job(studio, "Version 2: the load did not complete");
+    draw(studio);
+    check(studio.path == copy && studio.alert.empty() && !undo.modified() && document.size() == 7 &&
+        write_project(document) == fixture, "Version 2: the fixture did not open as it is");
+    for (const char* object : {"camera-1", "cube-1", "sequence-1", "track-1", "clip-1", "channel-1", "key-1"})
+        check(outliner_bounds(studio, object).height > 0, "Version 2: the Outliner does not show every object");
+    for (const char* object : {"key-1", "camera-1", "channel-1", "clip-1"}) {
+        click_row(studio, outliner_bounds(studio, object));
+        draw(studio);
+        check(studio.selection.objects == std::vector<std::string>{object} &&
+            field(studio, "inspector-location-x") != nullptr && field(studio, "inspector-name") != nullptr,
+            "Version 2: an object of an unknown type is not selected in Properties");
+        check(studio.alert.empty() && !undo.modified() && write_project(document) == fixture,
+            "Version 2: selecting an object of an unknown type showed an alert or changed the document");
+    }
+    check(logged.size() == logged_before, "Version 2: the fixture logged a message");
+
+    const auto saved = dir / "version2-saved.rvis-project";
+    check(studio.save_as(saved), "Version 2: save_as() did not start");
+    finish_file_job(studio, "Version 2: the save did not complete");
+    std::ifstream written(saved, std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(written), std::istreambuf_iterator<char>()};
+    check(studio.alert.empty() && !undo.modified() && bytes == fixture,
+        "Version 2: the fixture did not save back to the same bytes");
+
+    check(studio.open(back), "Version 2: open() of the clean document did not start");
+    finish_file_job(studio, "Version 2: the load of the clean document did not complete");
+    draw(studio);
+    check(studio.path == back && !undo.modified() && write_project(document) == restored && studio.selection.empty(),
+        "Version 2: the clean document did not open again");
+    check(logged.size() == logged_before, "Version 2: the fixture logged a message");
+}
+
 // 15. Files. New, Open, Save and Save As, from Studio::open() and Studio::save_as(), the shortcuts, the palette, the
 // File menu and their Quick Pick questions. Files go to a new temporary directory.
 void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& logged) {
@@ -2292,9 +2348,13 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
     // why, and the document, its undo and redo steps, its path and its title stay.
     check(actions.invoke(add_object_operator) && actions.invoke(add_object_operator) && actions.invoke("edit.undo") &&
         undo.can_undo() && undo.can_redo() && undo.modified(), "Open a newer file: no undo and redo steps");
-    write_file(dir / "newer.rvis-project", R"({"format": "rmlui-visual-project", "version": 2, "objects": []})");
+    const auto newer = std::to_string(project_version + 1);
+    write_file(dir / "newer.rvis-project",
+        R"({"format": "rmlui-visual-project", "version": )" + newer + R"(, "objects": []})");
     write_file(dir / "damaged.rvis-project", R"({"format": "rmlui-visual-project", "version": )");
-    for (const char* name : {"newer.rvis-project", "damaged.rvis-project"}) {
+    write_file(dir / "dangling.rvis-project", R"({"format":"rmlui-visual-project","version":2,"objects":[{"id":"c",)"
+        R"("type":"x","properties":{"to":{"ref":"gone"}},"children":[]}]})");
+    for (const char* name : {"newer.rvis-project", "dangling.rvis-project", "damaged.rvis-project"}) {
         const auto text = write_project(document);
         const auto state = undo.state();
         const std::string undo_label(undo.undo_label()), redo_label(undo.redo_label());
@@ -2314,9 +2374,15 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
     check(studio.open(dir / "newer.rvis-project"), "Open a newer file: open() did not start again");
     finish_file_job(studio, "Open a newer file: the load did not complete again");
     draw(studio);
-    check(shows_alert(studio, "Could not open newer.rvis-project: The project needs a newer version: 2."),
+    check(shows_alert(studio, "Could not open newer.rvis-project: The project needs a newer version: " + newer + "."),
         "Open a newer file: the alert does not say that the file needs a newer version");
+    check(studio.open(dir / "dangling.rvis-project"), "Open a newer file: open() of the dangling file did not start");
+    finish_file_job(studio, "Open a newer file: the load of the dangling file did not complete");
+    draw(studio);
+    check(shows_alert(studio, "Could not open dangling.rvis-project: Dangling reference: c.to."),
+        "Open a newer file: the alert does not name the dangling reference");
     check(actions.invoke("edit.undo") && !undo.modified(), "Open a newer file: undo did not reach the saved state");
+    check_version2_fixture(studio, logged, dir, stale);
 
     // A save that fails leaves the path and the saved state, says why and leaves no temporary file. The next save
     // that succeeds takes its alert away.

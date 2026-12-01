@@ -1,1 +1,121 @@
-{"format":"rmlui-visual-project","version":2,"objects":[]}
+{
+  "format": "rmlui-visual-project",
+  "version": 2,
+  "objects": [
+    {
+      "id": "camera-1",
+      "type": "camera",
+      "properties": {
+        "look_at": {
+          "ref": "cube-1"
+        },
+        "name": {
+          "string": "Camera 1"
+        }
+      },
+      "children": []
+    },
+    {
+      "id": "cube-1",
+      "type": "cube",
+      "properties": {
+        "color": {
+          "color": [
+            0.78,
+            0.78,
+            0.78,
+            1.0
+          ]
+        },
+        "name": {
+          "string": "Cube 1"
+        },
+        "transform": {
+          "transform": {
+            "translation": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rotation_degrees": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          }
+        }
+      },
+      "children": []
+    },
+    {
+      "id": "sequence-1",
+      "type": "sequence",
+      "properties": {
+        "name": {
+          "string": "Sequence 1"
+        }
+      },
+      "children": [
+        {
+          "id": "track-1",
+          "type": "track",
+          "properties": {},
+          "children": [
+            {
+              "id": "clip-1",
+              "type": "clip",
+              "properties": {
+                "duration": {
+                  "time": 2822400000
+                },
+                "start": {
+                  "time": -705600000
+                }
+              },
+              "children": [
+                {
+                  "id": "channel-1",
+                  "type": "channel",
+                  "properties": {
+                    "property": {
+                      "string": "transform"
+                    },
+                    "target": {
+                      "ref": "cube-1"
+                    }
+                  },
+                  "children": [
+                    {
+                      "id": "key-1",
+                      "type": "key",
+                      "properties": {
+                        "max": {
+                          "time": 9223372036854775807
+                        },
+                        "min": {
+                          "time": -9223372036854775808
+                        },
+                        "time": {
+                          "time": 705600000
+                        },
+                        "value": {
+                          "double": 2.5
+                        }
+                      },
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -17,7 +17,9 @@ namespace rmlui_visual {
 
 // Undo belongs to the UI thread. commit() applies the change to the document and records its inverse, unless
 // the change left the document as it was. A replace of the document drops every step and any open group, and
-// the replaced content becomes the saved state.
+// the replaced content becomes the saved state. Each commit, inside a group too, is applied by itself and must
+// leave the document consistent, so a group removes a referrer before its target. Undo and redo apply a whole
+// step at once and are never refused, because every state a step joins was consistent.
 class UndoStack {
     // One (object, property) pair of a run of Set and Unset commits: the value before the run's first change to
     // it and the value after its last, where an empty optional stands for an unset property.
@@ -99,9 +101,9 @@ public:
 
 using OperatorParams = std::map<std::string, DocumentValue, std::less<>>;
 
-// Each type names one DocumentValue alternative: Integer is std::int64_t, Real is double and Color is
-// DocumentColor.
-enum class ParameterType { Bool, Integer, Real, String, Vec3, Transform, Color };
+// Each type names one DocumentValue alternative: Integer is std::int64_t, Real is double, Color is DocumentColor,
+// Ref is Ref and Time is Time.
+enum class ParameterType { Bool, Integer, Real, String, Vec3, Transform, Color, Ref, Time };
 
 // The types a prompt can ask for as typed text or a choice: String, Integer, Real and Color.
 bool is_promptable(ParameterType type);
