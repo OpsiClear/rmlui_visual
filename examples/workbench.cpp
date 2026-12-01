@@ -11,6 +11,7 @@
 #include <rmlui_visual/glfw_input.hpp>
 #include <rmlui_visual/grid.hpp>
 #include <rmlui_visual/icon_names.hpp>
+#include <rmlui_visual/media_widgets.hpp>
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/render_backend.hpp>
 #include <rmlui_visual/rml_panes.hpp>
@@ -3950,6 +3951,144 @@ void verify_canvas(GLFWwindow* window, const std::vector<unsigned char>& font) {
     std::puts("Canvas Diagnostics passed hits, culling, labels, input, both themes and a dp ratio change");
 }
 
+// The timeline scrubber draws its track, range and handle in theme colors read from its element when it renders, so
+// a theme, a customization, Frame::light or Frame::contrast shows in the frame that replaces the content's sheet.
+void verify_scrubber(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto options = check_options(font);
+    options.controls.clear();
+    Workbench workbench(window, std::move(options));
+    workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(BuiltinTheme::Dark2026)));
+    Frame frame{900, 600};
+
+    auto* content = Rml::CreateContext("scrubber-content", {frame.width, frame.height});
+    check(content, "Scrubber: the content context was not created");
+    struct RemoveContent {
+        ~RemoveContent() { Rml::RemoveContext("scrubber-content"); }
+    } remove_content;
+    std::string theme_sheet = workbench.theme_stylesheet();
+    auto* document = content->LoadDocumentFromMemory("<rml><head><style>" + theme_sheet +
+        "</style></head><body style=\"font-family: Workbench Sans; margin: 0;\"></body></rml>");
+    check(document, "Scrubber: the content document did not load");
+    document->Show();
+    RmlPanes panes;
+    auto* pane = panes.create("scrubber", *document);
+    check(pane, "Scrubber: the pane was not created");
+    pane->SetProperty("background-color", "var(--vscode-editor-background)");
+    panes.place("scrubber", {500, 400, 216, 40});
+    TimelineScrubberOptions scrubber_options;
+    scrubber_options.count = 100;
+    scrubber_options.first = 20;
+    scrubber_options.last = 79;
+    scrubber_options.position = 50;
+    auto* scrubber = append_timeline_scrubber(*pane, scrubber_options);
+    check(scrubber, "Scrubber: the scrubber was not appended");
+
+    const auto draw = [&] {
+        workbench.update(frame, {});
+        if (workbench.theme_stylesheet() != theme_sheet) {
+            theme_sheet = workbench.theme_stylesheet();
+            document->SetStyleSheetContainer(Rml::Factory::InstanceStyleSheetString(theme_sheet));
+        }
+        content->Update();
+        glViewport(0, 0, frame.width, frame.height);
+        workbench.render(frame.width, frame.height, *content);
+    };
+    draw();
+
+    // The track runs 8 dp inside the content box, 2 dp per frame over 200 dp: the range covers frames 20 to 79, and
+    // the handle frame 50. Samples sit on the vertical centre, clear of the edges.
+    const auto offset = scrubber->GetAbsoluteOffset(Rml::BoxArea::Content).Round();
+    const auto size = scrubber->GetBox().GetSize(Rml::BoxArea::Content);
+    check(size.x == 216 && size.y >= 16, "Scrubber: the scrubber does not fill the pane's width");
+    const float centre_y = offset.y + std::floor(size.y / 2) + .5f;
+    const auto at_frame = [&](int frame_number) { return offset.x + 8 + 2.f * frame_number + .5f; };
+    const float track_x = at_frame(10), range_x = at_frame(35), handle_x = at_frame(50);
+    const float below_y = offset.y + size.y + 4;
+    const auto pixel_at = [&](float x, float y) { return read_pixel(frame, x, y); };
+    const auto color = [&](const char* id) {
+        const auto found = workbench.theme_color(id);
+        return found ? *found : ThemeColor{0, 0, 0, 0};
+    };
+    // The pixel of colors drawn in order over the pane's background, which every theme the check uses fills.
+    const auto stacked = [&](std::initializer_list<const char*> ids) {
+        const auto background = color("editor.background");
+        check(background.a == 1, "Scrubber: the pane's background is translucent");
+        ThemeColor beneath = background;
+        for (const char* id : ids) {
+            const auto top = color(id);
+            const auto mixed = over(top, beneath);
+            beneath = {double(mixed[0]), double(mixed[1]), double(mixed[2]), 1};
+        }
+        return rgb(beneath);
+    };
+    const auto within = [](const Pixel& pixel, const Rgb& expected, int tolerance) {
+        return std::abs(pixel[0] - expected[0]) <= tolerance && std::abs(pixel[1] - expected[1]) <= tolerance &&
+            std::abs(pixel[2] - expected[2]) <= tolerance;
+    };
+    // The enabled scrubber without focus: the track, the range over it and the handle over the range.
+    const auto check_enabled = [&](const char* theme) {
+        const std::string where = std::string(" (") + theme + ")";
+        check(within(pixel_at(handle_x, below_y), stacked({}), 2),
+            ("Scrubber: something covers the pane below the scrubber" + where).c_str());
+        check(within(pixel_at(range_x, centre_y), stacked({"input.background", "scrollbarSlider.activeBackground"}), 2),
+            ("Scrubber: the range does not read scrollbarSlider.activeBackground" + where).c_str());
+        check(within(pixel_at(handle_x, centre_y),
+            stacked({"input.background", "scrollbarSlider.activeBackground", "foreground"}), 2),
+            ("Scrubber: the handle does not read foreground" + where).c_str());
+        check(within(pixel_at(track_x, centre_y), stacked({"input.background"}), 2),
+            ("Scrubber: the track does not read input.background" + where).c_str());
+    };
+
+    check_enabled("Dark 2026");
+    scrubber->Focus();
+    draw();
+    check(scrubber->IsPseudoClassSet("focus") && within(pixel_at(handle_x, centre_y),
+        stacked({"input.background", "scrollbarSlider.activeBackground", "focusBorder"}), 2),
+        "Scrubber: a focused handle does not read focusBorder");
+    scrubber->Blur();
+    scrubber_options.enabled = false;
+    check(update_timeline_scrubber(*scrubber, scrubber_options), "Scrubber: the update was refused");
+    draw();
+    check(within(pixel_at(range_x, centre_y), stacked({"input.background", "scrollbarSlider.background"}), 2),
+        "Scrubber: a disabled range does not read scrollbarSlider.background");
+    check(within(pixel_at(handle_x, centre_y),
+        stacked({"input.background", "scrollbarSlider.background", "disabledForeground"}), 2),
+        "Scrubber: a disabled handle does not read disabledForeground");
+    scrubber_options.enabled = true;
+    update_timeline_scrubber(*scrubber, scrubber_options);
+    draw();
+    check_enabled("Dark 2026, enabled again");
+
+    // The same element follows each theme in the frame that replaces the sheet, with no option update between.
+    const std::pair<BuiltinTheme, const char*> themes[] = {{BuiltinTheme::Light2026, "Light 2026"},
+        {BuiltinTheme::HighContrastDark, "Dark High Contrast"}, {BuiltinTheme::HighContrastLight,
+        "Light High Contrast"}, {BuiltinTheme::Dark2026, "Dark 2026 again"}};
+    for (const auto& [theme, name] : themes) {
+        workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(theme)));
+        draw();
+        check_enabled(name);
+    }
+    workbench.set_color_customizations({{"scrollbarSlider.activeBackground", parse_theme_color("#d0402080")},
+        {"foreground", parse_theme_color("#20c040")}});
+    draw();
+    check(color("foreground").g == 0xc0, "Scrubber: the customization did not apply");
+    check_enabled("customized");
+    workbench.set_color_customizations({});
+    workbench.set_color_theme(nullptr);
+    frame.light = true;
+    draw();
+    check_enabled("Frame::light");
+    frame.light = false;
+    frame.contrast = ContrastColors{0x000000, 0xffffff, 0x00ffff, 0x000000, 0x808080};
+    draw();
+    check_enabled("Frame::contrast");
+    frame.contrast.reset();
+    draw();
+    check_enabled("Frame without contrast");
+    check_no_messages();
+    std::puts("Scrubber passed its theme colors in the built-in themes, a customization, Frame::light and contrast");
+}
+
 struct Events {
     Input input;
     std::vector<QuickPickKey> keys;
@@ -4179,6 +4318,7 @@ int main(int argc, char** argv) {
             verify_editor_context(window.get(), font);
             verify_editor_views(window.get(), font);
             verify_canvas(window.get(), font);
+            verify_scrubber(window.get(), font);
             verify_token_override(window.get(), font);
             verify_color_themes(window.get(), font);
             check(!theme_folder.empty(), "The check needs a theme extension folder: pass --theme");

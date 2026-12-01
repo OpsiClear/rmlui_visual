@@ -27,13 +27,46 @@ void add_quad(Rml::Mesh& mesh, float left, float top, float right, float bottom,
     mesh.indices.insert(mesh.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
 }
 
+// The color of a --vscode-* variable on the element, transparent when the element has none or its value is not a
+// color.
+Rml::ColourbPremultiplied variable_color(Rml::Element& element, const Rml::String& variable) {
+    const Rml::ColourbPremultiplied transparent(0, 0);
+    const auto* property = element.GetProperty(variable);
+    if (!property) return transparent;
+    Rml::PropertyDictionary dictionary;
+    if (!Rml::StyleSheetSpecification::ParsePropertyDeclaration(dictionary, "color", property->ToString()))
+        return transparent;
+    const auto* color = dictionary.GetProperty(Rml::PropertyId::Color);
+    if (!color || color->unit != Rml::Unit::COLOUR) return transparent;
+    return color->Get<Rml::Colourb>().ToPremultiplied();
+}
+
+struct ScrubberColors {
+    Rml::ColourbPremultiplied track, range, handle;
+
+    bool operator==(const ScrubberColors& other) const {
+        return track == other.track && range == other.range && handle == other.handle;
+    }
+};
+
 class ScrubberElement final : private Rml::EventListener, public Rml::Element {
     TimelineScrubber scrubber_;
     Rml::Geometry geometry_;
     Rml::Vector2f previous_size_{};
     float previous_scale_ = 0;
+    ScrubberColors previous_colors_{};
     int count_ = 0;
     bool enabled_ = false, dragging_ = false, dirty_ = true;
+
+    // Read when the scrubber renders, so a theme, a customization or a host's own variable shows in the next frame.
+    ScrubberColors colors() {
+        const bool focused = IsPseudoClassSet("focus");
+        return {variable_color(*this, "--vscode-input-background"),
+            variable_color(*this, enabled_ ? "--vscode-scrollbarSlider-activeBackground"
+                                           : "--vscode-scrollbarSlider-background"),
+            variable_color(*this, !enabled_ ? "--vscode-disabledForeground"
+                                            : focused ? "--vscode-focusBorder" : "--vscode-foreground")};
+    }
 
     float scale() {
         const auto* context = GetContext();
@@ -105,28 +138,24 @@ public:
         const auto size = GetBox().GetSize(Rml::BoxArea::Content);
         if (size.x <= 0 || size.y <= 0) return;
         const auto density = scale();
-        if (dirty_ || size != previous_size_ || density != previous_scale_) {
+        const auto palette = colors();
+        if (dirty_ || size != previous_size_ || density != previous_scale_ || !(palette == previous_colors_)) {
             const auto track = axis(size.x, density);
             const float center = size.y / 2;
             const float top = center - 2 * density, bottom = center + 2 * density;
-            const auto range_color = enabled_ ? Rml::ColourbPremultiplied(79, 148, 217, 255)
-                                             : Rml::ColourbPremultiplied(87, 87, 87, 255);
             Rml::Mesh mesh;
-            add_quad(mesh, track.left, top, track.right, bottom, {57, 57, 57, 255});
+            add_quad(mesh, track.left, top, track.right, bottom, palette.track);
             if (count_ > 0) {
-                add_quad(mesh, track.x(scrubber_.first()), top, track.x(scrubber_.last() + 1), bottom, range_color);
+                add_quad(mesh, track.x(scrubber_.first()), top, track.x(scrubber_.last() + 1), bottom, palette.range);
                 const float at = track.x(scrubber_.position());
                 const float handle_height = std::min(center, 7 * density);
-                const bool focused = IsPseudoClassSet("focus");
-                const auto handle_color = enabled_ ? Rml::ColourbPremultiplied(focused ? 142 : 236,
-                                                         focused ? 204 : 236, 236, 255)
-                                                   : Rml::ColourbPremultiplied(130, 130, 130, 255);
                 add_quad(mesh, std::max(0.f, at - 2 * density), center - handle_height,
-                    std::min(size.x, at + 2 * density), center + handle_height, handle_color);
+                    std::min(size.x, at + 2 * density), center + handle_height, palette.handle);
             }
             geometry_ = GetRenderManager()->MakeGeometry(std::move(mesh));
             previous_size_ = size;
             previous_scale_ = density;
+            previous_colors_ = palette;
             dirty_ = false;
         }
         if (geometry_) geometry_.Render(GetAbsoluteOffset(Rml::BoxArea::Content).Round());
