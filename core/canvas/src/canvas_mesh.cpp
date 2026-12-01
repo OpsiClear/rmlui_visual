@@ -149,10 +149,12 @@ void flatten_bezier(CanvasPoint a, CanvasPoint b, CanvasPoint c, CanvasPoint d, 
     }
 }
 
+int rounded_corner_segments(double radius) { return std::clamp(int(std::ceil(radius / 2)), 2, 12); }
+
 std::vector<Vec> rounded_rect_outline(Rml::Rectanglef rect, float radius) {
     const float r = std::clamp(radius, 0.f, std::min(rect.Width(), rect.Height()) / 2);
     if (!(r > 0)) return {rect.TopLeft(), rect.TopRight(), rect.BottomRight(), rect.BottomLeft()};
-    const int segments = std::clamp(int(std::ceil(r / 2)), 2, 12);
+    const int segments = rounded_corner_segments(r);
     const Vec centres[] = {{rect.Right() - r, rect.Top() + r}, {rect.Right() - r, rect.Bottom() - r},
         {rect.Left() + r, rect.Bottom() - r}, {rect.Left() + r, rect.Top() + r}};
     std::vector<Vec> out;

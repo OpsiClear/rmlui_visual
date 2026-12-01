@@ -650,15 +650,21 @@ double coverage(const std::vector<std::uint8_t>& pixels, int x0, int y0, int x1,
 }
 
 // Growing a RoundedRect or a Marker through the size where it switches from the snapped to the feathered path never
-// loses more coverage than its rounded ends cost (a quarter of a pixel).
+// loses more coverage than its rounded ends cost (a quarter of a pixel) against the largest coverage so far, so a slow
+// decline over many steps fails too. A fine sweep from 1.0 to 1.1 px covers the polygonal cap's threshold: with its
+// radius clamped to half its width, a RoundedRect narrower than 1 / cos(pi / 8) px (two segments per corner) would
+// invert its feathered core, so it draws as the snapped column.
 void coverage_grows_with_size() {
     CanvasHarness h(1, 640, 400);
     Canvas canvas(h.body(), "c");
     fill_frame(h, canvas);
     const auto blue = h.theme_color("charts.blue"), background = h.theme_color("editor.background");
-    double round_before = 0, marker_before = 0;
-    for (int step = 0; step <= 58; ++step) {
-        const double size = 0.1 + 0.05 * step;
+    std::vector<double> sizes;
+    for (int step = 0; step <= 58; ++step) sizes.push_back(0.1 + 0.05 * step);
+    for (int step = 0; step <= 50; ++step) sizes.push_back(1.0 + 0.002 * step);
+    std::sort(sizes.begin(), sizes.end());
+    double round_max = 0, marker_max = 0;
+    for (const double size : sizes) {
         auto round = shape("round", CanvasShape::RoundedRect, {{100.3, 50}, {100.3 + size, 70}}, "charts.blue");
         round.radius_dp = 4;
         auto marker = shape("marker", CanvasShape::Marker, {{200.3, 60.3}}, "charts.blue");
@@ -668,11 +674,18 @@ void coverage_grows_with_size() {
         const auto pixels = h.pixels();
         const double round_now = coverage(pixels, 90, 40, 115, 80, blue, background);
         const double marker_now = coverage(pixels, 190, 50, 210, 70, blue, background);
-        check(round_now >= round_before - 0.25, "a wider RoundedRect covers less");
-        check(marker_now >= marker_before - 0.25, "a larger Marker covers less");
+        check(round_now >= round_max - 0.25, "a wider RoundedRect covers less");
+        check(marker_now >= marker_max - 0.25, "a larger Marker covers less");
         check(round_now >= 19 && marker_now >= 0.9, "a thin shape lost its minimum pixel");
-        round_before = round_now;
-        marker_before = marker_now;
+        if (size < 1 / std::cos(3.14159265358979 / 8))
+            for (int y = 40; y < 80; ++y)
+                for (int x = 90; x < 115; ++x) {
+                    const bool inside = x == 100 && y >= 50 && y < 70;
+                    check(same_rgb(pixel_at(pixels, 640, x, y), inside ? blue : background),
+                        "a RoundedRect under the cap's bound is not the snapped column");
+                }
+        round_max = std::max(round_max, round_now);
+        marker_max = std::max(marker_max, marker_now);
     }
     check(h.log.empty(), "RmlUi logged a message");
 }

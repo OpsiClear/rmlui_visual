@@ -195,13 +195,17 @@ void add_rounded_rect(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem&
     const double width = stroke ? item.style.stroke_dp * space.ratio : 0;
     const double left = std::min(a.x, b.x), right = std::max(a.x, b.x);
     const double top = std::min(a.y, b.y), bottom = std::max(a.y, b.y);
-    // Feathering insets the outline by half the feather, so the inradius, half the smaller side, must reach it. A
-    // thinner rectangle shows no rounding and draws as a snapped Rect.
-    if (std::min(right - left, bottom - top) < 2 * feather_half_width) {
+    const double smaller = std::min(right - left, bottom - top);
+    const double radius = std::min(item.radius_dp * space.ratio, smaller / 2);
+    // Feathering insets the outline by half the feather, so the inradius must reach it. The corners' chords lie inside
+    // their circle by cos(pi / (4 * segments)), which a radius clamped to half the smaller side brings to the centre.
+    // A thinner rectangle shows no rounding and draws as a snapped Rect.
+    const double pi = 3.14159265358979323846;
+    const double reach = radius > 0 ? std::cos(pi / (4 * rounded_corner_segments(radius))) : 1;
+    if (smaller * reach < 2 * feather_half_width) {
         add_snapped_box(mesh, a, b, width, fill, stroke);
         return;
     }
-    const double radius = std::min({item.radius_dp * space.ratio, (right - left) / 2, (bottom - top) / 2});
     // Corners within reach of the tile keep their radius after the clamp.
     const double pad = 3 * std::min(radius, 1e6) + std::min(width, 1e6) + 4;
     const auto rect = Rml::Rectanglef::FromCorners({near_tile(left, pad), near_tile(top, pad)},

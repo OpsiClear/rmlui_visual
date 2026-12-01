@@ -33,8 +33,10 @@ void add_feathered_polyline(Rml::Mesh& mesh, const std::vector<Rml::Vector2f>& p
 // Flattens a cubic Bezier into std::clamp(int(std::ceil(control_polygon_length / 6)), 4, 64) segments, appending
 // every point after a.
 void flatten_bezier(CanvasPoint a, CanvasPoint b, CanvasPoint c, CanvasPoint d, std::vector<CanvasPoint>& out);
-// The outline of a rectangle with corners of the radius, each with std::clamp(int(std::ceil(radius / 2)), 2, 12)
-// segments; a radius of 0 gives the four corners.
+// The segments of a rounded corner of the radius: std::clamp(int(std::ceil(radius / 2)), 2, 12).
+int rounded_corner_segments(double radius);
+// The outline of a rectangle with corners of the radius, each with rounded_corner_segments(radius) segments; a radius
+// of 0 gives the four corners.
 std::vector<Rml::Vector2f> rounded_rect_outline(Rml::Rectanglef rect, float radius);
 // Edges rounded to whole pixels, no feather.
 void add_snapped_rect(Rml::Mesh& mesh, Rml::Rectanglef rect, Rml::ColourbPremultiplied fill);
