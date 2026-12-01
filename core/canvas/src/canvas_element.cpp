@@ -2,6 +2,7 @@
 
 #include <RmlUi/Core/ElementInstancer.h>
 #include <RmlUi/Core/ElementUtilities.h>
+#include <RmlUi/Core/PropertyIdSet.h>
 
 namespace rmlui_visual {
 
@@ -20,6 +21,14 @@ CanvasElement::~CanvasElement() {
 void CanvasElement::set_owner(Canvas::Impl* owner) { owner_ = owner; }
 
 void CanvasElement::ProcessEvent(Rml::Event&) {}
+
+void CanvasElement::OnPropertyChange(const Rml::PropertyIdSet& changed) {
+    Rml::Element::OnPropertyChange(changed);
+    using Rml::PropertyId;
+    if (owner_ && (changed.Contains(PropertyId::FontFamily) || changed.Contains(PropertyId::FontSize) ||
+            changed.Contains(PropertyId::FontStyle) || changed.Contains(PropertyId::FontWeight)))
+        owner_->scene.fonts_changed();
+}
 
 void CanvasElement::OnRender() {
     Rml::ElementUtilities::SetClippingRegion(this, true);

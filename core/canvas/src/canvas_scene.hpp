@@ -2,8 +2,11 @@
 
 #include <rmlui_visual/canvas.hpp>
 
+#include "canvas_text.hpp"
+
 #include <RmlUi/Core/Colour.h>
 #include <RmlUi/Core/Geometry.h>
+#include <RmlUi/Core/Texture.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Rml {
@@ -49,6 +53,10 @@ struct LayerIndex {
 // One tile's geometry in tile-local device pixels.
 struct Tile {
     Rml::Geometry shapes;
+    // Glyph meshes per atlas texture, drawn above the shapes.
+    std::vector<std::pair<Rml::Texture, Rml::Geometry>> text;
+    // Each text pixel size the tile used, with the face's atlas version its meshes belong to.
+    std::vector<std::pair<int, int>> uses;
     // The items past canvas_max_mesh_vertices, reported each frame the tile is drawn.
     std::size_t dropped = 0;
 };
@@ -72,6 +80,8 @@ struct SceneLayer {
     std::unordered_map<std::string_view, std::size_t> positions;
     // The largest extent in dp that an item draws past its points: half a marker, a stroke's miter.
     double extent_dp = 0;
+    // Whether the layer holds Text items, whose tiles a font change drops.
+    bool text = false;
     bool warned = false;
     std::unordered_map<TileKey, Tile, TileKeyHash> tiles;
 };
@@ -85,10 +95,19 @@ class CanvasScene {
     double ratio_ = 0, scale_x_ = 0, scale_y_ = 0;
     std::unordered_map<std::string, std::optional<Rml::ColourbPremultiplied>> colors_;
     std::vector<std::size_t> found_;
+    CanvasText text_;
+    // Set when the element's font properties changed, which also follows RmlUi releasing its font faces.
+    bool fonts_changed_ = false;
+    bool font_warned_ = false;
 
     // The theme color of an ID, premultiplied, resolved once per frame; none for an empty ID or a transparent color.
     std::optional<Rml::ColourbPremultiplied> color(Rml::Element& element, const std::string& id);
+    // How far past a tile its item query reaches, in device pixels.
+    double grow_px(const SceneLayer& layer) const;
     void drop_item_tiles(SceneLayer& layer, std::size_t position);
+    void drop_text_tiles();
+    // Drops the tiles whose text belongs to an atlas that changed since they were built; false when none changed.
+    bool drop_stale_text();
     void build(Rml::Element& element, Rml::RenderManager& manager, SceneLayer& layer, TileKey key, Tile& tile,
             CanvasStats& stats, const std::string& canvas_id);
 
@@ -96,6 +115,8 @@ public:
     void set_layer(std::string_view name, int order, CanvasLayer items);
     bool remove_layer(std::string_view name);
     void set_selection(std::vector<std::string> ids);
+    // The element's font family, size, style or weight changed.
+    void fonts_changed();
     // Releases every tile's geometry, which belongs to the element's render manager.
     void drop_tiles();
     // Draws the visible tiles of every layer, building those that are missing.

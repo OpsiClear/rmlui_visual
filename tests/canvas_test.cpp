@@ -758,6 +758,307 @@ void draws_far_from_the_origin() {
     check(h.log.empty(), "RmlUi logged a message");
 }
 
+// U+2026, and U+00E9 U+00DF, in UTF-8, spelled as bytes because the test does not build with /utf-8.
+const std::string ellipsis_text{char(0xE2), char(0x80), char(0xA6)};
+const std::string latin_text{char(0xC3), char(0xA9), char(0xC3), char(0x9F)};
+
+CanvasItem text_item(std::string id, double x0, double y0, double x1, double y1, std::string text, float size_dp,
+        std::string fill = "editor.foreground") {
+    auto item = shape(std::move(id), CanvasShape::Text, {{x0, y0}, {x1, y1}}, std::move(fill));
+    item.text = std::move(text);
+    item.size_dp = size_dp;
+    return item;
+}
+
+// The pixels of a region that differ from the background.
+struct Ink {
+    int left = std::numeric_limits<int>::max(), top = std::numeric_limits<int>::max(), right = -1, bottom = -1;
+    std::size_t count = 0;
+};
+
+Ink ink(const std::vector<std::uint8_t>& pixels, int x0, int y0, int x1, int y1, const Rgba& background) {
+    Ink out;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) {
+            if (same_rgb(pixel_at(pixels, 640, x, y), background)) continue;
+            out.left = std::min(out.left, x);
+            out.top = std::min(out.top, y);
+            out.right = std::max(out.right, x);
+            out.bottom = std::max(out.bottom, y);
+            ++out.count;
+        }
+    return out;
+}
+
+// The face the canvas uses for a pixel size: the body's family, normal style and weight.
+Rml::FontFaceHandle face_at(CanvasHarness& h, int px) {
+    return Rml::GetFontEngineInterface()->GetFontFaceHandle(h.body().GetComputedValues().font_family(),
+        Rml::Style::FontStyle::Normal, Rml::Style::FontWeight::Normal, px);
+}
+
+void text_draws_in_the_document_font() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    h.frame();
+    const auto before = h.pixels();
+    canvas.set_layer("a", 0, layer_of({text_item("t", 20, 20, 140, 40, "Clip 12", 12)}));
+    h.frame();
+    const auto background = h.theme_color("editor.background");
+    const auto pixels = h.pixels();
+    const auto inside = ink(pixels, 20, 20, 140, 40, background);
+    check(inside.count > 20, "the Text item drew no glyphs");
+    for (int y = 0; y < 400; ++y)
+        for (int x = 0; x < 640; ++x)
+            if (x < 20 || x >= 140 || y < 20 || y >= 40)
+                check(same_rgb(pixel_at(pixels, 640, x, y), pixel_at(before, 640, x, y)),
+                    "the Text item drew outside its rectangle");
+    check(canvas.stats().strings_generated == 1 && canvas.stats().text_sizes == 1,
+        "the Text item did not generate one string at one size");
+    h.frame();
+    check(canvas.stats().strings_generated == 0 && canvas.stats().text_sizes == 1, "a retained tile regenerated text");
+    // A ratio change clears the sizes: 12 px is no longer kept beside 24 px.
+    h.set_dp_ratio(2);
+    h.frame();
+    check(canvas.stats().strings_generated == 1 && canvas.stats().text_sizes == 1,
+        "a dp ratio change did not clear the text sizes");
+    check(ink(h.pixels(), 40, 40, 280, 80, background).count > inside.count, "the text did not grow with the ratio");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// Draws one string through the font engine at a pixel size and a baseline position, as a reference for the canvas.
+class ReferenceText final : public Rml::Element {
+protected:
+    void OnRender() override {
+        auto* engine = Rml::GetFontEngineInterface();
+        const auto face = engine->GetFontFaceHandle(family, Rml::Style::FontStyle::Normal,
+            Rml::Style::FontWeight::Normal, px);
+        if (!face) return;
+        const Rml::String language;
+        Rml::TexturedMeshList meshes;
+        engine->GenerateString(*GetRenderManager(), face, engine->PrepareFontEffects(face, {}), text, origin, color, 1,
+            Rml::TextShapingContext{language}, meshes);
+        for (auto& mesh : meshes) GetRenderManager()->MakeGeometry(std::move(mesh.mesh)).Render({}, mesh.texture);
+    }
+
+public:
+    using Rml::Element::Element;
+    Rml::String family, text;
+    int px = 0;
+    Rml::Vector2f origin;
+    Rml::ColourbPremultiplied color;
+};
+
+void text_is_generated_at_its_pixel_size() {
+    CanvasHarness h(2, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, layer_of({text_item("t", 20, 20, 140, 40, "Clip 12", 12)}));
+    h.frame();
+    const auto drawn = h.pixels();
+    check(ink(drawn, 40, 40, 280, 80, h.theme_color("editor.background")).count > 20, "the Text item drew nothing");
+    canvas.remove_layer("a");
+    static Rml::ElementInstancerGeneric<ReferenceText> instancer;
+    auto element = instancer.InstanceElement(&h.body(), "reference-text", {});
+    element->SetInstancer(&instancer);
+    auto& reference = static_cast<ReferenceText&>(*h.body().AppendChild(std::move(element)));
+    reference.family = h.body().GetComputedValues().font_family();
+    reference.text = "Clip 12";
+    reference.px = 24;
+    const auto& metrics = Rml::GetFontEngineInterface()->GetFontMetrics(face_at(h, 24));
+    // The rectangle is 40 to 280 px across and 40 to 80 px down at ratio 2.
+    reference.origin = {40, std::round(40 + (40 - (metrics.ascent + metrics.descent)) / 2 + metrics.ascent)};
+    const auto foreground = h.theme_color("editor.foreground");
+    reference.color = Rml::Colourb(foreground[0], foreground[1], foreground[2], foreground[3]).ToPremultiplied();
+    h.frame();
+    check(h.pixels() == drawn, "the canvas text differs from the font engine's string at 24 px");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+void long_text_is_elided() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    h.frame();
+    const Rml::String language;
+    const auto ellipsis = Rml::GetFontEngineInterface()->GetStringWidth(face_at(h, 12), ellipsis_text,
+        Rml::TextShapingContext{language});
+    check(ellipsis > 4, "the fixture ellipsis is narrower than the narrow rectangle");
+    const std::string title = "A fairly long clip title that will not fit";
+    canvas.set_layer("a", 0, layer_of({text_item("long", 20, 20, 80, 40, title, 12),
+        text_item("narrow", 20, 60, 24, 80, title, 12),
+        text_item("ellipsis", 20, 100, 20 + ellipsis, 120, title, 12),
+        text_item("fits", 20, 140, 400, 160, title, 12)}));
+    h.frame();
+    const auto pixels = h.pixels();
+    const auto background = h.theme_color("editor.background");
+    const auto long_ink = ink(pixels, 0, 10, 640, 50, background);
+    check(long_ink.count > 0 && long_ink.left >= 20, "the elided text drew nothing");
+    check(long_ink.right < 80, "the elided text reaches past its rectangle");
+    check(long_ink.right >= 80 - 2 * ellipsis, "the elided text left a gap of more than one glyph");
+    check(ink(pixels, 0, 50, 640, 90, background).count == 0, "a rectangle narrower than the ellipsis drew text");
+    const auto alone = ink(pixels, 0, 90, 640, 130, background);
+    check(alone.count > 0 && alone.left >= 20 && alone.right < 20 + ellipsis,
+        "a rectangle as wide as the ellipsis did not draw it alone");
+    const auto whole = ink(pixels, 0, 130, 640, 170, background);
+    check(whole.right > 160 && whole.right < 400, "text that fits was elided");
+    check(canvas.stats().strings_generated == 3, "the narrow rectangle generated a string");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+void text_sizes_stay_bounded() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    std::vector<CanvasItem> items;
+    for (int k = 0; k < 12; ++k)
+        items.push_back(text_item("t" + std::to_string(k), 10, 10 + 30.0 * k, 300, 34 + 30.0 * k, "Clip", 8.f + k));
+    canvas.set_layer("a", 0, layer_of(std::move(items)));
+    h.frame();
+    const auto& stats = canvas.stats();
+    check(stats.text_sizes == 8 && stats.text_size_fallbacks == 4,
+        "twelve text sizes were not bounded to eight with four fallbacks");
+    check(stats.strings_generated == 12, "every item did not generate its string");
+    h.frame();
+    check(canvas.stats().strings_generated == 0 && canvas.stats().text_sizes == 8,
+        "a second frame generated strings or changed the sizes");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+using Crop = std::vector<std::uint8_t>;
+
+Crop crop(const std::vector<std::uint8_t>& pixels, int x0, int y0, int width, int height) {
+    Crop out;
+    for (int y = y0; y < y0 + height; ++y)
+        for (int x = x0; x < x0 + width; ++x) {
+            const auto p = pixel_at(pixels, 640, x, y);
+            out.insert(out.end(), p.begin(), p.end());
+        }
+    return out;
+}
+
+// Every frame moves the text by the whole-pixel translation the canvas uses, round(offset - S(origin)), so its pixels
+// are an exact copy of the first frame's.
+void fractional_pan_moves_text_by_whole_pixels() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, layer_of({text_item("t", 100, 100, 220, 120, "Clip 12", 12)}));
+    h.frame();
+    const int x0 = 96, y0 = 98;
+    const auto first = crop(h.pixels(), x0, y0, 64, 24);
+    check(ink(h.pixels(), x0, y0, x0 + 64, y0 + 24, h.theme_color("editor.background")).count > 20,
+        "the label is not in the crop");
+    for (int k = 1; k <= 10; ++k) {
+        const double origin = 0.3 * k;
+        canvas.set_view({{origin, origin}, 1, 1});
+        h.frame();
+        check(canvas.stats().tiles_built == 0, "a pan rebuilt the text's tile");
+        const int shift = static_cast<int>(std::round(-origin));
+        check(crop(h.pixels(), x0 + shift, y0 + shift, 64, 24) == first,
+            "a fractional pan changed the text's pixels");
+    }
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// A tile showing "abc" is built; another tile then adds glyphs to the same face, which regenerates its atlas. The
+// first tile is rebuilt in that frame and draws as a fresh canvas does.
+void new_glyphs_refresh_built_tiles() {
+    CanvasHarness h(1, 640, 400);
+    const auto first = layer_of({text_item("abc", 20, 20, 140, 40, "abc", 12)});
+    const auto second = layer_of({text_item("new", 540, 20, 620, 40, latin_text, 12)});
+    std::vector<std::uint8_t> refreshed;
+    {
+        Canvas canvas(h.body(), "c");
+        fill_frame(h, canvas);
+        canvas.set_layer("a", 0, first);
+        h.frame();
+        const auto version = Rml::GetFontEngineInterface()->GetVersion(face_at(h, 12));
+        canvas.set_layer("b", 1, second);
+        h.frame();
+        check(Rml::GetFontEngineInterface()->GetVersion(face_at(h, 12)) != version,
+            "the new glyphs did not change the face's version");
+        check(canvas.stats().tiles_built == canvas.stats().visible_tiles + 1,
+            "the tile built against the old atlas was not rebuilt");
+        refreshed = h.pixels();
+        check(ink(refreshed, 20, 20, 140, 40, h.theme_color("editor.background")).count > 10,
+            "the rebuilt tile drew no glyphs");
+    }
+    Canvas fresh(h.body(), "fresh");
+    fill_frame(h, fresh);
+    fresh.set_layer("a", 0, first);
+    fresh.set_layer("b", 1, second);
+    h.frame();
+    check(h.pixels() == refreshed, "the rebuilt tile differs from a fresh canvas");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// A translucent label across the tile boundary at x = 512 px draws as the same label inside one tile: its glyphs are
+// not blended twice where the tiles meet.
+void text_crosses_tile_edges_without_seams() {
+    CanvasHarness h(1, 640, 400);
+    h.workbench().set_color_customizations({{"charts.green", ThemeColor{134, 207, 134, 0.5}}});
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, layer_of({text_item("t", 490, 20, 620, 40, "Clip 12 WWW", 12, "charts.green")}));
+    h.frame();
+    const auto crossing = crop(h.pixels(), 480, 10, 150, 40);
+    check(ink(h.pixels(), 505, 10, 520, 50, h.theme_color("editor.background")).count > 5,
+        "the label does not cross the tile boundary");
+    canvas.set_layer("a", 0, layer_of({text_item("t", 100, 20, 230, 40, "Clip 12 WWW", 12, "charts.green")}));
+    canvas.set_view({{-390, 0}, 1, 1});
+    h.frame();
+    check(crop(h.pixels(), 480, 10, 150, 40) == crossing, "the label differs where it crosses the tile boundary");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// Glyph meshes obey the same vertex cap as shapes: 20,000 runs of 16 glyphs need 1,280,000 vertices.
+void dense_text_stops_at_the_vertex_cap() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "dense");
+    fill_frame(h, canvas);
+    std::vector<CanvasItem> items;
+    for (int i = 0; i < 20000; ++i)
+        items.push_back(text_item("t" + std::to_string(i), 20, 20, 320, 40, "WWWWWWWWWWWWWWWW", 12));
+    canvas.set_layer("a", 0, layer_of(std::move(items)));
+    h.frame();
+    const auto& stats = canvas.stats();
+    check(stats.vertices_built <= canvas_max_mesh_vertices && stats.vertices_built > 65535,
+        "the dense text mesh is not within the vertex cap");
+    check(stats.dropped_items > 0 && stats.items_built + stats.dropped_items == 20000,
+        "the text items past the cap were not counted");
+    check(ink(h.pixels(), 20, 20, 320, 40, h.theme_color("editor.background")).count > 20,
+        "the dense tile did not draw the text that fits");
+    check(h.log.size() == 1 && vertex_warnings(h) == 1, "the text cap did not log exactly one warning");
+}
+
+std::size_t font_warnings(const CanvasHarness& h) {
+    return static_cast<std::size_t>(std::count_if(h.log.begin(), h.log.end(), [](const std::string& message) {
+        return message.find("Canvas text has no font face") != std::string::npos;
+    }));
+}
+
+// A family without a face draws no text and warns once; the document's family draws again.
+void text_without_a_font_face_draws_nothing() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.element()->SetProperty("font-family", "No Such Family");
+    h.frame();
+    const auto before = h.pixels();
+    canvas.set_layer("a", 0, layer_of({text_item("t", 20, 20, 140, 40, "Clip 12", 12)}));
+    h.frame();
+    h.frame();
+    const auto background = h.theme_color("editor.background");
+    check(h.pixels() == before, "text without a font face drew");
+    check(canvas.stats().text_sizes == 0, "a family without a face kept a size");
+    check(h.log.size() == 1 && font_warnings(h) == 1, "a family without a face did not warn exactly once");
+    canvas.element()->RemoveProperty("font-family");
+    h.frame();
+    check(ink(h.pixels(), 20, 20, 140, 40, background).count > 20, "the document's family did not draw the text");
+    check(h.log.size() == 1, "the document's family logged a message");
+}
+
 }
 
 int main() {
@@ -790,5 +1091,14 @@ int main() {
         {"layers_draw_by_order_then_name", layers_draw_by_order_then_name},
         {"clipped_parent_limits_visible_tiles", clipped_parent_limits_visible_tiles},
         {"draws_far_from_the_origin", draws_far_from_the_origin},
+        {"text_draws_in_the_document_font", text_draws_in_the_document_font},
+        {"text_is_generated_at_its_pixel_size", text_is_generated_at_its_pixel_size},
+        {"long_text_is_elided", long_text_is_elided},
+        {"text_sizes_stay_bounded", text_sizes_stay_bounded},
+        {"fractional_pan_moves_text_by_whole_pixels", fractional_pan_moves_text_by_whole_pixels},
+        {"new_glyphs_refresh_built_tiles", new_glyphs_refresh_built_tiles},
+        {"text_crosses_tile_edges_without_seams", text_crosses_tile_edges_without_seams},
+        {"dense_text_stops_at_the_vertex_cap", dense_text_stops_at_the_vertex_cap},
+        {"text_without_a_font_face_draws_nothing", text_without_a_font_face_draws_nothing},
     });
 }

@@ -77,6 +77,8 @@ ContentRect item_bounds(const CanvasItem& item) {
 double item_extent_dp(const CanvasItem& item) {
     switch (item.shape) {
     case CanvasShape::Marker: return item.size_dp / 2.0;
+    // Glyphs centred on a rectangle shorter than their line, and ink past an advance, stay within one font size.
+    case CanvasShape::Text: return item.size_dp;
     // A miter reaches four half widths.
     case CanvasShape::Polyline:
     case CanvasShape::Bezier: return 2.0 * item.style.stroke_dp;
@@ -243,6 +245,34 @@ void add_marker(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item,
         static_cast<float>(width), *stroke, true);
 }
 
+using TextMeshes = std::vector<std::pair<Rml::Texture, Rml::Mesh>>;
+
+// One line elided to the rectangle's width and centred on its height, with its left edge and baseline on whole tile
+// pixels. A run whose glyphs cannot reach the tile is not generated and looks up no size. False when the family has
+// no face.
+bool add_text(CanvasText& text, Rml::RenderManager& manager, const TileSpace& space, const CanvasItem& item,
+        Premultiplied color, TextMeshes& out, std::vector<std::pair<int, int>>& uses, CanvasStats& stats) {
+    const auto a = space.px(item.points[0]), b = space.px(item.points[1]);
+    const double left = std::round(std::min(a.x, b.x)), right = std::max(a.x, b.x);
+    const double top = std::min(a.y, b.y), bottom = std::max(a.y, b.y);
+    // A line's glyphs stay within a font size of the rectangle's middle, and within a quarter of one past the pen's
+    // start and end.
+    const double em = std::clamp(static_cast<double>(item.size_dp) * space.ratio,
+        static_cast<double>(canvas_min_text_px), static_cast<double>(canvas_max_text_px));
+    const double reach_x = em / 4 + fixed_extent_px, reach_y = em + fixed_extent_px, middle = (top + bottom) / 2;
+    if (left > canvas_tile_px + reach_x || right < -reach_x || middle > canvas_tile_px + reach_y || middle < -reach_y)
+        return true;
+    const auto* size = text.size(item.size_dp, static_cast<float>(space.ratio), stats);
+    if (!size) return false;
+    const double baseline = std::round(top + (bottom - top - size->line_height) / 2 + size->ascent);
+    const auto line = text.elide(*size, item.text, static_cast<float>(std::min(right - left, max_device_px)));
+    if (line.empty() || left + text.width(*size, line) < -reach_x) return true;
+    text.generate(manager, *size, line, {static_cast<float>(left), static_cast<float>(baseline)}, color, out, stats);
+    const std::pair<int, int> use{size->px, text.version(size->px)};
+    if (std::find(uses.begin(), uses.end(), use) == uses.end()) uses.push_back(use);
+    return true;
+}
+
 void add_line(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, Paint stroke) {
     const double width = item.style.stroke_dp * space.ratio;
     if (!stroke || !(width > 0)) return;
@@ -327,6 +357,7 @@ void CanvasScene::set_layer(std::string_view name, int order, CanvasLayer items)
                 throw std::invalid_argument("Duplicate canvas item ID: " + item.id);
         validate(item);
         layer.extent_dp = std::max(layer.extent_dp, item_extent_dp(item));
+        layer.text = layer.text || item.shape == CanvasShape::Text;
     }
     layer.index.build(*items);
     layer.items = std::move(items);
@@ -355,10 +386,16 @@ void CanvasScene::set_selection(std::vector<std::string> ids) {
         }
 }
 
+double CanvasScene::grow_px(const SceneLayer& layer) const {
+    // Text never draws under canvas_min_text_px, whatever its size_dp at this ratio.
+    const double text = layer.text ? static_cast<double>(canvas_min_text_px) : 0;
+    return std::max(layer.extent_dp * ratio_, text) + fixed_extent_px;
+}
+
 void CanvasScene::drop_item_tiles(SceneLayer& layer, std::size_t position) {
     if (layer.tiles.empty()) return;
     const auto& b = layer.index.bounds[position];
-    const double sx = scale_x_ * ratio_, sy = scale_y_ * ratio_, grow = layer.extent_dp * ratio_ + fixed_extent_px;
+    const double sx = scale_x_ * ratio_, sy = scale_y_ * ratio_, grow = grow_px(layer);
     const double i0 = std::floor((b.left * sx - grow) / canvas_tile_px);
     const double i1 = std::floor((b.right * sx + grow) / canvas_tile_px);
     const double j0 = std::floor((b.top * sy - grow) / canvas_tile_px);
@@ -369,6 +406,32 @@ void CanvasScene::drop_item_tiles(SceneLayer& layer, std::size_t position) {
         else ++tile;
     }
 }
+
+void CanvasScene::drop_text_tiles() {
+    for (auto& [name, layer] : layers_)
+        if (layer.text) layer.tiles.clear();
+}
+
+bool CanvasScene::drop_stale_text() {
+    const auto changed = text_.changed_versions();
+    if (changed.empty()) return false;
+    std::vector<std::pair<int, int>> current;
+    for (const int px : changed) current.emplace_back(px, text_.version(px));
+    const auto stale = [&](const Tile& tile) {
+        for (const auto& [px, version] : tile.uses)
+            for (const auto& [changed_px, now] : current)
+                if (px == changed_px && version != now) return true;
+        return false;
+    };
+    for (auto& [name, layer] : layers_)
+        for (auto tile = layer.tiles.begin(); tile != layer.tiles.end();) {
+            if (stale(tile->second)) tile = layer.tiles.erase(tile);
+            else ++tile;
+        }
+    return true;
+}
+
+void CanvasScene::fonts_changed() { fonts_changed_ = true; }
 
 void CanvasScene::drop_tiles() {
     for (auto& [name, layer] : layers_) layer.tiles.clear();
@@ -388,11 +451,13 @@ void CanvasScene::build(Rml::Element& element, Rml::RenderManager& manager, Scen
         Tile& tile, CanvasStats& stats, const std::string& canvas_id) {
     const TileSpace space{scale_x_ * ratio_, scale_y_ * ratio_, static_cast<double>(key.i) * canvas_tile_px,
         static_cast<double>(key.j) * canvas_tile_px, ratio_};
-    const double grow = layer.extent_dp * ratio_ + fixed_extent_px;
+    const double grow = grow_px(layer);
     layer.index.query({(space.ox - grow) / space.sx, (space.oy - grow) / space.sy,
         (space.ox + canvas_tile_px + grow) / space.sx, (space.oy + canvas_tile_px + grow) / space.sy}, found_);
     ++stats.tiles_built;
     Rml::Mesh mesh;
+    TextMeshes text;
+    std::vector<std::pair<std::size_t, std::size_t>> text_sizes;
     const auto& items = *layer.items;
     for (std::size_t k = 0; k < found_.size(); ++k) {
         const auto& item = items[found_[k]];
@@ -402,17 +467,34 @@ void CanvasScene::build(Rml::Element& element, Rml::RenderManager& manager, Scen
         const auto stroke = color(element,
             selected && !style.selected_stroke.empty() ? style.selected_stroke : style.stroke);
         const auto vertices = mesh.vertices.size(), indices = mesh.indices.size();
+        text_sizes.clear();
+        for (const auto& [texture, part] : text) text_sizes.emplace_back(part.vertices.size(), part.indices.size());
         switch (item.shape) {
         case CanvasShape::Rect: add_rect(mesh, space, item, fill, stroke); break;
         case CanvasShape::RoundedRect: add_rounded_rect(mesh, space, item, fill, stroke); break;
         case CanvasShape::Marker: add_marker(mesh, space, item, fill, stroke); break;
         case CanvasShape::Polyline:
         case CanvasShape::Bezier: add_line(mesh, space, item, stroke); break;
-        case CanvasShape::Text: break;
+        case CanvasShape::Text:
+            if (!fill || item.text.empty() || add_text(text_, manager, space, item, *fill, text, tile.uses, stats)) break;
+            if (!font_warned_)
+                Rml::Log::Message(Rml::Log::LT_WARNING, "Canvas text has no font face: %s", canvas_id.c_str());
+            font_warned_ = true;
+            break;
         }
-        if (mesh.vertices.size() > canvas_max_mesh_vertices) {
+        // Each mesh, the shapes and every texture's glyphs, stays within the cap.
+        const bool over = mesh.vertices.size() > canvas_max_mesh_vertices ||
+            std::any_of(text.begin(), text.end(), [](const auto& entry) {
+                return entry.second.vertices.size() > canvas_max_mesh_vertices;
+            });
+        if (over) {
             mesh.vertices.resize(vertices);
             mesh.indices.resize(indices);
+            text.resize(text_sizes.size());
+            for (std::size_t t = 0; t < text.size(); ++t) {
+                text[t].second.vertices.resize(text_sizes[t].first);
+                text[t].second.indices.resize(text_sizes[t].second);
+            }
             tile.dropped = found_.size() - k;
             if (!layer.warned)
                 Rml::Log::Message(Rml::Log::LT_WARNING, "Canvas tile exceeds the vertex limit: %s", canvas_id.c_str());
@@ -423,6 +505,10 @@ void CanvasScene::build(Rml::Element& element, Rml::RenderManager& manager, Scen
     }
     stats.vertices_built += mesh.vertices.size();
     if (!mesh.vertices.empty()) tile.shapes = manager.MakeGeometry(std::move(mesh));
+    for (auto& [texture, part] : text) {
+        stats.vertices_built += part.vertices.size();
+        tile.text.emplace_back(texture, manager.MakeGeometry(std::move(part)));
+    }
 }
 
 void CanvasScene::render(Rml::Element& element, const CanvasView& view, CanvasStats& stats,
@@ -431,13 +517,23 @@ void CanvasScene::render(Rml::Element& element, const CanvasView& view, CanvasSt
     if (!context) return;
     auto& manager = context->GetRenderManager();
     const double ratio = context->GetDensityIndependentPixelRatio();
-    if (&manager != manager_ || ratio != ratio_ || view.scale_x != scale_x_ || view.scale_y != scale_y_) {
+    const bool new_manager = &manager != manager_;
+    if (new_manager || ratio != ratio_ || view.scale_x != scale_x_ || view.scale_y != scale_y_) {
         drop_tiles();
         manager_ = &manager;
         ratio_ = ratio;
         scale_x_ = view.scale_x;
         scale_y_ = view.scale_y;
     }
+    // RmlUi releases its font faces only after dirtying every element's font size, so a font change also covers a
+    // face handle that no longer exists.
+    if (new_manager || fonts_changed_) text_.clear();
+    if (text_.use(element, static_cast<float>(ratio)) || new_manager || fonts_changed_) {
+        drop_text_tiles();
+        font_warned_ = false;
+    }
+    fonts_changed_ = false;
+    stats.text_sizes = text_.sizes();
     const auto size = element.GetBox().GetSize(Rml::BoxArea::Content);
     if (layers_.empty() || !(size.x > 0) || !(size.y > 0)) return;
     const double sx = view.scale_x * ratio, sy = view.scale_y * ratio, tile = canvas_tile_px;
@@ -466,21 +562,41 @@ void CanvasScene::render(Rml::Element& element, const CanvasView& view, CanvasSt
     std::stable_sort(order.begin(), order.end(), [](const SceneLayer* a, const SceneLayer* b) {
         return a->order < b->order;
     });
+    // Every tile is built before any is drawn. Generating a string with new glyphs regenerates its face's atlas and
+    // releases the old textures, so tiles built against them are dropped and built again; one that is still stale
+    // after the passes waits for the next frame instead of drawing a released texture.
+    for (int pass = 0; pass < 3; ++pass) {
+        for (auto* layer : order)
+            for (auto j = j0; j <= j1; ++j)
+                for (auto i = i0; i <= i1; ++i) {
+                    const auto [found, inserted] = layer->tiles.try_emplace(TileKey{i, j});
+                    if (inserted) build(element, manager, *layer, found->first, found->second, stats, canvas_id);
+                }
+        if (!drop_stale_text()) break;
+    }
+    drop_stale_text();
+    stats.text_sizes = text_.sizes();
     for (auto* layer : order) {
         for (auto j = j0; j <= j1; ++j)
             for (auto i = i0; i <= i1; ++i) {
-                const auto [found, inserted] = layer->tiles.try_emplace(TileKey{i, j});
-                if (inserted) build(element, manager, *layer, found->first, found->second, stats, canvas_id);
+                const auto found = layer->tiles.find(TileKey{i, j});
+                if (found == layer->tiles.end()) continue;
                 const Rml::Vector2i at{static_cast<int>(base_x + static_cast<double>(i) * tile),
                     static_cast<int>(base_y + static_cast<double>(j) * tile)};
                 const auto region = Rml::Rectanglei::FromPositionSize(at, Rml::Vector2i(static_cast<int>(tile)));
                 if (!region.Intersects(clip)) continue;
-                stats.dropped_items += found->second.dropped;
-                const auto& geometry = found->second.shapes;
-                if (!geometry) continue;
+                const auto& built = found->second;
+                stats.dropped_items += built.dropped;
+                if (!built.shapes && built.text.empty()) continue;
                 manager.SetScissorRegion(region.Intersect(clip));
-                geometry.Render(Rml::Vector2f(at));
-                ++stats.draws;
+                if (built.shapes) {
+                    built.shapes.Render(Rml::Vector2f(at));
+                    ++stats.draws;
+                }
+                for (const auto& [texture, geometry] : built.text) {
+                    geometry.Render(Rml::Vector2f(at), texture);
+                    ++stats.draws;
+                }
             }
         for (auto tile_entry = layer->tiles.begin(); tile_entry != layer->tiles.end();) {
             const auto& key = tile_entry->first;

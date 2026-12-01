@@ -54,8 +54,16 @@ struct CanvasItem {
     std::vector<CanvasPoint> points;
     CanvasStyle style;
     float radius_dp = 0;
-    // Marker: the diamond's width. Text: the font size.
+    // Marker: the diamond's width. Text: the font size, fixed under zoom, drawn at round(size_dp * ratio) px clamped to
+    // 6 to 96.
     float size_dp = 0;
+    // Text: one line of UTF-8 in the canvas element's font family (normal style and weight), in the fill color (the
+    // selected fill while selected; the stroke is not used). The run starts at the rectangle's left edge and its line,
+    // ascent plus descent, is centred on the rectangle's height, both rounded to whole device pixels. A run wider than
+    // the rectangle is elided with an ellipsis (U+2026) at a code point (never before a combining mark); a rectangle
+    // narrower than the ellipsis draws nothing. The font engine draws one glyph per code point without shaping, so right-to-left text draws in
+    // logical order, left to right. A canvas keeps at most eight pixel sizes per dp ratio, and an item needing a ninth
+    // uses the nearest kept size. A family without a face draws no text and logs one warning.
     std::string text;
     // Published as a host control, and reachable with the arrow keys, when not empty.
     std::string accessible_name;
@@ -70,6 +78,8 @@ inline constexpr std::size_t canvas_max_mesh_vertices = std::size_t(1) << 20;
 inline constexpr float canvas_cull_margin = 64; // dp
 inline constexpr float canvas_tile_px = 512;
 
+// strings_generated counts the text runs generated in the frame's tile builds, text_sizes the pixel sizes the canvas
+// keeps, and text_size_fallbacks the lookups in the frame that wanted a size past the bound and took the nearest.
 struct CanvasStats {
     std::size_t visible_tiles = 0, tiles_built = 0, items_built = 0, vertices_built = 0, draws = 0;
     std::size_t strings_generated = 0, text_sizes = 0, text_size_fallbacks = 0, dropped_items = 0, widgets = 0;

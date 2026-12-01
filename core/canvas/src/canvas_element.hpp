@@ -20,6 +20,7 @@ class CanvasElement final : public Rml::Element, private Rml::EventListener {
 
 protected:
     void OnRender() override;
+    void OnPropertyChange(const Rml::PropertyIdSet& changed) override;
 
 public:
     explicit CanvasElement(const Rml::String& tag);
