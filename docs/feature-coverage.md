@@ -1,13 +1,16 @@
 # Feature coverage and roadmap
 
-Reviewed on 2026-12-01, after the creative tools foundation (F0). This page
+Reviewed on 2026-12-01, after the first half of the creative tools timeline
+and animation phase (F1a). This page
 traces every requirement set for the project to its current state and orders
 the remaining work. It complements the approved
 [platform architecture design](superpowers/specs/2026-11-29-platform-architecture-design.md),
 the completed [foundation plan](superpowers/plans/2026-11-29-platform-foundation.md)
 and its [deferred follow-ups](superpowers/plans/2026-11-29-platform-foundation-followups.md),
 and the [creative tools design](superpowers/specs/2026-12-01-creative-tools-design.md)
-with its completed [F0 plan](superpowers/plans/2026-12-01-creative-tools-f0.md).
+with its completed [F0 plan](superpowers/plans/2026-12-01-creative-tools-f0.md),
+the [F1 design](superpowers/specs/2026-12-02-creative-tools-f1-design.md) and
+its completed [F1a plan](superpowers/plans/2026-12-02-creative-tools-f1a.md).
 
 Status values: **Done** (implemented and tested), **Partial** (usable
 foundations, named gaps), **Planned** (designed, not built), **Not started**
@@ -17,15 +20,15 @@ foundations, named gaps), **Planned** (designed, not built), **Not started**
 
 | # | Requirement | Status | Evidence | What is missing |
 |---|---|---|---|---|
-| R1 | Stay a library that applications build on, not the application itself | Done | Eight `core/` targets; installed components `model`, `extensions`, `jobs`, `workbench`; README "Embed in an application" | Install `operators`, `project` and `module` once their APIs settle |
+| R1 | Stay a library that applications build on, not the application itself | Done | Nine `core/` targets; installed components `model`, `extensions`, `jobs`, `workbench`; README "Embed in an application" | Install `operators`, `project`, `animation` and `module` once their APIs settle |
 | R2 | A workbench as clean as VS Code | Partial | Activity bar, sidebars, Panel, editor groups, Quick Pick, command center, status bar, settings and keybinding editors (see inventory below), drawn with VS Code 1.148.0's color themes, part sizes, title bar, menu bar and icon placement; Material Symbols icons; README "Theming and VS Code parity" | A recorded side-by-side comparison with VS Code (the hand checks of the parity plan's Task D8) |
 | R3 | Principled layout, spacing, sizing and color | Done | Metric tokens in `core/workbench/src/design_tokens.cpp` with VS Code's values (22dp rows and controls, 35dp part titles, 48dp activity bar, 16/24dp icons); every color read from a `--vscode-<id>` variable of VS Code's color registry; CTest `design_tokens_literals` rejects literals and role tokens; `design_metric()` for C++ geometry; theme switches checked in the example and the studio | — |
-| R4 | Project organized and abstracted ahead of time, with enforced boundaries | Done | `core/{model,operators,jobs,project,extensions,workbench,gpu_dawn,module}`, `modules/{scene,inspector,viewport}` and `apps/studio`, each with private `src/`; the `boundaries` CTest rejects undeclared includes and unmapped directories in `core/` and `modules/`, RmlUi, GLFW and Dawn includes where they do not belong, and quoted includes that leave an app's `src/` | — |
+| R4 | Project organized and abstracted ahead of time, with enforced boundaries | Done | `core/{model,operators,jobs,project,animation,extensions,workbench,gpu_dawn,module}`, `modules/{scene,inspector,viewport}` and `apps/studio`, each with private `src/`; the `boundaries` CTest rejects undeclared includes and unmapped directories in `core/` and `modules/`, RmlUi, GLFW and Dawn includes where they do not belong, and quoted includes that leave an app's `src/` | — |
 | R5 | A written code style standard | Done | `CLAUDE.md` "Code style" and "Design tokens" | — |
-| R6 | Blender-level power without Blender's confusion | Partial | `core/operators`: a hierarchical `Document` with cascade removal, change detail, revision and colors; undoable operators with grouping, drag merging and a saved marker; declared parameter schemas that `describe()` and `list()` return, and `OperatorResult` with refusal reasons (29 `document` and 52 `operators` test cases); operators registered in `ActionRegistry` so palette, menus and shortcuts share them, and the palette prompts for missing string, number, choice and color parameters. The studio runs the seven `scene` operators from the Outliner, Properties, viewport Ctrl+drag, toolbar, Command Palette, status bar and Ctrl+Z / Ctrl+Shift+Z, edits several selected objects at once in Properties ("Mixed" values, one undo step), and shows every refusal as a status bar alert | No "adjust last operation" panel; no written UX rules for discoverability and consistency |
+| R6 | Blender-level power without Blender's confusion | Partial | `core/operators`: a hierarchical `Document` with cascade removal, change detail, revision, colors, references with integrity checks and times; undoable operators with grouping, drag merging and a saved marker; declared parameter schemas that `describe()` and `list()` return, and `OperatorResult` with refusal reasons (61 `document` and 56 `operators` test cases); an `EvaluatedView` that shows values at a time, which every module reads through; operators registered in `ActionRegistry` so palette, menus and shortcuts share them, and the palette prompts for missing string, number, choice and color parameters. The studio runs the seven `scene` operators from the Outliner, Properties, viewport Ctrl+drag, toolbar, Command Palette, status bar and Ctrl+Z / Ctrl+Shift+Z, edits several selected objects at once in Properties ("Mixed" values, one undo step), refuses edits of animated values, and shows every refusal as a status bar alert | No "adjust last operation" panel; no written UX rules for discoverability and consistency |
 | R7 | Background work that never blocks the UI | Done | `core/jobs`: worker pool, progress, cancellation, completions only in `drain()`, a wake callback for hosts that wait for events (12 test cases); Notes Outline Checks and the studio's saves and loads use it | — |
 | R8 | Modular UI components like DaVinci Resolve and ComfyUI | Partial | View containers, drag placement, stacked views, portable layouts, extension packages v1–v7 with native providers; the `Module` contract with services, a per-frame tick and the linked `scene`, `inspector` and `viewport` modules; editor-area views that the controller presents as splittable tabs | Workspace pages (phase F1); node graph editor (phase F2) |
-| R9 | Built-in video editing | Not started | Primitives only: `TextureViewport`, `TimelineAxis`, `TimelineScrubber` in `media_widgets.hpp` | Media decoding, playback, timeline model and operators, timeline view, export (phases F1 and F4) |
+| R9 | Built-in video editing | Not started | Primitives: `TextureViewport`, `TimelineAxis`, `TimelineScrubber` in `media_widgets.hpp`; the headless animation core stores sequences, tracks and clips as document objects (F1a) | Media decoding, playback, timeline model and operators, timeline view, export (phases F1 and F4) |
 | R10 | 3D rendering with `vispy_vulkan` (Dawn), used from C++ | Partial | `ViewportRenderer` seam with CPU picking; `TestSceneRenderer` draws the document's cubes, with their hierarchy and colors, on the shared Dawn device into `ViewportView`s that the workbench composites without a copy, renders only when something changed, and selects by click and box | The five changes in `vispy_vulkan` that the creative tools design lists, and a renderer on its scene layer (roadmap P2, creative tools phase F3) |
 | R11 | One application-owned GPU device, with OpenGL kept for existing hosts | Done | `RenderBackend` seam; the two-argument constructor keeps OpenGL with identical output; opt-in `core/gpu_dawn` (`GpuDevice`, `DawnBackend`); the studio draws the workbench and its viewport on one device | Follow-ups: RmlUi layers, filters and shaders on Dawn; Dawn off Windows |
 | R12 | A chat agent like Copilot in VS Code | Not started | Designed as phase F5 of the creative tools design. Prerequisites exist: operators with declared schemas and a listing (undoable agent tools), `OperatorResult` reasons, and jobs (streaming) | Chat panel, provider abstraction, tool generation from schemas, job chunk delivery |
@@ -55,7 +58,7 @@ What a host gets today, compared with VS Code. The README documents each item.
 | Accessibility | Windows UI Automation for buttons, tabs, collections and Quick Pick | No macOS or Linux accessibility |
 | Localization | Host `Translate` callbacks; localized labels throughout | No bundled translations |
 | Platforms | OpenGL 3.3 path documented for Windows, Linux and macOS (4.1 core); opt-in Dawn path on Windows | Dawn off Windows (its SDK export is Windows/MSVC x64 only) |
-| Quality gates | 19 CTest tests (token literals, eight boundary checks, operators, document, jobs, title_bar, icons, color_theme, theme_loader, extensions_manifest, property_panel, editor_views) plus example and Notes `--check` and the installed-SDK build; the Dawn build adds `gpu_dawn`, `module`, `scene`, `inspector`, `project`, `viewport` and `studio`, 26 in all | No CI; Windows is the only platform exercised recently |
+| Quality gates | 20 CTest tests (token literals, eight boundary checks, operators, document, evaluated_view, jobs, title_bar, icons, color_theme, theme_loader, extensions_manifest, property_panel, editor_views) plus example and Notes `--check` and the installed-SDK build; the Dawn build adds `gpu_dawn`, `module`, `scene`, `inspector`, `scale`, `project`, `animation`, `viewport` and `studio`, 29 in all; cost cases compare sizes (n against 8n) | No CI; Windows is the only platform exercised recently |
 
 ## Architecture spec coverage
 
@@ -67,7 +70,7 @@ What a host gets today, compared with VS Code. The README documents each item.
 | Goal 4: enforced module boundaries | Done | `core/`, `modules/` and `apps/` |
 | Goal 5: vertical slice (`viewport`, `inspector`, `studio`) | Done | `modules/{scene,inspector,viewport}`, `apps/studio` |
 | `Module` contract, derived from two real consumers | Done | `core/module`; `scene`, `inspector` and `viewport` use it |
-| Headless tests and boundary test | Done | 19 CTest tests; the Dawn build adds the headless `module`, `scene`, `inspector` and `project` |
+| Headless tests and boundary test | Done | 20 CTest tests; the Dawn build adds the headless `module`, `scene`, `inspector`, `scale`, `project` and `animation` |
 | Studio `--check` with pixel readback (skips without Vulkan) | Done | CTest `studio`; exits 77 without Vulkan |
 | `vispy_vulkan` changes (linkable runtime, external device, render to texture, C++ scene layer) | Not started | Phase 2, in that repository |
 
@@ -83,7 +86,7 @@ delivered. The README documents each item.
 | `apply` cost, per-object change detail, revision, saved marker | Done | `DocumentChange::changes`, `Document::revision()`, `UndoStack::state()`, `mark_saved()`, `modified()`; cost cases in the `document` test (`many_small_applies_stay_fast`, `one_large_apply_reports_in_linear_time`) | — |
 | Color value and an object color | Done | `DocumentColor`, `parse_color()`, `format_color()`; `object.set_color`, `default_object_color`; the viewport draws each color | Alpha is stored but the test renderer draws cubes opaque |
 | `Document::replace` | Done | Clears undo, raises the revision, notifies with `replaced`; drafts, prompts and drags end on a replace | — |
-| Project files | Done | `core/project`: strict versioned JSON, newer versions refused, migration rule with an empty table at version 1, atomic save; studio New, Open, Save, Save As, Exit with the unsaved question and the "● " marker | A native file dialog (paths come from a Quick Pick prompt); a version 2 and its first migration step |
+| Project files | Done | `core/project`: strict versioned JSON, newer versions refused, migration rule with an empty table at version 1, atomic save; studio New, Open, Save, Save As, Exit with the unsaved question and the "● " marker | A native file dialog (paths come from a Quick Pick prompt). Version 2 and its first migration step came with F1a |
 | Selection as an ordered set with a primary | Done | `Selection`; Outliner Ctrl, Shift and anchor; Properties multi-edit; viewport tint, click and box selection | — |
 | Operator schemas, listing, `OperatorResult`, groups | Done | `OperatorDefinition`, `describe()`, `list()`, `poll()`, `OperatorResult` (`done`, `reason`, `created`, `error`), `OperatorGroup` | Numeric ranges and a "defaults to the context item" flag in schemas |
 | Palette parameter prompts | Done | `ParameterPrompt` for string, number, choice and color parameters; `ask()` for host questions; refusals as a status bar alert | — |
@@ -91,6 +94,36 @@ delivered. The README documents each item.
 | Editor-area views | Done | `WorkbenchController::place_editors()`, `duplicate`, `on_close`, `open_editor()`, `close_editor()`, `split_editor()`; the viewport is a splittable editor tab with a Viewport action to reopen it | Persisting editor-area tabs, with the workspace pages of F1 |
 | Viewport input and render on change | Partial | Click with a 3 dp slop, Ctrl and Shift modifiers, `B` box selection, CPU picking, `invalidate()` and `needs_render()` | Move and hover events, which wait for a consumer (F3) |
 | Vector and color property fields | Done | `PropertyKind::Vector` and `Color`, `PropertyComponent`, the `.property-*` classes | — |
+
+## Creative tools F1a coverage
+
+What the first half of the timeline and animation phase delivered, as the
+[F1 design](superpowers/specs/2026-12-02-creative-tools-f1-design.md) and the
+[F1a plan](superpowers/plans/2026-12-02-creative-tools-f1a.md) set it out. The
+README documents each item. Test names are cases of the CTest test named first;
+studio steps are named by their failure-message prefix in
+`apps/studio/src/studio_check.cpp`.
+
+| F1a item | Status | Evidence | Left for later |
+|---|---|---|---|
+| `Selection` as a class: O(1) `contains()`, bulk `replace()` and `add_all()`, a process-wide `revision()`, `prune(document, change)` | Done | `module`: `selection_revision_follows_changes_only`, `bulk_forms_skip_repeats_and_empty_ids`, `prune_from_a_change_matches_a_full_prune`; `scale`: `pruning_one_deleted_object_does_not_walk_the_selection`; studio "Pruned anchor" and "Foreign ID" | — |
+| Set-based scene targets, memoized polls, bulk selection | Done | `scale`: `select_all_is_linear`, `delete_of_a_tenth_is_linear`, `repeated_polls_are_memoized`, `a_transform_change_does_not_walk_the_selection`; `scene`: `remembered_polls_follow_the_selection_document_and_item` | — |
+| `ObjectTypes`, `ModuleContext::types`, the Outliner's type filter, Select All of shown objects, Set Parent refusing a hidden parent | Done | `module`: `object_types_refuse_bad_registrations`, `shown_objects_cut_hidden_subtrees`; `inspector`: `hidden_types_and_their_subtrees_leave_the_outliner`, `outliner_follows_the_object_types`, `shift_range_and_anchor_skip_hidden_types`; `scene`: `select_all_selects_shown_objects`, `set_parent_refuses_a_hidden_parent`; `scale`: `select_all_of_shown_objects_is_linear`; studio "Type wakes" and "Animation" | — |
+| `Document::preorder()` and batched sibling removal | Done | `document`: `preorder_is_cached_and_follows_changes`, `batched_removal_undoes_to_the_same_positions`, `batched_and_one_at_a_time_removal_agree`, `removing_a_tenth_of_many_siblings_is_linear` | — |
+| `Ref` and `Time` values and parameter types, `time_limit` | Done | `document`: `equal_ref_and_time_sets_are_no_ops`, `times_compare_and_add`; `operators`: `ref_and_time_parameters_are_typed` | `PropertyKind::Time` and a time field (F1b) |
+| Reference integrity, the reverse index, `referrers()` | Done | `document`: `dangling_references_are_refused`, `references_are_judged_on_the_final_state`, `undo_and_redo_keep_references_whole`, `references_agree_with_a_rebuild_in_random_changes`, `referrer_lookup_does_not_scan` | — |
+| `remove_with_referrers()` and the scene's Delete | Done | `document`: `remove_with_referrers_takes_chains`, `remove_with_referrers_costs_what_it_removes`; `scene`: `deleting_an_animated_cube_undoes_whole`, `delete_takes_the_referrers_of_hidden_descendants`; studio "Animation" | — |
+| Project format version 2: `ref` and `time` tags, migration from version 1, byte-exact fixtures | Done | `project`: `version1_saves_as_version2_unchanged`, `extreme_times_round_trip`, `a_dangling_reference_refuses_the_load`, `version2_fixture_loads`, `reference_and_time_tags_are_strict`; studio "Version 2" and "Open a newer file" | — |
+| `EvaluatedView` and `EvaluationProvider`: order, laziness, revision, errors, re-entry | Done | `evaluated_view` (22 cases), among them `higher_order_wins_and_evaluation_is_lazy`, `a_throwing_provider_contributes_nothing`, `reference_overrides_are_refused`, `a_provider_that_uses_its_view_is_refused`, `two_views_never_share_a_revision`, `an_evaluation_is_linear_in_its_overrides` | — |
+| `ModuleContext::evaluated`, `evaluated_view()`, `WorldMatrices`; the scene reads through the view | Done | `module`: `evaluated_view_falls_back_to_the_document`; `scene`: `world_matrices_read_the_view`, `scene_operators_read_stored_values`; `scale`: `world_matrices_are_linear` | — |
+| The inspector shows evaluated values; driven edits go to the commit operator or are refused | Done | `inspector`: `fields_show_the_evaluated_values`, `driven_edits_refuse_at_any_time`, `an_undriven_commit_ignores_the_time`, `a_driven_commit_runs_the_drivers_commit_operator`; studio "Evaluated" | Commit operators of the animation provider (F1b) |
+| The viewport draws, picks and drags through the view | Done | `viewport`: `the_renderer_draws_evaluated_transforms`, `picks_use_the_matrices_of_the_drawn_frame`, `a_drag_leaves_out_an_object_driven_without_a_commit_operator`, `a_drag_keys_the_time_it_began_at`; studio "Time redraws" and "Driven drag" | — |
+| Groups with a merge key | Done | `operators`: `groups_with_one_merge_key_are_one_step`, `a_commit_with_a_keyed_group_s_key_merges_into_it` | — |
+| Animation core: frame rates and component addresses | Done | `animation`: `common_rates_are_exact`, `frames_and_times_round_trip_without_drift`, `negative_times_floor`, `components_address_each_type` | — |
+| Key evaluation: constant, linear and bezier segments | Done | `animation`: `single_and_duplicate_keys`, `bezier_follows_its_handles`, `keys_beyond_the_limit_are_ignored`, `lookup_cost_is_logarithmic` | — |
+| `AnimationIndex` and `animation_provider()` | Done | `animation`: `clips_tracks_and_mute`, `incremental_index_matches_a_rebuild`, `a_listener_order_cannot_leave_it_stale`, `times_beyond_the_limit_are_ignored`, `a_key_edit_costs_its_clip`, `evaluation_cost_follows_channels` | — |
+| `key_property()` | Done | `animation`: `key_property_refuses_in_order_with_an_empty_change`, `key_property_keys_the_channel_that_drives_the_value`, `key_property_grows_a_clip_to_the_sequence_end_or_the_next_clip`, `key_property_keys_beside_overlapping_clips`, `key_property_round_trips_and_undoes_at_random` | The other change builders, with their operators (F1b) |
+| The studio drives its view from the document's animation | Partial | The interim `StudioAnimation`; studio "Animation" keys a cube with a check-only operator and checks the Outliner, the viewport, refusals, undo, save and open | A timeline module with transport and key commands replaces the interim wiring (F1b) |
 
 ## Roadmap
 
@@ -116,7 +149,7 @@ is P4 and F5 is P5. Each phase gets its own plan.
 | Phase | Status | Delivers | Waits for |
 |---|---|---|---|
 | F0 foundation | Done | Document hierarchy, change detail, revision, colors and `replace()`; versioned project files; multi-selection; operator schemas, `OperatorResult` and groups; palette prompts; module services and tick; editor-area views; viewport click and box selection with render on change; vector and color fields; studio New, Open, Save, Save As and Exit, a splittable viewport tab and on-demand redraw (see "Creative tools F0 coverage") | — |
-| F1 timeline and animation | Planned | `Ref` and `Time` values, the evaluated view, the canvas, keys and clips with their operators, transport actions, a timeline view, workspace pages (layout version 5) and persisted editor-area tabs; `ModuleContext::jobs` and `settings` with their first consumers | A canvas text spike, then its plan |
+| F1 timeline and animation | In progress: F1a done (see "Creative tools F1a coverage") | `Ref` and `Time` values, the evaluated view, the canvas, keys and clips with their operators, transport actions, a timeline view, workspace pages (layout version 5) and persisted editor-area tabs; `ModuleContext::jobs` and `settings` with their first consumers | A canvas text spike, then its plan |
 | F2 node graph | Planned | Node types, typed ports, incremental evaluation on `jobs`, a canvas node editor | F1's shared base |
 | F3 real 3D renderer | Blocked | `viewport_vispy` on the shared device, mesh and volume from C++, move and hover viewport events | The renderer repository's owner agreeing to its five changes |
 | F4 video editing | Planned | Media assets, a decoder interface, job chunks and priorities, a viewer, playback, export | F1 |
