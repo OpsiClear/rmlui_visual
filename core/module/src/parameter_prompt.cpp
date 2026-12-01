@@ -39,24 +39,35 @@ std::optional<PropertyValue> validated(PropertyKind kind, std::string_view query
 
 }
 
-OperatorResult run_guarded(const Document& document, const std::function<OperatorResult()>& run,
+OperatorResult run_guarded(const OperatorRegistry& operators, const std::function<OperatorResult()>& run,
         const Translate* translate) {
     const auto text = [&](std::string_view english) {
         return translate && *translate ? (*translate)(english) : std::string(english);
     };
+    const auto& document = operators.document();
+    const auto& undo = operators.undo();
     const auto revision = document.revision();
-    std::string reason;
+    const auto clears = undo.clear_count();
+    std::string error, reason;
     try {
         return run();
-    } catch (const std::exception& error) {
-        reason = sentence(error.what(), text("The command failed."));
+    } catch (const std::exception& caught) {
+        error = caught.what();
+        reason = sentence(error, text("The command failed."));
+        if (error.empty()) error = "An exception without a message";
     } catch (...) {
+        error = "An exception that is not a std::exception";
         reason = text("The command failed.");
     }
-    // The UndoStack drops its steps when a listener throws after a change, so the change stays without a step.
-    if (document.revision() != revision)
-        reason += " " + text("The change was made, and the undo history was cleared.");
-    return refused(std::move(reason));
+    // A change that stays in the document is reported, and so is the clear of the steps that a listener's throw
+    // causes. A group that ends while the exception unwinds keeps its step.
+    if (document.revision() != revision) {
+        reason += " " + (undo.clear_count() != clears ? text("The change was made, and the undo history was cleared.") :
+            text("The change was made."));
+    }
+    auto result = refused(std::move(reason));
+    result.error = std::move(error);
+    return result;
 }
 
 ParameterPrompt::ParameterPrompt(OperatorRegistry& operators, const Translate* translate)
@@ -185,12 +196,12 @@ void ParameterPrompt::cancel() {
 
 OperatorResult ParameterPrompt::guarded_run(const std::string& id, const OperatorParams& params,
         const ActionContext& context) {
-    return run_guarded(operators_.document(), [&] { return operators_.run(id, params, context); }, translate_);
+    return run_guarded(operators_, [&] { return operators_.run(id, params, context); }, translate_);
 }
 
 OperatorResult ParameterPrompt::invoke(const ActionRegistry& actions, const ActionTarget& target) {
     bool ran = false;
-    auto result = run_guarded(operators_.document(), [&] {
+    auto result = run_guarded(operators_, [&] {
         ran = actions.invoke(target);
         OperatorResult done;
         done.done = true;

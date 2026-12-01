@@ -1358,8 +1358,16 @@ int main() {
             f.selection.select("cube-1");
             f.undo.clear();
             const auto centre = project(first->camera(), {0, 0, 0});
-            drag(*first->element(), centre, {centre[0] + 20, centre[1]}, "ctrl_key");
+            // The first view's drag is interrupted: it never ends, as when the pointer leaves the window.
+            Rml::Dictionary parameters;
+            parameters["ctrl_key"] = 1;
+            parameters["mouse_x"] = centre[0];
+            parameters["mouse_y"] = centre[1];
+            dispatch(*first->element(), "dragstart", parameters);
+            parameters["mouse_x"] = centre[0] + 20;
+            dispatch(*first->element(), "drag", parameters);
             const auto once = f.transform("cube-1");
+            check(once != Transform{}, "The first view's drag did not move cube-1");
             const auto at = project(copy->camera(), once.translation);
             drag(*copy->element(), {target_width + at[0], at[1]}, {target_width + at[0], at[1] + 20}, "ctrl_key");
             check(f.transform("cube-1") != once && f.undo.undo() && f.transform("cube-1") == once && f.undo.undo() &&
@@ -1391,13 +1399,105 @@ int main() {
             check(copy->element()->IsClassSet("box-select") && !first->element()->IsClassSet("box-select"),
                 "B did not arm the focused copy alone");
             check(first->element()->Focus(), "The first view did not take focus");
-            context.ProcessKeyDown(Rml::Input::KI_ESCAPE, 0);
-            check(copy->element()->IsClassSet("box-select"), "Escape in the first view disarmed the copy");
+            check(!copy->element()->IsClassSet("box-select"), "The copy stayed armed when it lost focus");
+            context.ProcessKeyDown(Rml::Input::KI_B, 0);
             check(copy->element()->Focus(), "The copy did not take focus again");
+            check(!first->element()->IsClassSet("box-select"), "The first view stayed armed when it lost focus");
+            context.ProcessKeyDown(Rml::Input::KI_B, 0);
+            context.ProcessKeyDown(Rml::Input::KI_LEFT, 0);
+            check(copy->element()->IsClassSet("box-select"), "An arrow key disarmed the copy");
             context.ProcessKeyDown(Rml::Input::KI_ESCAPE, 0);
             check(!copy->element()->IsClassSet("box-select"), "Escape did not disarm the focused copy");
             viewport.detach(f.context);
             check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"a_failed_drag_commit_ends_the_drag", [] {
+            // A Ctrl+drag commits inside RmlUi's event dispatch, which an exception must not cross. A commit that
+            // throws ends the drag, so the move events after it neither commit nor fail again.
+            Fixture f;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& element = *placed_view(viewport, content).element();
+            const auto centre = project(viewport.view()->camera(), {0, 0, 0});
+            f.selection.select("cube-1");
+            int calls = 0;
+            const auto token = f.document.subscribe([&](const DocumentChange&) {
+                ++calls;
+                throw std::runtime_error("Listener failed");
+            });
+            Rml::Dictionary parameters;
+            parameters["ctrl_key"] = 1;
+            parameters["mouse_x"] = centre[0];
+            parameters["mouse_y"] = centre[1];
+            try {
+                dispatch(element, "dragstart", parameters);
+                for (const int step : {20, 30, 40}) {
+                    parameters["mouse_x"] = centre[0] + step;
+                    dispatch(element, "drag", parameters);
+                }
+                dispatch(element, "dragend", parameters);
+            } catch (const std::exception&) {
+                f.document.unsubscribe(token);
+                check(false, "A listener's exception left the view's event dispatch");
+            }
+            f.document.unsubscribe(token);
+            const auto refused = viewport.take_refusal();
+            check(calls == 1 && f.transform("cube-1").translation.x > 0 && !f.undo.can_undo() && refused &&
+                refused->reason == "Listener failed. The change was made, and the undo history was cleared." &&
+                refused->error == "Listener failed" && !viewport.take_refusal(),
+                "The failed commit did not end the drag with one refusal");
+            // The next drag commits again.
+            const auto moved = f.transform("cube-1");
+            drag(element, project(viewport.view()->camera(), moved.translation),
+                {centre[0] + 60, centre[1]}, "ctrl_key");
+            check(f.transform("cube-1") != moved && f.undo.can_undo(),
+                "A drag after the failed one did not move cube-1");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"a_failed_copy_is_refused", [] {
+            // Split Right asks for a copy from the controller's dispatch, so a copy that cannot be made is a refusal.
+            Fixture f;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            // A parent outside a document cannot hold the copy's pane.
+            auto outside = content.host->GetOwnerDocument()->CreateElement("div");
+            f.context.content = outside.get();
+            check(!f.views.split_editor(viewport_view, SplitDirection::Right) && viewport.views().size() == 1 &&
+                f.views.editors().active_groups().size() == 1 && !f.views.open_editor("viewport.2"),
+                "A copy that could not mount was registered or split");
+            const auto refused = viewport.take_refusal();
+            check(refused && refused->reason == "The view could not be copied." && !refused->error.empty(),
+                "A copy that could not mount was not refused with its error");
+            f.context.content = content.host;
+            check(f.views.split_editor(viewport_view, SplitDirection::Right) && viewport.views().size() == 2,
+                "Split Right did not copy the view after the failure");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"focus_waits_for_the_first_place", [] {
+            // The controller focuses a new copy before its first layout, so a view focused before it is mounted takes
+            // the focus when it is first placed.
+            HostContent content;
+            CountingRenderer renderer;
+            ViewportView view(gpu(), content.backend, renderer);
+            view.focus();
+            view.mount(*content.host, "late");
+            check(content.context->GetFocusElement() != view.element(), "The view took focus before it was placed");
+            view.place({0, 0, target_width, target_height}, 1);
+            check(content.context->GetFocusElement() == view.element(), "The view did not take focus when placed");
+            ViewportView other(gpu(), content.backend, renderer);
+            other.mount(*content.host, "now");
+            other.focus();
+            check(content.context->GetFocusElement() == other.element(), "A mounted view did not take focus at once");
+            content.render();
             check(content.messages.empty(), "RmlUi logged a message");
         }},
         {"replace_ends_a_ctrl_press_before_it_moves", [] {

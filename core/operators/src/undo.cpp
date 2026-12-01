@@ -135,4 +135,6 @@ void UndoStack::mark_saved(std::uint64_t state) { saved_ = state; }
 
 bool UndoStack::modified() const { return state() != saved_; }
 
+std::uint64_t UndoStack::clear_count() const { return clears_; }
+
 }

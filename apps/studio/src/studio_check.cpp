@@ -16,6 +16,7 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #define GLFW_INCLUDE_NONE
@@ -755,6 +756,21 @@ void check_replace(Studio& studio) {
         "Replace: Location X does not show the new document's value");
 }
 
+// The text that an element shows, from its text descendants in document order.
+std::string shown_text(Rml::Element& element) {
+    if (auto* text = dynamic_cast<Rml::ElementText*>(&element)) return text->GetText();
+    std::string out;
+    for (int i = 0; i < element.GetNumChildren(); ++i) out += shown_text(*element.GetChild(i));
+    return out;
+}
+
+// Consumes the one entry of the check's RmlUi log that a step provoked on purpose, and fails without it.
+void expect_logged(std::vector<std::string>& logged, const std::string& message, const char* failure) {
+    const auto found = std::find(logged.begin(), logged.end(), message);
+    check(found != logged.end(), failure);
+    logged.erase(found);
+}
+
 // Opens the Command Palette with Ctrl+Shift+P and runs the command whose title is typed, as Enter does.
 void run_from_palette(Studio& studio, const char32_t* title) {
     auto& workbench = studio.workbench;
@@ -783,7 +799,7 @@ bool shows_alert(Studio& studio, std::string_view reason) {
 
 // Prompt. Rename Object and Set Color from the palette ask for the name and the color in the Quick Pick. Escape on the
 // question runs nothing. A refusal, an exception and a rejected Properties draft show in the status bar's alert.
-void check_prompt(Studio& studio) {
+void check_prompt(Studio& studio, std::vector<std::string>& logged) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
     const auto& document = studio.document;
@@ -876,6 +892,7 @@ void check_prompt(Studio& studio) {
     draw(studio);
     studio.operators.remove("check.throw");
     check(shows_alert(studio, "The check operator failed."), "Prompt: the exception did not show as the alert");
+    expect_logged(logged, "A command failed: The check operator failed", "Prompt: the exception was not logged");
 
     // A rejected Properties draft shows its reason in the same alert, and an edit that applies outdates it.
     click_row(studio, outliner_bounds(studio, "cube-1"));
@@ -995,29 +1012,36 @@ void check_editor_tab(Studio& studio, GLFWwindow* window) {
         shown_pixels(studio, copy) != right_pixels,
         "Editor tab: a drag in the right view changed the left view, or did not orbit the right one");
 
-    // Keys reach the focused view alone, through the window's key callback.
+    // Split Right focused the copy's surface, so the window's keys reach it alone. An armed box disarms when its view
+    // loses focus.
     const auto key = glfwSetKeyCallback(window, nullptr);
     glfwSetKeyCallback(window, key);
-    check(key && copy.element()->Focus(), "Editor tab: the copy did not take focus");
-    workbench.clear_focus();
+    const auto press = [&](int code) {
+        key(window, code, 0, GLFW_PRESS, 0);
+        key(window, code, 0, GLFW_RELEASE, 0);
+    };
+    check(key && studio.content->GetFocusElement() == copy.element(), "Editor tab: Split Right did not focus the copy");
     const auto turned = copy.camera();
-    key(window, GLFW_KEY_LEFT, 0, GLFW_PRESS, 0);
-    key(window, GLFW_KEY_LEFT, 0, GLFW_RELEASE, 0);
-    key(window, GLFW_KEY_B, 0, GLFW_PRESS, 0);
-    key(window, GLFW_KEY_B, 0, GLFW_RELEASE, 0);
+    press(GLFW_KEY_LEFT);
+    press(GLFW_KEY_B);
     check(first->camera() == camera && copy.camera() != turned && copy.element()->IsClassSet("box-select") &&
         !first->element()->IsClassSet("box-select"), "Editor tab: a key acted on the view without focus");
-    key(window, GLFW_KEY_ESCAPE, 0, GLFW_PRESS, 0);
-    key(window, GLFW_KEY_ESCAPE, 0, GLFW_RELEASE, 0);
+    press(GLFW_KEY_ESCAPE);
     check(!copy.element()->IsClassSet("box-select"), "Editor tab: Escape did not disarm the focused view");
+    press(GLFW_KEY_B);
     draw(studio);
 
-    // A click on the left tab selects and focuses it.
+    // A click on the left tab selects it and focuses its view's surface, which disarms the copy's box, and an arrow
+    // key then orbits the left view.
     click(studio, workbench.bounds(editor_tab(studio, viewport_view)));
     draw(studio);
-    check(controller.editors().active() == viewport_view &&
-        workbench.focused_control() == editor_tab(studio, viewport_view),
-        "Editor tab: a click on the Viewport tab did not select and focus it");
+    check(controller.editors().active() == viewport_view && studio.content->GetFocusElement() == first->element() &&
+        !copy.element()->IsClassSet("box-select"),
+        "Editor tab: a click on the Viewport tab did not select it and focus its view, or left the copy armed");
+    press(GLFW_KEY_RIGHT);
+    check(first->camera() != camera, "Editor tab: an arrow key after the tab click did not orbit the left view");
+    first->camera() = camera;
+    draw(studio);
 
     // A frame that does not present the editors closes the tab menu that the controller holds.
     context_click(studio, workbench.bounds(editor_tab(studio, viewport_view)));
@@ -1039,25 +1063,33 @@ void check_editor_tab(Studio& studio, GLFWwindow* window) {
         controller.editors().active_groups().size() == 1 && editor_tab(studio, "viewport.2").empty() &&
         first->texture_width() == std::lround(studio.view_bounds.width) && shows_object_at(studio, *first, cube),
         "Editor tab: closing the copy did not restore one view at full width");
+
+    // Closing the last Viewport tab empties the editor area, and Viewport in the View menu opens it again.
+    context_click(studio, workbench.bounds(editor_tab(studio, viewport_view)));
+    choose(studio, "close");
+    draw(studio);
+    check(editor_tab(studio, viewport_view).empty() && !first->shown() && studio.viewport.views().size() == 1,
+        "Editor tab: closing the Viewport tab did not empty the editor area");
+    click(studio, workbench.bounds(menu_bar_title("view")));
+    choose(studio, "studio.viewport");
+    draw(studio);
+    check(!editor_tab(studio, viewport_view).empty() && first->shown() &&
+        studio.content->GetFocusElement() == first->element() && shows_object_at(studio, *first, cube),
+        "Editor tab: Viewport in the View menu did not bring the viewport back, focused and drawn");
 }
 
-// Whether the status bar's alert shows one icon, the warning, before its text.
-bool alert_shows_one_icon(std::string_view text) {
-    auto* item = workbench_document().GetElementById(status_control_id("studio.alert"));
-    if (!item) return false;
-    Rml::ElementList icons;
-    item->GetElementsByClassName(icons, "icon");
-    return icons.size() == 1 && item->GetInnerRML().find(std::string(text)) != std::string::npos;
-}
-
-// 14. Failures. An exception from an operator or a document listener never reaches the frame loop: the toolbar, the
-// shortcuts, the status bar's last-operator item and the Properties pane show it as the alert, which says when the
-// change was made and the undo history cleared. The alert shows a reason's $( literally.
-void check_failures(Studio& studio) {
+// 14. Failures. An exception from an operator or a document listener never reaches the frame loop or RmlUi's and
+// GLFW's callbacks: the toolbar, the shortcuts, the status bar's last-operator item, the Properties pane, the
+// Outliner's Add Cube, a Ctrl+drag and Split Right show it as the alert, which says when the change was made and the
+// undo history cleared, and the exception's message goes to the log as an error. The alert shows a reason's $( as text.
+void check_failures(Studio& studio, std::vector<std::string>& logged) {
     auto& workbench = studio.workbench;
+    auto& actions = studio.actions;
     const auto& document = studio.document;
     const auto& undo = studio.undo;
-    constexpr auto made = " The change was made, and the undo history was cleared.";
+    const std::string made = " The change was made, and the undo history was cleared.";
+    const std::string listener = "The check listener failed";
+    const std::string failed = "A command failed: " + listener;
     const auto rejecting = [&] {
         return document.subscribe([](const DocumentChange&) { throw std::runtime_error("The check listener failed"); });
     };
@@ -1070,28 +1102,30 @@ void check_failures(Studio& studio) {
     click(studio, workbench.bounds(add_object_operator));
     document.unsubscribe(token);
     draw(studio);
-    check(document.objects().size() == before + 1 && !undo.can_undo() &&
-        shows_alert(studio, std::string("The check listener failed.") + made),
+    check(document.objects().size() == before + 1 && !undo.can_undo() && shows_alert(studio, listener + "." + made),
         "Failures: a listener that threw after the toolbar's Add Cube did not show as the alert");
+    expect_logged(logged, failed, "Failures: the toolbar's exception was not logged");
 
     // Ctrl+Z.
-    check(studio.actions.invoke(add_object_operator) && undo.can_undo(), "Failures: Add Cube did not run");
+    check(actions.invoke(add_object_operator) && undo.can_undo(), "Failures: Add Cube did not run");
     token = rejecting();
     const bool handled = studio.shortcut(GLFW_KEY_Z, GLFW_PRESS, GLFW_MOD_CONTROL);
     document.unsubscribe(token);
     draw(studio);
-    check(handled && !undo.can_undo() && shows_alert(studio, std::string("The check listener failed.") + made),
+    check(handled && !undo.can_undo() && shows_alert(studio, listener + "." + made),
         "Failures: a listener that threw during Ctrl+Z did not show as the alert");
+    expect_logged(logged, failed, "Failures: the exception of Ctrl+Z was not logged");
 
     // The status bar's last-operator item.
-    check(studio.actions.invoke(add_object_operator) && undo.can_undo(), "Failures: Add Cube did not run again");
+    check(actions.invoke(add_object_operator) && undo.can_undo(), "Failures: Add Cube did not run again");
     draw(studio);
     token = rejecting();
     click(studio, workbench.bounds(status_control_id("studio.last-operator")));
     document.unsubscribe(token);
     draw(studio);
-    check(!undo.can_undo() && shows_alert(studio, std::string("The check listener failed.") + made),
+    check(!undo.can_undo() && shows_alert(studio, listener + "." + made),
         "Failures: a listener that threw during the status bar's undo did not show as the alert");
+    expect_logged(logged, failed, "Failures: the status bar's exception was not logged");
 
     // The Properties pane catches what is not a std::exception too.
     const auto object = document.objects().front();
@@ -1104,9 +1138,57 @@ void check_failures(Studio& studio) {
     document.unsubscribe(token);
     draw(studio);
     draw(studio);
-    check(transform_of(studio, object).translation.z == .25 &&
-        shows_alert(studio, std::string("The command failed.") + made),
+    check(transform_of(studio, object).translation.z == .25 && shows_alert(studio, "The command failed." + made),
         "Failures: a listener that threw during a Properties commit did not show as the alert");
+    expect_logged(logged, "A command failed: An exception that is not a std::exception",
+        "Failures: the Properties pane's exception was not logged");
+
+    // A Ctrl+drag commits inside RmlUi's event dispatch. The failed commit ends the drag, which alerts once.
+    auto* view = studio.viewport.view();
+    const auto start = transform_of(studio, object).translation;
+    const auto at = project(*view, start);
+    check(inside(*view, at), "Failures: the selected object is not in the view");
+    token = rejecting();
+    try {
+        ctrl_drag(*view->element(), composited(*view, at), 90);
+    } catch (const std::exception&) {
+        document.unsubscribe(token);
+        check(false, "Failures: a listener's exception left the viewport's event dispatch");
+    }
+    document.unsubscribe(token);
+    // The frame after the drag takes the refusal, and the next one shows it.
+    draw(studio);
+    draw(studio);
+    check(transform_of(studio, object).translation != start && shows_alert(studio, listener + "." + made),
+        "Failures: a listener that threw during a Ctrl+drag did not show as the alert");
+    expect_logged(logged, failed, "Failures: the Ctrl+drag's exception was not logged");
+    check(std::find(logged.begin(), logged.end(), failed) == logged.end(),
+        "Failures: the ended Ctrl+drag failed again on a later move");
+
+    // The Outliner's Add Cube, which its empty state offers.
+    check(actions.invoke(select_all_action) && actions.invoke(delete_object_operator) && document.objects().empty(),
+        "Failures: deleting every object did not empty the document");
+    draw(studio);
+    token = rejecting();
+    click(studio, workbench.bounds(collection_empty_action_id(outliner_view, outliner_view)));
+    document.unsubscribe(token);
+    draw(studio);
+    check(document.objects().size() == 1 && shows_alert(studio, listener + "." + made),
+        "Failures: a listener that threw after the Outliner's Add Cube did not show as the alert");
+    expect_logged(logged, failed, "Failures: the Outliner's exception was not logged");
+
+    // A Split Right whose copy cannot mount is refused, with the alert and the log.
+    auto* panes = studio.context.content;
+    auto outside = panes->GetOwnerDocument()->CreateElement("div");
+    studio.context.content = outside.get();
+    context_click(studio, workbench.bounds(editor_tab(studio, viewport_view)));
+    choose(studio, "split-right");
+    studio.context.content = panes;
+    draw(studio);
+    check(studio.viewport.views().size() == 1 && studio.controller.editors().active_groups().size() == 1 &&
+        shows_alert(studio, "The view could not be copied."), "Failures: a failed Split Right did not show the alert");
+    expect_logged(logged, "A command failed: The viewport view cannot mount under its parent: viewport.2",
+        "Failures: the failed Split Right was not logged");
 
     // A reason's $( shows as text, after the one warning icon.
     studio.operators.add({"check.refuse", "Refuse in the Check", "Check", "", "", {{"palette", 9, 0}}},
@@ -1122,13 +1204,20 @@ void check_failures(Studio& studio) {
     draw(studio);
     studio.operators.remove("check.refuse");
     draw(studio);
-    check(shows_alert(studio, "The name $(add) is taken.") && alert_shows_one_icon("$(add)"),
-        "Failures: the alert did not show the reason's $( as text");
+    expect_logged(logged, "A command failed: The name $(add) is taken",
+        "Failures: the refusing operator was not logged");
+    auto* item = workbench_document().GetElementById(status_control_id("studio.alert"));
+    Rml::ElementList icons;
+    if (item) item->GetElementsByClassName(icons, "icon");
+    // The escaped form shows "$(add)" after "name ", where an icon or a stray backslash would differ.
+    check(shows_alert(studio, "The name $(add) is taken.") && item && icons.size() == 1 &&
+        shown_text(*item).find("The name $(add) is taken.") != std::string::npos,
+        "Failures: the alert did not show the reason's $( as text after the one warning icon");
     studio.alert.clear();
     draw(studio);
 }
 
-void run_steps(Studio& studio, GLFWwindow* window) {
+void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& logged) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
     const auto& document = studio.document;
@@ -1283,10 +1372,11 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     // 7. High-DPI pass. The view texture has one texel per framebuffer pixel of its body, which is sized in framebuffer
     // pixels, and the frame shows it texel for texel across the whole view.
     draw(studio, 800, 600, 2);
-    const auto body = view->element()->GetBox().GetSize(Rml::BoxArea::Content);
-    check(view->texture_width() == std::lround(body.x) && view->texture_height() == std::lround(body.y) &&
-        std::abs(body.x - studio.view_bounds.width * 2) <= 2,
-        "High-DPI: the view texture is not round(bounds x 2)");
+    // The view's body is the editor area below its tab strip.
+    const auto strip = workbench.view_header_bounds("workbench.editors.0");
+    check(strip.height > 0 && view->texture_width() == std::lround(studio.view_bounds.width * 2) &&
+        view->texture_height() == std::lround((studio.view_bounds.height - strip.height) * 2),
+        "High-DPI: the view texture is not round(body x 2), the editor area below the tab strip at scale 2");
     check(studio.content->GetDensityIndependentPixelRatio() == 2,
         "High-DPI: the content document does not measure dp at the framebuffer scale");
     const auto sharp_centre = project(*view, twice.translation);
@@ -1493,8 +1583,8 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     check_editor_tab(studio, window);
     check_hierarchy(studio);
     check_replace(studio);
-    check_prompt(studio);
-    check_failures(studio);
+    check_prompt(studio, logged);
+    check_failures(studio, logged);
 
     // 15. Errors.
     const auto errors = studio.gpu.take_errors();
@@ -1512,7 +1602,7 @@ int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font)
         options.offscreen = true;
         options.log = [&logged](std::string_view message) { logged.emplace_back(message); };
         Studio studio(window, font, std::move(options));
-        run_steps(studio, window);
+        run_steps(studio, window, logged);
     } catch (const GpuUnavailable& error) {
         std::cout << "rmlui_visual_studio: skipped: " << error.what() << '\n';
         return 77;

@@ -84,7 +84,7 @@ struct ViewportPointer {
 //   + and - zoom by one step;
 //   Ctrl+drag reports an object drag.
 // Drags move the scene with the pointer, and arrow keys move the camera. The keys need keyboard focus, which the
-// view takes when it is clicked.
+// view takes when it is clicked or focus() gives it. An armed box disarms when the view loses focus.
 class ViewportView {
     struct Impl;
     std::unique_ptr<Impl> impl_;
@@ -115,6 +115,8 @@ public:
     bool needs_render() const;
     // Whether the view shows: placed since it was mounted, and not hidden since.
     bool shown() const;
+    // Gives the surface keyboard focus now, or at the next place() when the view is not mounted yet.
+    void focus();
     ViewportCamera& camera();
     Rml::Element* element() const;
     // The texture the last place() rendered, or null before the first one.
@@ -144,8 +146,9 @@ inline constexpr auto viewport_view = "viewport";
 // through WorkbenchController::place_editors() at ModuleContext::frame's framebuffer scale and hides it when its tab
 // stops showing. Split Right and Split Down on its lone tab copy it: the copy is viewport.N with the smallest free
 // N >= 2, has its own camera, which starts as the source's, and shares the document, the selection and the renderer.
-// Closing a copy's tab destroys it. The host places the editors after ticking the module in the same frame, so the
-// views render what changed.
+// Closing a copy's tab destroys it. A tab click or a split focuses the view's surface, and the controller then
+// clears the workbench's focus, so the view's keys reach it. The host places the editors after ticking the module in
+// the same frame, so the views render what changed.
 class ViewportModule final : public Module {
     // An object a drag moves: its transform when the drag began, and the inverse of its parent's world linear part,
     // row-major, which turns a world offset into one relative to the parent.
@@ -172,6 +175,8 @@ class ViewportModule final : public Module {
     double depth_scale_ = 1;
     std::array<double, 4> clear_color_ = test_scene_clear_color;
     std::size_t subscription_ = 0;
+    // The last refused or failed drag commit or copy, until it is taken.
+    std::optional<OperatorResult> refusal_;
     // The document revision and the selection the views were last invalidated for.
     std::uint64_t seen_revision_ = 0;
     Selection seen_selection_;
@@ -196,6 +201,10 @@ public:
     bool tick(ModuleContext& context) override;
     // The first view, or null.
     ViewportView* view();
+    // The last refused or failed Ctrl+drag commit or copy, once, as InspectorModule::take_refusal() gives its own: a
+    // reason for the user and the caught exception's message in error for the host's log. A drag whose commit was
+    // refused or threw ends there. Exceptions from these runs never leave the module.
+    std::optional<OperatorResult> take_refusal();
     // The first view, then its copies in creation order.
     std::vector<ViewportView*> views();
     const TestSceneRenderer* renderer() const;

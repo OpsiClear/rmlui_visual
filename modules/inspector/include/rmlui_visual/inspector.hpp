@@ -76,6 +76,8 @@ class InspectorModule final : public Module {
     Selection outliner_selection_;
     // Set when a disclosure changed the Outliner, which the next frame shows.
     bool outliner_changed_ = false;
+    // The Outliner's last refused or failed Add Cube, until it is taken.
+    std::optional<OperatorResult> refusal_;
     std::size_t subscription_ = 0;
 
 public:
@@ -86,9 +88,11 @@ public:
     void detach(ModuleContext& context) override;
     // Asks for another frame after a disclosure collapsed or expanded a row.
     bool tick(ModuleContext& context) override;
-    // The reason the last refused Properties commit gave, once. Nothing when no commit was refused since the last
-    // call or a later commit applied. A host shows it, as the studio does in its status bar.
-    std::optional<std::string> take_refusal();
+    // The last refused or failed Properties commit, or else the Outliner's last refused or failed Add Cube, once.
+    // Nothing when nothing was refused since the last call or a later commit applied. Its reason is a full sentence,
+    // which a host shows, as the studio does in its status bar, and its error is the message of the exception that
+    // the module caught, for the host's log. Exceptions from these runs never leave the module.
+    std::optional<OperatorResult> take_refusal();
 };
 
 }

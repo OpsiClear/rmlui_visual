@@ -157,7 +157,7 @@ void InspectorModule::PropertiesPane::ProcessEvent(Rml::Event& event) {
     if (shown == shown_.end() || shown->second == draft) return;
     // The event comes from RmlUi's input processing, which an exception must not cross, so a commit that throws
     // anything is reported as a refusal, which says when a listener threw after the change was made.
-    auto result = run_guarded(context_.document, [&] {
+    auto result = run_guarded(context_.operators, [&] {
         return commit_property(context_.operators, context_.document, rendered_, shown->first, draft,
             context_.translate);
     }, context_.translate);
@@ -165,7 +165,7 @@ void InspectorModule::PropertiesPane::ProcessEvent(Rml::Event& event) {
         shown->second = draft;
         refusal_.reset();
     } else {
-        refusal_ = std::move(result.reason);
+        refusal_ = std::move(result);
     }
 }
 

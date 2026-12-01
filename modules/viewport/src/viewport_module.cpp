@@ -1,4 +1,5 @@
 #include <rmlui_visual/viewport.hpp>
+#include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/test_scene_renderer.hpp>
 
@@ -12,6 +13,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <variant>
 
 namespace rmlui_visual {
@@ -65,6 +67,7 @@ void ViewportModule::detach(ModuleContext&) {
     starts_.clear();
     drag_view_ = nullptr;
     view_gesture_ = 0;
+    refusal_.reset();
     context_ = nullptr;
 }
 
@@ -79,12 +82,11 @@ ViewportView& ViewportModule::add_view(std::string id, const ViewportCamera& cam
     });
     view->on_pointer([this, raw](const ViewportPointer& pointer) { point(*raw, pointer); });
     const bool copy = !views_.empty();
-    views_.push_back({id, std::move(view)});
     const auto text = [&](std::string_view english) {
         return context.translate && *context.translate ? (*context.translate)(english) : std::string(english);
     };
     ViewPaneDescriptor descriptor;
-    descriptor.id = std::move(id);
+    descriptor.id = id;
     descriptor.title = text("Viewport");
     descriptor.default_area = ViewArea::Editor;
     descriptor.on_layout = [this, raw](const Rect& bounds) {
@@ -93,9 +95,16 @@ ViewportView& ViewportModule::add_view(std::string id, const ViewportCamera& cam
     descriptor.on_visibility_changed = [raw](bool visible) {
         if (!visible) raw->hide();
     };
+    // The controller focuses a view after a tab click or a split, and a copy before its first layout.
+    descriptor.on_focus = [raw] {
+        raw->focus();
+        return true;
+    };
     descriptor.duplicate = [this, raw] { return duplicate(*raw); };
     if (copy) descriptor.on_close = [this, raw] { close(*raw); };
+    // The module owns a view only once it is registered, so a failed registration leaves nothing to unregister.
     context.views.register_view(std::move(descriptor));
+    views_.push_back({std::move(id), std::move(view)});
     return *raw;
 }
 
@@ -107,17 +116,23 @@ std::optional<std::string> ViewportModule::duplicate(ViewportView& source) {
         if (std::none_of(views_.begin(), views_.end(), [&](const View& entry) { return entry.id == candidate; }))
             id = std::move(candidate);
     }
-    // The controller asks from its dispatch, which an exception must not cross, so a copy that fails is no copy.
+    // The controller asks from its dispatch, which an exception must not cross, so a copy that fails is a refusal.
+    std::string error;
     try {
         add_view(id, source.camera());
+        return id;
+    } catch (const std::exception& caught) {
+        error = *caught.what() ? caught.what() : "An exception without a message";
     } catch (...) {
-        if (!views_.empty() && views_.back().id == id) {
-            context_->views.unregister_view(id);
-            views_.pop_back();
-        }
-        return {};
+        error = "An exception that is not a std::exception";
     }
-    return id;
+    const auto* translate = context_->translate;
+    OperatorResult refused;
+    refused.reason = translate && *translate ? (*translate)("The view could not be copied.") :
+        std::string("The view could not be copied.");
+    refused.error = std::move(error);
+    refusal_ = std::move(refused);
+    return {};
 }
 
 void ViewportModule::close(const ViewportView& view) {
@@ -148,6 +163,8 @@ bool ViewportModule::tick(ModuleContext& context) {
 }
 
 ViewportView* ViewportModule::view() { return views_.empty() ? nullptr : views_.front().view.get(); }
+
+std::optional<OperatorResult> ViewportModule::take_refusal() { return std::exchange(refusal_, std::nullopt); }
 
 std::vector<ViewportView*> ViewportModule::views() {
     std::vector<ViewportView*> out;
@@ -227,9 +244,20 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
         const auto* current = document.get(start.object, object_transform_property);
         const auto* now = current ? std::get_if<Transform>(current) : nullptr;
         // An unchanged transform would only add an empty undo step.
-        if (!now || *now != moved)
-            context_->operators.run(set_transform_operator,
+        if (now && *now == moved) continue;
+        // The commit runs inside RmlUi's event dispatch, which an exception must not cross.
+        auto result = run_guarded(context_->operators, [&] {
+            return context_->operators.run(set_transform_operator,
                 {{"object", start.object}, {"transform", moved}, {"gesture", gesture_}});
+        }, context_->translate);
+        if (result) continue;
+        // A refused or failed commit ends the drag, so its later moves neither commit nor fail again.
+        refusal_ = std::move(result);
+        drag_view_ = nullptr;
+        view_gesture_ = 0;
+        starts_.clear();
+        view.end_object_drag();
+        return;
     }
     if (finished) {
         drag_view_ = nullptr;

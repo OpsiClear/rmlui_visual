@@ -220,7 +220,8 @@ void exceptions_become_refusals() {
     f.document.unsubscribe(token);
     check(result && !*result && result->reason ==
         "Listener failed. The change was made, and the undo history was cleared." && f.document.contains("label") &&
-        !f.undo.can_undo(), "the listener's exception did not say that the change was made and undo was cleared");
+        !f.undo.can_undo() && result->error == "Listener failed",
+        "the listener's exception did not say that the change was made and undo was cleared, or lost its message");
 
     // So does invoke(), for an action whose change a listener rejects.
     const auto rejecting = f.document.subscribe([](const DocumentChange&) { throw 7; });
@@ -228,13 +229,27 @@ void exceptions_become_refusals() {
     const auto added = prompt.invoke(f.actions, *add);
     f.document.unsubscribe(rejecting);
     check(!added && added.reason == "The command failed. The change was made, and the undo history was cleared." &&
-        f.document.contains("cube-3") && !f.undo.can_undo(),
+        f.document.contains("cube-3") && !f.undo.can_undo() &&
+        added.error == "An exception that is not a std::exception",
         "invoke() did not say that a rejected change was made and undo was cleared");
     // run_guarded() is the same boundary for any run, and an exception before a change is a plain refusal.
-    const auto plain = run_guarded(f.document, []() -> OperatorResult { throw std::runtime_error("Nothing done"); });
-    check(!plain && plain.reason == "Nothing done.", "run_guarded() did not refuse with the exception's message");
-    const auto done = run_guarded(f.document, [&] { return f.operators.run(add_object_operator); });
-    check(done && f.document.contains("cube-4"), "run_guarded() did not pass a run's result on");
+    const auto plain = run_guarded(f.operators, []() -> OperatorResult { throw std::runtime_error("Nothing done"); });
+    check(!plain && plain.reason == "Nothing done." && plain.error == "Nothing done",
+        "run_guarded() did not refuse with the exception's message");
+    const auto done = run_guarded(f.operators, [&] { return f.operators.run(add_object_operator); });
+    check(done && f.document.contains("cube-4") && done.error.empty(), "run_guarded() did not pass a run's result on");
+    // An operator that throws after an earlier commit of its group keeps the group's step, so the history stays.
+    f.operators.add({"test.late", "Late", "Test"}, [](const Document&, const OperatorParams&, const ActionContext&)
+        -> Change { throw std::runtime_error("Too late"); });
+    f.undo.clear();
+    const auto partial = run_guarded(f.operators, [&] {
+        OperatorGroup group(f.operators, "Two Steps");
+        f.operators.run(add_object_operator);
+        return f.operators.run("test.late");
+    });
+    check(!partial && partial.reason == "Too late. The change was made." && f.document.contains("cube-5") &&
+        f.undo.can_undo() && f.undo.undo_label() == "Two Steps",
+        "a throw after a kept commit did not say that the change was made, or claimed that undo was cleared");
 
     // invoke() is the palette's boundary for operators that need nothing, for disabled ones and for prompts.
     f.operators.add({"test.boom", "Boom", "Test", "", "", {{"palette", 0, 1}}},

@@ -15,11 +15,12 @@
 namespace rmlui_visual {
 
 // Runs run and returns its result. An exception from it, as from an operator or a document listener, becomes a refusal
-// whose reason is the exception's message as a sentence, or "The command failed." without one. When the document's
-// revision changed before the exception, as when a listener throws after an operator's change was applied and the
-// UndoStack dropped its steps, the reason adds that the change was made and that the undo history was cleared.
-// Built-in texts go through translate when it is set.
-OperatorResult run_guarded(const Document& document, const std::function<OperatorResult()>& run,
+// whose reason is the exception's message as a sentence, or "The command failed." without one, and whose error is
+// the message for the host's log. When the document changed before the exception, the reason adds that the change
+// was made, and that the undo history was cleared when the registry's UndoStack was cleared meanwhile, as after a
+// listener throws. A group that ends while the exception unwinds keeps its step. Built-in texts go through translate
+// when it is set.
+OperatorResult run_guarded(const OperatorRegistry& operators, const std::function<OperatorResult()>& run,
         const Translate* translate = nullptr);
 
 // Asks for an operator's missing promptable parameters one at a time in a Quick Pick, then runs it. A host shows

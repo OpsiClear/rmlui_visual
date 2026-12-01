@@ -1,4 +1,5 @@
 #include <rmlui_visual/inspector.hpp>
+#include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/scene.hpp>
 
 #include "properties_pane.hpp"
@@ -81,7 +82,10 @@ void InspectorModule::attach(ModuleContext& context) {
             outliner_changed_ = true;
             outliner_.reset();
         } else if (interaction.action == CollectionAction::ActivateEmpty) {
-            context_->operators.run(add_object_operator);
+            // The interaction comes from the controller's dispatch, which an exception must not cross.
+            auto result = run_guarded(context_->operators,
+                [this] { return context_->operators.run(add_object_operator); }, context_->translate);
+            if (!result) refusal_ = std::move(result);
         }
     };
     context.views.register_view(std::move(outliner));
@@ -112,6 +116,7 @@ void InspectorModule::detach(ModuleContext& context) {
     outliner_selection_.clear();
     tree_ = CollectionTree(outliner_view);
     outliner_changed_ = false;
+    refusal_.reset();
     context_ = nullptr;
 }
 
@@ -119,6 +124,10 @@ bool InspectorModule::tick(ModuleContext&) {
     return std::exchange(outliner_changed_, false);
 }
 
-std::optional<std::string> InspectorModule::take_refusal() { return pane_ ? pane_->take_refusal() : std::nullopt; }
+std::optional<OperatorResult> InspectorModule::take_refusal() {
+    auto refused = pane_ ? pane_->take_refusal() : std::nullopt;
+    auto own = std::exchange(refusal_, std::nullopt);
+    return refused ? std::move(refused) : std::move(own);
+}
 
 }

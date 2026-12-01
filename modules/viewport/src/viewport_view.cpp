@@ -54,7 +54,7 @@ public:
         SetProperty("drag", "drag");
         SetProperty("tab-index", "auto");
         for (const char* type :
-                {"mousedown", "mouseup", "dragstart", "drag", "dragend", "mousescroll", "keydown", "textinput"})
+                {"mousedown", "mouseup", "dragstart", "drag", "dragend", "mousescroll", "keydown", "textinput", "blur"})
             AddEventListener(type, this);
     }
 
@@ -106,6 +106,8 @@ struct ViewportView::Impl {
     bool ignore_drag = false;
     // Whether the view is placed and not hidden since.
     bool shown = false;
+    // focus() asked for keyboard focus before the surface could take it, so the next place() gives it.
+    bool focus_pending = false;
     // B arms a box for the next drag.
     bool box_armed = false;
     // What the last render drew: whether there was one, and its camera and size. An invalidation forces the next.
@@ -400,6 +402,10 @@ struct ViewportView::Impl {
             break;
         }
         case Rml::EventId::Keydown: key(event); break;
+        case Rml::EventId::Blur:
+            // An armed box belongs to the view with focus, so it disarms when the view loses it.
+            if (event.GetTargetElement() == surface.get() && box_armed) arm_box(false);
+            break;
         case Rml::EventId::Textinput: text(event); break;
         default: break;
         }
@@ -439,6 +445,7 @@ void ViewportView::place(Rect bounds, float framebuffer_scale) {
     if (!impl.id.empty() && impl.panes.place(impl.id, bounds, framebuffer_scale))
         impl.panes.set_visible(impl.id, true);
     impl.shown = !impl.id.empty();
+    if (impl.focus_pending && impl.surface) impl.focus_pending = !impl.surface->Focus();
     impl.resize(impl.pixels(bounds.width, framebuffer_scale), impl.pixels(bounds.height, framebuffer_scale));
     if (impl.needs_render()) impl.render();
 }
@@ -467,6 +474,11 @@ void ViewportView::end_object_drag() {
 }
 
 bool ViewportView::shown() const { return impl_->shown; }
+
+void ViewportView::focus() {
+    auto& impl = *impl_;
+    impl.focus_pending = !impl.surface || !impl.surface->Focus();
+}
 
 void ViewportView::invalidate() { impl_->invalid = true; }
 

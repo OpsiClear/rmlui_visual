@@ -71,6 +71,9 @@ public:
     void mark_saved(std::uint64_t state);
     // True when state() differs from the saved state.
     bool modified() const;
+    // Counts the clears: clear() calls, the clear of a Document::replace() and the one after a listener threw. A guard
+    // compares it before and after a run to tell whether the steps were dropped.
+    std::uint64_t clear_count() const;
 };
 
 using OperatorParams = std::map<std::string, DocumentValue, std::less<>>;
@@ -113,6 +116,8 @@ struct OperatorResult {
     bool done = false;
     std::string reason;                      // a full sentence when the run was refused
     std::vector<std::string> created;        // IDs the change created, in edit order
+    // The message of the exception that run_guarded() turned into this refusal, for the host's log. Empty otherwise.
+    std::string error;
     explicit operator bool() const { return done; }
 };
 
@@ -181,6 +186,8 @@ public:
     void set_prompt(Prompt prompt);
     // The document the operators edit, for observers such as a prompt that must notice a replace.
     const Document& document() const { return document_; }
+    // The stack the operators commit to, for observers such as a guard that must notice a clear.
+    const UndoStack& undo() const { return undo_; }
     // Forward to the UndoStack, so a module holding only the registry can make several runs one undo step.
     // Prefer OperatorGroup, which also ends the group when a run throws. end_group() throws std::logic_error
     // when no group is open.

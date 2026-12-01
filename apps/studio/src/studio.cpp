@@ -13,6 +13,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Factory.h>
+#include <RmlUi/Core/Log.h>
 #include <RmlUi/Core/StyleSheetContainer.h>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -36,6 +37,7 @@ constexpr auto exit_action = "studio.exit";
 constexpr auto commands_action = "studio.commands";
 constexpr auto primary_side_bar_action = "studio.toggle-primary-side-bar";
 constexpr auto secondary_side_bar_action = "studio.toggle-secondary-side-bar";
+constexpr auto viewport_action = "studio.viewport";
 constexpr auto last_operator_item = "studio.last-operator";
 constexpr auto alert_item = "studio.alert";
 constexpr float status_bar_height = 22;  // dp
@@ -110,10 +112,15 @@ void shut_down(Studio& studio) {
     studio.content = nullptr;
 }
 
-// The studio's own actions: Exit in the File menu, and the Command Palette and the side bar toggles in the View
-// menu. The title bar also shows the toggles as layout controls.
+// The studio's own actions: Exit in the File menu, and the Command Palette, the side bar toggles and Viewport in the
+// View menu. The title bar also shows the toggles as layout controls. Viewport is also in the palette, and opens the
+// viewport's tab again after it was closed, or selects and focuses it.
 void add_studio_actions(Studio& studio) {
     auto& actions = studio.actions;
+    const auto text = [&studio](std::string_view english) {
+        const auto* translate = studio.context.translate;
+        return translate && *translate ? (*translate)(english) : std::string(english);
+    };
     actions.add({exit_action, "Exit", "File", "", "", {{"menubar.file", 9, 0}}},
         [&studio] { glfwSetWindowShouldClose(studio.window, GLFW_TRUE); });
     actions.add({commands_action, "Command Palette...", "View", "Ctrl+Shift+P", "", {{"menubar.view", 0, 0}}},
@@ -129,6 +136,17 @@ void add_studio_actions(Studio& studio) {
     };
     side_bar(primary_side_bar_action, "Toggle Primary Side Bar", ViewArea::PrimarySideBar, 0);
     side_bar(secondary_side_bar_action, "Toggle Secondary Side Bar", ViewArea::SecondarySideBar, 1);
+    actions.add({viewport_action, text("Viewport"), text("View"), "", "", {{"menubar.view", 2, 0}, {"palette", 2, 0}}},
+        [&studio] {
+            if (studio.controller.open_editor(viewport_view)) studio.controller.request_focus(viewport_view);
+        },
+        [&studio, text] {
+            ActionStatus status;
+            if (studio.viewport.view()) return status;
+            status.enabled = false;
+            status.disabled_reason = text("The viewport is not available.");
+            return status;
+        });
 }
 
 // The last operator, and the alert of the last refusal while there is one. A click on the alert dismisses it.
@@ -156,13 +174,15 @@ StatusBarSnapshot status_bar(const UndoStack& undo, const std::string& alert) {
     return snapshot;
 }
 
-// Shows a palette, menu, prompt or Properties outcome: a refusal becomes the alert, and a run that applies dismisses
-// the alert.
+// Shows the outcome of a run from the palette, a menu, a prompt, a shortcut, the toolbar, the status bar, a Properties
+// commit, the Outliner or a viewport: a refusal becomes the alert, and a run that applies dismisses the alert. The
+// message of an exception that a guard caught goes to the log as an error.
 void report(Studio& studio, const OperatorResult& result) {
     if (result) {
         studio.alert.clear();
         return;
     }
+    if (!result.error.empty()) Rml::Log::Message(Rml::Log::LT_ERROR, "A command failed: %s", result.error.c_str());
     studio.alert = result.reason;
     studio.alert_state = studio.undo.state();
 }
@@ -171,7 +191,8 @@ void report(Studio& studio, const OperatorResult& result) {
 // from a document listener becomes the alert instead of reaching the frame loop. An action that is not available, as
 // Undo is with nothing to undo, does nothing, as its key does in VS Code.
 void run_action(Studio& studio, std::string_view id) {
-    if (!studio.actions.status(id).enabled) return;
+    const auto status = studio.actions.status(id);
+    if (!status.visible || !status.enabled) return;
     if (const auto target = studio.actions.capture_action(id))
         report(studio, studio.prompt.invoke(studio.actions, *target));
 }
@@ -288,22 +309,19 @@ void open_menu(Studio& studio, const MenuBarRequest& request) {
     else studio.offered.clear();
 }
 
-// Runs what the frame's input asked for, after the controller has dispatched the toolbar, the title bar's layout
-// controls and the views. The menu bar's request is taken before the open Quick Pick's result, so the result closes a
-// menu before the menu that replaces it opens. A result of the prompt's question answers it, and the next question
-// opens in its place. Palette and menu runs go through the prompt's invoke(), which turns a refusal or an exception
-// into the alert.
+// Runs what the frame's input asked for, after run_commands() has run the toolbar's and the title bar's commands and
+// the controller has dispatched the views. The status bar's undo, the refusals of the inspector and the viewport, and
+// palette and menu runs, which go through the prompt's invoke(), become the alert. The menu bar's request is taken
+// before the open Quick Pick's result, so the result closes a menu before the menu that replaces it opens. A result of
+// the prompt's question answers it, and the next question opens in its place.
 void dispatch(Studio& studio) {
     auto& workbench = studio.workbench;
     for (const auto& event : workbench.take_status_actions()) {
         if (event.id == last_operator_item && event.target == undo_action) run_action(studio, undo_action);
         else if (event.id == alert_item) studio.alert.clear();
     }
-    if (auto refusal = studio.inspector.take_refusal()) {
-        OperatorResult refused;
-        refused.reason = std::move(*refusal);
-        report(studio, refused);
-    }
+    if (const auto refusal = studio.inspector.take_refusal()) report(studio, *refusal);
+    if (const auto refusal = studio.viewport.take_refusal()) report(studio, *refusal);
     follow_prompt(studio);
     auto request = workbench.take_menu_bar_request();
     const bool asking = prompting(studio);
