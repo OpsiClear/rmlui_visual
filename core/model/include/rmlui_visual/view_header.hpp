@@ -6,7 +6,8 @@
 
 namespace rmlui_visual {
 
-enum class ViewHeaderAction { Container, View, Menu, Collapse, Earlier, Later, Move, Reset, Command, Overflow, ContextCommand, StackSection, EditorClose };
+// Title is a label, never a control: it names the active container in a primary side bar's title row.
+enum class ViewHeaderAction { Container, View, Menu, Collapse, Earlier, Later, Move, Reset, Command, Overflow, ContextCommand, StackSection, EditorClose, Title };
 
 std::string view_header_id(ViewHeaderAction action, std::string_view target);
 
@@ -21,6 +22,10 @@ struct ViewHeaderItem {
     bool editor = false;
     bool pinned = false;
     bool dirty = false;
+    // An entry of the view menu. The workbench shows it in a popup under the selected Menu item, not in the row.
+    bool menu_entry = false;
+    // The first section of a stack draws no separator above it, as VS Code's first pane does not.
+    bool first_section = false;
 private:
     ViewHeaderAction action;
     std::string target;
@@ -38,6 +43,7 @@ public:
     bool is_overflow() const { return action == ViewHeaderAction::Overflow; }
     bool is_command() const { return action == ViewHeaderAction::Command; }
     bool is_order_action() const { return action == ViewHeaderAction::Earlier || action == ViewHeaderAction::Later; }
+    bool is_title() const { return action == ViewHeaderAction::Title; }
 };
 
 std::vector<ViewHeaderItem> mounted_view_tabs(const ViewLayout& layout,
@@ -46,7 +52,9 @@ std::vector<ViewHeaderItem> mounted_view_tabs(const ViewLayout& layout,
 std::string_view view_tab_target(const std::vector<ViewHeaderItem>& tabs, std::string_view command);
 std::string view_mount_control_id(std::string_view mount, std::string_view command);
 
-// One header mounts the containers and active view in one workbench region.
+// One header mounts the containers and active view in one workbench region as one title row, as VS Code's parts do.
+// A primary side bar names its active container while the activity bar is on the side and shows its containers as
+// icons otherwise; a panel or secondary side bar shows them as text tabs. The view menu's entries follow the row.
 // Its host renders the body identified by content_view(). Region actions can
 // come from the same registry as the host's menus and shortcuts.
 class ViewHeader {
@@ -55,6 +63,7 @@ class ViewHeader {
     const ActionRegistry* actions_;
     std::string surface_, options_for_;
     std::function<ActionContext(std::string_view)> context_;
+    std::function<std::string(std::string_view)> container_glyph_;
     std::vector<ActionTarget> menu_actions_;
     std::vector<ViewHeaderItem> items_;
 
@@ -63,6 +72,9 @@ public:
 
     ViewHeader(ViewLayout& layout, ViewArea area, const ActionRegistry* actions = nullptr,
         std::string region_actions = {}, std::function<ActionContext(std::string_view)> context = {});
+    // Supplies the glyph of a container's icon tab, such as its activity bar glyph. An empty glyph shows the title.
+    void use_container_glyphs(std::function<std::string(std::string_view)> glyph) { container_glyph_ = std::move(glyph); }
+    ViewArea area() const { return area_; }
     const std::vector<ViewHeaderItem>& present(const Translate& translate = {}, bool blocked = false);
     const std::vector<ViewHeaderItem>& items() const { return items_; }
     void dismiss_options() { options_for_.clear(); menu_actions_.clear(); }

@@ -81,11 +81,8 @@ WorkbenchLayout WorkbenchLayout::compose(Rect viewport, WorkbenchInsets insets, 
             viewport.y + top, rail_w, main_height};
         result.work_area = {right_rail ? viewport.x : viewport.x + rail_w,
             viewport.y + top, width - rail_w, main_height};
-    } else if (result.activity_position == ActivityBarPosition::Top) {
-        const float bar_h = std::min(28.f * nonnegative(scale), main_height);
-        result.activity_bar = {viewport.x, viewport.y + top, width, bar_h};
-        result.work_area = {viewport.x, viewport.y + top + bar_h, width, std::max(0.f, main_height - bar_h)};
     } else {
+        // On top, as in VS Code, the containers show in the primary side bar's title row, so no strip is reserved.
         result.activity_bar = {};
         result.work_area = {viewport.x, viewport.y + top, width, main_height};
     }

@@ -8,6 +8,7 @@
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/render_backend.hpp>
 #include <rmlui_visual/split_view.hpp>
+#include <rmlui_visual/view_stack.hpp>
 #include <rmlui_visual/views.hpp>
 #include <rmlui_visual/workbench_layout.hpp>
 #include <rmlui_visual/widget_manager.hpp>
@@ -664,11 +665,9 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     const auto side = workbench.view_header_bounds("part-side");
     expect(side.x + side.width - 10, side.y + side.height * .5f, "sideBar.background",
         "A side bar header does not draw sideBar.background");
-    const auto section = workbench.bounds(view_mount_control_id("part-section",
-        view_header_id(ViewHeaderAction::StackSection, "section")));
-    expect(section.x + 4, section.y + .5f, "sideBarSectionHeader.border",
-        "A section header does not draw sideBarSectionHeader.border along its top");
     const auto section_header = workbench.view_header_bounds("part-section");
+    expect(section_header.x + 4, section_header.y + .5f, "sideBarSectionHeader.border",
+        "A section header does not draw sideBarSectionHeader.border along its top");
     const auto color = [&](const char* id) {
         const auto found = workbench.theme_color(id);
         check(found.has_value(), "A registered color the check reads has no value");
@@ -794,6 +793,237 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
         "Without tab.activeBorder and tabsBorder the active editor tab does not join its editor");
     check_no_messages();
     std::puts("Each part drew the VS Code color ID of its counterpart");
+}
+
+// A layout with a tabbed and a single-view container in each side bar and the panel, and a stacked secondary container.
+ViewLayout title_row_views() {
+    ViewLayout layout(std::vector<ViewContribution>{});
+    layout.add_container("explorer", ViewArea::PrimarySideBar, "Explorer");
+    layout.add_view({"files", ViewArea::PrimarySideBar, true, "Files"}, "explorer");
+    layout.add_view({"outline", ViewArea::PrimarySideBar, true, "Outline"}, "explorer");
+    layout.add_container("finder", ViewArea::PrimarySideBar, "Search");
+    layout.add_view({"find", ViewArea::PrimarySideBar, true, "Find"}, "finder");
+    layout.add_container("terminal", ViewArea::Panel, "Terminal");
+    layout.add_view({"shell", ViewArea::Panel, true, "Shell"}, "terminal");
+    layout.add_container("output", ViewArea::Panel, "Output");
+    layout.add_view({"log", ViewArea::Panel, true, "Log"}, "output");
+    layout.add_view({"trace", ViewArea::Panel, true, "Trace"}, "output");
+    layout.add_container("chat", ViewArea::SecondarySideBar, "Chat", {}, true);
+    layout.add_view({"ask", ViewArea::SecondarySideBar, true, "Ask"}, "chat");
+    layout.add_view({"history", ViewArea::SecondarySideBar, true, "History"}, "chat");
+    layout.reveal("files");
+    layout.reveal("log");
+    layout.reveal("ask");
+    return layout;
+}
+
+bool has_container_tabs(const std::vector<ViewHeaderItem>& items) {
+    return std::any_of(items.begin(), items.end(), [](const auto& item) { return !item.container_tab().empty(); });
+}
+
+// Every area has one title row, as VS Code's parts do. A primary side bar names its container beside a side activity
+// bar and shows its containers as icons otherwise; a panel shows text tabs; the view menu opens as a popup.
+void verify_title_row_model() {
+    auto layout = title_row_views();
+    ViewHeader primary(layout, ViewArea::PrimarySideBar);
+    auto items = primary.present();
+    check(!items.empty() && items.front().is_title() && items.front().title == "Explorer" &&
+        items.front().id == view_header_id(ViewHeaderAction::Title, "explorer") && !has_container_tabs(items) &&
+        std::all_of(items.begin(), items.end(), [](const auto& item) { return item.row == 0 && !item.menu_entry; }),
+        "A primary side bar beside the activity bar did not present one row with a Title item and no container tabs");
+    check(std::count_if(items.begin(), items.end(), [](const auto& item) { return !item.view_tab().empty(); }) == 2 &&
+        items.back().is_menu() && items.back().glyph == "$(more_horiz)",
+        "A tabbed container's view tabs and view menu are not in its title row");
+    check(!primary.invoke(items.front().id), "The Title item acted as a control");
+
+    layout.set_activity_bar_position(ActivityBarPosition::Top);
+    const auto geometry = WorkbenchLayout::compose({0, 0, 900, 600}, {35, 48, 22}, layout, 1);
+    check(geometry.activity_bar.width == 0 && geometry.activity_bar.height == 0 && geometry.work_area.y == 35 &&
+        geometry.work_area.height == 543, "The activity bar on top still reserves a strip");
+    primary.use_container_glyphs([](std::string_view id) {
+        return std::string(id == "explorer" ? "$(folder)" : "$(search)");
+    });
+    items = primary.present();
+    std::vector<std::string> icons;
+    for (const auto& item : items) if (!item.container_tab().empty()) icons.push_back(item.glyph);
+    check(icons == std::vector<std::string>{"$(folder)", "$(search)"} &&
+        std::none_of(items.begin(), items.end(), [](const auto& item) { return item.is_title(); }),
+        "With the activity bar on top the title row does not hold one icon per container");
+    layout.set_activity_bar_position(ActivityBarPosition::Hidden);
+    check(has_container_tabs(primary.present()), "A hidden activity bar left the containers unreachable");
+    layout.set_activity_bar_position(ActivityBarPosition::Side);
+
+    ViewHeader panel(layout, ViewArea::Panel);
+    items = panel.present();
+    check(std::count_if(items.begin(), items.end(), [](const auto& item) { return !item.container_tab().empty(); }) == 2 &&
+        std::count_if(items.begin(), items.end(), [](const auto& item) { return !item.view_tab().empty(); }) == 2 &&
+        std::all_of(items.begin(), items.end(), [](const auto& item) {
+            return item.row == 0 && (item.container_tab().empty() || item.glyph.empty());
+        }), "A panel's container and view tabs are not text tabs in one title row");
+
+    const auto menu = view_header_id(ViewHeaderAction::Menu, "log");
+    const auto collapse = view_header_id(ViewHeaderAction::Collapse, "log");
+    check(panel.invoke(menu), "The panel's view menu did not open");
+    items = panel.present();
+    const auto entry = std::find_if(items.begin(), items.end(), [&](const auto& item) { return item.id == collapse; });
+    check(entry != items.end() && entry->menu_entry && std::count_if(items.begin(), items.end(),
+        [](const auto& item) { return !item.menu_entry; }) == std::count_if(items.begin(), items.end(),
+        [](const auto& item) { return item.row == 0; }), "The view menu's entries are not marked for its popup");
+    check(panel.invoke(view_header_id(ViewHeaderAction::Later, "log")) &&
+        layout.views("output") == std::vector<std::string_view>{"trace", "log"},
+        "A view menu entry did not move its view");
+    items = panel.present();
+    check(std::none_of(items.begin(), items.end(), [](const auto& item) { return item.menu_entry; }),
+        "Choosing a view menu entry left the menu open");
+    std::puts("Title rows held a title or one tab per container, view tabs, actions and a menu with popup entries");
+}
+
+void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto options = check_options(font);
+    const std::vector<ControlState> states(options.controls.size());
+    Workbench workbench(window, std::move(options));
+    ColorCustomizations distinct;
+    double step = 0;
+    for (const char* id : {"sideBar.background", "panel.background", "panelTitle.activeBorder",
+             "activityBarTop.activeBorder", "sideBarSectionHeader.border", "editorGroupHeader.tabsBorder",
+             "editorGroupHeader.tabsBackground", "tab.activeBackground", "tab.inactiveBackground"}) {
+        distinct[id] = ThemeColor{40 + 12 * step, 200 - 10 * step, 70 + 8 * step, 1};
+        ++step;
+    }
+    distinct["sideBarSectionHeader.background"] = ThemeColor{128, 128, 128, .2};
+    workbench.set_color_customizations(distinct);
+    const auto color = [&](const char* id) {
+        const auto found = workbench.theme_color(id);
+        check(found.has_value(), "A registered color the check reads has no value");
+        return *found;
+    };
+    const auto expect = [&](const Frame& frame, float x, float y, const char* id, const char* message) {
+        check(close_to(read_pixel(frame, x, y), rgb(color(id))), message);
+    };
+    const Frame frame{900, 600};
+    workbench.update(frame, states);
+    auto layout = title_row_views();
+    ViewHeader primary(layout, ViewArea::PrimarySideBar);
+    const auto control = [](const char* mount, ViewHeaderAction action, std::string_view target) {
+        return view_mount_control_id(mount, view_header_id(action, target));
+    };
+    const auto place_primary = [&] {
+        return workbench.place_view_header(primary.present(), 60, 40, 300, 400, "primary", true,
+            ViewArea::PrimarySideBar);
+    };
+    check(place_primary() == 35, "A primary side bar's title row is not 35 px high");
+    const auto title = workbench.bounds(control("primary", ViewHeaderAction::Title, "explorer"));
+    const auto more = workbench.bounds(control("primary", ViewHeaderAction::Menu, "files"));
+    auto* document = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
+    auto* label = document->GetElementById(control("primary", ViewHeaderAction::Title, "explorer"));
+    check(label && title.width > 0 && std::abs(title.x + label->GetBox().GetEdge(Rml::BoxArea::Padding,
+        Rml::BoxEdge::Left) - 80) < 1 && more.width == 22 && more.height == 22 && std::abs(more.x + more.width - 352) < 1,
+        "The side bar title does not start 20 px in or its menu is not 22 px");
+
+    // On top, each container shows as a 16 px icon tab, and the active one carries a 1 px underline.
+    layout.set_activity_bar_position(ActivityBarPosition::Top);
+    primary.use_container_glyphs([](std::string_view id) {
+        return std::string(id == "explorer" ? "$(folder)" : "$(search)");
+    });
+    check(place_primary() == 35, "An icon title row is not 35 px high");
+    for (const char* id : {"explorer", "finder"}) {
+        auto* tab = document->GetElementById(control("primary", ViewHeaderAction::Container, id));
+        Rml::ElementList icons;
+        if (tab) tab->GetElementsByClassName(icons, "icon");
+        check(tab && icons.size() == 1 && icons.front()->GetBox().GetSize().x == 16 &&
+            tab->GetAttribute<Rml::String>("aria-label", "") != "", "A container's icon tab has no 16 px icon or name");
+    }
+    render_frame(workbench, frame);
+    const auto icon_tab = workbench.bounds(control("primary", ViewHeaderAction::Container, "explorer"));
+    const auto other_tab = workbench.bounds(control("primary", ViewHeaderAction::Container, "finder"));
+    expect(frame, icon_tab.x + icon_tab.width * .5f, icon_tab.y + icon_tab.height - 2.5f, "activityBarTop.activeBorder",
+        "The active icon tab has no activityBarTop.activeBorder underline");
+    expect(frame, other_tab.x + other_tab.width * .5f, other_tab.y + other_tab.height - 2.5f, "sideBar.background",
+        "An inactive icon tab draws an underline");
+    layout.set_activity_bar_position(ActivityBarPosition::Side);
+
+    // Panel tabs are text with an inset underline and no fill, on panel.background.
+    ViewHeader panel(layout, ViewArea::Panel);
+    check(workbench.place_view_header(panel.present(), 400, 300, 480, 200, "panel", true, ViewArea::Panel) == 35,
+        "A panel's title row is not 35 px high");
+    render_frame(workbench, frame);
+    const auto selected = workbench.bounds(control("panel", ViewHeaderAction::Container, "output"));
+    const auto row = workbench.view_header_bounds("panel");
+    check(selected.width > 0 && selected.height == 35, "The panel's selected tab is missing");
+    expect(frame, selected.x + selected.width * .5f, selected.y + selected.height - 2.5f, "panelTitle.activeBorder",
+        "The selected panel tab has no panelTitle.activeBorder underline 2 px above the bottom");
+    expect(frame, selected.x + 4, selected.y + selected.height - 2.5f, "panel.background",
+        "The panel tab's underline is not inset");
+    expect(frame, selected.x + 4, selected.y + selected.height * .5f, "panel.background",
+        "The selected panel tab draws a fill");
+    expect(frame, row.x + row.width * .6f, row.y + 3, "panel.background", "A panel title row does not draw panel.background");
+
+    // The view menu opens as a popup under its button; its entries never join the row.
+    const auto menu = view_header_id(ViewHeaderAction::Menu, "log");
+    const auto collapse = view_header_id(ViewHeaderAction::Collapse, "log");
+    const auto place_panel = [&] {
+        return workbench.place_view_header(panel.present(), 400, 300, 480, 200, "panel", true, ViewArea::Panel);
+    };
+    check(panel.invoke(menu) && place_panel() == 35 && workbench.quick_pick_open(),
+        "Opening the view menu did not open a popup");
+    const auto entry = workbench.quick_pick_bounds(collapse);
+    const auto button = workbench.bounds(view_mount_control_id("panel", menu));
+    check(entry.height > 0 && entry.y >= button.y + button.height && workbench.bounds(view_mount_control_id("panel",
+        collapse)).width == 0 && workbench.quick_pick_bounds().width == 0,
+        "The view menu's options are not in a popup under its button");
+    check(!workbench.take_quick_pick_result(), "The host received the view menu's result");
+    workbench.input_quick_pick({{entry.x + entry.width * .5f, entry.y + entry.height * .5f, 0, true}});
+    workbench.input_quick_pick({{entry.x + entry.width * .5f, entry.y + entry.height * .5f, 0, false, true}});
+    auto commands = workbench.take_view_commands("panel");
+    check(commands == std::vector<std::string>{collapse} && !workbench.quick_pick_open() && panel.invoke(collapse) &&
+        layout.view_collapsed("log"), "A view menu entry did not reach the header's dispatch");
+    place_panel();
+    check(!workbench.quick_pick_open(), "The view menu reopened after its choice");
+    check(panel.invoke(menu) && place_panel() > 0 && workbench.quick_pick_open(), "The view menu did not reopen");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    commands = workbench.take_view_commands("panel");
+    check(commands == std::vector<std::string>{menu} && panel.invoke(menu) && place_panel() > 0 &&
+        !workbench.quick_pick_open(), "Dismissing the view menu did not close it");
+    // One menu at a time: a header whose menu cannot open asks its host once to close it.
+    workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
+    check(panel.invoke(menu), "The view menu did not toggle");
+    place_panel();
+    place_panel();
+    check(workbench.take_view_commands("panel") == std::vector<std::string>{menu}, "A blocked view menu stayed open");
+    workbench.close_quick_pick();
+    check(panel.invoke(menu), "The blocked view menu did not close");
+    layout.set_view_collapsed("log", false);
+
+    // A stack's sections have 22 px headers with a chevron twisty. The first draws no line above it; the others draw
+    // sideBarSectionHeader.border across their whole header, order buttons included.
+    ViewStack stack(layout, "chat");
+    const auto sections = stack.present(workbench, {60, 440, 300, 150}, 1);
+    check(sections.size() == 2, "The stack presented the wrong sections");
+    for (const auto& section : sections) {
+        auto* twisty = document->GetElementById(view_mount_control_id(section.mount,
+            view_header_id(ViewHeaderAction::StackSection, section.view)));
+        Rml::ElementList icons;
+        if (twisty) twisty->GetElementsByClassName(icons, "icon");
+        check(workbench.view_header_bounds(section.mount).height == 22 && section.header.height == 22 &&
+            icons.size() == 1, "A section header is not 22 px high with a chevron icon");
+    }
+    render_frame(workbench, frame);
+    const auto first = sections[0].header, second = sections[1].header;
+    check(close_to(read_pixel(frame, first.x + first.width - 2, first.y + .5f),
+        over(color("sideBarSectionHeader.background"), color("sideBar.background"))),
+        "The first section draws a line above it");
+    expect(frame, second.x + second.width - 2, second.y + .5f, "sideBarSectionHeader.border",
+        "A section's line does not span its order buttons");
+
+    // The editor strip's line runs under its More button.
+    workbench.place_view_header(probe_editor_tabs(), 400, 100, 130, 60, "strip", true);
+    render_frame(workbench, frame);
+    const auto overflow = workbench.bounds(view_mount_control_id("strip", view_header_id(ViewHeaderAction::Overflow, {})));
+    check(overflow.width > 0, "The narrow editor strip shows no More button");
+    expect(frame, overflow.x + overflow.width * .5f, overflow.y + overflow.height - .5f, "editorGroupHeader.tabsBorder",
+        "The editor strip's line stops before its More button");
+    check_no_messages();
+    std::puts("Title rows, icon and panel tabs, section headers, the view menu popup and strip lines drew as VS Code's");
 }
 
 // High-contrast themes outline the selected item in contrastActiveBorder instead of filling it, as VS Code's do. A
@@ -1264,6 +1494,7 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
 
 void verify(Workbench& workbench, std::vector<ControlState> states) {
     verify_models();
+    verify_title_row_model();
     Frame frame{900,600};
     workbench.update(frame, states);
     workbench.place_rail(0, 0, 600);
@@ -1637,6 +1868,7 @@ int main(int argc, char** argv) {
             verify_color_themes(window.get(), font);
             verify_activity_badges(window.get(), font);
             verify_part_colors(window.get(), font);
+            verify_title_rows(window.get(), font);
             verify_contrast_outlines(window.get(), font);
             verify_custom_backend(window.get(), font);
             verify_icons(window.get(), font);

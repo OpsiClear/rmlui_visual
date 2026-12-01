@@ -50,7 +50,14 @@ WorkbenchController::WorkbenchController(ViewLayout& layout, ActionRegistry& act
       secondary_header_(layout, ViewArea::SecondarySideBar, &actions, {},
           [this](auto view) { return extensions_ ? extensions_->action_context(view) : ActionContext{}; }),
       panel_header_(layout, ViewArea::Panel, &actions, std::move(panel_actions_surface),
-          [this](auto view) { return extensions_ ? extensions_->action_context(view) : ActionContext{}; }) {}
+          [this](auto view) { return extensions_ ? extensions_->action_context(view) : ActionContext{}; }) {
+    // With the activity bar on top or hidden, the primary side bar's title row shows each container's activity glyph.
+    primary_header_.use_container_glyphs([this](std::string_view container) {
+        const auto contributed = extensions_ ? extensions_->activity_destinations() : std::vector<ActivityDestination>{};
+        for (const auto& item : activity_.present(contributed)) if (item.id == container) return item.glyph;
+        return std::string{};
+    });
+}
 
 void WorkbenchController::register_container(ContainerDescriptor container) {
     if (container.id.empty()) throw std::invalid_argument("Container ID cannot be empty");
@@ -294,11 +301,11 @@ WorkbenchLayout WorkbenchController::present(Workbench& workbench, const Frame& 
 
     const Rect viewport{0, 0, static_cast<float>(frame.width), static_cast<float>(frame.height)};
     workbench.set_activity_position(layout_.activity_bar_position(), layout_.sidebar_position());
-    if (show_sidebars && layout_.activity_bar_position() != ActivityBarPosition::Hidden) {
+    // Only a side activity bar has a rail. On top, the containers show in the primary side bar's title row.
+    if (show_sidebars && layout_.activity_bar_position() == ActivityBarPosition::Side) {
         const auto contributed = extensions_ ? extensions_->activity_destinations() : std::vector<ActivityDestination>{};
         workbench.set_activity(activity_.present(contributed));
-        if (layout_.activity_bar_position() == ActivityBarPosition::Side)
-            insets.activity_width = workbench.rail_width();
+        insets.activity_width = workbench.rail_width();
     } else {
         workbench.set_activity({});
         insets.activity_width = 0.f;
@@ -308,18 +315,18 @@ WorkbenchLayout WorkbenchController::present(Workbench& workbench, const Frame& 
         show_sidebars, show_sidebars, true);
     last_layout_ = geometry;
 
-    if (show_sidebars && layout_.activity_bar_position() != ActivityBarPosition::Hidden)
+    if (show_sidebars && layout_.activity_bar_position() == ActivityBarPosition::Side)
         workbench.place_rail(geometry.activity_bar);
     else
         workbench.place_rail({geometry.activity_bar.x, geometry.activity_bar.y, 0.f, 0.f});
 
-    struct RegionTarget { ViewArea area; ViewHeader& hdr; Rect box; std::string_view mount; bool compact; };
+    struct RegionTarget { ViewArea area; ViewHeader& hdr; Rect box; std::string_view mount; };
     std::array regions{
         RegionTarget{ViewArea::PrimarySideBar, primary_header_,
-            show_sidebars ? geometry.primary_sidebar : Rect{}, primary_mount_, false},
+            show_sidebars ? geometry.primary_sidebar : Rect{}, primary_mount_},
         RegionTarget{ViewArea::SecondarySideBar, secondary_header_,
-            show_sidebars ? geometry.secondary_sidebar : Rect{}, secondary_mount_, false},
-        RegionTarget{ViewArea::Panel, panel_header_, geometry.panel, panel_mount_, true}
+            show_sidebars ? geometry.secondary_sidebar : Rect{}, secondary_mount_},
+        RegionTarget{ViewArea::Panel, panel_header_, geometry.panel, panel_mount_}
     };
 
     std::vector<ViewDropZone> view_drops;
@@ -328,17 +335,11 @@ WorkbenchLayout WorkbenchController::present(Workbench& workbench, const Frame& 
 
     for (auto& region : regions) {
         if (region.box.width > 0.f && region.box.height > 0.f) {
-            auto items = region.hdr.present(translate, frame.blocked);
-            for (auto& item : items)
-                if (item.is_menu()) item.glyph = "\xE2\x80\xA6";
-            if (region.box.width < 210.f * frame.scale) {
-                const auto first = std::find_if(items.begin(), items.end(), [](const auto& item) { return item.row == 1; });
-                const auto end = std::find_if(first, items.end(), [](const auto& item) { return item.row != 1; });
-                std::stable_partition(first, end, [](const auto& item) { return item.selected || item.is_menu(); });
-            }
+            const auto& items = region.hdr.present(translate, frame.blocked);
             const float body_min = region.hdr.content_view().empty() ? 0.f : std::min(region.box.height / 3.f, 24.f * frame.scale);
             const float h = workbench.place_view_header(items, region.box.x, region.box.y,
-                region.box.width, std::min(region.box.height - body_min, frame.height * .6f), region.mount, region.compact);
+                region.box.width, std::min(region.box.height - body_min, frame.height * .6f), region.mount, true,
+                region.area);
             region.box = workbench_view_body(region.box, h);
         } else {
             region.hdr.present(translate, frame.blocked);
@@ -459,7 +460,14 @@ void WorkbenchController::flush_pending_focus(Workbench& workbench) {
     if (focus_stack_view(workbench, view)) return;
     const auto it = views_.find(view);
     if (it != views_.end() && it->second.descriptor.on_focus && it->second.descriptor.on_focus()) return;
-    workbench.focus_view_tab(view);
+    if (workbench.focus_view_tab(view)) return;
+    // A lone view has no tab of its own, so its region's header takes the focus.
+    switch (layout_.area(view)) {
+    case ViewArea::PrimarySideBar: workbench.focus_view_header(primary_mount_); break;
+    case ViewArea::SecondarySideBar: workbench.focus_view_header(secondary_mount_); break;
+    case ViewArea::Panel: workbench.focus_view_header(panel_mount_); break;
+    default: break;
+    }
 }
 
 WorkbenchRegion WorkbenchController::focus_region(const Workbench& workbench,

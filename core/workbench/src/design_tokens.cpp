@@ -31,6 +31,9 @@ constexpr Token metric_tokens[] = {
     {"--space-chip-y", "3dp"},
     {"--space-chip-x", "5dp"},
     {"--space-icon", "6dp"},
+    // A part title's label inset past the title row's own padding, and the inset of an icon tab in a title row.
+    {"--space-title", "12dp"},
+    {"--space-icon-tab", "5dp"},
 
     // Control heights. A row holds one line of list or status content, a
     // control is a toolbar or action button, a header is a title bar, side bar
