@@ -7,26 +7,34 @@
 
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace Rml { class ElementFormControl; }
 
 namespace rmlui_visual {
 
-// The Properties form for the selection's primary object, mounted under the host's content element. A field commits
-// on Enter or when it loses focus, and only when its text differs from what the pane last showed in it. Fields
-// follow the document, except a focused field while it holds an edit.
+// The Properties form for the selection, mounted under the host's content element. A control commits on Enter or
+// when it loses focus, and only when its text differs from what the pane last showed in it. A commit goes to the
+// selection the form was built for, so a draft never reaches objects selected after it was typed. Controls follow
+// the document, except a focused control while it holds an edit.
 class InspectorModule::PropertiesPane final : private Rml::EventListener {
     ModuleContext& context_;
     RmlPanes panes_;
     Rml::Element* element_ = nullptr;
-    std::string rendered_object_;
-    // The text that each field showed when the pane last set it.
+    // The selection the form shows, and the IDs and enabled states of its fields, which a refresh keeps.
+    Selection rendered_;
+    std::string form_;
+    // The text that each control showed when the pane last set it, and the color the swatch shows.
     std::unordered_map<std::string, std::string> shown_;
+    std::string swatch_;
     bool built_ = false, dirty_ = true, updating_ = false;
 
+    std::vector<PropertyField> fields(const Selection& selection) const;
     void rebuild();
     void refresh_values();
-    void show(Rml::ElementFormControl& control, const PropertyField& field);
+    void show(Rml::ElementFormControl& control, const std::string& id, const std::string& draft,
+        const std::string& placeholder);
+    void show_swatch(const std::string& color);
     void ProcessEvent(Rml::Event& event) override;
 
 public:

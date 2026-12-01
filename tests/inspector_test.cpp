@@ -61,6 +61,21 @@ void outliner_offers_add_cube_when_empty() {
         "empty action is wrong");
 }
 
+Selection selected(std::vector<std::string> objects) {
+    Selection selection;
+    for (auto& object : objects) selection.add(std::move(object));
+    return selection;
+}
+
+const PropertyComponent* find_component(const std::vector<PropertyField>& fields, std::string_view id,
+        std::string_view suffix) {
+    const auto* field = find_field(fields, id);
+    if (!field) return nullptr;
+    for (const auto& candidate : field->components)
+        if (candidate.suffix == suffix) return &candidate;
+    return nullptr;
+}
+
 void fields_show_the_object_transform() {
     Fixture f;
     f.operators.run(add_object_operator);
@@ -69,25 +84,34 @@ void fields_show_the_object_transform() {
     moved.rotation_degrees = {0, 90, 0};
     moved.scale = {2, 2, 2};
     f.operators.run(set_transform_operator, {{"object", std::string("cube-1")}, {"transform", moved}});
-    const auto fields = property_fields(f.document, "cube-1");
-    check(fields.size() == 10, "form does not have ten fields");
+    const auto fields = property_fields(f.document, selected({"cube-1"}));
+    check(fields.size() == 5, "form does not have five fields");
     check(fields[0].id == "inspector-name" && fields[0].label == "Name" && fields[0].kind == PropertyKind::Text &&
-            fields[0].draft == "Cube 1",
+            fields[0].draft == "Cube 1" && fields[0].enabled,
         "name field is wrong");
-    const auto* x = find_field(fields, "inspector-location-x");
-    const auto* y = find_field(fields, "inspector-rotation-y");
-    const auto* z = find_field(fields, "inspector-scale-z");
-    check(x && x->draft == "1.5" && x->label == "Location X" && x->kind == PropertyKind::Real, "location x is wrong");
-    check(y && y->draft == "90" && y->label == "Rotation Y", "rotation y is wrong");
-    check(z && z->draft == "2" && z->label == "Scale Z", "scale z is wrong");
-    const auto* range = std::get_if<SettingRange>(&z->range);
+    check(fields[1].id == "inspector-location" && fields[2].id == "inspector-rotation" &&
+        fields[3].id == "inspector-scale" && fields[4].id == "inspector-color", "fields are not in form order");
+    const auto* location = find_field(fields, "inspector-location");
+    check(location->kind == PropertyKind::Vector && location->label == "Location" &&
+        location->components.size() == 3, "location is not a vector with three components");
+    const auto* x = find_component(fields, "inspector-location", "x");
+    const auto* y = find_component(fields, "inspector-rotation", "y");
+    const auto* z = find_component(fields, "inspector-scale", "z");
+    check(x && x->draft == "1.5" && x->label == "X" && x->placeholder.empty(), "location x is wrong");
+    check(y && y->draft == "90" && y->label == "Y", "rotation y is wrong");
+    check(z && z->draft == "2" && z->label == "Z", "scale z is wrong");
+    const auto* range = std::get_if<SettingRange>(&find_field(fields, "inspector-scale")->range);
     check(range && range->minimum == 0.001 && range->maximum == 1000, "scale range is wrong");
-    check(std::holds_alternative<std::monostate>(x->range), "location has a range");
+    check(std::holds_alternative<std::monostate>(location->range), "location has a range");
+    const auto* color = find_field(fields, "inspector-color");
+    check(color->kind == PropertyKind::Color && color->label == "Color" && color->draft == "#C7C7C7FF",
+        "color field does not show the default color");
 }
 
 void fields_for_a_missing_object_are_empty() {
     Fixture f;
-    check(property_fields(f.document, "cube-9").empty(), "A missing object produced fields");
+    check(property_fields(f.document, selected({"cube-9"})).empty(), "A missing object produced fields");
+    check(property_fields(f.document, Selection()).empty(), "An empty selection produced fields");
 }
 
 void commit_renames_and_moves() {
@@ -95,9 +119,10 @@ void commit_renames_and_moves() {
     f.operators.run(add_object_operator);
     f.operators.run(set_transform_operator,
         {{"object", std::string("cube-1")}, {"transform", Transform{{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}}});
-    check(commit_property(f.operators, f.document, "cube-1", "inspector-name", "Box"), "rename failed");
+    const auto one = selected({"cube-1"});
+    check(commit_property(f.operators, f.document, one, "inspector-name", "Box"), "rename failed");
     check(f.name("cube-1") == "Box", "name did not change");
-    check(commit_property(f.operators, f.document, "cube-1", "inspector-location-x", "2.5"), "move failed");
+    check(commit_property(f.operators, f.document, one, "inspector-location-x", "2.5"), "move failed");
     const auto moved = f.transform("cube-1");
     check(moved.translation == Vec3{2.5, 2, 3} && moved.rotation_degrees == Vec3{4, 5, 6} &&
             moved.scale == Vec3{7, 8, 9},
@@ -110,11 +135,122 @@ void commit_rejects_invalid_drafts() {
     Fixture f;
     f.operators.run(add_object_operator);
     const auto before = f.transform("cube-1");
-    check(!commit_property(f.operators, f.document, "cube-1", "inspector-location-x", "abc"), "abc was accepted");
-    check(!commit_property(f.operators, f.document, "cube-1", "inspector-scale-x", "0"), "zero scale was accepted");
-    check(!commit_property(f.operators, f.document, "cube-1", "inspector-unknown", "1"), "unknown field was accepted");
-    check(!commit_property(f.operators, f.document, "cube-9", "inspector-location-x", "1"), "missing object accepted");
+    const auto one = selected({"cube-1"});
+    check(!commit_property(f.operators, f.document, one, "inspector-location-x", "abc"), "abc was accepted");
+    check(!commit_property(f.operators, f.document, one, "inspector-scale-x", "0"), "zero scale was accepted");
+    check(!commit_property(f.operators, f.document, one, "inspector-unknown", "1"), "unknown field was accepted");
+    check(!commit_property(f.operators, f.document, one, "inspector-location", "1"), "a whole vector was accepted");
+    check(!commit_property(f.operators, f.document, one, "inspector-color", "red"), "a color name was accepted");
+    check(!commit_property(f.operators, f.document, one, "inspector-name", "  "), "a blank name was accepted");
+    check(!commit_property(f.operators, f.document, selected({"cube-9"}), "inspector-location-x", "1"),
+        "missing object accepted");
+    check(!commit_property(f.operators, f.document, Selection(), "inspector-location-x", "1"),
+        "empty selection accepted");
     check(f.transform("cube-1") == before && f.name("cube-1") == "Cube 1", "document changed");
+}
+
+// Two cubes, cube-1 at x = 1 and cube-2 at x = 2, both selected with cube-2 as the primary.
+void add_two_apart(Fixture& f) {
+    f.operators.run(add_object_operator);
+    f.operators.run(add_object_operator);
+    f.operators.run(set_transform_operator,
+        {{"object", std::string("cube-1")}, {"transform", Transform{{1, 0, 3}, {10, 0, 0}, {1, 1, 1}}}});
+    f.operators.run(set_transform_operator,
+        {{"object", std::string("cube-2")}, {"transform", Transform{{2, 0, 4}, {20, 0, 0}, {2, 2, 2}}}});
+    f.selection = selected({"cube-1", "cube-2"});
+}
+
+void mixed_values_show_the_placeholder() {
+    Fixture f;
+    add_two_apart(f);
+    const auto fields = property_fields(f.document, f.selection);
+    const auto* x = find_component(fields, "inspector-location", "x");
+    const auto* y = find_component(fields, "inspector-location", "y");
+    check(x && x->draft.empty() && x->placeholder == "Mixed", "differing x values do not show Mixed");
+    check(y && y->draft == "0" && y->placeholder.empty(), "a shared y value does not show 0");
+    const auto* color = find_field(fields, "inspector-color");
+    check(color && color->draft == "#C7C7C7FF" && color->placeholder.empty(), "a shared color is not shown");
+    f.operators.run(set_color_operator, {{"object", std::string("cube-1")}, {"color", DocumentColor{1, 0, 0, 1}}});
+    const auto recolored = property_fields(f.document, f.selection);
+    const auto* mixed = find_field(recolored, "inspector-color");
+    check(mixed && mixed->draft.empty() && mixed->placeholder == "Mixed", "differing colors do not show Mixed");
+}
+
+void one_commit_edits_every_selected_object_in_one_step() {
+    Fixture f;
+    add_two_apart(f);
+    const auto first = f.transform("cube-1"), second = f.transform("cube-2");
+    check(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "5"), "commit failed");
+    check(f.transform("cube-1") == Transform{{5, 0, 3}, {10, 0, 0}, {1, 1, 1}} &&
+        f.transform("cube-2") == Transform{{5, 0, 4}, {20, 0, 0}, {2, 2, 2}},
+        "the commit did not set x on both objects alone");
+    check(f.undo.undo_label() == "Set Transform", "the step is not labelled Set Transform");
+    // The same value again changes nothing and records no step.
+    check(commit_property(f.operators, f.document, f.selection, "inspector-location-x", "5"), "a repeat failed");
+    check(f.undo.undo() && f.transform("cube-1") == first && f.transform("cube-2") == second,
+        "one undo did not restore both objects");
+    check(f.undo.redo() && f.transform("cube-1").translation.x == 5 && f.transform("cube-2").translation.x == 5,
+        "one redo did not move both objects again");
+}
+
+void commit_skips_a_removed_member() {
+    Fixture f;
+    add_two_apart(f);
+    const auto stale = f.selection;
+    check(bool(f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}})) &&
+        !f.document.contains("cube-2"), "cube-2 was not deleted");
+    check(commit_property(f.operators, f.document, stale, "inspector-location-x", "5"),
+        "the commit on a stale selection failed");
+    check(f.transform("cube-1").translation.x == 5 && !f.document.contains("cube-2"),
+        "the commit did not change cube-1 alone");
+    check(property_fields(f.document, stale)[0].enabled, "a stale selection of one object disables the name");
+    check(f.undo.undo() && f.transform("cube-1").translation.x == 1 && !f.document.contains("cube-2"),
+        "undo did not restore cube-1 alone");
+}
+
+void name_is_disabled_for_several_objects() {
+    Fixture f;
+    add_two_apart(f);
+    const auto fields = property_fields(f.document, f.selection);
+    check(fields[0].id == "inspector-name" && !fields[0].enabled && fields[0].draft.empty() &&
+        fields[0].placeholder == "Multiple objects", "the name is not disabled with Multiple objects");
+    check(!commit_property(f.operators, f.document, f.selection, "inspector-name", "Box") &&
+        f.name("cube-1") == "Cube 1" && f.name("cube-2") == "Cube 2", "the disabled name renamed an object");
+    const auto one = property_fields(f.document, selected({"cube-2"}));
+    check(one[0].enabled && one[0].draft == "Cube 2" && one[0].placeholder.empty(), "one object disables the name");
+}
+
+void color_commit_sets_every_selected_object() {
+    Fixture f;
+    add_two_apart(f);
+    const auto color = [&](std::string_view object) {
+        return std::get<DocumentColor>(*f.document.get(object, object_color_property));
+    };
+    check(commit_property(f.operators, f.document, f.selection, "inspector-color", "#ff000080"), "commit failed");
+    const DocumentColor expected{1, 0, 0, 128 / 255.0};
+    check(color("cube-1") == expected && color("cube-2") == expected, "the color is not on both objects");
+    check(find_field(property_fields(f.document, f.selection), "inspector-color")->draft == "#FF000080",
+        "the field does not show the committed color");
+    check(f.undo.undo_label() == "Set Color", "the step is not labelled Set Color");
+    check(f.undo.undo() && color("cube-1") == default_object_color && color("cube-2") == default_object_color,
+        "one undo did not restore both colors");
+}
+
+void translate_reaches_the_new_labels() {
+    Fixture f;
+    add_two_apart(f);
+    const Translate upper = [](std::string_view english) {
+        std::string text(english);
+        for (auto& c : text)
+            if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+        return text;
+    };
+    const auto fields = property_fields(f.document, f.selection, &upper);
+    check(find_component(fields, "inspector-location", "x")->placeholder == "MIXED", "Mixed was not translated");
+    check(fields[0].placeholder == "MULTIPLE OBJECTS" && fields[0].label == "NAME",
+        "the name's labels were not translated");
+    check(find_field(fields, "inspector-location")->label == "LOCATION" &&
+        find_field(fields, "inspector-color")->label == "COLOR", "the field labels were not translated");
 }
 
 using Objects = std::vector<std::string>;
@@ -310,5 +446,11 @@ int main() {
         {"outliner_hides_the_children_of_a_collapsed_row", outliner_hides_the_children_of_a_collapsed_row},
         {"shift_range_covers_only_visible_rows", shift_range_covers_only_visible_rows},
         {"collapse_state_drops_with_the_branch", collapse_state_drops_with_the_branch},
+        {"mixed_values_show_the_placeholder", mixed_values_show_the_placeholder},
+        {"one_commit_edits_every_selected_object_in_one_step", one_commit_edits_every_selected_object_in_one_step},
+        {"commit_skips_a_removed_member", commit_skips_a_removed_member},
+        {"name_is_disabled_for_several_objects", name_is_disabled_for_several_objects},
+        {"color_commit_sets_every_selected_object", color_commit_sets_every_selected_object},
+        {"translate_reaches_the_new_labels", translate_reaches_the_new_labels},
     });
 }

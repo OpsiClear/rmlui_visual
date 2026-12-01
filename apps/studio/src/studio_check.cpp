@@ -178,10 +178,15 @@ bool visible_field(Studio& studio, const char* id, std::string_view value) {
     return control && control->IsVisible(true) && control->GetValue() == value;
 }
 
-// The text that the Properties form gives one of an object's fields.
+// The text that the Properties form for one object gives one of its controls.
 std::string draft_of(const Studio& studio, std::string_view object, std::string_view id) {
-    for (const auto& candidate : property_fields(studio.document, object))
+    Selection one;
+    one.select(std::string(object));
+    for (const auto& candidate : property_fields(studio.document, one)) {
         if (candidate.id == id) return candidate.draft;
+        for (const auto& component : candidate.components)
+            if (candidate.id + "-" + component.suffix == id) return component.draft;
+    }
     return {};
 }
 
@@ -993,6 +998,67 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     draw(studio);
     check(grey(read(studio, view->texture(), first_cube)) && grey(read(studio, view->texture(), second_cube)),
         "Color: undo did not draw both cubes in the default color again");
+
+    // Multi-edit. With both cubes selected, Properties shows Mixed for their differing Location X and disables the
+    // name. Enter on 3 moves both cubes in one undo step, and one Ctrl+Z moves both back.
+    check(actions.invoke(select_all_action), "Multi-edit: Select All did not run");
+    draw(studio);
+    auto* shared_x = field(studio, "inspector-location-x");
+    auto* shared_name = field(studio, "inspector-name");
+    check(shared_x && shared_x->IsVisible(true) && shared_x->GetValue().empty() &&
+        shared_x->GetAttribute<Rml::String>("placeholder", "") == "Mixed",
+        "Multi-edit: the differing Location X of two cubes does not show Mixed");
+    check(shared_name && shared_name->IsDisabled(), "Multi-edit: the name field is enabled for two objects");
+    // The camera backs off for this step, so x = 3 stays in the narrow view.
+    const auto camera = view->camera();
+    view->camera().zoom(-6);
+    draw(studio);
+    const Vec3 first_moved{3, twice.translation.y, twice.translation.z};
+    const Vec3 second_moved{3, beside.translation.y, beside.translation.z};
+    const auto first_from = project(*view, twice.translation), second_from = project(*view, beside.translation);
+    const auto moved_to = project(*view, first_moved);
+    check(inside(*view, first_from) && inside(*view, second_from) && inside(*view, moved_to) &&
+        shows_object(studio, read(studio, view->texture(), first_from)) &&
+        shows_object(studio, read(studio, view->texture(), second_from)) &&
+        background(studio, read(studio, view->texture(), moved_to)),
+        "Multi-edit: the view does not show both cubes and x = 3 empty before the edit");
+    press_enter(*shared_x, "3");
+    check(transform_of(studio, "cube-1").translation == first_moved &&
+        transform_of(studio, "cube-2").translation == second_moved && undo.undo_label() == "Set Transform",
+        "Multi-edit: Enter on Location X did not set x = 3 on both cubes through object.set_transform");
+    draw(studio);
+    check(background(studio, read(studio, view->texture(), first_from)) &&
+        background(studio, read(studio, view->texture(), second_from)) &&
+        shows_object(studio, read(studio, view->texture(), moved_to)),
+        "Multi-edit: the viewport does not show both cubes moved to x = 3");
+    check(shared_x->GetValue() == "3" && shared_x->GetAttribute<Rml::String>("placeholder", "").empty(),
+        "Multi-edit: Location X does not show the shared 3");
+    check(studio.shortcut(GLFW_KEY_Z, GLFW_PRESS, ctrl) && transform_of(studio, "cube-1") == twice &&
+        transform_of(studio, "cube-2").translation == beside.translation,
+        "Multi-edit: one Ctrl+Z did not move both cubes back");
+    draw(studio);
+    check(shows_object(studio, read(studio, view->texture(), first_from)) &&
+        shows_object(studio, read(studio, view->texture(), second_from)) &&
+        background(studio, read(studio, view->texture(), moved_to)) && shared_x->GetValue().empty() &&
+        shared_x->GetAttribute<Rml::String>("placeholder", "") == "Mixed",
+        "Multi-edit: after the undo the viewport or Location X does not show both cubes back in place");
+    view->camera() = camera;
+    // A draft left in a field when the selection changes elsewhere is dropped, never committed to the new selection.
+    studio.selection.select("cube-1");
+    draw(studio);
+    auto* pending = field(studio, "inspector-location-x");
+    check(pending && pending->Focus(), "Multi-edit: Location X did not take focus");
+    pending->SetValue("7");
+    const auto steps_label = std::string(undo.undo_label());
+    studio.selection.select("cube-2");
+    draw(studio);
+    check(transform_of(studio, "cube-1") == twice && transform_of(studio, "cube-2").translation == beside.translation &&
+        undo.undo_label() == steps_label && undo.can_redo(),
+        "Multi-edit: a draft typed for cube-1 was committed after the selection changed");
+    check(visible_field(studio, "inspector-location-x", draft_of(studio, "cube-2", "inspector-location-x")) &&
+        visible_field(studio, "inspector-name", "Cube 2"), "Multi-edit: the pane does not show cube-2 alone");
+    check(actions.invoke(clear_selection_action), "Multi-edit: Clear Selection did not run");
+    draw(studio);
 
     check_viewport_selection(studio, twice.translation, beside.translation);
     check_title_bar(studio);

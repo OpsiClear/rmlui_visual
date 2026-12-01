@@ -24,13 +24,23 @@ std::vector<CollectionRow> outliner_rows(const Document& document);
 std::shared_ptr<const CollectionSnapshot> outliner_snapshot(CollectionTree& tree);
 // The Outliner of the document with every row expanded.
 CollectionSnapshot outliner_snapshot(const Document& document);
-// The object's Properties form, or nothing for a missing object. The form has the name, then location,
-// rotation (degrees) and scale for X, Y and Z.
-std::vector<PropertyField> property_fields(const Document& document, std::string_view object);
-// Applies one committed form value through object.rename or object.set_transform. Returns false, changing
-// nothing, for an invalid draft, an unknown field or a missing object.
-bool commit_property(OperatorRegistry& operators, const Document& document, std::string_view object,
-    std::string_view field, std::string_view draft);
+// The form for the selection (Decision 3): name, location, rotation and scale as Vector fields with X, Y and Z,
+// then color. Empty for an empty selection. Differing values show "Mixed"; several objects disable the name.
+// The form covers the selected objects that the document holds, so a stale selection shows the remaining ones, and
+// it shows the primary's values (local to its parent), or the last remaining object's when the primary is gone.
+// An object without a transform shows the identity, and one without a color default_object_color. The labels and
+// placeholders go through translate when it is set.
+std::vector<PropertyField> property_fields(const Document& document, const Selection& selection,
+    const Translate* translate = nullptr);
+// Applies one committed control ("inspector-name", "inspector-location-x", ..., "inspector-color") to every
+// selected object that still exists, as one undo step. Returns false, changing nothing, for an invalid draft,
+// an unknown control or an empty selection.
+// A vector component sets that component of each object's local transform and keeps its other components, so a
+// selected parent and its selected child each get the value relative to their own parent. A color goes through
+// object.set_color, and the name through object.rename, which only one object enables. A commit equal to the
+// stored values records no undo step.
+bool commit_property(OperatorRegistry& operators, const Document& document, const Selection& selection,
+    std::string_view control, std::string_view draft);
 // Applies an Outliner row selection, as VS Code's lists do, to the rows that the outliner snapshot shows. A selection
 // without Shift (a plain click selects the row, Ctrl toggles it) makes the row the anchor. Shift selects the rows
 // from the anchor to the row in display order, with the row as the primary, and keeps the anchor, so rows hidden

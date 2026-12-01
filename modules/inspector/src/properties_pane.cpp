@@ -14,8 +14,39 @@ namespace {
 constexpr auto pane_id = "inspector.properties";
 constexpr auto empty_markup = "<div class=\"properties-empty\">Select an object to edit its properties.</div>";
 
+// One input of the form: a whole field, or one component of a Vector field.
+struct Control {
+    std::string id, draft, placeholder;
+};
+
 Rml::ElementFormControl* control_of(Rml::Element* element) {
     return dynamic_cast<Rml::ElementFormControl*>(element);
+}
+
+std::vector<Control> controls_of(const std::vector<PropertyField>& fields) {
+    std::vector<Control> controls;
+    for (const auto& field : fields) {
+        if (field.kind != PropertyKind::Vector) {
+            controls.push_back({field.id, field.draft, field.placeholder});
+            continue;
+        }
+        for (const auto& component : field.components)
+            controls.push_back({field.id + "-" + component.suffix, component.draft, component.placeholder});
+    }
+    return controls;
+}
+
+// What a refresh cannot change in place: the fields and whether each one is enabled.
+std::string form_of(const std::vector<PropertyField>& fields) {
+    std::string form;
+    for (const auto& field : fields) form += field.id + (field.enabled ? "+" : "-");
+    return form;
+}
+
+std::string swatch_of(const std::vector<PropertyField>& fields) {
+    for (const auto& field : fields)
+        if (field.kind == PropertyKind::Color) return field.draft;
+    return {};
 }
 
 }
@@ -43,43 +74,63 @@ void InspectorModule::PropertiesPane::place(const Rect& box) {
     if (!element_) return;
     panes_.place(pane_id, box, context_.frame ? context_.frame->framebuffer_scale : 1.f);
     panes_.set_visible(pane_id, true);
-    if (!built_ || rendered_object_ != context_.selection.primary) rebuild();
+    if (!built_ || rendered_ != context_.selection) rebuild();
     else if (dirty_) refresh_values();
     dirty_ = false;
 }
 
+std::vector<PropertyField> InspectorModule::PropertiesPane::fields(const Selection& selection) const {
+    return property_fields(context_.document, selection, context_.translate);
+}
+
 void InspectorModule::PropertiesPane::rebuild() {
-    const auto& object = context_.selection.primary;
-    const auto fields = property_fields(context_.document, object);
+    const auto& selection = context_.selection;
+    const auto shown_fields = fields(selection);
     updating_ = true;
-    element_->SetInnerRML(fields.empty() ? std::string(empty_markup) : property_panel_markup(fields));
+    element_->SetInnerRML(shown_fields.empty() ? std::string(empty_markup) : property_panel_markup(shown_fields));
     shown_.clear();
-    for (const auto& field : fields) {
-        if (auto* control = control_of(element_->GetElementById(field.id))) show(*control, field);
+    for (const auto& control : controls_of(shown_fields)) {
+        if (auto* found = control_of(element_->GetElementById(control.id)))
+            show(*found, control.id, control.draft, control.placeholder);
     }
     updating_ = false;
-    rendered_object_ = object;
+    rendered_ = selection;
+    form_ = form_of(shown_fields);
+    swatch_ = swatch_of(shown_fields);
     built_ = true;
 }
 
 void InspectorModule::PropertiesPane::refresh_values() {
-    const auto fields = property_fields(context_.document, rendered_object_);
-    // The object stopped existing or its form changed shape, so show the form again from scratch.
-    if (fields.empty()) return rebuild();
+    const auto shown_fields = fields(rendered_);
+    // The objects stopped existing or the form changed shape, so show the form again from scratch.
+    if (shown_fields.empty() || form_of(shown_fields) != form_) return rebuild();
     const auto* focused = element_->GetContext() ? element_->GetContext()->GetFocusElement() : nullptr;
     updating_ = true;
-    for (const auto& field : fields) {
-        auto* control = control_of(element_->GetElementById(field.id));
-        // A focused field with an edit keeps it. Without one it follows the document, as after an undo.
-        if (!control || (control == focused && control->GetValue() != shown_[field.id])) continue;
-        show(*control, field);
+    for (const auto& control : controls_of(shown_fields)) {
+        auto* found = control_of(element_->GetElementById(control.id));
+        // A focused control with an edit keeps it. Without one it follows the document, as after an undo.
+        if (!found || (found == focused && found->GetValue() != shown_[control.id])) continue;
+        show(*found, control.id, control.draft, control.placeholder);
     }
+    const auto color = swatch_of(shown_fields);
+    if (color != swatch_) show_swatch(color);
     updating_ = false;
 }
 
-void InspectorModule::PropertiesPane::show(Rml::ElementFormControl& control, const PropertyField& field) {
-    if (control.GetValue() != field.draft) control.SetValue(field.draft);
-    shown_[field.id] = control.GetValue();
+void InspectorModule::PropertiesPane::show(Rml::ElementFormControl& control, const std::string& id,
+        const std::string& draft, const std::string& placeholder) {
+    if (control.GetValue() != draft) control.SetValue(draft);
+    if (control.GetAttribute<Rml::String>("placeholder", "") != placeholder)
+        control.SetAttribute("placeholder", placeholder);
+    shown_[id] = control.GetValue();
+}
+
+void InspectorModule::PropertiesPane::show_swatch(const std::string& color) {
+    // The swatch is the color field's only non-control part, so it is found by the class the hosts style.
+    Rml::ElementList swatches;
+    element_->GetElementsByClassName(swatches, "property-swatch");
+    for (auto* swatch : swatches) swatch->SetProperty("background-color", color.empty() ? "transparent" : color);
+    swatch_ = color;
 }
 
 void InspectorModule::PropertiesPane::ProcessEvent(Rml::Event& event) {
@@ -89,14 +140,14 @@ void InspectorModule::PropertiesPane::ProcessEvent(Rml::Event& event) {
     if (!control || control->GetId().empty()) return;
     const bool enter = type == "change" && event.GetParameter<bool>("linebreak", false);
     if (type != "blur" && !enter) return;
-    // The next frame shows the document's values again, so a field left with a rejected draft gets its value back.
+    // The next frame shows the document's values again, so a control left with a rejected draft gets its value back.
     dirty_ = true;
     const auto shown = shown_.find(control->GetId());
     const std::string draft = enter ? event.GetParameter<Rml::String>("value", "") : control->GetValue();
     // Only an edit commits. The pane's own text can be older than the document, as right after an undo, and
     // committing it would bring the undone change back as a new step that drops the redo history.
     if (shown == shown_.end() || shown->second == draft) return;
-    if (commit_property(context_.operators, context_.document, rendered_object_, shown->first, draft))
+    if (commit_property(context_.operators, context_.document, rendered_, shown->first, draft))
         shown->second = draft;
 }
 

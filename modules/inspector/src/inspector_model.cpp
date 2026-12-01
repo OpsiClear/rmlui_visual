@@ -1,9 +1,11 @@
 #include <rmlui_visual/inspector.hpp>
 #include <rmlui_visual/scene.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -13,8 +15,18 @@ namespace rmlui_visual {
 
 namespace {
 
+constexpr auto name_control = "inspector-name";
+constexpr auto color_control = "inspector-color";
 constexpr char axes[] = {'x', 'y', 'z'};
-constexpr auto groups = {"location", "rotation", "scale"};
+
+struct Group {
+    const char* id;
+    const char* label;
+    Vec3 Transform::*member;
+};
+
+constexpr Group groups[] = {{"inspector-location", "Location", &Transform::translation},
+    {"inspector-rotation", "Rotation", &Transform::rotation_degrees}, {"inspector-scale", "Scale", &Transform::scale}};
 
 std::string format_number(double value) {
     char buffer[40];
@@ -24,16 +36,49 @@ std::string format_number(double value) {
 
 double& component(Vec3& vector, std::size_t axis) { return axis == 0 ? vector.x : axis == 1 ? vector.y : vector.z; }
 
-Vec3& group_of(Transform& transform, std::string_view group) {
-    if (group == "location") return transform.translation;
-    if (group == "rotation") return transform.rotation_degrees;
-    return transform.scale;
+double component(const Transform& transform, const Group& group, std::size_t axis) {
+    auto vector = transform.*group.member;
+    return component(vector, axis);
 }
 
-std::string capitalized(std::string_view word) {
-    std::string text(word);
-    text[0] = static_cast<char>(text[0] - 'a' + 'A');
-    return text;
+std::string control_id(const Group& group, std::size_t axis) { return std::string(group.id) + "-" + axes[axis]; }
+
+// The selected objects that the document holds, in the order chosen.
+std::vector<std::string> present(const Document& document, const Selection& selection) {
+    std::vector<std::string> objects;
+    for (const auto& object : selection.objects)
+        if (document.contains(object)) objects.push_back(object);
+    return objects;
+}
+
+Transform transform_of(const Document& document, std::string_view object) {
+    const auto* value = document.get(object, object_transform_property);
+    const auto* found = value ? std::get_if<Transform>(value) : nullptr;
+    return found ? *found : Transform();
+}
+
+DocumentColor color_of(const Document& document, std::string_view object) {
+    const auto* value = document.get(object, object_color_property);
+    const auto* found = value ? std::get_if<DocumentColor>(value) : nullptr;
+    return found ? *found : default_object_color;
+}
+
+const PropertyField* find_field(const std::vector<PropertyField>& fields, std::string_view id) {
+    for (const auto& field : fields)
+        if (field.id == id) return &field;
+    return nullptr;
+}
+
+// Runs the operator once per object, with the parameters that make_params gives it, as one undo step named after
+// the operator. Returns whether every run succeeded.
+template<typename MakeParams>
+bool run_on_each(OperatorRegistry& operators, std::string_view id, const std::vector<std::string>& objects,
+        const MakeParams& make_params) {
+    const auto described = operators.describe(id);
+    OperatorGroup group(operators, described ? described->title : std::string(id));
+    bool done = true;
+    for (const auto& object : objects) done = bool(operators.run(id, make_params(object))) && done;
+    return done;
 }
 
 std::string trimmed(std::string_view text) {
@@ -74,57 +119,100 @@ CollectionSnapshot outliner_snapshot(const Document& document) {
     return *outliner_snapshot(tree);
 }
 
-std::vector<PropertyField> property_fields(const Document& document, std::string_view object) {
-    if (!document.contains(object)) return {};
+std::vector<PropertyField> property_fields(const Document& document, const Selection& selection,
+        const Translate* translate) {
+    const auto objects = present(document, selection);
+    if (objects.empty()) return {};
+    const auto text = [translate](std::string_view english) {
+        return translate && *translate ? (*translate)(english) : std::string(english);
+    };
+    const auto mixed = text("Mixed");
+    const auto chosen = std::find(objects.begin(), objects.end(), selection.primary);
+    const auto& primary = chosen != objects.end() ? *chosen : objects.back();
     std::vector<PropertyField> fields;
+
     PropertyField name;
-    name.id = "inspector-name";
-    name.label = "Name";
+    name.id = name_control;
+    name.label = text("Name");
     name.kind = PropertyKind::Text;
-    const auto* stored = document.get(object, object_name_property);
-    const auto* text = stored ? std::get_if<std::string>(stored) : nullptr;
-    name.draft = text ? *text : std::string();
+    if (objects.size() == 1) {
+        const auto* stored = document.get(primary, object_name_property);
+        const auto* found = stored ? std::get_if<std::string>(stored) : nullptr;
+        name.draft = found ? *found : std::string();
+    } else {
+        name.enabled = false;
+        name.placeholder = text("Multiple objects");
+    }
     fields.push_back(std::move(name));
 
-    Transform transform;
-    const auto* value = document.get(object, object_transform_property);
-    if (const auto* found = value ? std::get_if<Transform>(value) : nullptr) transform = *found;
-    for (const auto group : groups) {
+    std::vector<Transform> transforms;
+    for (const auto& object : objects) transforms.push_back(transform_of(document, object));
+    const auto shown = transform_of(document, primary);
+    for (const auto& group : groups) {
+        PropertyField field;
+        field.id = group.id;
+        field.label = text(group.label);
+        field.kind = PropertyKind::Vector;
+        if (group.member == &Transform::scale) field.range = SettingRange{0.001, 1000};
         for (std::size_t axis = 0; axis < 3; ++axis) {
-            PropertyField field;
-            field.id = std::string("inspector-") + group + "-" + axes[axis];
-            field.label = capitalized(group) + " " + static_cast<char>(axes[axis] - 'a' + 'A');
-            field.kind = PropertyKind::Real;
-            if (std::string_view(group) == "scale") field.range = SettingRange{0.001, 1000};
-            field.draft = format_number(component(group_of(transform, group), axis));
-            fields.push_back(std::move(field));
+            PropertyComponent part;
+            part.suffix = std::string(1, axes[axis]);
+            part.label = std::string(1, static_cast<char>(axes[axis] - 'a' + 'A'));
+            const auto value = component(shown, group, axis);
+            const bool shared = std::all_of(transforms.begin(), transforms.end(),
+                [&](const Transform& transform) { return component(transform, group, axis) == value; });
+            if (shared) part.draft = format_number(value);
+            else part.placeholder = mixed;
+            field.components.push_back(std::move(part));
         }
+        fields.push_back(std::move(field));
     }
+
+    PropertyField color;
+    color.id = color_control;
+    color.label = text("Color");
+    color.kind = PropertyKind::Color;
+    const auto value = color_of(document, primary);
+    const bool shared = std::all_of(objects.begin(), objects.end(),
+        [&](const std::string& object) { return color_of(document, object) == value; });
+    if (shared) color.draft = format_color(value);
+    else color.placeholder = mixed;
+    fields.push_back(std::move(color));
     return fields;
 }
 
-bool commit_property(OperatorRegistry& operators, const Document& document, std::string_view object,
-        std::string_view field, std::string_view draft) {
-    const auto fields = property_fields(document, object);
-    for (const auto& candidate : fields) {
-        if (candidate.id != field) continue;
-        const auto validation = validate_property(candidate, draft);
-        if (!validation) return false;
-        if (field == "inspector-name") {
-            if (trimmed(draft).empty()) return false;
-            return bool(operators.run(rename_object_operator,
-                {{"object", std::string(object)}, {"name", std::string(draft)}}));
+bool commit_property(OperatorRegistry& operators, const Document& document, const Selection& selection,
+        std::string_view control, std::string_view draft) {
+    const auto objects = present(document, selection);
+    if (objects.empty()) return false;
+    const auto fields = property_fields(document, selection);
+    if (control == name_control) {
+        // Disabled for several objects, so the validation refuses it.
+        if (!validate_property(*find_field(fields, name_control), draft) || trimmed(draft).empty()) return false;
+        return bool(operators.run(rename_object_operator,
+            {{"object", objects.front()}, {"name", std::string(draft)}}));
+    }
+    if (control == color_control) {
+        const auto validation = validate_property(*find_field(fields, color_control), draft);
+        // The validation's value is the normalized #RRGGBBAA text, which parse_color accepts.
+        const auto color = validation ? parse_color(std::get<std::string>(*validation.value)) : std::nullopt;
+        if (!color) return false;
+        return run_on_each(operators, set_color_operator, objects, [&](const std::string& object) {
+            return OperatorParams{{"object", object}, {"color", *color}};
+        });
+    }
+    for (const auto& group : groups) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            if (control != control_id(group, axis)) continue;
+            const auto validation = validate_property(*find_field(fields, group.id), draft);
+            if (!validation) return false;
+            const auto value = std::get<double>(*validation.value);
+            return run_on_each(operators, set_transform_operator, objects, [&](const std::string& object) {
+                auto transform = transform_of(document, object);
+                component(transform.*group.member, axis) = value;
+                return OperatorParams{{"object", object}, {"transform", transform}};
+            });
         }
-        Transform transform;
-        if (const auto* stored = document.get(object, object_transform_property))
-            if (const auto* found = std::get_if<Transform>(stored)) transform = *found;
-        for (const auto group : groups) {
-            for (std::size_t axis = 0; axis < 3; ++axis) {
-                if (candidate.id != std::string("inspector-") + group + "-" + axes[axis]) continue;
-                component(group_of(transform, group), axis) = std::get<double>(*validation.value);
-            }
-        }
-        return bool(operators.run(set_transform_operator, {{"object", std::string(object)}, {"transform", transform}}));
     }
     return false;
 }
