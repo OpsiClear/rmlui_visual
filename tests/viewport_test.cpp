@@ -654,6 +654,82 @@ int main() {
             check_no_device_errors();
             check(content.messages.empty(), "RmlUi logged a message");
         }},
+        {"ctrl_drag_measures_from_the_last_spatial_member", [] {
+            // Select All with a non-spatial sequence created last makes it the primary, so the drag plane goes through
+            // the last spatial member instead: cube-1 at x = 4, off the plane through the camera's target, moves as
+            // it does when it is selected alone.
+            ObjectTypes types;
+            types.add("sequence", {"Sequence", true, false});
+            Fixture f;
+            f.context.types = &types;
+            check(f.move("cube-1", {4, 0, 0}), "cube-1 was not moved");
+            f.document.apply(Change().create("sequence-1", "sequence"));
+            f.undo.clear();
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            const auto from = project(view.camera(), {4, 0, 0});
+            const Position dropped{from[0] + 25, from[1] + 15};
+            f.selection.select("cube-1");
+            drag(*view.element(), from, dropped, "ctrl_key");
+            const auto alone = f.transform("cube-1");
+            const auto landed = project(view.camera(), alone.translation);
+            check(std::abs(landed[0] - dropped[0]) <= 1 && std::abs(landed[1] - dropped[1]) <= 1,
+                "cube-1 alone did not follow the pointer");
+            check(f.undo.undo() && f.transform("cube-1").translation == Vec3{4, 0, 0}, "the first drag did not undo");
+            f.selection.replace(shown_objects(f.document, &types));
+            check(f.selection.primary() == "sequence-1", "the sequence is not the primary");
+            drag(*view.element(), from, dropped, "ctrl_key");
+            const auto all = f.transform("cube-1").translation;
+            check(std::abs(all.x - alone.translation.x) < 1e-9 && std::abs(all.y - alone.translation.y) < 1e-9 &&
+                std::abs(all.z - alone.translation.z) < 1e-9,
+                "cube-1 did not move as it does alone under a non-spatial primary");
+            check(!f.document.get("sequence-1", object_transform_property) && f.undo.undo() && !f.undo.can_undo(),
+                "the drag gave the sequence a transform or was more than one step");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"ctrl_drag_counts_spatial_ancestors_only", [] {
+            // cube-1 > sequence-1 > cube-2, as a document may already hold. The selected sequence carries nothing, and
+            // it stays put although it stores a transform; without a registry every object is spatial, as before.
+            ObjectTypes types;
+            types.add("sequence", {"Sequence", true, false});
+            Fixture f;
+            f.context.types = &types;
+            const Properties identity{{object_transform_property, Transform{}}};
+            f.document.apply(Change().create_child("cube-1", "sequence-1", "sequence", identity)
+                .create_child("sequence-1", "cube-2", cube_object_type, identity));
+            f.undo.clear();
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            const auto centre = project(view.camera(), {0, 0, 0});
+            const Position dropped{centre[0] + 30, centre[1]};
+            f.selection.replace({"sequence-1", "cube-2"});
+            drag(*view.element(), centre, dropped, "ctrl_key");
+            check(f.transform("cube-2").translation != Vec3{}, "cube-2 was carried by the non-spatial sequence");
+            check(f.transform("sequence-1") == Transform{} && f.transform("cube-1") == Transform{},
+                "the drag moved the sequence or cube-1");
+            check(f.undo.undo() && !f.undo.can_undo() && f.transform("cube-2") == Transform{},
+                "the drag was not one undo step");
+            // Nothing spatial is selected, so the drag moves nothing and reports nothing.
+            f.selection.select("sequence-1");
+            drag(*view.element(), centre, dropped, "ctrl_key");
+            check(!f.undo.can_undo() && !viewport.take_refusal(), "a drag of the sequence alone did something");
+            f.context.types = nullptr;
+            f.selection.replace({"sequence-1", "cube-2"});
+            drag(*view.element(), centre, dropped, "ctrl_key");
+            check(f.transform("sequence-1").translation != Vec3{} && f.transform("cube-2") == Transform{},
+                "without a registry the sequence did not carry cube-2");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
         {"a_drag_start_costs_the_selection", [] {
             // n against 8n selected objects of one document, in pairs of a root and its child, so a drag moves the
             // roots. Finding the objects whose ancestor is selected costs the selection times the depth, where a test

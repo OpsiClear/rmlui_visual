@@ -148,6 +148,10 @@ inline constexpr auto viewport_view = "viewport";
 // move of the drag polls every commit first and runs none when one is refused. A selected object whose ancestor is
 // selected moves with that ancestor, and an object whose parent's matrix is singular stays put. A replace of the
 // document ends the drag, so the rest of it edits nothing.
+// The drag moves the objects whose types ModuleContext::types holds spatial (every object without a registry): a
+// non-spatial member stays put, a selected non-spatial ancestor carries nothing, and the plane goes through the primary
+// when it is spatial, or else through the last spatial member in selection order. Without a spatial member the drag
+// moves nothing and reports nothing.
 // Clicks and boxes in a view change the selection:
 //   a click on an object selects it, Ctrl+click toggles it and Shift+click adds it;
 //   a click on empty space without a modifier clears the selection;
