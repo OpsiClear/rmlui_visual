@@ -72,9 +72,9 @@ Matrix4 parent_world_matrix(const Document& document, std::string_view object);
 //   object.clear_parent   Moves each target that has a parent to the end of the roots. Disabled with "Select an
 //                         object that has a parent." when none has one.
 //   object.set_color      Parameters "object" and "color" (DocumentColor). Colors every target in one change.
-//                         Disabled with "Set Color needs a color." without a color, with "A color must hold finite
-//                         numbers." for a channel that is NaN or an infinity and with "Select an object." without a
-//                         target.
+//                         Disabled with "A color must hold finite numbers." for a channel that is NaN or an infinity
+//                         and with "Select an object." without a target. The registry refuses a run without a color.
+// Rename Object and Set Color are on the palette, where a host's prompt asks for the name or the color.
 // A transform, name or color equal to the stored one changes nothing, so it adds no undo step and keeps the redo steps.
 // The selection drops the objects that stop existing.
 // With ModuleContext::actions it also registers two view-state actions, which add no undo step:

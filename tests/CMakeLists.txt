@@ -32,7 +32,7 @@ add_test(NAME color_theme COMMAND color_theme_test "${PROJECT_SOURCE_DIR}/tools/
 
 if(RMLUI_VISUAL_BUILD_MODULES)
   add_executable(module_test module_test.cpp)
-  target_link_libraries(module_test PRIVATE rmlui_visual::module)
+  target_link_libraries(module_test PRIVATE rmlui_visual::module rmlui_visual::scene)
   add_test(NAME module COMMAND module_test)
 
   add_executable(scene_test scene_test.cpp)

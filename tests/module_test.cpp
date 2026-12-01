@@ -1,16 +1,245 @@
 #include <rmlui_visual/actions.hpp>
 #include <rmlui_visual/module.hpp>
+#include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/property_panel.hpp>
+#include <rmlui_visual/scene.hpp>
 
 #include "check.hpp"
 
+#include <optional>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
+#include <variant>
 #include <vector>
 
 using namespace rmlui_visual;
 
 namespace {
+
+// A document with cube-1 and cube-2 from the scene module, no undo steps, and "test.label", which requires "text"
+// (String) and "size" (Real).
+struct Fixture {
+    Document document;
+    UndoStack undo{document};
+    ActionRegistry actions;
+    OperatorRegistry operators{document, undo, actions};
+    ContextKeyService keys;
+    ViewLayout layout{{}};
+    WorkbenchController views{layout, actions, keys};
+    Selection selection;
+    ModuleContext context{operators, document, selection, views, layout};
+    SceneModule scene;
+    OperatorParams labelled;
+
+    Fixture() {
+        operators.add(OperatorDefinition{{"test.label", "Label", "Test"}, "Labels an object.",
+            {{"text", "The label's text.", ParameterType::String, true},
+                {"size", "The label's size.", ParameterType::Real, true}}},
+            [this](const Document&, const OperatorParams& params, const ActionContext&) {
+                labelled = params;
+                Change change;
+                change.create("label", "label", {{"text", params.at("text")}, {"size", params.at("size")}});
+                return change;
+            });
+        scene.attach(context);
+        operators.run(add_object_operator);
+        operators.run(add_object_operator);
+        undo.clear();
+    }
+    ~Fixture() { scene.detach(context); }
+};
+
+ActionContext item(const char* id) {
+    ActionContext context;
+    context.item = id;
+    return context;
+}
+
+const DocumentColor* color_of(const Document& document, std::string_view object) {
+    const auto* value = document.get(object, object_color_property);
+    return value ? std::get_if<DocumentColor>(value) : nullptr;
+}
+
+QuickPickResult picked(const char* id) { return {id}; }
+
+void cancel_on_the_second_question_runs_nothing() {
+    Fixture f;
+    ParameterPrompt prompt(f.operators);
+    check(prompt.begin("test.label", {}), "nothing to ask");
+    prompt.items("hello");
+    check(!prompt.accept({"accept"}, "hello"), "ran after one answer");
+    check(prompt.active() && prompt.prompt().placeholder == "The label's size.", "the second question is not asked");
+    check(!prompt.accept({}, ""), "a dismissal ran the operator");
+    check(!prompt.active() && !f.undo.can_undo(), "cancelled prompt left a step");
+    check(!f.document.contains("label") && f.labelled.empty(), "a cancelled prompt ran the operator");
+}
+
+void removed_target_is_refused() {
+    Fixture f;
+    ParameterPrompt prompt(f.operators);
+    check(prompt.begin(rename_object_operator, item("cube-1")), "Rename Object asks nothing");
+    check(bool(f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}})), "cube-1 not deleted");
+    std::optional<OperatorResult> result;
+    try {
+        result = prompt.accept(picked("accept"), "Box");
+    } catch (const std::exception&) {
+        check(false, "a removed target threw");
+    }
+    check(result && !*result && result->reason == "Select an object.",
+        "a removed target was not refused with a reason");
+    check(!prompt.active() && f.undo.undo_label() == "Delete Object", "the refused run left a prompt or a step");
+}
+
+void invalid_text_disables_the_accept_row() {
+    Fixture f;
+    ParameterPrompt prompt(f.operators);
+    check(prompt.begin("test.label", {}) && !prompt.accept(picked("accept"), "hello"), "the first answer failed");
+    auto rows = prompt.items("abc");
+    check(rows.size() == 1 && rows[0].id == "accept" && !rows[0].enabled && rows[0].disabled_reason == "Type a number.",
+        "abc did not disable the accept row with its reason");
+    check(!prompt.accept(picked("accept"), "abc") && prompt.active(), "an invalid answer was taken");
+    rows = prompt.items("2.5");
+    check(rows.size() == 1 && rows[0].enabled && rows[0].title == "Use \"2.5\"", "2.5 did not enable the accept row");
+    const auto result = prompt.accept(picked("accept"), "2.5");
+    check(result && *result && f.undo.undo_label() == "Label", "the last answer did not run the operator");
+    check(std::get<std::string>(f.labelled.at("text")) == "hello" && std::get<double>(f.labelled.at("size")) == 2.5,
+        "the answers did not reach the operator");
+    check(!prompt.active() && prompt.items("x").empty(), "the prompt stayed active after the run");
+}
+
+void rows_and_texts_follow_the_type() {
+    Fixture f;
+    f.operators.add(OperatorDefinition{{"test.kinds", "Kinds", "Test"}, "Takes every promptable kind.",
+        {{"count", "How many.", ParameterType::Integer, true},
+            {"tint", "Which color.", ParameterType::Color, true},
+            {"shape", "Which shape.", ParameterType::String, true, std::nullopt, {"cube", "sphere"}},
+            {"note", "A note.", ParameterType::String, true},
+            {"size", "An optional size.", ParameterType::Real}}},
+        [&](const Document&, const OperatorParams& params, const ActionContext&) {
+            f.labelled = params;
+            return Change();
+        });
+    const Translate translate = [](std::string_view english) { return "~" + std::string(english); };
+    ParameterPrompt prompt(f.operators, &translate);
+    check(!prompt.active() && prompt.items("x").empty(), "an idle prompt offers rows");
+    check(prompt.begin("test.kinds", {}) && prompt.prompt().placeholder == "~How many.",
+        "the placeholder is not the translated description");
+    auto rows = prompt.items("1.5");
+    check(rows.size() == 1 && !rows[0].enabled && rows[0].disabled_reason == "~Type a whole number.",
+        "1.5 is a whole number");
+    rows = prompt.items("3");
+    check(rows[0].enabled && rows[0].title == "~Use \"3\"", "the accept row is not translated");
+    check(!prompt.accept(picked("accept"), "3"), "ran early");
+    rows = prompt.items("red");
+    check(!rows[0].enabled && rows[0].disabled_reason == "~Type a color such as #FF8000.", "red is a color");
+    check(!prompt.accept(picked("accept"), "#ff8000"), "ran early");
+    rows = prompt.items("");
+    check(rows.size() == 2 && rows[0].id == "cube" && rows[1].title == "sphere" && rows[0].enabled,
+        "a choice parameter does not offer its choices");
+    check(!prompt.accept(picked("cone"), "") && prompt.prompt().placeholder == "~Which shape.",
+        "an unknown choice was taken");
+    check(!prompt.accept(picked("sphere"), ""), "ran early");
+    rows = prompt.items(" ");
+    check(!rows[0].enabled && rows[0].disabled_reason == "~Type a value.", "a blank value was accepted");
+    const auto result = prompt.accept(picked("accept"), "hi");
+    check(result && *result, "the last answer did not run");
+    check(std::get<std::int64_t>(f.labelled.at("count")) == 3 &&
+        std::get<DocumentColor>(f.labelled.at("tint")) == DocumentColor{1, 128.0 / 255, 0, 1} &&
+        std::get<std::string>(f.labelled.at("shape")) == "sphere" &&
+        std::get<std::string>(f.labelled.at("note")) == "hi" && !f.labelled.count("size"),
+        "the answers did not reach the operator with their types");
+}
+
+void begin_refuses_what_it_cannot_ask() {
+    Fixture f;
+    ParameterPrompt prompt(f.operators);
+    check(!prompt.begin("test.unknown", {}) && !prompt.active(), "an unknown operator began");
+    check(!prompt.begin(delete_object_operator, {}), "an operator that needs nothing began");
+    check(!prompt.begin(set_transform_operator, item("cube-1")), "a Transform was asked for");
+    check(prompt.begin("test.label", {}) && !prompt.begin(add_object_operator, {}) && !prompt.active(),
+        "a failed begin kept the previous prompt");
+}
+
+// The run uses the context that begin() captured and reads the selection when the last answer is accepted.
+void the_selection_at_accept_is_used() {
+    Fixture f;
+    f.selection.select("cube-1");
+    ParameterPrompt prompt(f.operators);
+    check(prompt.begin(set_color_operator, item("cube-1")), "Set Color asks nothing");
+    f.selection.add("cube-2");
+    const auto result = prompt.accept(picked("accept"), "#FF0000");
+    check(result && *result && f.undo.undo_label() == "Set Color", "Set Color did not run");
+    const DocumentColor red{1, 0, 0, 1};
+    check(color_of(f.document, "cube-1") && *color_of(f.document, "cube-1") == red && color_of(f.document, "cube-2") &&
+        *color_of(f.document, "cube-2") == red, "the run did not color the selection as it was at accept");
+}
+
+void replace_cancels_the_prompt() {
+    Fixture f;
+    ParameterPrompt prompt(f.operators);
+    check(prompt.begin(rename_object_operator, item("cube-1")), "Rename Object asks nothing");
+    Document other;
+    Change change;
+    change.create("cube-1", cube_object_type, {{object_name_property, std::string("Other")}});
+    other.apply(change);
+    f.document.replace(std::move(other));
+    check(!prompt.active(), "a replace did not cancel the prompt");
+    check(!prompt.accept(picked("accept"), "Box") && !f.undo.can_undo(), "a cancelled prompt ran");
+    check(std::get<std::string>(*f.document.get("cube-1", object_name_property)) == "Other",
+        "the new document's cube-1 was renamed");
+}
+
+void exceptions_become_refusals() {
+    Fixture f;
+    f.operators.add(OperatorDefinition{{"test.throw", "Throw", "Test", "", "", {{"palette", 0, 0}}}, "Throws.",
+        {{"text", "The text.", ParameterType::String, true}}},
+        [](const Document&, const OperatorParams&, const ActionContext&) -> Change {
+            throw std::runtime_error("The disk is full");
+        });
+    ParameterPrompt prompt(f.operators);
+    check(prompt.begin("test.throw", {}), "Throw asks nothing");
+    std::optional<OperatorResult> result;
+    try {
+        result = prompt.accept(picked("accept"), "x");
+    } catch (const std::exception&) {
+        check(false, "an operator's exception escaped accept()");
+    }
+    check(result && !*result && result->reason == "The disk is full.", "the exception was not a refusal");
+    check(!prompt.active(), "the prompt stayed active after the exception");
+
+    // A listener that throws during the commit leaves the edit applied, which the refusal reports.
+    const auto token = f.document.subscribe([](const DocumentChange&) { throw std::logic_error("Listener failed"); });
+    check(prompt.begin("test.label", {}) && !prompt.accept(picked("accept"), "a"), "Label asks nothing");
+    try {
+        result = prompt.accept(picked("accept"), "1");
+    } catch (const std::exception&) {
+        check(false, "a listener's exception escaped accept()");
+    }
+    f.document.unsubscribe(token);
+    check(result && !*result && result->reason == "Listener failed.", "the listener's exception was not a refusal");
+
+    // invoke() is the palette's boundary for operators that need nothing, for disabled ones and for prompts.
+    f.operators.add({"test.boom", "Boom", "Test", "", "", {{"palette", 0, 1}}},
+        [](const Document&, const OperatorParams&, const ActionContext&) -> Change { throw 7; });
+    const auto boom = f.actions.capture_action("test.boom");
+    check(boom && !prompt.invoke(f.actions, *boom) && prompt.invoke(f.actions, *boom).reason == "The command failed.",
+        "an exception that is not std::exception escaped or was not reported");
+    const auto removal = f.actions.capture_action(delete_object_operator);
+    const auto refused = prompt.invoke(f.actions, *removal);
+    check(!refused && refused.reason == "Select an object to delete.",
+        "a disabled action was not refused with a reason");
+    f.operators.set_prompt([&](std::string_view id, const ActionContext& context) { prompt.begin(id, context); });
+    const auto rename = f.actions.capture_action(rename_object_operator, item("cube-1"));
+    check(rename && bool(prompt.invoke(f.actions, *rename)) && prompt.active(), "invoke did not start the prompt");
+    f.operators.remove(rename_object_operator);
+    check(!prompt.invoke(f.actions, *rename), "a stale target was not refused");
+    const auto result_after = prompt.accept(picked("accept"), "Box");
+    check(result_after && !*result_after && !result_after->reason.empty(),
+        "a removed operator did not refuse the prompt's run");
+    f.operators.set_prompt({});
+}
 
 class ProbeModule : public Module {
 public:
@@ -63,6 +292,14 @@ int main() {
             static_assert(!std::is_same_v<DocumentValue, PropertyValue>);
         }},
         {"modules_attach_detach_and_attach_again", attach_detach_and_attach_again},
+        {"cancel_on_the_second_question_runs_nothing", cancel_on_the_second_question_runs_nothing},
+        {"removed_target_is_refused", removed_target_is_refused},
+        {"invalid_text_disables_the_accept_row", invalid_text_disables_the_accept_row},
+        {"rows_and_texts_follow_the_type", rows_and_texts_follow_the_type},
+        {"begin_refuses_what_it_cannot_ask", begin_refuses_what_it_cannot_ask},
+        {"the_selection_at_accept_is_used", the_selection_at_accept_is_used},
+        {"replace_cancels_the_prompt", replace_cancels_the_prompt},
+        {"exceptions_become_refusals", exceptions_become_refusals},
         {"default_tick_requests_nothing", [] {
             Document document;
             UndoStack undo(document);

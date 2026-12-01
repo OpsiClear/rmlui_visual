@@ -1,0 +1,193 @@
+#include <rmlui_visual/parameter_prompt.hpp>
+#include <rmlui_visual/document.hpp>
+#include <rmlui_visual/property_panel.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <exception>
+#include <utility>
+#include <variant>
+
+namespace rmlui_visual {
+
+namespace {
+
+constexpr auto accept_item = "accept";
+
+OperatorResult refused(std::string reason) {
+    OperatorResult result;
+    result.reason = std::move(reason);
+    return result;
+}
+
+// Exception messages are fragments, while a refusal's reason is a full sentence. An empty message gives the
+// fallback.
+std::string sentence(std::string text, std::string fallback) {
+    if (text.empty()) return fallback;
+    if (text.back() != '.' && text.back() != '!' && text.back() != '?') text += '.';
+    return text;
+}
+
+std::optional<PropertyValue> validated(PropertyKind kind, std::string_view query) {
+    PropertyField field;
+    field.kind = kind;
+    auto validation = validate_property(field, query);
+    return std::move(validation.value);
+}
+
+}
+
+ParameterPrompt::ParameterPrompt(OperatorRegistry& operators, const Translate* translate)
+    : operators_(operators), translate_(translate) {
+    // The captured context names objects of the replaced document, so a replace ends the prompt.
+    subscription_ = operators_.document().subscribe([this](const DocumentChange& change) {
+        if (change.replaced) cancel();
+    });
+}
+
+ParameterPrompt::~ParameterPrompt() { operators_.document().unsubscribe(subscription_); }
+
+std::string ParameterPrompt::text(std::string_view english) const {
+    return translate_ && *translate_ ? (*translate_)(english) : std::string(english);
+}
+
+bool ParameterPrompt::begin(std::string_view id, const ActionContext& context) {
+    cancel();
+    const auto described = operators_.describe(id);
+    if (!described || !described->declared) return false;
+    std::vector<OperatorParameter> questions;
+    for (const auto& parameter : described->parameters) {
+        if (!parameter.required || parameter.initial) continue;
+        if (!is_promptable(parameter.type)) return false;
+        questions.push_back(parameter);
+    }
+    if (questions.empty()) return false;
+    id_ = std::string(id);
+    context_ = context;
+    questions_ = std::move(questions);
+    active_ = true;
+    ask();
+    return true;
+}
+
+bool ParameterPrompt::active() const { return active_; }
+
+void ParameterPrompt::ask() {
+    placeholder_ = text(questions_[current_].description);
+    empty_ = text("No matching choices.");
+}
+
+QuickPickPrompt ParameterPrompt::prompt() const { return {placeholder_, empty_}; }
+
+std::optional<DocumentValue> ParameterPrompt::value_of(std::string_view query, std::string& reason) const {
+    switch (questions_[current_].type) {
+    case ParameterType::String:
+        if (query.find_first_not_of(" \t\r\n") != std::string_view::npos) return DocumentValue(std::string(query));
+        reason = text("Type a value.");
+        return {};
+    case ParameterType::Integer:
+        if (const auto value = validated(PropertyKind::Integer, query)) return std::get<std::int64_t>(*value);
+        reason = text("Type a whole number.");
+        return {};
+    case ParameterType::Real:
+        if (const auto value = validated(PropertyKind::Real, query)) return std::get<double>(*value);
+        reason = text("Type a number.");
+        return {};
+    case ParameterType::Color: {
+        // The validated value is the normalized #RRGGBBAA text, which parse_color accepts.
+        const auto value = validated(PropertyKind::Color, query);
+        if (const auto color = value ? parse_color(std::get<std::string>(*value)) : std::nullopt) return *color;
+        reason = text("Type a color such as #FF8000.");
+        return {};
+    }
+    case ParameterType::Bool:
+    case ParameterType::Vec3:
+    case ParameterType::Transform:
+        break;
+    }
+    return {};
+}
+
+std::vector<CommandContribution> ParameterPrompt::items(std::string_view query) {
+    if (!active_) return {};
+    const auto& question = questions_[current_];
+    std::vector<CommandContribution> rows;
+    if (!question.choices.empty()) {
+        for (const auto& choice : question.choices) rows.push_back({choice, choice, {}, {}});
+        return rows;
+    }
+    reason_.clear();
+    const bool valid = value_of(query, reason_).has_value();
+    accept_title_ = text("Use") + " \"" + std::string(query) + "\"";
+    rows.push_back({accept_item, accept_title_, {}, {}, valid, {}, valid ? std::string_view() : reason_});
+    return rows;
+}
+
+std::optional<OperatorResult> ParameterPrompt::accept(const QuickPickResult& result, std::string_view query) {
+    if (!active_) return {};
+    if (result.dismissed()) {
+        cancel();
+        return {};
+    }
+    const auto& question = questions_[current_];
+    std::optional<DocumentValue> value;
+    if (!question.choices.empty()) {
+        if (std::find(question.choices.begin(), question.choices.end(), result.id) != question.choices.end())
+            value = result.id;
+    } else if (result.id == accept_item) {
+        std::string reason;
+        value = value_of(query, reason);
+    }
+    if (!value) return {};
+    answers_.insert_or_assign(question.name, std::move(*value));
+    if (++current_ < questions_.size()) {
+        ask();
+        return {};
+    }
+    const auto id = std::move(id_);
+    const auto context = std::move(context_);
+    const auto params = std::move(answers_);
+    // The prompt is over before the run, so a listener that replaces the document finds nothing to cancel.
+    cancel();
+    return guarded_run(id, params, context);
+}
+
+void ParameterPrompt::cancel() {
+    active_ = false;
+    id_.clear();
+    context_ = {};
+    questions_.clear();
+    current_ = 0;
+    answers_.clear();
+}
+
+OperatorResult ParameterPrompt::guarded_run(const std::string& id, const OperatorParams& params,
+        const ActionContext& context) {
+    try {
+        return operators_.run(id, params, context);
+    } catch (const std::exception& error) {
+        return refused(sentence(error.what(), text("The command failed.")));
+    } catch (...) {
+        return refused(text("The command failed."));
+    }
+}
+
+OperatorResult ParameterPrompt::invoke(const ActionRegistry& actions, const ActionTarget& target) {
+    try {
+        if (actions.invoke(target)) {
+            OperatorResult done;
+            done.done = true;
+            return done;
+        }
+    } catch (const std::exception& error) {
+        return refused(sentence(error.what(), text("The command failed.")));
+    } catch (...) {
+        return refused(text("The command failed."));
+    }
+    const auto shown = actions.present({target});
+    if (shown.empty() || shown.front().status.disabled_reason.empty())
+        return refused(text("The command is not available."));
+    return refused(shown.front().status.disabled_reason);
+}
+
+}

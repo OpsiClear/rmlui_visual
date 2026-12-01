@@ -344,7 +344,7 @@ void SceneModule::attach(ModuleContext& context) {
                 return document.contains(target_of(params, run)) ? ActionStatus() : disabled(text("Select an object."));
             },
             set_transform_merge_key);
-        add({rename_object_operator, text("Rename Object"), category},
+        add({rename_object_operator, text("Rename Object"), category, "", "", {{"palette", 1, 4}}},
             "Renames an object with the trimmed name, where an empty name changes nothing.",
             {parameter("object", "The object to rename; when omitted, the operator renames the context item.",
                 ParameterType::String),
@@ -385,7 +385,7 @@ void SceneModule::attach(ModuleContext& context) {
                 return parented(document, params, run, selection).empty() ? disabled(text(clear_parent_reason))
                                                                           : ActionStatus();
             });
-        add({set_color_operator, text("Set Color"), category},
+        add({set_color_operator, text("Set Color"), category, "", "", {{"palette", 1, 5}}},
             "Sets the color of objects as one undo step, where a child does not inherit its parent's color.",
             {parameter("object", "The object to color; when omitted, the operator colors the selected objects, or the "
                 "context item alone when that item is not selected.", ParameterType::String),
@@ -393,12 +393,11 @@ void SceneModule::attach(ModuleContext& context) {
             [&selection](const Document& document, const OperatorParams& params, const ActionContext& run) {
                 return set_color(document, params, run, selection);
             },
-            // A palette or menu has no color to pass, so only a run with one is enabled.
+            // The registry refuses a run without a color, and the palette polls without one before it asks for it.
             [&selection, text](const Document& document, const OperatorParams& params, const ActionContext& run) {
                 if (names_a_missing_object(document, params)) return disabled(text(missing_object_reason));
                 const auto* color = color_of(params);
-                if (!color) return disabled(text("Set Color needs a color."));
-                if (!finite(*color)) return disabled(text(non_finite_color_reason));
+                if (color && !finite(*color)) return disabled(text(non_finite_color_reason));
                 return targets(document, params, run, selection).empty() ? disabled(text("Select an object."))
                                                                          : ActionStatus();
             });

@@ -584,8 +584,12 @@ void set_color_on_the_selection_is_one_step() {
     f.selection.select("cube-2");
     f.selection.add("cube-1");
     const auto status = f.actions.status(set_color_operator);
-    check(!status.enabled && status.disabled_reason == "Set Color needs a color.",
+    check(!status.enabled && status.disabled_reason == "The parameter color is required.",
         "Set Color without a color is not disabled with its reason");
+    // Set Color and Rename Object are on the palette, where a prompt asks for the color or the name.
+    check(has_palette_placement(*f.actions.describe(set_color_operator)) &&
+        has_palette_placement(*f.actions.describe(rename_object_operator)),
+        "Set Color or Rename Object is not on the palette");
     check(bool(f.paint(red)) && f.color("cube-1") == red && f.color("cube-2") == red &&
         f.color("cube-3") == default_object_color, "Set Color did not color the selected parent and child alone");
     check(f.undo.undo_label() == "Set Color", "the undo step is not Set Color");
