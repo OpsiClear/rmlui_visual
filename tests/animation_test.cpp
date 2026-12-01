@@ -700,6 +700,22 @@ struct GrowingGroup {
     }
 };
 
+// One clip of n channels on cube-1's transform, each with a key and a component name of its own that no value has.
+Document distinct_components(int n) {
+    Document document;
+    Change change;
+    change.create("cube-1", "cube", {{"transform", Transform{}}}).create("sequence-1", sequence_type)
+            .create_child("sequence-1", "track-1", track_type).create_child("track-1", "clip-1", clip_type,
+            clip_at(0, 1000));
+    for (int i = 0; i < n; ++i) {
+        const auto channel = "channel-" + std::to_string(i);
+        change.create_child("clip-1", channel, channel_type, channel_of("cube-1", "w" + std::to_string(i)))
+                .create_child(channel, "key-" + std::to_string(i), key_type, key_at(0, 1));
+    }
+    document.apply(change);
+    return document;
+}
+
 // Whether the change sets a window property of a clip that the document holds, which is how a clip grows.
 bool grows_a_clip(const Document& document, const Change& change) {
     for (const auto& edit : change.edits())
@@ -2727,6 +2743,17 @@ int main() {
             Setup small(1000), large(8000);
             check(constant_cost([&] { return small.run(); }, [&] { return large.run(); }),
                     "creating or removing a key rebuilds more than its clip");
+        }},
+        {"distinct_component_names_index_linearly", [] {
+            // One property with n and 8n channels, each on a component name that no value has: a bound of 24.
+            const auto small = distinct_components(5000), large = distinct_components(40000);
+            const auto trial = [](const Document& document) {
+                return timed([] {}, [&document] {
+                    AnimationIndex index(document, "sequence-1");
+                    check(!index.animates("cube-1", "transform", "w1"), "a component that fits nothing animates");
+                });
+            };
+            check(linear_cost(trial(small), trial(large)), "indexing grows faster than the component names");
         }},
     });
 }

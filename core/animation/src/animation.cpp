@@ -1,12 +1,13 @@
 #include <rmlui_visual/animation.hpp>
 
+#include "animation_naming.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
 #include <map>
-#include <set>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -232,7 +233,6 @@ double bezier(double t0, double v0, double right_dt, double right_dv, double t1,
     return r * r * r * y0 + 3 * r * r * s * y1 + 3 * r * s * s * y2 + s * s * s * y3;
 }
 
-constexpr const char* name_property = "name";
 constexpr FrameRate default_rate{24, 1};
 constexpr std::int64_t default_frames = 240;
 
@@ -276,45 +276,6 @@ std::optional<Window> clip_window(const Document& document, const std::string& i
     const Window window{*start, *start + *duration, typed_or(document, id, offset_property, Time{})};
     if (!valid(window)) return {};
     return window;
-}
-
-// IDs of the form <type>-<N>, with N counted up from the document's size + 1 to the first free one, so an insert
-// costs one or two lookups however many objects there are. Each type keeps counting within one change.
-class IdMaker {
-    const Document& document_;
-    std::map<std::string, std::size_t, std::less<>> next_;
-
-public:
-    explicit IdMaker(const Document& document) : document_(document) {}
-    std::string make(std::string_view type) {
-        auto found = next_.find(type);
-        if (found == next_.end()) found = next_.emplace(std::string(type), document_.size() + 1).first;
-        for (auto& number = found->second;; ++number) {
-            auto id = std::string(type) + "-" + std::to_string(number);
-            if (!document_.contains(id)) {
-                ++number;
-                return id;
-            }
-        }
-    }
-};
-
-// "<label> N" for a new object of the type under the parent, or among the roots for an empty parent: N is one more than
-// the objects of the type there, stepped past a name one of them already has. A parent that the change creates is not
-// in the document yet and counts nothing.
-std::string fresh_name(const Document& document, const std::string& parent, const char* type, const char* label) {
-    std::set<std::string, std::less<>> names;
-    std::size_t count = 0;
-    if (parent.empty() || document.contains(parent))
-        for (const auto& id : parent.empty() ? document.roots() : document.children(parent)) {
-            if (document.type(id) != type) continue;
-            ++count;
-            if (const auto* name = typed<std::string>(document, id, name_property)) names.insert(*name);
-        }
-    for (auto number = count + 1;; ++number) {
-        auto name = std::string(label) + " " + std::to_string(number);
-        if (!names.count(name)) return name;
-    }
 }
 
 // The children of the parent with the type, in sibling order.
@@ -790,7 +751,7 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
     IdMaker ids(document);
     const auto create = [&](const std::string& parent, const char* type, Properties properties, const char* label) {
         auto id = ids.make(type);
-        if (label) properties.emplace(name_property, fresh_name(document, parent, type, label));
+        if (label) properties.emplace(animation_name_property, fresh_name(document, parent, type, label));
         if (parent.empty())
             change.create(id, type, std::move(properties));
         else

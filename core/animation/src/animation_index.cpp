@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -59,7 +60,8 @@ struct Track {
 struct Pair {
     std::string object, property;
     std::size_t users = 0;
-    // Each component with the number of its animating channels, so animates() needs no walk of the clips.
+    // Each component with the number of its animating channels, so animates() needs no walk of the clips. Only the
+    // addressable names count, so it holds at most 17 entries.
     std::vector<std::pair<std::string, std::size_t>> animated;
     // Each track that holds a channel of the pair, by position, with the number of those channels, so a read of the
     // pair walks only these tracks.
@@ -104,6 +106,15 @@ std::optional<Key> read_key(const Document& document, const std::string& id) {
     key.right_value = typed_or(document, id, right_value_property, 0.0);
     if (!std::isfinite(key.value) || !std::isfinite(key.left_value) || !std::isfinite(key.right_value)) return {};
     return key;
+}
+
+// Whether the component names a number in a value of some animatable type. A channel of any other name never writes,
+// so leaving it out of a pair's counts keeps them at the 17 names there are, however many names a file holds.
+bool addressable(std::string_view component) {
+    static const DocumentValue samples[] = {DocumentValue(0.0), DocumentValue(Vec3{}), DocumentValue(Transform{}),
+            DocumentValue(DocumentColor{})};
+    return std::any_of(std::begin(samples), std::end(samples),
+            [&](const DocumentValue& sample) { return bool(component_value(sample, component)); });
 }
 
 // Whether the change sets a property of a clip the document holds, which is how key_property() grows one.
@@ -242,7 +253,7 @@ struct AnimationIndex::Impl {
                     [](const Key& a, const Key& b) { return a.time < b.time; });
             channel.pair = acquire(channel.object, channel.property);
             ++pairs[channel.pair].tracks[clip.track];
-            const bool animating = !channel.keys.empty() && !tracks[clip.track].mute;
+            const bool animating = !channel.keys.empty() && !tracks[clip.track].mute && addressable(channel.component);
             if (animating) count_animating(channel, true);
             clip.records.push_back({member, animating});
             clip.by_pair.emplace_back(channel.pair, clip.channels.size());
