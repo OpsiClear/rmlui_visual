@@ -80,24 +80,6 @@ bool is_type(const Document& document, std::string_view id, const char* type) {
     return document.contains(id) && document.type(id) == type;
 }
 
-// The key as the evaluator takes it, or nothing when the index leaves it out.
-std::optional<Key> read_key(const Document& document, const std::string& id) {
-    const auto* time = typed<Time>(document, id, time_property);
-    const auto* value = typed<double>(document, id, value_property);
-    if (!time || !value || !within_time_limit(*time)) return {};
-    Key key;
-    key.time = *time;
-    key.value = *value;
-    if (const auto* name = typed<std::string>(document, id, interpolation_property))
-        key.interpolation = parse_interpolation(*name).value_or(Interpolation::Linear);
-    key.left_time = typed_or(document, id, left_time_property, Time{});
-    key.right_time = typed_or(document, id, right_time_property, Time{});
-    key.left_value = typed_or(document, id, left_value_property, 0.0);
-    key.right_value = typed_or(document, id, right_value_property, 0.0);
-    if (!std::isfinite(key.value) || !std::isfinite(key.left_value) || !std::isfinite(key.right_value)) return {};
-    return key;
-}
-
 // Whether the component names a number in a value of some animatable type. A channel of any other name never writes,
 // so leaving it out of a pair's counts keeps them at the 17 names there are, however many names a file holds.
 bool addressable(std::string_view component) {

@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,31 +25,6 @@ constexpr const char* overlapping = "Clips on one track cannot overlap.";
 
 AnimationEdit refuse(const char* reason) {
     return {Change(), reason};
-}
-
-// The animation types from the root down, each the schema's parent of the next.
-constexpr const char* levels[] = {sequence_type, track_type, clip_type, channel_type, key_type};
-constexpr std::size_t sequence_level = 0, track_level = 1, clip_level = 2;
-
-// The item's level in the schema, from 0 for a sequence to 4 for a key, when it and each of its ancestors have the
-// type the schema puts there and the sequence is a root; nothing for any other object.
-std::optional<std::size_t> level(const Document& document, std::string_view id) {
-    if (!document.contains(id)) return {};
-    std::size_t depth = 0;
-    while (depth < std::size(levels) && document.type(id) != levels[depth]) ++depth;
-    if (depth == std::size(levels)) return {};
-    auto at = id;
-    for (auto i = depth; i > 0; --i) {
-        at = document.parent(at);
-        if (at.empty() || document.type(at) != levels[i - 1]) return {};
-    }
-    if (!document.parent(at).empty()) return {};
-    return depth;
-}
-
-bool is_at(const Document& document, std::string_view id, std::size_t depth) {
-    const auto found = level(document, id);
-    return found && *found == depth;
 }
 
 // Both ends of [start, start + duration) and the duration within time_limit. The sum of two times within the limit
@@ -255,7 +229,7 @@ AnimationEdit split_clip(const Document& document, std::string_view clip, Time t
 AnimationEdit delete_items(const Document& document, const std::vector<std::string>& items) {
     if (items.empty()) return refuse("Select a key, clip or track.");
     for (const auto& item : items)
-        if (!level(document, item)) return refuse("The item does not exist.");
+        if (!schema_level(document, item)) return refuse("The item does not exist.");
     // The topmost items, each once: an item whose ancestor is listed goes with it. An item lies at most four levels
     // below its sequence, so the walk is short.
     const std::unordered_set<std::string_view> listed(items.begin(), items.end());

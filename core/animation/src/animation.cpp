@@ -234,30 +234,12 @@ double bezier(double t0, double v0, double right_dt, double right_dv, double t1,
     return r * r * r * y0 + 3 * r * r * s * y1 + 3 * r * s * s * y2 + s * s * s * y3;
 }
 
-const char* interpolation_name(Interpolation interpolation) {
-    switch (interpolation) {
-        case Interpolation::Constant: return "constant";
-        case Interpolation::Bezier: return "bezier";
-        case Interpolation::Linear: break;
-    }
-    return "linear";
-}
-
 // The children of the parent with the type, in sibling order.
 std::vector<std::string> children_of(const Document& document, const std::string& parent, const char* type) {
     std::vector<std::string> ids;
     for (const auto& id : document.children(parent))
         if (document.type(id) == type) ids.push_back(id);
     return ids;
-}
-
-// Whether the index reads the key: a time within time_limit and finite values.
-bool readable_key(const Document& document, const std::string& id) {
-    const auto* time = typed<Time>(document, id, time_property);
-    const auto* value = typed<double>(document, id, value_property);
-    return time && value && within_time_limit(*time) && std::isfinite(*value) &&
-            std::isfinite(typed_or(document, id, left_value_property, 0.0)) &&
-            std::isfinite(typed_or(document, id, right_value_property, 0.0));
 }
 
 // Whether the channel has a key the index reads, so that it writes wherever its clip is active.
@@ -346,19 +328,6 @@ struct Candidate {
     std::size_t track_position = 0;
     bool keyed = false;
 };
-
-// The channel's keys at the time that the index reads, whatever their values: a key with a non-finite handle value is
-// left out.
-std::vector<std::string> keys_at(const Document& document, const std::string& channel, Time time) {
-    std::vector<std::string> ids;
-    for (const auto& id : children_of(document, channel, key_type)) {
-        const auto* key_time = typed<Time>(document, id, time_property);
-        if (key_time && *key_time == time && std::isfinite(typed_or(document, id, left_value_property, 0.0)) &&
-                std::isfinite(typed_or(document, id, right_value_property, 0.0)))
-            ids.push_back(id);
-    }
-    return ids;
-}
 
 }
 
