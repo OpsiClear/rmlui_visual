@@ -842,6 +842,38 @@ void delete_takes_the_referrers_of_hidden_descendants() {
         "one undo did not restore everything");
 }
 
+// A scene object under a hidden parent would leave the Outliner, so Set Parent refuses a parent whose type or any
+// ancestor's type the registry hides, and its remembered poll follows the registry.
+void set_parent_refuses_a_hidden_parent() {
+    const Translate translate = [](std::string_view english) { return "x:" + std::string(english); };
+    ObjectTypes types;
+    Fixture f(true, &translate, true, &types);
+    add_a_sequence(f, types);
+    f.document.apply(Change().create("cube-3", cube_object_type));
+    const std::string hidden = "x:An object cannot go under a parent that the Outliner hides.";
+    for (const char* parent : {"track-1", "cube-2"}) {
+        check(f.operators.poll(set_parent_operator, {{"object", std::string("cube-1")},
+            {"parent", std::string(parent)}}).reason == hidden, "the poll took a hidden parent");
+        const auto refused = f.parent("cube-1", parent);
+        check(!refused && refused.reason == hidden, "Set Parent moved an object under a hidden parent");
+    }
+    check(f.document.roots() == Objects({"cube-1", "seq-1", "cube-3"}) && !f.undo.can_undo(),
+        "a refused Set Parent changed the document");
+    f.selection.replace({"cube-1", "cube-2"}, "cube-2");
+    const auto status = f.actions.status(set_parent_operator);
+    check(!status.enabled && status.disabled_reason == hidden, "Set Parent under a hidden primary is enabled");
+    types.remove("track");
+    check(f.actions.status(set_parent_operator).enabled, "the remembered poll missed the registry's change");
+    types.remove("sequence");
+    types.add("sequence", {"Sequence", false});
+    check(f.actions.status(set_parent_operator).disabled_reason == hidden,
+        "the remembered poll missed a hidden ancestor");
+    types.remove("sequence");
+    check(f.actions.invoke(set_parent_operator) && f.document.parent("cube-1") == "cube-2",
+        "Set Parent did not move cube-1 under the shown cube-2");
+    check(bool(f.parent("cube-3", "seq-1")), "Set Parent refused a shown parent");
+}
+
 }
 
 int main() {
@@ -885,5 +917,6 @@ int main() {
         {"operators_act_on_hidden_objects", operators_act_on_hidden_objects},
         {"deleting_an_animated_cube_undoes_whole", deleting_an_animated_cube_undoes_whole},
         {"delete_takes_the_referrers_of_hidden_descendants", delete_takes_the_referrers_of_hidden_descendants},
+        {"set_parent_refuses_a_hidden_parent", set_parent_refuses_a_hidden_parent},
     });
 }

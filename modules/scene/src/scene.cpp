@@ -22,6 +22,7 @@ constexpr auto delete_reason = "Select an object to delete.";
 constexpr auto set_parent_reason = "Select the children, then the parent last.";
 constexpr auto needs_parent_reason = "Set Parent needs a parent.";
 constexpr auto cycle_reason = "An object cannot become a child of its own descendant.";
+constexpr auto hidden_parent_reason = "An object cannot go under a parent that the Outliner hides.";
 constexpr auto unchanged_reason = "The objects are already under the parent.";
 constexpr auto clear_parent_reason = "Select an object that has a parent.";
 constexpr auto missing_object_reason = "The object does not exist.";
@@ -117,7 +118,7 @@ std::vector<std::string> deletions(const Document& document, const OperatorParam
 // What one operator's poll without parameters found, for the document revision, selection revision and context item
 // it found it at. A palette, menu or toolbar asks every frame, and equal revisions imply equal contents.
 struct PollMemo {
-    std::uint64_t document = 0, selection = 0;
+    std::uint64_t document = 0, selection = 0, types = 0;
     std::string item;
     // Whether the operator found nothing to act on.
     bool none = false;
@@ -126,17 +127,19 @@ struct PollMemo {
     bool valid = false;
 };
 
+// A poll that reads the object-type registry passes its revision as types.
 template <typename Compute>
 const PollMemo& remembered(PollMemo& memo, const Document& document, const Selection& selection,
-        const ActionContext& context, Compute compute) {
+        const ActionContext& context, Compute compute, std::uint64_t types = 0) {
     if (memo.valid && memo.document == document.revision() && memo.selection == selection.revision() &&
-            memo.item == context.item)
+            memo.types == types && memo.item == context.item)
         return memo;
     // A throw leaves the memo invalid rather than half computed.
     memo.valid = false;
     compute(memo);
     memo.document = document.revision();
     memo.selection = selection.revision();
+    memo.types = types;
     memo.item = context.item;
     memo.valid = true;
     return memo;
@@ -187,10 +190,20 @@ struct Parenting {
     std::string refusal;
 };
 
+// Whether the registry hides the object, through its own type or an ancestor's.
+bool hidden(const Document& document, const ObjectTypes* types, std::string_view object) {
+    if (!types) return false;
+    for (auto at = object; !at.empty(); at = document.parent(at))
+        if (!types->shown(document.type(at))) return true;
+    return false;
+}
+
 // Without parameters the selected objects other than the primary go under the primary, except those that already
 // are its descendants and those whose ancestor moves too. An "object" parameter moves that object, and a "parent"
-// parameter names the parent.
-Parenting parenting(const Document& document, const OperatorParams& params, const Selection& selection) {
+// parameter names the parent. A parent that the Outliner hides is refused, because its new children would leave the
+// Outliner with it.
+Parenting parenting(const Document& document, const OperatorParams& params, const Selection& selection,
+        const ObjectTypes* types) {
     Parenting plan;
     const auto* object = string_parameter(params, "object");
     const auto* parent = string_parameter(params, "parent");
@@ -216,6 +229,10 @@ Parenting parenting(const Document& document, const OperatorParams& params, cons
     const auto children = in_document_order(document, chosen);
     if (!document.contains(plan.parent) || children.empty()) {
         plan.refusal = set_parent_reason;
+        return plan;
+    }
+    if (hidden(document, types, plan.parent)) {
+        plan.refusal = hidden_parent_reason;
         return plan;
     }
     for (const auto& child : children) {
@@ -361,6 +378,7 @@ void SceneModule::attach(ModuleContext& context) {
     };
     auto& operators = context.operators;
     const auto& selection = context.selection;
+    const ObjectTypes* types = context.types;
     const auto category = text("Object");
     // What this attach registered, so a throw removes exactly that and leaves the module detached.
     std::vector<std::string> added_operators, added_actions;
@@ -425,22 +443,22 @@ void SceneModule::attach(ModuleContext& context) {
             {parameter("object", "The object to move; when omitted, the operator moves the selected objects other "
                 "than the parent, except those whose ancestor moves too.", ParameterType::String),
                 parameter("parent", "The new parent; when omitted, the selection's primary.", ParameterType::String)},
-            [&selection](const Document& document, const OperatorParams& params, const ActionContext&) {
+            [&selection, types](const Document& document, const OperatorParams& params, const ActionContext&) {
                 Change change;
-                const auto plan = parenting(document, params, selection);
+                const auto plan = parenting(document, params, selection, types);
                 if (!plan.refusal.empty()) return change;
                 for (const auto& child : plan.children) change.move(child, plan.parent);
                 return change;
             },
-            [&selection, text, memo = std::make_shared<PollMemo>()](const Document& document,
+            [&selection, types, text, memo = std::make_shared<PollMemo>()](const Document& document,
                     const OperatorParams& params, const ActionContext& run) {
                 if (!params.empty()) {
-                    const auto refusal = parenting(document, params, selection).refusal;
+                    const auto refusal = parenting(document, params, selection, types).refusal;
                     return refusal.empty() ? ActionStatus() : disabled(text(refusal));
                 }
                 const auto& refusal = remembered(*memo, document, selection, run, [&](PollMemo& fresh) {
-                    fresh.refusal = parenting(document, params, selection).refusal;
-                }).refusal;
+                    fresh.refusal = parenting(document, params, selection, types).refusal;
+                }, types ? types->revision() : 0).refusal;
                 return refusal.empty() ? ActionStatus() : disabled(text(refusal));
             });
         add({clear_parent_operator, text("Clear Parent"), category, "", "", {{"palette", 1, 3}}},
