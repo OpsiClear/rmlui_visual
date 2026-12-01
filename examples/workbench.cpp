@@ -1719,27 +1719,23 @@ struct MenuBarHost {
         return result;
     }
 
-    // Takes the frame's request and result, and places the open menu.
+    // Takes the frame's request, then the open menu's result, then opens the next menu and places it. Notes drains
+    // in the same order: the result closes a menu before the menu that replaces it opens.
     void present(const Rect& limits) {
-        if (auto next = workbench.take_menu_bar_request()) open(std::move(*next));
-        if (!request) return;
-        if (auto result = workbench.take_quick_pick_result()) {
+        auto next = workbench.take_menu_bar_request();
+        if (auto result = request ? workbench.take_quick_pick_result() : std::nullopt) {
             const auto chosen = std::find_if(menus.begin(), menus.end(), [&](const auto& menu) {
                 return request->surface == menu_bar_surface && menu.id == result->id;
             });
             if (chosen != menus.end()) {
-                open({chosen->id, chosen->surface, request->anchor, request->keyboard});
-            } else {
-                if (!result->dismissed() && actions.invoke(result->id)) invoked.push_back(result->id);
-                request.reset();
-                return;
+                if (!next) next = MenuBarRequest{chosen->id, chosen->surface, request->anchor, request->keyboard};
+            } else if (!result->dismissed() && actions.invoke(result->id)) {
+                invoked.push_back(result->id);
             }
         }
-        if (!workbench.quick_pick_open()) {
-            request.reset();
-            return;
-        }
-        workbench.place_view_menu(items(), request->anchor, limits);
+        if (next) open(std::move(*next));
+        if (!workbench.quick_pick_open()) request.reset();
+        if (request) workbench.place_view_menu(items(), request->anchor, limits);
     }
 };
 
@@ -2024,6 +2020,61 @@ void verify_menu_bar(GLFWwindow* window, const std::vector<unsigned char>& font)
         Rml::RemoveContext("menu-bar-content");
     }
 
+    // The focus Alt found survives a whole menu bar session, whatever order the host drains in: switching menus
+    // keeps it, and only leaving the bar returns it, once.
+    const auto picker_keys = [&](std::vector<QuickPickKey> pressed) {
+        QuickPickInput event;
+        event.pointer = {-1, -1};
+        event.keys = std::move(pressed);
+        workbench.input_quick_pick(event);
+        host.present(limits);
+    };
+    const auto bar_key = [&](CollectionNavigation navigation, bool enter, bool escape) {
+        Input event{-1, -1};
+        event.collection_navigation = navigation;
+        event.enter = enter;
+        event.escape = escape;
+        workbench.input(event);
+        host.present(limits);
+    };
+    const auto switch_session = [&](const char* returned) {
+        check(workbench.focus_menu_bar() && !workbench.take_menu_bar_return(), "Alt did not enter the menu bar");
+        bar_key(CollectionNavigation::Next, false, false);
+        check(host.request && host.request->menu == "file" && !workbench.take_menu_bar_return(),
+            "Down did not open the File menu");
+        picker_keys({QuickPickKey::Right});
+        check(host.request && host.request->menu == "edit" && workbench.quick_pick_open() &&
+            !workbench.take_menu_bar_return() && workbench.focused_control() != returned,
+            "Switching to the Edit menu left the menu bar");
+        picker_keys({QuickPickKey::Dismiss});
+        check(workbench.focused_control() == menu_bar_title("edit") && !workbench.take_menu_bar_return(),
+            "Escape in the Edit menu did not return to its title");
+        bar_key(CollectionNavigation::None, false, true);
+    };
+    check(workbench.focus_control("toggle-details"), "The toolbar control could not take focus");
+    switch_session("toggle-details");
+    check(workbench.focused_control() == "toggle-details" && !workbench.take_menu_bar_return(),
+        "Leaving the bar after switching menus did not return focus to the toolbar control");
+    workbench.clear_focus();
+    switch_session("");
+    check(workbench.focused_control().empty() && workbench.take_menu_bar_return() && !workbench.take_menu_bar_return(),
+        "Leaving the bar after switching menus did not return focus to the host once");
+    // A switch whose menu never opens ends the session after a frame.
+    check(workbench.focus_control("toggle-details") && workbench.focus_menu_bar(), "Alt did not enter the menu bar");
+    bar_key(CollectionNavigation::Next, false, false);
+    QuickPickInput switch_right;
+    switch_right.pointer = {-1, -1};
+    switch_right.keys = {QuickPickKey::Right};
+    workbench.input_quick_pick(switch_right);
+    check(workbench.take_quick_pick_result() && workbench.take_menu_bar_request(), "Right did not request Edit");
+    host.present(limits);
+    workbench.update(frame, states);
+    check(workbench.menu_bar_focused(), "A switch left the bar before its menu could open");
+    workbench.update(frame, states);
+    check(workbench.focused_control() == "toggle-details", "A switch whose menu never opened kept the menu bar");
+    workbench.place_title_bar(content, translate);
+    workbench.input({-1, -1});
+
     // narrow_title_bar_keeps_controls_clear
     auto narrow = frame;
     narrow.width = 360;
@@ -2091,6 +2142,31 @@ void verify_menu_bar(GLFWwindow* window, const std::vector<unsigned char>& font)
         "A menu chosen by keyboard in the collapsed menu does not start in keyboard mode");
     workbench.close_quick_pick();
     host.present(limits);
+    // Choosing a menu in the collapsed menu keeps the focus Alt found until the bar is left.
+    const auto collapsed_session = [&](const char* returned) {
+        check(workbench.focus_menu_bar() && workbench.focused_control() == application_menu_id,
+            "Alt did not focus the collapsed title");
+        bar_key(CollectionNavigation::None, true, false);
+        check(host.request && host.request->menu.empty() && !workbench.take_menu_bar_return(),
+            "Enter did not open the collapsed menu");
+        picker_keys({QuickPickKey::Down, QuickPickKey::Accept});
+        check(host.request && host.request->menu == "edit" && workbench.quick_pick_open() &&
+            !workbench.take_menu_bar_return() && workbench.focused_control() != returned,
+            "Choosing Edit in the collapsed menu left the menu bar");
+        picker_keys({QuickPickKey::Dismiss});
+        check(workbench.focused_control() == application_menu_id && !workbench.take_menu_bar_return(),
+            "Escape in the chosen menu did not return to the collapsed title");
+        bar_key(CollectionNavigation::None, false, true);
+    };
+    check(workbench.focus_control("toggle-details"), "The toolbar control could not take focus");
+    collapsed_session("toggle-details");
+    check(workbench.focused_control() == "toggle-details" && !workbench.take_menu_bar_return(),
+        "Leaving the collapsed bar did not return focus to the toolbar control");
+    workbench.clear_focus();
+    collapsed_session("");
+    check(workbench.focused_control().empty() && workbench.take_menu_bar_return() && !workbench.take_menu_bar_return(),
+        "Leaving the collapsed bar did not return focus to the host once");
+    workbench.input({-1, -1});
 
     // Menu IDs are checked before anything changes, and a reload keeps the titles.
     workbench.update(frame, states);

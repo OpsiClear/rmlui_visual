@@ -178,6 +178,12 @@ on the others. Keep utility actions such as Settings at the bottom.
   shown. A menu opened with `open_quick_pick()` never takes this behavior.
   `open_menu_bar_menu()` returns false and opens nothing for a request whose
   menu or surface the bar no longer has.
+- Drain the request and the open menu's `take_quick_pick_result()` in either
+  order. A switch to another menu and a menu chosen in the collapsed menu
+  hand the session on: closing the old menu keeps the bar focused and the
+  focus to return. Open the next menu in the same frame or the next one; a
+  handoff that is not opened by then, or whose menu cannot open, ends the
+  session.
 - When the titles would leave the command center less than its minimum
   width, they collapse into one `$(menu)` title, `application_menu_id`. Its
   request has an empty `menu` and the surface `menu_bar_surface`. List the
