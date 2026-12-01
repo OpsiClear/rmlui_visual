@@ -727,6 +727,15 @@ void check_evaluated_properties(Studio& studio) {
     location_x->GetSelection(&start, &end, nullptr);
     check(showing("20") && context.GetFocusElement() == location_x && start == 1 && end == 1,
         "Evaluated: a focused field without an edit did not follow the time with its focus and caret");
+    // A selected range, here the whole text as select-all leaves it, survives a time change too.
+    location_x->Select();
+    x = 125;
+    view.set_time(Time{125});
+    draw(studio);
+    location_x->GetSelection(&start, &end, nullptr);
+    check(showing("125") && context.GetFocusElement() == location_x && start == 0 && end == 3,
+        "Evaluated: a focused field without an edit lost its selected range when it followed the time");
+    location_x->SetSelectionRange(1, 1);
 
     location_x->SetValue("8");
     x = 30;

@@ -5,7 +5,9 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
 #include <utility>
@@ -160,7 +162,22 @@ void InspectorModule::PropertiesPane::refresh_values() {
         // A focused control with an edit keeps it. Without one it follows the values, as after an undo or a time
         // change, and keeps its focus and caret.
         if (!found || (found == focused && found->GetValue() != shown_[control.id])) continue;
+        auto* input = found == focused ? dynamic_cast<Rml::ElementFormControlInput*>(found) : nullptr;
+        if (!input) {
+            show(*found, control.id, control.draft, control.placeholder);
+            continue;
+        }
+        int start = 0, end = 0;
+        input->GetSelection(&start, &end, nullptr);
+        const auto before = input->GetValue();
         show(*found, control.id, control.draft, control.placeholder);
+        const auto after = input->GetValue();
+        if (after == before) continue;
+        // A selection of the whole text, as select-all leaves it, stays whole. Another range or the caret stays put.
+        const auto length = static_cast<int>(Rml::StringUtilities::LengthUTF8(before));
+        const auto now = static_cast<int>(Rml::StringUtilities::LengthUTF8(after));
+        if (length > 0 && start == 0 && end == length) input->SetSelectionRange(0, now);
+        else input->SetSelectionRange(std::min(start, now), std::min(end, now));
     }
     const auto color = swatch_of(shown_fields);
     if (color != swatch_) show_swatch(color);

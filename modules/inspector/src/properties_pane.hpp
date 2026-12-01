@@ -23,8 +23,8 @@ namespace rmlui_visual {
 // after it was typed. Controls show the values of the context's view, or of the module's fallback view, and follow
 // them in place when the view or its revision moves, as when the time changes, without building the form again. A
 // focused control that holds an edit keeps the user's text; a focused control without one follows the values and
-// keeps its focus and caret. A replaced document can reuse the IDs, so the form is built again at once, and its drafts
-// are dropped without a commit.
+// keeps its focus, its caret and its selected range, where a selection of the whole text stays whole. A replaced
+// document can reuse the IDs, so the form is built again at once, and its drafts are dropped without a commit.
 class InspectorModule::PropertiesPane final : private Rml::EventListener {
     ModuleContext& context_;
     std::unique_ptr<EvaluatedView>& fallback_;
