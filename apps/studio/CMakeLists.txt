@@ -5,6 +5,9 @@ add_executable(rmlui_visual_studio
 # Beside the example, so that build-dawn/Release/rmlui_visual_studio runs from the repository root.
 set_target_properties(rmlui_visual_studio PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
 target_compile_features(rmlui_visual_studio PRIVATE cxx_std_17)
+# The --check mode opens and saves back the project fixtures.
+target_compile_definitions(rmlui_visual_studio PRIVATE
+  "RMLUI_VISUAL_PROJECT_FIXTURES=\"${PROJECT_SOURCE_DIR}/tests/project_fixtures\"")
 target_link_libraries(rmlui_visual_studio PRIVATE rmlui_visual::viewport rmlui_visual::inspector rmlui_visual::scene
   rmlui_visual::gpu_dawn rmlui_visual::jobs rmlui_visual::project glfw RmlUi::Core)
 if(MSVC)
