@@ -402,4 +402,4 @@ approval.
 
 ## Next step
 
-The implementation plan for F0. The canvas spike runs before the F1 plan.
+F0 is complete (see its plan). The canvas text spike runs next, then the F1 plan.

@@ -72,7 +72,8 @@ These components load without finding OpenGL. The `operators` target
 part of the installed package yet. Neither are the `project`, `module`,
 `scene`, `inspector` and `viewport` targets, which
 `RMLUI_VISUAL_BUILD_MODULES` builds (see
-[Dawn renderer and modules](#dawn-renderer-and-modules)). Use
+[Documents, operators and project files](#documents-operators-and-project-files)
+and [Dawn renderer and modules](#dawn-renderer-and-modules)). Use
 `RMLUI_VISUAL_BUILD_WORKBENCH=OFF` to build an installation containing only
 the headless `model` and `jobs` components. It configures without fetching
 anything.
@@ -156,12 +157,15 @@ on the others. Keep utility actions such as Settings at the bottom.
   document to the other group. `workbench_editor_columns()` gives both bodies
   their bounds. Mount each `editor_tab_header()` with a unique name, dispatch
   its close and select commands, and use `take_editor_tab_gestures()` for drag
-  and context actions. A tab's close button is a `$(close)` icon or a dirty
-  tab's dot. A pinned tab's close button shows a `$(push_pin)` icon until the
-  pointer is over it, then its `$(close)` icon, and it still closes the tab.
-  The strip's overflow is `$(more_horiz)`. Hosts retain their document state
-  and can validate a saved group snapshot with `restore()`. Notes
-  demonstrates the same actions on two drafts with matching titles.
+  and context actions. A host that lets `WorkbenchController` present its editor
+  views calls `place_editors()` instead (see
+  [Editor-area views](#editor-area-views)), and the controller's `dispatch()`
+  then takes those gestures. A tab's close button is a `$(close)` icon or a dirty tab's
+  dot. A pinned tab's close button shows a `$(push_pin)` icon until the pointer
+  is over it, then its `$(close)` icon, and it still closes the tab. The strip's
+  overflow is `$(more_horiz)`. Hosts retain their document state and can
+  validate a saved group snapshot with `restore()`. Notes demonstrates the same
+  actions on two drafts with matching titles.
 - Pass the editor's actions to `editor_tab_header()` as `Command` items with
   an icon glyph such as `$(add)` and a title. They follow the overflow at the
   strip's end as 22 px icon buttons, 4 px apart, with the strip's line under
@@ -645,6 +649,297 @@ sheet, for example with `Rml::Factory::InstanceStyleSheetString()` and
   well as on `palette`. A host that builds its Edit menu from that surface and
   also lists them by hand shows them twice.
 
+## Documents, operators and project files
+
+The `operators` target holds the data that modules edit, and the `jobs` target
+runs work off the UI thread. Both are headless and build in every
+configuration. The `project` target reads and writes documents as files and
+builds with `RMLUI_VISUAL_BUILD_MODULES`. The modules in
+[Dawn renderer and modules](#dawn-renderer-and-modules) edit documents
+through these targets.
+
+### Documents and operators
+
+A `Document` from `rmlui_visual/document.hpp` holds objects. Each has an ID, a
+type, typed properties, an optional parent and ordered children. `objects()`
+lists every ID in pre-order, roots first in their order, and `parent()`,
+`children()`, `roots()` and `is_ancestor()` read the hierarchy. A property
+value is a `DocumentValue`: `bool`, `std::int64_t`, `double`, `std::string`,
+`Vec3`, `Transform` or `DocumentColor`. `DocumentColor` is straight-alpha RGBA
+with channels nominally from 0 to 1, and a value outside that range is kept as
+it is. `parse_color()` reads `#RRGGBB` or `#RRGGBBAA`, and `format_color()`
+writes upper-case `#RRGGBBAA`, clamping each channel.
+
+A `Change` lists edits: `create()`, `create_child()`, `remove()`, `set()`,
+`unset()` and `move()`. `remove()` takes the object's descendants with it. A
+`move()` position is the object's final index among its new siblings, counted
+with the object taken out. `Document::apply()` validates every edit before
+changing anything, so a refused change throws `std::invalid_argument` and
+leaves the document untouched, and it returns the `Change` that reverses it.
+One undo of a removal restores the subtree with its properties and sibling
+positions. `apply()` refuses an edit that would place an object deeper than
+`document_max_depth`, 256 levels with a root at depth 1, so every document can
+be saved. Its cost follows what the change touches, not the document's size.
+
+`subscribe()` registers a listener, which a module holding the read-only
+document may do. It receives a `DocumentChange`: `changes` lists each touched
+object once, in first-touch order, with the properties set or unset on it and
+whether it was `created`, `removed` or `moved`, and `revision` is the
+document's revision after the change. A set to the stored value and an unset
+of an absent property touch nothing. `revision()` increases on every apply
+that touched something. A listener must not call `apply()` or `replace()` on
+the document that notifies it; both throw `std::logic_error` then. Every
+listener runs even when one throws, and the first exception then reaches the
+caller, whose change has already been made.
+
+`Document::replace()` is the one change that bypasses operators, for New and
+Open. It takes another document's objects, keeps this document's listeners,
+raises the revision past both documents' revisions, and notifies with
+`DocumentChange::replaced` set and empty object lists. A document can be
+copied, which copies its objects and revision but not its listeners, and
+moved, but it has no assignment, so `replace()` is the one way to swap an
+observed document's content. Do not move from a document that has listeners;
+`listener_count()` tells whether it has any.
+
+`UndoStack` subscribes to its document. Construct it right after the
+document, so it is notified before other listeners. A `replace()` drops every
+step and any open group, and the replaced content becomes the saved state.
+`state()` identifies the document state at the cursor, and a commit that
+changes the document, one that merges into a step included, gives a new
+state. Take `state()` when a save copies the document and pass it to
+`mark_saved()` when the save completes, so edits made while it ran stay
+unsaved. `modified()` is true while the state differs from the saved one. When
+a listener throws during a commit, undo or redo, the change stays in the
+document, the stack drops every step, the document stays modified until the
+next save, and the exception reaches the caller. `clear()` drops every step
+and any open group and keeps `modified()` as it was, so a Clear Undo History
+command never makes unsaved work read as saved; only a `replace()` marks the
+document saved. `clear_count()` counts the clears, those of a `replace()` and
+of a throwing listener included, so a guard can tell whether a run dropped the
+steps.
+
+Every document edit goes through an operator in `OperatorRegistry`, and every
+operator is also an action, so the palette, menus and shortcuts reach it.
+
+### Running operators
+
+Construct the document first, then its `UndoStack`, then the
+`OperatorRegistry` with `OperatorRegistry(Document&, UndoStack&,
+ActionRegistry&)`. The registry adds `edit.undo` and `edit.redo` to the action
+registry, and its destructor removes them with every operator, so destroy it
+before the other three. `document()` and `undo()` return the document and the
+stack it was given, for observers such as a guard that must notice a clear.
+
+An operator is up to three functions:
+- `Execute`, `Change(const Document&, const OperatorParams&, const
+  ActionContext&)`, returns the change to make. It reads the document and does
+  not apply the change: `run()` commits it through the `UndoStack`, which
+  applies it and records its inverse.
+- `Poll`, `ActionStatus(const Document&, const OperatorParams&, const
+  ActionContext&)`, is optional. It says whether the operator can run, with a
+  full-sentence `disabled_reason` when it cannot. It gets the parameters with
+  the initial values filled in, and an action's status calls it without the
+  other parameters, so it must not assume that a parameter is present.
+- `MergeKey`, `std::string(const OperatorParams&, const ActionContext&)`, is
+  optional. Consecutive commits with the same non-empty key merge into one
+  undo step, as the events of a drag do. A merged or grouped step costs time
+  and memory in proportion to the objects and properties it touches.
+
+`OperatorParams` maps parameter names to `DocumentValue`s. Pass text as
+`std::string`, not as a string literal, which would become a `bool`.
+
+```cpp
+Document document;
+UndoStack undo(document);
+ActionRegistry actions;
+OperatorRegistry operators(document, undo, actions);
+
+operators.add(OperatorDefinition{{"object.resize", "Resize Object", "Object"}, "Sets the size of an object.",
+        {{"object", "The object to resize.", ParameterType::String, true},
+            {"size", "The new edge length.", ParameterType::Real, false, DocumentValue(1.0)}}},
+    [](const Document&, const OperatorParams& params, const ActionContext&) {
+        Change change;
+        change.set(std::get<std::string>(params.at("object")), "size", params.at("size"));
+        return change;
+    },
+    [](const Document& document, const OperatorParams& params, const ActionContext&) {
+        ActionStatus status;
+        const auto object = params.find("object");
+        if (object != params.end() && !document.contains(std::get<std::string>(object->second))) {
+            status.enabled = false;
+            status.disabled_reason = "The object does not exist.";
+        }
+        return status;
+    });
+
+const auto result = operators.run("object.resize", {{"object", std::string("cube-1")}, {"size", 2.0}});
+if (!result) std::cerr << result.reason << '\n';
+```
+
+Add an operator with an `OperatorDefinition`: its `ActionDefinition`, a
+one-sentence description and its `OperatorParameter`s. A parameter has a name,
+a one-sentence description, a `ParameterType` (`Bool`, `Integer`, `Real`,
+`String`, `Vec3`, `Transform` or `Color`, one per `DocumentValue`
+alternative), whether it is required, an optional initial value for an
+optional parameter, and, for a String, the choices it allows. `add()` throws
+`std::invalid_argument` for a bad declaration. An `ActionDefinition` alone
+adds an undeclared operator, whose runs pass their parameters through
+unchecked. `describe()` returns an operator's `OperatorDescription`, with
+`declared` false for an undeclared one, and `list()` returns the declared
+operators sorted by ID, so tools built from the list always have a schema.
+`is_promptable()` tells which parameter types a prompt can ask for: String,
+Integer, Real and Color.
+
+`run()` returns an `OperatorResult`, which converts to `bool` like
+`PropertyValidation`. It holds `done`, a full-sentence `reason` when the run
+was refused, the `created` IDs in edit order, and `error`, the message of an
+exception that was turned into the refusal, for the host's log. `run()` fills
+omitted parameters with their initial values, then refuses an unknown
+operator, parameters that break the declaration and a disabled poll, with the
+reason. A change that alters nothing succeeds without an undo step. An
+exception from `Execute` reaches the caller and leaves the document and the
+undo stack unchanged. A poll is a query, so its exceptions are caught: the
+action is disabled with "The operator is not available.", and `run()` and
+`poll()` refuse with that reason and the exception's message in `error`. The
+action's status, which hosts ask for every frame, carries no message, so log
+`error` from a run or an explicit `poll()` only. `poll()` answers as `run()`
+would without running. An `OperatorGroup` makes the runs made during its
+lifetime one undo step, and ends the group even when a run throws.
+`begin_group()` and `end_group()` forward to the `UndoStack` for a module that
+holds only the registry.
+
+### Background jobs
+
+`JobSystem` from `rmlui_visual/jobs.hpp` runs work on worker threads, one
+fewer than the hardware threads and at least one, unless the constructor gets
+a count. `submit<T>(work, on_complete)` takes a work function
+`T(JobProgress&)`, which runs on a worker, and a completion
+`void(JobResult<T>)`, which runs on the thread that calls `drain()`. Call
+`drain()` once per frame on the UI thread. A `JobResult<T>` holds the `value`
+when the work returned, the exception's message in `error` when it threw, and
+`cancelled` when the job was cancelled before its completion ran. The work
+never touches the document, RmlUi or the GPU: hand it copies, and apply its
+result in the completion. `JobProgress::report()` publishes a fraction and a
+phase, and long work stops when `cancelled()` turns true. The `JobHandle` that
+`submit()` returns gives `status()`, `cancel()`, `finished()` and `wait()`,
+which waits for the work but not for its completion. The destructor cancels
+every job, joins the workers and runs no pending completion. A host that waits
+for events sets a wake callback (see
+[Embed in an application](#embed-in-an-application)).
+
+Save a document by copying it and taking `state()` on the UI thread. The
+work saves the copy, and the completion marks that state saved, unless the
+document was replaced meanwhile, which `clear_count()` shows.
+
+```cpp
+auto copy = std::make_shared<const Document>(document);
+const auto state = undo.state(), clears = undo.clear_count();
+jobs.submit<bool>([copy, path](JobProgress&) {
+    save_project(*copy, path);
+    return true;
+}, [&undo, state, clears](JobResult<bool> result) {
+    if (result.value && undo.clear_count() == clears) undo.mark_saved(state);
+    else if (!result.cancelled) show_error(result.error);
+});
+```
+
+Load a document in the work and replace the open one in the completion, unless
+the document changed while the file loaded. Report that instead of losing the
+change.
+
+```cpp
+const auto state = undo.state(), clears = undo.clear_count();
+jobs.submit<Document>([path](JobProgress&) { return load_project(path); },
+    [&document, &undo, state, clears](JobResult<Document> result) {
+        if (result.cancelled) return;
+        if (!result.value) return show_error(result.error);
+        if (undo.state() != state || undo.clear_count() != clears)
+            return show_error("The document changed while the file was loading.");
+        document.replace(std::move(*result.value));
+    });
+```
+
+### Project files
+
+The `project` target reads and writes a `Document` as versioned JSON. It
+builds with `RMLUI_VISUAL_BUILD_MODULES` and uses the JSON library privately,
+so the headless build still fetches nothing.
+
+`write_project()` returns the document as project JSON, and the same document
+always gives the same bytes. `read_project()` builds a new document from it.
+`save_project()` writes a temporary file beside the path, named after the
+path with the process ID, a serial number and `.tmp`, flushes it to the disk
+and moves it over the path, so the path holds the old file or all of the new
+one. A failed save removes the temporary file. `load_project()` reads a file
+and calls `read_project()`. Use `project_extension`, `.rvis-project`, for the
+file name.
+
+A file is one JSON object with `format` (`rmlui-visual-project`), `version`
+and `objects`. Each object has `id`, `type`, `properties` and `children`, and
+array order is sibling order. Properties are sorted by name. Each value is an
+object with one key, its tag: `bool`, `int`, `double`, `string`, `vec3`
+(`[x, y, z]`), `transform` (`translation`, `rotation_degrees` and `scale`) or
+`color`. A color is four exact doubles, `[r, g, b, a]`, so it reads back
+unchanged, a channel outside 0 to 1 included. A document with one named and
+colored object writes these bytes:
+
+```json
+{
+  "format": "rmlui-visual-project",
+  "version": 1,
+  "objects": [
+    {
+      "id": "cube-1",
+      "type": "cube",
+      "properties": {
+        "color": {
+          "color": [
+            0.78,
+            0.78,
+            0.78,
+            1.0
+          ]
+        },
+        "name": {
+          "string": "Cube 1"
+        }
+      },
+      "children": []
+    }
+  ]
+}
+```
+
+Reading is strict, so a load and a save never lose data. An unknown key or
+tag, a wrong JSON type, a duplicate key or a duplicate object ID fails the
+whole read, and nothing is built. Every failure throws `std::runtime_error`
+with a short message:
+- `Damaged project file at byte <offset>`, or `Damaged project file` and
+  `Damaged project file: number out of range`, for text that is not valid
+  JSON;
+- `Not a project file`, for another JSON document;
+- `Unsupported project version: <version>`, for a version below 1 or one that
+  is not a whole number, and `Unsupported project version: none`, for a file
+  without one;
+- `The project needs a newer version: <version>`, for a file a later release
+  wrote;
+- `Unknown project key: <key>`, `Duplicate project key: <key>`,
+  `Unknown value tag: <tag>`, `Invalid value for property: <id>.<name>` and
+  `Invalid project object: <id>`, for content that breaks the format, and
+  `Duplicate object ID: <id>`;
+- `Project hierarchy too deep: <id>`, beyond `project_max_depth`, which equals
+  `document_max_depth`;
+- `Cannot save a non-finite number: <id>.<name>` and
+  `Cannot save text that is not UTF-8: <where>`, from a save, because JSON
+  cannot hold them;
+- `Cannot write the project file: <path> (<reason>)` and
+  `Cannot read the project file: <path>`, for I/O failures.
+
+`project_version` is the version this build writes, now 1. Each later format
+change raises it and adds a step that rewrites the previous version's JSON
+before it is read, so every older file still loads. Version 1 is the first, so
+there is no step yet.
+
 ## Dawn renderer and modules
 
 The workbench can also draw with Dawn, the WebGPU implementation in the
@@ -738,158 +1033,6 @@ loses its shadow, and it also loses its own background and border, which
 RmlUi draws into the shadow's layer. The workbench's own stylesheets use none
 of these.
 
-### Documents and operators
-
-The `operators` target holds the data that modules edit. It builds in every
-configuration and is headless.
-
-A `Document` from `rmlui_visual/document.hpp` holds objects. Each has an ID, a
-type, typed properties, an optional parent and ordered children. `objects()`
-lists every ID in pre-order, roots first in their order, and `parent()`,
-`children()`, `roots()` and `is_ancestor()` read the hierarchy. A property
-value is a `DocumentValue`: `bool`, `std::int64_t`, `double`, `std::string`,
-`Vec3`, `Transform` or `DocumentColor`. `DocumentColor` is straight-alpha RGBA
-with channels nominally from 0 to 1, and a value outside that range is kept as
-it is. `parse_color()` reads `#RRGGBB` or `#RRGGBBAA`, and `format_color()`
-writes upper-case `#RRGGBBAA`, clamping each channel.
-
-A `Change` lists edits: `create()`, `create_child()`, `remove()`, `set()`,
-`unset()` and `move()`. `remove()` takes the object's descendants with it. A
-`move()` position is the object's final index among its new siblings, counted
-with the object taken out. `Document::apply()` validates every edit before
-changing anything, so a refused change throws `std::invalid_argument` and
-leaves the document untouched, and it returns the `Change` that reverses it.
-One undo of a removal restores the subtree with its properties and sibling
-positions. `apply()` refuses an edit that would place an object deeper than
-`document_max_depth`, 256 levels with a root at depth 1, so every document can
-be saved. Its cost follows what the change touches, not the document's size.
-
-`subscribe()` registers a listener, which a module holding the read-only
-document may do. It receives a `DocumentChange`: `changes` lists each touched
-object once, in first-touch order, with the properties set or unset on it and
-whether it was `created`, `removed` or `moved`, and `revision` is the
-document's revision after the change. A set to the stored value and an unset
-of an absent property touch nothing. `revision()` increases on every apply
-that touched something. A listener must not call `apply()` or `replace()` on
-the document that notifies it; both throw `std::logic_error` then. Every
-listener runs even when one throws, and the first exception then reaches the
-caller, whose change has already been made.
-
-`Document::replace()` is the one change that bypasses operators, for New and
-Open. It takes another document's objects, keeps this document's listeners,
-raises the revision past both documents' revisions, and notifies with
-`DocumentChange::replaced` set and empty object lists. A document can be
-copied, which copies its objects and revision but not its listeners, and
-moved, but it has no assignment, so `replace()` is the one way to swap an
-observed document's content. Do not move from a document that has listeners;
-`listener_count()` tells whether it has any.
-
-`UndoStack` subscribes to its document. Construct it right after the
-document, so it is notified before other listeners. A `replace()` drops every
-step and any open group, and the replaced content becomes the saved state.
-`state()` identifies the document state at the cursor, and a commit that
-changes the document, one that merges into a step included, gives a new
-state. Take `state()` when a save copies the document and pass it to
-`mark_saved()` when the save completes, so edits made while it ran stay
-unsaved. `modified()` is true while the state differs from the saved one. When
-a listener throws during a commit, undo or redo, the change stays in the
-document, the stack drops every step, the document stays modified until the
-next save, and the exception reaches the caller.
-
-Every document edit goes through an operator in `OperatorRegistry`, and every
-operator is also an action, so the palette, menus and shortcuts reach it. Add
-an operator with an `OperatorDefinition`: its `ActionDefinition`, a
-one-sentence description and its `OperatorParameter`s. A parameter has a name,
-a one-sentence description, a `ParameterType` (`Bool`, `Integer`, `Real`,
-`String`, `Vec3`, `Transform` or `Color`, one per `DocumentValue`
-alternative), whether it is required, an optional initial value for an
-optional parameter, and, for a String, the choices it allows. `add()` throws
-`std::invalid_argument` for a bad declaration. `describe()` returns an
-operator's `OperatorDescription` and `list()` returns them all, sorted by ID.
-
-`run()` returns an `OperatorResult`, which converts to `bool` like
-`PropertyValidation`. It holds `done`, a full-sentence `reason` when the run
-was refused, the `created` IDs in edit order, and `error`, which
-`run_guarded()` fills. `run()` fills omitted parameters with their initial
-values, then refuses an unknown operator, parameters that break the
-declaration and a disabled poll, with the reason. A change that alters
-nothing succeeds without an undo step. An exception from the operator reaches
-the caller and leaves the document and the undo stack unchanged. `poll()`
-answers as `run()` would without running. An `OperatorGroup` makes the runs
-made during its lifetime one undo step, and ends the group even when a run
-throws. `begin_group()` and `end_group()` forward to the `UndoStack` for a
-module that holds only the registry.
-
-### Project files
-
-The `project` target reads and writes a `Document` as versioned JSON. It
-builds with `RMLUI_VISUAL_BUILD_MODULES` and uses the JSON library privately,
-so the headless build still fetches nothing.
-
-`write_project()` returns the document as project JSON, and the same document
-always gives the same bytes. `read_project()` builds a new document from it.
-`save_project()` writes a temporary file beside the path, named after the
-path with the process ID, a serial number and `.tmp`, flushes it to the disk
-and moves it over the path, so the path holds the old file or all of the new
-one. A failed save removes the temporary file. `load_project()` reads a file
-and calls `read_project()`. Use `project_extension`, `.rvis-project`, for the
-file name.
-
-A file is one JSON object with `format` (`rmlui-visual-project`), `version`
-and `objects`. Each object has `id`, `type`, `properties` and `children`, and
-array order is sibling order. Properties are sorted by name. Each value is an
-object with one key, its tag: `bool`, `int`, `double`, `string`, `vec3`
-(`[x, y, z]`), `transform` (`translation`, `rotation_degrees` and `scale`) or
-`color`. A color is four exact doubles, `[r, g, b, a]`, so it reads back
-unchanged, a channel outside 0 to 1 included.
-
-```json
-{
-  "format": "rmlui-visual-project",
-  "version": 1,
-  "objects": [
-    {
-      "id": "cube-1",
-      "type": "cube",
-      "properties": {
-        "color": {"color": [0.78, 0.78, 0.78, 1]},
-        "name": {"string": "Cube 1"}
-      },
-      "children": []
-    }
-  ]
-}
-```
-
-Reading is strict, so a load and a save never lose data. An unknown key or
-tag, a wrong JSON type, a duplicate key or a duplicate object ID fails the
-whole read, and nothing is built. Every failure throws `std::runtime_error`
-with a short message:
-- `Damaged project file at byte <offset>`, or `Damaged project file` and
-  `Damaged project file: number out of range`, for text that is not valid
-  JSON;
-- `Not a project file`, for another JSON document;
-- `Unsupported project version: <version>`, for a missing version or one below
-  1;
-- `The project needs a newer version: <version>`, for a file a later release
-  wrote;
-- `Unknown project key: <key>`, `Duplicate project key: <key>`,
-  `Unknown value tag: <tag>`, `Invalid value for property: <id>.<name>` and
-  `Invalid project object: <id>`, for content that breaks the format, and
-  `Duplicate object ID: <id>`;
-- `Project hierarchy too deep: <id>`, beyond `project_max_depth`, which equals
-  `document_max_depth`;
-- `Cannot save a non-finite number: <id>.<name>` and
-  `Cannot save text that is not UTF-8: <where>`, from a save, because JSON
-  cannot hold them;
-- `Cannot write the project file: <path> (<reason>)` and
-  `Cannot read the project file: <path>`, for I/O failures.
-
-`project_version` is the version this build writes, now 1. Each later format
-change raises it and adds a step that rewrites the previous version's JSON
-before it is read, so every older file still loads. Version 1 is the first, so
-there is no step yet.
-
 ### Modules
 
 A `Module` from `rmlui_visual/module.hpp` is a feature that the application
@@ -931,7 +1074,10 @@ fills them. A declared operator that lacks a required parameter is disabled
 with "The parameter <name> is required." To ask for such parameters instead,
 construct a `ParameterPrompt` from `rmlui_visual/parameter_prompt.hpp` and
 pass `OperatorRegistry::set_prompt()` a callback that calls its `begin()` and
-opens `prompt()` in the Quick Pick. An operator whose missing required
+opens `prompt()` in the Quick Pick with `Workbench::open_quick_pick()`. When
+`query()` is not empty, the question starts with that text: seed the Quick
+Pick with `update_quick_pick(prompt.prompt(), {}, prompt.query())` right after
+opening it, as the studio does. An operator whose missing required
 parameters are all String, Integer, Real or Color is then enabled as its
 poll allows, and invoking it calls the callback instead of running. Place
 `items(query)` with the Quick Pick's query each frame and pass each result
@@ -942,14 +1088,17 @@ and returns the run's result after the last answer. Escape cancels without
 running anything. Compare `Workbench::quick_pick_session()` with the session
 the question opened, and call `cancel()` when another picker replaced it. The
 run gets the context captured when the action was invoked, so a target removed
-meanwhile makes it refuse with the operator's reason, and it reads the
-selection as it is when the last answer is accepted. `Document::replace()`
-cancels the prompt. Invoke palette and menu actions through
-`ParameterPrompt::invoke()`, which returns the disabled reason of an action
-that cannot run. Both `invoke()` and `accept()` turn an exception from the
-operator or a document listener into a refusal with the exception's message,
-so it never reaches the frame loop. Show a refusal's reason to the user, as
-the studio does in its status bar.
+meanwhile makes it refuse with the operator's reason, and it reads the selection
+as it is when the last answer is accepted. `Document::replace()` cancels the
+prompt. Invoke palette and menu actions through `ParameterPrompt::invoke()`,
+which returns the disabled reason of an action that cannot run. For an operator
+whose poll threw, its refusal also carries the poll's message in `error`, so the
+host logs it once per invocation. Both `invoke()` and `accept()` turn an
+exception from the operator or a document listener into a refusal with the
+exception's message, so it never reaches the frame loop. Show a refusal's reason
+to the user, as the studio does in its status bar with a `StatusItem` whose
+`alert` is set, which draws the item in the status bar's warning colors and
+announces it to screen readers.
 
 `ParameterPrompt::ask()` asks the host's own `PromptQuestion`s in the same
 way, without an operator: a file path, or a choice such as Save, Don't Save
@@ -971,7 +1120,9 @@ the reason says that the change was made, and that the undo history was
 cleared when the `UndoStack` was cleared meanwhile. A module keeps the runs
 that its own input refused or that failed in a `RefusalQueue`, which hands
 them out one per `take()` in the order they happened, so a second refusal
-before the host takes the first still reaches the host.
+before the host takes the first still reaches the host. `applied()` drops the
+queued refusals without an error, whose reasons a run that applied outdates,
+and keeps those whose error the log must see.
 
 A module contributes nothing that needs a missing field. These modules use
 the contract:
@@ -1014,42 +1165,56 @@ the contract:
   publishes the selection's size as `scene.selectionCount`, which then
   enables Clear Selection, and its `detach()` removes that key. Its titles,
   categories and disabled reasons go through the `Translate` callback.
-- `InspectorModule` adds the Outliner to the primary side bar and Properties
-  to the secondary side bar. The Outliner is a tree of the document's
-  hierarchy, projected by a `CollectionTree`, whose rows start expanded. A
-  disclosure or the Left and Right keys collapse and expand a row, and a row
-  that disappears or loses its last child forgets that it was collapsed. A
-  click selects a row and Ctrl+click toggles it, and both make the row the
-  anchor. Shift+click selects the rows that show, from the anchor to the
-  clicked one, which becomes the primary. Rows inside a collapsed row are
-  not selected. Pass the selection to `Workbench::select_collection_rows()`
-  after dispatching each frame's input and ticking the modules, so the rows
-  show it in the same frame. The inspector's tick asks for another frame
-  after a row collapses or expands. Properties needs the content element. A
-  field commits on Enter or when it loses focus, and only after the user
-  edits it. A focused field without an edit follows undo and redo.
-  `property_fields()` builds the form for the selection: the name, then
-  location, rotation and scale as vector fields with X, Y and Z, then the
-  color. It shows the primary's values, relative to its parent. A value that
-  differs across the selected objects shows an empty field with the
-  placeholder "Mixed", where colors compare as their `#RRGGBBAA` text. With
-  several objects selected, the name is disabled with the placeholder
-  "Multiple objects". A commit sets the field, or the vector component, on
-  every selected object that still exists, keeps each object's other
-  components, and makes one undo step. An operator that refuses any of them
-  refuses the whole commit, and nothing changes. A draft is never committed
-  to other objects than the ones its form showed: it is dropped when the
-  selection changes while the field keeps focus, as on an Outliner click, or
-  when a `Document::replace()` brings in another document. A selection made
-  elsewhere, such as a click in the viewport, moves the anchor to the
-  selection's primary. `commit_property()` returns an
-  `OperatorResult` whose reason says in a full sentence why a commit was
-  refused, such as "Enter a finite number." or the operator's reason.
-  `InspectorModule::take_refusal()` gives the refusals of Properties commits
-  and of the Outliner's Add Cube one per call, in the order they happened.
-  Show each reason and log each error. A commit that applies drops the
-  earlier refusals without an error. `ViewportModule::take_refusal()` gives
-  the refusals of Ctrl+drag commits and failed copies the same way.
+  `rmlui_visual/scene.hpp` names every ID: the operators
+  `add_object_operator`, `delete_object_operator`, `set_transform_operator`,
+  `rename_object_operator`, `set_parent_operator`, `clear_parent_operator`
+  and `set_color_operator`, the actions `select_all_action` and
+  `clear_selection_action`, the key `selection_count_key`, the properties
+  `object_name_property`, `object_transform_property` and
+  `object_color_property`, and the type `cube_object_type`.
+- `InspectorModule` adds the Outliner to the primary side bar and Properties to
+  the secondary side bar. The Outliner is a tree of the document's hierarchy,
+  projected by a `CollectionTree`, whose rows start expanded. A disclosure or
+  the Left and Right keys collapse and expand a row, and a row that disappears
+  or loses its last child forgets that it was collapsed. The rows are rebuilt
+  only when an object is created, removed, moved or renamed, or the document is
+  replaced, so a drag that changes transforms leaves
+  `InspectorModule::outliner()`, the snapshot the view shows, as it was. A
+  `Document::replace()` also forgets every collapsed row and the anchor, because
+  the new document can reuse the IDs. A click selects a row and Ctrl+click
+  toggles it, and both make the row the anchor. Shift+click selects the rows
+  that show, from the anchor to the clicked one, which becomes the primary. Rows
+  inside a collapsed row are not selected. `select_outliner_row()` applies one
+  such click to a `Selection` and an anchor, for a host that shows the
+  Outliner's rows itself. Pass the selection to
+  `Workbench::select_collection_rows()` after dispatching each frame's input and
+  ticking the modules, so the rows show it in the same frame. The inspector's
+  tick asks for another frame after a row collapses or expands. Properties needs
+  the content element. A field commits on Enter or when it loses focus, and only
+  after the user edits it. A focused field without an edit follows undo and
+  redo. `property_fields()` builds the form for the selection: the name, then
+  location, rotation and scale as vector fields with X, Y and Z, then the color.
+  It shows the primary's values, relative to its parent. A value that differs
+  across the selected objects shows an empty field with the placeholder "Mixed",
+  where colors compare as their `#RRGGBBAA` text. With several objects selected,
+  the name is disabled with the placeholder "Multiple objects". A commit sets
+  the field, or the vector component, on every selected object that still
+  exists, keeps each object's other components, and makes one undo step. An
+  operator that refuses any of them refuses the whole commit, and nothing
+  changes. A draft is never committed to other objects than the ones its form
+  showed. When the selection changes while a field keeps an edited draft, as on
+  an Outliner click, the pane commits the draft to the objects it was typed for,
+  then shows the new selection, and a refused draft goes to the refusals as
+  usual. A `Document::replace()` drops the drafts instead, because the objects
+  belong to the old document. A selection made elsewhere, such as a click in the
+  viewport, moves the anchor to the selection's primary. `commit_property()`
+  returns an `OperatorResult` whose reason says in a full sentence why a commit
+  was refused, such as "Enter a finite number." or the operator's reason.
+  `InspectorModule::take_refusal()` gives the refusals of Properties commits and
+  of the Outliner's Add Cube one per call, in the order they happened. Show each
+  reason and log each error. A commit that applies drops the earlier refusals
+  without an error. `ViewportModule::take_refusal()` gives the refusals of
+  Ctrl+drag commits and failed copies the same way.
 - `ViewportModule` shows the document's cubes in `ViewportView`s, drawn on
   the shared device by one `TestSceneRenderer` at their world matrices, in
   each object's color or `default_object_color`, and in the selection tint
@@ -1091,7 +1256,15 @@ the contract:
   and their parents' rotation and scale. It skips an object whose ancestor
   is also selected, which moves with it, and one whose parent is scaled to
   nothing. A `Document::replace()` during the drag ends it. Camera input is
-  view state and is never undoable. The views clear to (31, 31, 31) unless
+  view state and is never undoable. A host that drives a `ViewportView`
+  without `ViewportModule` mounts it with `mount()`, places it each frame and
+  handles its input itself: `on_pointer()` receives a `ViewportPointer` for a
+  click (`Kind::Click`, the pressed pixel) or a box (`Kind::Box`, its `box`),
+  in framebuffer pixels of the view's texture, with the Ctrl and Shift state,
+  and `on_object_drag()` receives a Ctrl+drag's world offset and gesture.
+  `invalidate()` makes the next `place()` render, `needs_render()` says
+  whether it would, `shown()` says whether the view shows, and `focus()`
+  gives it keyboard focus. The views clear to (31, 31, 31) unless
   the host passes another opaque color to `set_clear_color()`. The studio
   passes `theme_color("editor.background")` and passes it again after a
   theme change.
@@ -1144,8 +1317,9 @@ dragged to its group's edge. The Viewport action in the View menu and the
 palette opens the viewport's tab again after it was closed, or selects and
 focuses it. Rename Object and Set Color from the palette ask for the name or
 the color in the Quick Pick. A refused palette or menu run, prompt or
-Properties commit shows its reason as an alert in the status bar until a
-click dismisses it, a run applies or the undo state changes.
+Properties commit shows its reason as an alert in the status bar, a
+`StatusItem` with `alert` set, until a click dismisses it, a run applies or
+the undo state changes.
 
 The File menu and the palette hold New (Ctrl+N), Open (Ctrl+O), Save (Ctrl+S)
 and Save As (Ctrl+Shift+S), and the File menu holds Exit. They are plain
@@ -1158,7 +1332,8 @@ of an untitled document asks for a path as Save As does. Save commits a
 focused Properties field's draft first. New, Open, Exit and closing the window
 commit it too, then ask Save, Don't Save or Cancel while the document has
 unsaved changes, and Save continues with the command once the save succeeded.
-A refused draft stops the command and shows its reason. Saves and loads run on
+A refused draft stops the command and shows its reason. New and Open clear the
+selection, because the opened document can reuse the IDs. Saves and loads run on
 the `JobSystem`, one at a time. While one runs, the file commands are disabled
 with "A file operation is in progress.", the status bar shows "Saving…" or
 "Opening…", and a close request waits for it. A save writes a copy of the
@@ -1193,23 +1368,24 @@ build-dawn/Release/rmlui_visual_studio examples/notes/resources/IBMPlexSans-Regu
 ```
 
 Add `--check` after the font to run its scenario in a hidden window with
-offscreen frames. CTest runs it as `studio`. It first checks that frames
-without input leave nothing to draw, and that an edit, a job completion, a
-window event, a module's request, an alert and a theme change each ask for a
-frame. It adds, selects, drags, renames and deletes a cube through the
-studio's controls, reads back viewport and frame pixels, and checks each undo
-step. It edits several cubes at once in Properties, colors them, selects cubes
-with clicks and a box in the viewport, and checks that frames without input do
-not render the viewport again. It then opens the menus, collapses the menu bar
-in a narrow frame and switches to the light theme, and reads its expected
-colors from `theme_color()`. It splits the viewport's tab and closes the copy,
-parents a cube and collapses it in the Outliner, and replaces the document
-with a draft pending. It renames and colors a cube through the palette's
-prompts, cancels a prompt with Escape, and checks the alerts of a refused run,
-a throwing operator and a rejected draft. Last, it runs New, Open, Save, Save
-As and Exit with their questions on files in a temporary directory, including
-a newer and a damaged file, a failed save, a draft committed before the
-command, and loads that land while the user works.
+offscreen frames. CTest runs it as `studio`. It first checks that frames without
+input leave nothing to draw, and that an edit, a job completion, a window event,
+a module's request, an alert and a theme change each ask for a frame. It adds,
+selects, drags, renames and deletes a cube through the studio's controls, reads
+back viewport and frame pixels, and checks each undo step. It edits several
+cubes at once in Properties, colors them, selects cubes with clicks and a box in
+the viewport, and checks that frames without input do not render the viewport
+again. It then opens the menus, collapses the menu bar in a narrow frame and
+switches to the light theme, and reads its expected colors from `theme_color()`.
+It splits the viewport's tab and closes the copy, parents a cube and collapses
+it in the Outliner, and replaces the document with a draft pending. It renames
+and colors a cube through the palette's prompts, cancels a prompt with Escape,
+and checks the alerts of a refused run, a throwing operator, a throwing poll and
+a rejected draft, and the commit of a draft left in a field when another
+Outliner row is clicked. Last, it runs New, Open, Save, Save As and Exit with
+their questions on files in a temporary directory, including a newer and a
+damaged file, a failed save, a draft committed before the command, and loads
+that land while the user works.
 
 ## View and command contributions
 
@@ -1400,7 +1576,9 @@ returns, and a view with `open_by_default` opens in the focused group. The
 tabs are not persisted and are not part of `ViewLayout::serialize()`.
 
 Call `place_editors(workbench, area)` each frame after `present()`, with the
-editor area in logical coordinates. It draws a tab strip per group and sashes
+editor area in logical coordinates: the `editor` rectangle of the
+`WorkbenchLayout` that `present()` returns, less what the host draws in it,
+such as the studio's toolbar. It draws a tab strip per group and sashes
 between groups, and places each selected view's body through `on_layout`. It
 uses the scale, blocked state and translate that `present()` received, and
 that translate must stay valid through `dispatch()`. Call it before or after
@@ -1599,6 +1777,20 @@ a draft and choose **Open draft**. Use **Manage UI Extensions** to search
 packages and open their details. The package actions toggle a package for
 the current session or roll back or remove it. To install or update, choose
 **Install or update UI extension** and enter the full manifest path.
+
+## Migrating from earlier releases
+
+These changes can affect a host that worked with the previous release:
+- `WorkbenchController::register_view()` with `ViewArea::Editor` no longer
+  creates an editor-area container in `ViewLayout`. Such a view shows only
+  through `place_editors()` (see [Editor-area views](#editor-area-views)).
+- `Workbench::render()` and `render_quick_pick()` update their contexts before
+  drawing, so a restyle made after the placements shows in the same frame.
+- `UndoStack::clear()` no longer marks the document saved. Only
+  `Document::replace()` does; after a save, call `mark_saved()`.
+- An exception from an operator's poll no longer reaches the caller. The
+  operator is disabled with "The operator is not available." (see
+  [Running operators](#running-operators)).
 
 ## Source and licenses
 
