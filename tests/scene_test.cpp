@@ -22,13 +22,16 @@ struct Fixture {
     SceneModule scene;
 
     // With services, the module gets the action registry and the context keys, which the registry evaluates.
-    explicit Fixture(bool services = false, const Translate* translate = nullptr, bool attach = true) {
+    // A lent registry must outlive the fixture, which detaches the scene last.
+    explicit Fixture(bool services = false, const Translate* translate = nullptr, bool attach = true,
+            ObjectTypes* types = nullptr) {
         if (services) {
             context.actions = &actions;
             context.keys = &keys;
             actions.use_context_keys(&keys);
         }
         context.translate = translate;
+        context.types = types;
         if (attach) scene.attach(context);
     }
     ~Fixture() { scene.detach(context); }
@@ -738,6 +741,73 @@ void remembered_polls_follow_the_selection_document_and_item() {
     check(!colorable(first), "Set Color's poll missed the replace");
 }
 
+// cube-1, then seq-1 holding track-1, which holds cube-2, with sequences shown and tracks hidden.
+void add_a_sequence(Fixture& f, ObjectTypes& types) {
+    Change change;
+    change.create("cube-1", cube_object_type).create("seq-1", "sequence").create_child("seq-1", "track-1", "track")
+        .create_child("track-1", "cube-2", cube_object_type);
+    f.document.apply(change);
+    types.add("sequence", {"Sequence", true});
+    types.add("track", {"Track", false});
+}
+
+void select_all_selects_shown_objects() {
+    ObjectTypes types;
+    Fixture f(true, nullptr, true, &types);
+    add_a_sequence(f, types);
+    check(f.actions.invoke(select_all_action) && f.selection.objects() == Objects({"cube-1", "seq-1"}) &&
+        f.selection.primary() == "seq-1", "Select All did not select only cube-1 and seq-1");
+    types.remove("track");
+    check(f.actions.invoke(select_all_action) &&
+        f.selection.objects() == Objects({"cube-1", "seq-1", "track-1", "cube-2"}),
+        "Select All did not follow the registry");
+}
+
+void the_scene_registers_cubes_while_attached() {
+    ObjectTypes types;
+    Fixture f(true, nullptr, true, &types);
+    const auto* cube = types.find(cube_object_type);
+    check(cube && cube->label == "Cube" && cube->outliner, "attach did not register the shown Cube type");
+    f.scene.detach(f.context);
+    check(!types.find(cube_object_type), "detach left the cube type");
+    // A taken type is a contract violation, and the failed attach leaves the host's registration alone.
+    types.add(cube_object_type, {"Box", false});
+    bool threw = false;
+    try {
+        f.scene.attach(f.context);
+    } catch (const std::invalid_argument& error) {
+        threw = std::string(error.what()) == "Duplicate object type: cube";
+    }
+    check(threw && !f.operators.describe(add_object_operator) && !f.actions.describe(select_all_action),
+        "attach over a taken cube type did not throw, or it left operators or actions");
+    check(types.find(cube_object_type)->label == "Box", "the failed attach changed the host's cube type");
+    types.remove(cube_object_type);
+    f.scene.attach(f.context);
+    check(types.find(cube_object_type)->label == "Cube", "attach after a failed attach did not register cubes");
+}
+
+// The registry filters only what the Outliner lists and Select All selects. The operators act on any object, and
+// their polls never read the registry, so a change of the registry cannot leave a remembered answer stale.
+void operators_act_on_hidden_objects() {
+    ObjectTypes types;
+    Fixture f(true, nullptr, true, &types);
+    add_a_sequence(f, types);
+    f.selection.select("track-1");
+    check(f.actions.status(delete_object_operator).enabled && f.actions.status(clear_parent_operator).enabled,
+        "the polls refused the hidden track-1");
+    types.remove("track");
+    types.add("key", {"Key", false});
+    check(f.actions.status(delete_object_operator).enabled && f.actions.status(clear_parent_operator).enabled,
+        "a registry change altered the polls");
+    // Delete carries the hidden descendants with their shown parent, and one undo brings them all back.
+    types.add("track", {"Track", false});
+    f.selection.select("seq-1");
+    check(f.actions.invoke(delete_object_operator) && f.document.objects() == Objects({"cube-1"}) &&
+        f.selection.empty(), "Delete did not remove seq-1 with its hidden descendants");
+    check(f.undo.undo() && f.document.objects() == Objects({"cube-1", "seq-1", "track-1", "cube-2"}),
+        "undo did not restore seq-1 and its hidden descendants");
+}
+
 }
 
 int main() {
@@ -776,5 +846,8 @@ int main() {
         {"non_finite_numbers_are_refused", non_finite_numbers_are_refused},
         {"remembered_polls_follow_the_selection_document_and_item",
             remembered_polls_follow_the_selection_document_and_item},
+        {"select_all_selects_shown_objects", select_all_selects_shown_objects},
+        {"the_scene_registers_cubes_while_attached", the_scene_registers_cubes_while_attached},
+        {"operators_act_on_hidden_objects", operators_act_on_hidden_objects},
     });
 }

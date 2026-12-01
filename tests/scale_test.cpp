@@ -26,7 +26,8 @@ double fastest(const std::function<void()>& setup, const std::function<void()>& 
 }
 
 // The members of tests/scene_test.cpp's Fixture, with count cubes made directly. With a group of g, every g-th cube
-// from cube-1 on is a root and the cubes after it are its children.
+// from cube-1 on is a root and the cubes after it are its children. With hidden children, the children are of a type
+// that the lent registry hides.
 struct Fixture {
     Document document;
     UndoStack undo{document};
@@ -36,17 +37,22 @@ struct Fixture {
     ViewLayout layout{{}};
     WorkbenchController views{layout, actions, keys};
     Selection selection;
+    ObjectTypes types;
     ModuleContext context{operators, document, selection, views, layout};
     SceneModule scene;
 
-    explicit Fixture(int count, int group = 1) {
+    explicit Fixture(int count, int group = 1, bool hidden_children = false) {
         context.actions = &actions;
+        if (hidden_children) {
+            types.add("key", {"Key", false});
+            context.types = &types;
+        }
         Change cubes;
         std::string root;
         for (int i = 1; i <= count; ++i) {
             auto id = "cube-" + std::to_string(i);
             if ((i - 1) % group) {
-                cubes.create_child(root, std::move(id), cube_object_type);
+                cubes.create_child(root, std::move(id), hidden_children ? "key" : cube_object_type);
             } else {
                 cubes.create(id, cube_object_type);
                 root = std::move(id);
@@ -78,6 +84,15 @@ int main() {
             linear("Select All is not linear", [](int n) {
                 Fixture f(n);
                 return fastest([&] { f.selection.clear(); }, [&] { f.actions.invoke(select_all_action); });
+            });
+        }},
+        {"select_all_of_shown_objects_is_linear", [] {
+            // Half the objects are hidden children of the other half.
+            linear("Select All of the shown objects is not linear", [](int n) {
+                Fixture f(n, 2, true);
+                const double cost = fastest([&] { f.selection.clear(); }, [&] { f.actions.invoke(select_all_action); });
+                check(f.selection.size() == static_cast<std::size_t>(n / 2), "Select All selected a hidden object");
+                return cost;
             });
         }},
         {"delete_of_a_tenth_is_linear", [] {

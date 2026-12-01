@@ -373,6 +373,10 @@ void SceneModule::attach(ModuleContext& context) {
         added_operators.push_back(std::move(id));
     };
     try {
+        if (context.types) {
+            context.types->add(cube_object_type, {text("Cube"), true});
+            types_ = context.types;
+        }
         add({add_object_operator, text("Add Cube"), category, "", "", {{"palette", 1, 0}}},
             "Adds a cube named after its ID with an identity transform, or with the given name.",
             {parameter("name", "The new cube's name.", ParameterType::String)}, add_cube);
@@ -478,7 +482,7 @@ void SceneModule::attach(ModuleContext& context) {
         if (auto* actions = context.actions) {
             const auto selection_category = text("Selection");
             actions->add({select_all_action, text("Select All"), selection_category, "", "", {{"palette", 2, 0}}},
-                [&context] { context.selection.replace(context.document.objects()); });
+                [&context] { context.selection.replace(shown_objects(context.document, context.types)); });
             added_actions.push_back(select_all_action);
             ActionDefinition clear{clear_selection_action, text("Clear Selection"), selection_category, "", "",
                 {{"palette", 2, 1}}};
@@ -493,6 +497,8 @@ void SceneModule::attach(ModuleContext& context) {
     } catch (...) {
         for (const auto& id : added_operators) operators.remove(id);
         for (const auto& id : added_actions) context.actions->remove(id);
+        if (types_) types_->remove(cube_object_type);
+        types_ = nullptr;
         throw;
     }
     published_count_.reset();
@@ -510,6 +516,8 @@ void SceneModule::detach(ModuleContext& context) {
         context.actions->remove(clear_selection_action);
     }
     if (context.keys && published_count_) context.keys->remove(selection_count_key);
+    if (types_) types_->remove(cube_object_type);
+    types_ = nullptr;
     published_count_.reset();
     context_ = nullptr;
 }

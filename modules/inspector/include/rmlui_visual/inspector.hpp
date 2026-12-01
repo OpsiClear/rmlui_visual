@@ -6,6 +6,7 @@
 #include <rmlui_visual/refusal_queue.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -17,9 +18,10 @@ namespace rmlui_visual {
 inline constexpr auto outliner_view = "inspector.outliner";
 inline constexpr auto properties_view = "inspector.properties";
 
-// One row per object in the document's pre-order, titled with its name, detailed with its type and naming its
-// parent, ready for CollectionTree::replace().
-std::vector<CollectionRow> outliner_rows(const Document& document);
+// One row per object whose type and every ancestor's type are shown (shown_objects()), in the document's pre-order,
+// titled with its name, detailed with its type and naming its parent, ready for CollectionTree::replace(). Null types
+// list every object. A hidden type cuts its whole subtree, so the parent of a row always has a row.
+std::vector<CollectionRow> outliner_rows(const Document& document, const ObjectTypes* types = nullptr);
 // The Outliner as the tree projects it: a multi-select tree labelled "Outliner" whose rows start expanded and whose
 // collapsed rows hide their descendants. An empty tree shows "No objects yet." with an "Add Cube" empty action that
 // runs object.add.
@@ -61,6 +63,9 @@ void select_outliner_row(Selection& selection, std::string& anchor, const Collec
 // its disclosures and the Left and Right keys collapse and expand them. A selection changed elsewhere, such as a
 // click in a viewport, moves the Outliner's Shift anchor to the selection's primary, so a Shift+click ranges from the
 // object chosen last.
+// The Outliner lists the objects of ModuleContext::types' shown types. Its clicks, Shift ranges and anchor act on the
+// rows it shows, so an anchor whose type is hidden acts as no anchor, and a row that a hidden type removes loses its
+// collapse state. Properties shows every selected object, whatever its type.
 class InspectorModule final : public Module {
     class PropertiesPane;
 
@@ -77,9 +82,14 @@ class InspectorModule final : public Module {
     Selection outliner_selection_;
     // Set when a disclosure changed the Outliner, which the next frame shows.
     bool outliner_changed_ = false;
+    // The revision of ModuleContext::types that the rows were built with, or 0 without a registry.
+    std::uint64_t types_revision_ = 0;
     // The Outliner's refused or failed Add Cube runs, until each is taken.
     RefusalQueue refusals_;
     std::size_t subscription_ = 0;
+
+    // Rebuilds the rows when the registry changed since they were built, and returns whether it did.
+    bool follow_types();
 
 public:
     InspectorModule();
@@ -87,9 +97,10 @@ public:
     std::string_view id() const override;
     void attach(ModuleContext& context) override;
     void detach(ModuleContext& context) override;
-    // Asks for another frame after a disclosure collapsed or expanded a row, and after Properties committed or refused
-    // a draft while it was placed, as when the selection changed while a field held an edit, because the host placed
-    // other parts, such as the title or the Outliner, before that change.
+    // Asks for another frame after a disclosure collapsed or expanded a row, after a change of ModuleContext::types
+    // rebuilt the Outliner, and after Properties committed or refused a draft while it was placed, as when the
+    // selection changed while a field held an edit, because the host placed other parts, such as the title or the
+    // Outliner, before that change.
     bool tick(ModuleContext& context) override;
     // The next refused or failed Properties commit, or else the Outliner's next refused or failed Add Cube, once,
     // in the order they happened. Each call takes one, so a host that takes one per frame shows each in turn, and
@@ -99,7 +110,8 @@ public:
     // the module caught, for the host's log. Exceptions from these runs never leave the module.
     std::optional<OperatorResult> take_refusal();
     // The Outliner's snapshot as its view shows it. It stays the same object until the rows change: a replace, an
-    // object created, removed or moved, a rename or a disclosure. Empty while detached.
+    // object created, removed or moved, a rename, a disclosure or a change of ModuleContext::types. Empty while
+    // detached.
     std::shared_ptr<const CollectionSnapshot> outliner();
 };
 

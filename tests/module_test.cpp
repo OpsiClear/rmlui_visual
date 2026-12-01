@@ -468,6 +468,73 @@ void invoke_reports_a_throwing_poll() {
     check(fine && bool(prompt.invoke(f.actions, *fine)), "invoke() refused an operator whose poll allows it");
 }
 
+// The message of the invalid_argument that add() throws, or empty when it throws none.
+std::string refusal_of_add(ObjectTypes& types, std::string type, ObjectTypeInfo info) {
+    try {
+        types.add(std::move(type), std::move(info));
+    } catch (const std::invalid_argument& error) {
+        return error.what();
+    }
+    return {};
+}
+
+void object_types_refuse_bad_registrations() {
+    ObjectTypes types;
+    check(types.revision() == 0 && types.shown("sequence") && !types.find("sequence"),
+        "a new registry is not empty with revision 0");
+    check(refusal_of_add(types, "", {"Nothing", true}) == "Empty object type" && types.revision() == 0,
+        "an empty type was not refused with its message, or it advanced the revision");
+    check(refusal_of_add(types, "track", {"Track", false}).empty(), "a new type was refused");
+    const auto added = types.revision();
+    check(added > 0 && types.find("track") && types.find("track")->label == "Track" && !types.shown("track"),
+        "add did not register the hidden track or advance the revision");
+    check(refusal_of_add(types, "track", {"Track", false}) == "Duplicate object type: track" &&
+        refusal_of_add(types, "track", {"Lane", true}) == "Duplicate object type: track",
+        "a repeat, with the same or other flags, was not refused with its message");
+    check(types.revision() == added && types.find("track")->label == "Track" && !types.shown("track"),
+        "a refused repeat changed the registration or the revision");
+    check(!types.remove("clip") && types.revision() == added, "removing an unknown type changed the registry");
+    check(types.remove("track") && types.revision() > added && !types.find("track") && types.shown("track"),
+        "remove did not drop the type or advance the revision");
+}
+
+// Revisions come from one counter, so a registry assigned from another never shows the revision it had.
+void object_types_carry_their_revision() {
+    ObjectTypes lent, other;
+    lent.add("track", {"Track", false});
+    other.add("clip", {"Clip", false});
+    other.add("key", {"Key", false});
+    check(lent.revision() != other.revision(), "two registries share a revision");
+    const auto before = lent.revision();
+    ObjectTypes copy(lent);
+    check(copy.revision() == before && copy.find("track"), "a copy did not carry the revision and types");
+    lent = other;
+    check(lent.revision() != before && lent.revision() == other.revision() && !lent.find("track"),
+        "an assignment did not carry the other registry");
+    ObjectTypes moved(std::move(other));
+    check(moved.find("key") && moved.revision() == lent.revision(), "a move did not carry the types and revision");
+    check(!other.find("key") && other.revision() == 0 && other.shown("key"), "a moved-from registry is not empty");
+}
+
+void shown_objects_cut_hidden_subtrees() {
+    Document document;
+    Change change;
+    change.create("cube-1", "cube").create("seq-1", "sequence").create_child("seq-1", "track-1", "track")
+        .create_child("track-1", "cube-2", "cube").create_child("seq-1", "group-1", "group")
+        .create_child("group-1", "cube-3", "cube");
+    document.apply(change);
+    ObjectTypes types;
+    types.add("sequence", {"Sequence", true});
+    types.add("track", {"Track", false});
+    check(shown_objects(document, &types) == std::vector<std::string>{"cube-1", "seq-1", "group-1", "cube-3"},
+        "a hidden type or its subtree was shown, or an unregistered type was hidden");
+    check(shown_objects(document, nullptr) == document.objects(), "no registry did not show every object");
+    types.add("group", {"Group", false});
+    types.remove("track");
+    check(shown_objects(document, &types) == std::vector<std::string>{"cube-1", "seq-1", "track-1", "cube-2"},
+        "the shown objects did not follow the registry");
+}
+
 }
 
 int main() {
@@ -669,5 +736,8 @@ int main() {
                 "a moved-from selection did not take a new member");
         }},
         {"invoke_reports_a_throwing_poll", invoke_reports_a_throwing_poll},
+        {"object_types_refuse_bad_registrations", object_types_refuse_bad_registrations},
+        {"object_types_carry_their_revision", object_types_carry_their_revision},
+        {"shown_objects_cut_hidden_subtrees", shown_objects_cut_hidden_subtrees},
     });
 }

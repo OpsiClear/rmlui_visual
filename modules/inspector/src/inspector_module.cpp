@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -35,6 +36,8 @@ bool removes_objects(const DocumentChange& change) {
         if (object.removed) return true;
     return false;
 }
+
+std::uint64_t types_revision(const ModuleContext& context) { return context.types ? context.types->revision() : 0; }
 
 }
 
@@ -71,7 +74,8 @@ void InspectorModule::attach(ModuleContext& context) {
     if (context_) throw std::logic_error("Module is already attached: inspector");
     context_ = &context;
     tree_ = CollectionTree(outliner_view);
-    tree_.replace(outliner_rows(context.document));
+    tree_.replace(outliner_rows(context.document, context.types));
+    types_revision_ = types_revision(context);
     outliner_.reset();
     anchor_.clear();
     outliner_selection_ = context.selection;
@@ -86,7 +90,9 @@ void InspectorModule::attach(ModuleContext& context) {
             outliner_selection_.clear();
         }
         if (shows_rows(change)) {
-            tree_.replace(outliner_rows(document));
+            // With the registry's current types. A registry change since the last build is still left to the tick,
+            // which asks for the frame that shows it.
+            tree_.replace(outliner_rows(document, context_->types));
             outliner_.reset();
         }
         if (!document.contains(anchor_)) anchor_.clear();
@@ -103,6 +109,7 @@ void InspectorModule::attach(ModuleContext& context) {
     outliner.collection = [this] { return this->outliner(); };
     outliner.on_interaction = [this](const CollectionInteraction& interaction) {
         if (interaction.action == CollectionAction::Select) {
+            follow_types();
             if (!outliner_) outliner_ = outliner_snapshot(tree_);
             auto& selection = context_->selection;
             // Equal revisions are the fast path; a pruned copy has another revision but the same members.
@@ -149,17 +156,30 @@ void InspectorModule::detach(ModuleContext& context) {
     outliner_selection_.clear();
     tree_ = CollectionTree(outliner_view);
     outliner_changed_ = false;
+    types_revision_ = 0;
     refusals_.clear();
     context_ = nullptr;
 }
 
+bool InspectorModule::follow_types() {
+    const auto revision = types_revision(*context_);
+    if (revision == types_revision_) return false;
+    tree_.replace(outliner_rows(context_->document, context_->types));
+    types_revision_ = revision;
+    outliner_.reset();
+    return true;
+}
+
 bool InspectorModule::tick(ModuleContext&) {
+    if (!context_) return false;
+    const bool retyped = follow_types();
     const bool committed = pane_ && pane_->take_placed_commit();
-    return std::exchange(outliner_changed_, false) || committed;
+    return std::exchange(outliner_changed_, false) || retyped || committed;
 }
 
 std::shared_ptr<const CollectionSnapshot> InspectorModule::outliner() {
     if (!context_) return {};
+    follow_types();
     if (!outliner_) outliner_ = outliner_snapshot(tree_);
     return outliner_;
 }

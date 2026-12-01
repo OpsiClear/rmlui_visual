@@ -112,6 +112,8 @@ struct Studio {
     ViewLayout layout{{}};
     WorkbenchController controller{layout, actions, keys};
     Selection selection;
+    // The modules register their object types here on attach, and the Outliner and Select All follow it.
+    ObjectTypes types;
     Frame frame;
     // The editor area below the toolbar, where the last frame placed the editor groups, in logical coordinates.
     Rect view_bounds;
@@ -125,7 +127,7 @@ struct Studio {
     std::string theme_sheet;
     // Built-in labels stay in English.
     ModuleContext context{operators, document, selection, controller, layout, nullptr, &frame, &gpu, backend, &actions,
-        &keys, nullptr};
+        &keys, nullptr, &types};
     // Asks in the Quick Pick for the parameters that an operator run from the palette, a menu or a shortcut lacks. It
     // owns the Quick Pick while prompt_session is the open session, and another picker that opens drops it.
     ParameterPrompt prompt{operators, context.translate};

@@ -3,6 +3,7 @@
 #include <rmlui_visual/actions.hpp>
 #include <rmlui_visual/context_keys.hpp>
 #include <rmlui_visual/document.hpp>
+#include <rmlui_visual/object_types.hpp>
 #include <rmlui_visual/operators.hpp>
 #include <rmlui_visual/selection.hpp>
 #include <rmlui_visual/views.hpp>
@@ -43,6 +44,9 @@ struct ModuleContext {
     ContextKeyService* keys = nullptr;
     // Translates built-in English labels. Null leaves them in English.
     const Translate* translate = nullptr;
+    // The object types that modules register on attach and remove on detach, which the host may also change between
+    // frames. Null lists and selects every object.
+    ObjectTypes* types = nullptr;
 };
 
 // A linked feature. attach() registers its contributions and detach() removes every one of them, so a module

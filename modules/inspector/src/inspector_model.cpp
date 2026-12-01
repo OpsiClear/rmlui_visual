@@ -113,9 +113,9 @@ std::string trimmed(std::string_view text) {
 
 }
 
-std::vector<CollectionRow> outliner_rows(const Document& document) {
+std::vector<CollectionRow> outliner_rows(const Document& document, const ObjectTypes* types) {
     std::vector<CollectionRow> rows;
-    for (const auto& object : document.objects()) {
+    for (const auto& object : shown_objects(document, types)) {
         CollectionRow row;
         row.id = object;
         row.parent = std::string(document.parent(object));
