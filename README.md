@@ -2116,7 +2116,9 @@ two controls and end for `Bezier`, and the centre for `Marker`. Stroke widths
 keep their size under zoom. Rects are snapped to whole device pixels and drawn
 with hard edges. Rounded rectangles, markers, polylines and curves get a
 feathered edge one device pixel wide. `set_selection()` names the selected
-items, which draw with `selected_fill` and `selected_stroke`.
+items, which draw with `selected_fill` and `selected_stroke`. The canvas keeps
+the selection sorted without duplicates, so passing the same selection in that
+order again costs one comparison per ID and rebuilds nothing.
 
 ### The view
 

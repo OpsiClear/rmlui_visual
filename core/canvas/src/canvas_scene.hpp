@@ -40,6 +40,8 @@ inline constexpr double canvas_fixed_extent_px = 4;
 
 // Test hook: the items LayerIndex::query() examined, each once per query.
 inline std::size_t canvas_index_visits = 0;
+// Test hook: the IDs CanvasScene::set_selection() sorted.
+inline std::size_t canvas_selection_sorted = 0;
 // Test hook: the widget items CanvasScene::widget_items() examined.
 inline std::size_t canvas_widget_visits = 0;
 // Test hook: the accessible items CanvasScene::neighbor() examined.
@@ -211,7 +213,7 @@ class CanvasScene {
 public:
     void set_layer(std::string_view name, int order, CanvasLayer items);
     bool remove_layer(std::string_view name);
-    void set_selection(std::vector<std::string> ids);
+    void set_selection(const std::vector<std::string>& ids);
     // The element's font family, size, style or weight changed.
     void fonts_changed();
     // The document's style sheets or the element's properties changed.

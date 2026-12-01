@@ -121,7 +121,7 @@ bool Canvas::remove_layer(std::string_view layer) {
     return impl_->scene.remove_layer(layer);
 }
 
-void Canvas::set_selection(std::vector<std::string> ids) { impl_->scene.set_selection(std::move(ids)); }
+void Canvas::set_selection(const std::vector<std::string>& ids) { impl_->scene.set_selection(ids); }
 
 const CanvasStats& Canvas::stats() const { return impl_->stats; }
 

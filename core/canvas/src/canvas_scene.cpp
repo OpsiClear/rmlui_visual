@@ -539,7 +539,12 @@ bool CanvasScene::remove_layer(std::string_view name) {
     return true;
 }
 
-void CanvasScene::set_selection(std::vector<std::string> ids) {
+// The selection is kept sorted without duplicates, so the same one in that order costs a size check and at most one
+// string comparison per ID, with nothing copied or sorted.
+void CanvasScene::set_selection(const std::vector<std::string>& selection) {
+    if (selection == selection_) return;
+    canvas_selection_sorted += selection.size();
+    auto ids = selection;
     std::sort(ids.begin(), ids.end());
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
     std::vector<std::string> changed;

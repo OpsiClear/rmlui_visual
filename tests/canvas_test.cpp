@@ -610,6 +610,35 @@ void selection_rebuilds_its_tiles() {
     check(h.log.empty(), "RmlUi logged a message");
 }
 
+// The selection again, in the sorted order the canvas keeps, costs a comparison: nothing is sorted, no tile is dropped
+// and no item is built.
+void unchanged_selection_costs_a_comparison() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, grid_layer("a", 100, 100));
+    std::vector<std::string> ids;
+    for (int r = 0; r < 100; ++r)
+        for (int c = 0; c < 100; ++c) ids.push_back("a" + std::to_string(r) + "." + std::to_string(c));
+    std::sort(ids.begin(), ids.end());
+    canvas.set_selection(ids);
+    h.frame();
+    check(canvas.stats().tiles_built > 0, "the first selection rebuilt no tiles");
+    canvas_selection_sorted = 0;
+    canvas.set_selection(ids);
+    h.frame();
+    check(canvas_selection_sorted == 0, "an unchanged selection of 10,000 IDs was sorted again");
+    check(canvas.stats().tiles_built == 0 && canvas.stats().items_built == 0,
+        "an unchanged selection of 10,000 IDs rebuilt tiles");
+    // The same set in another order is sorted, and still drops no tile.
+    std::reverse(ids.begin(), ids.end());
+    canvas.set_selection(ids);
+    h.frame();
+    check(canvas_selection_sorted == ids.size() && canvas.stats().tiles_built == 0,
+        "the same selection in another order rebuilt tiles");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
 // A RoundedRect thinner than a pixel and a Marker under the feather's size draw like a Rect: one pixel at the color's
 // alpha, nothing beyond.
 void thin_shapes_draw_one_pixel_at_the_alpha() {
@@ -3450,6 +3479,7 @@ int main() {
         {"culling_builds_only_visible_items", culling_builds_only_visible_items},
         {"dense_tile_stops_at_the_vertex_cap", dense_tile_stops_at_the_vertex_cap},
         {"selection_rebuilds_its_tiles", selection_rebuilds_its_tiles},
+        {"unchanged_selection_costs_a_comparison", unchanged_selection_costs_a_comparison},
         {"thin_shapes_draw_one_pixel_at_the_alpha", thin_shapes_draw_one_pixel_at_the_alpha},
         {"coverage_grows_with_size", coverage_grows_with_size},
         {"layers_draw_by_order_then_name", layers_draw_by_order_then_name},

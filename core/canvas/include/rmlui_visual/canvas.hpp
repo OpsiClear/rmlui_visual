@@ -171,8 +171,11 @@ public:
     // ("Unknown color ID: " + id), and then keeps the previous items.
     void set_layer(std::string_view layer, int order, CanvasLayer items);
     bool remove_layer(std::string_view layer);
-    // The IDs of the selected items, which draw with their selected colors. IDs of no item are kept and ignored.
-    void set_selection(std::vector<std::string> ids);
+    // The IDs of the selected items, which draw with their selected colors. IDs of no item are kept and ignored. The
+    // canvas keeps the selection sorted without duplicates: the same selection in that order returns after a size check
+    // and at most one string comparison per ID, copying and sorting nothing; any other input is copied, sorted and
+    // deduplicated, and only the tiles of the items whose selection changed are rebuilt.
+    void set_selection(const std::vector<std::string>& ids);
     // The last rendered frame.
     const CanvasStats& stats() const;
 
