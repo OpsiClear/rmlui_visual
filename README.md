@@ -23,6 +23,19 @@ commands for a secondary inspector, bottom details panel and layout reset.
 Add `--check` after the font filename to exercise contributed commands and
 view behavior in a hidden window.
 
+Pass `--theme` with the folder of an unpacked VS Code theme extension, such
+as a marketplace theme extracted from its `.vsix`, to draw the example in one
+of its themes. The example reads the folder with `read_theme_extension()`,
+loads the first contributed theme with `load_color_theme()` and applies it
+with `set_color_theme()`. Add `--theme-id` with a contribution's `id` to load
+that theme instead. The example prints the load error and the file's
+diagnostics. In `--check` mode the theme check reads
+`tests/theme_fixtures/ext`, or the folder `--theme` names.
+
+```sh
+build/Release/rmlui_visual_example font.ttf --theme path/to/extension --theme-id my-theme
+```
+
 ## Embed in an application
 
 Build and install the library from its own checkout. Use the same
@@ -368,32 +381,42 @@ description text.
 ID, for example to draw native controls beside the workbench. It returns
 `std::nullopt` for an unknown ID or an ID without a color. A theme or the
 customizations can set IDs outside the registry. They get no variable, and
-`theme_color()` reports nothing for them.
+`theme_color()` reports nothing for them. It also reports nothing for an ID
+the theme leaves undefined where the sheet shows a fallback from the table
+below. A host that draws with another toolkit applies the same fallbacks:
+it tries each candidate in order and takes the first with a color, and a
+candidate that is itself in the table may take its own fallback.
+
+| Undefined ID | Shows the first candidate with a color |
+|---|---|
+| `sideBar.foreground` | `foreground` |
+| `sideBarTitle.foreground` | `sideBar.foreground` |
+| `sideBarSectionHeader.foreground` | `sideBar.foreground` |
+| `list.activeSelectionForeground` | `foreground` |
+| `list.inactiveSelectionForeground` | `foreground` |
+| `list.focusAndSelectionOutline` | `contrastActiveBorder`, `list.focusOutline` |
+| `activityBar.activeFocusBorder` | `focusBorder`; high contrast tries `contrastActiveBorder` first |
+| `list.hoverForeground` (which menus read) | `menu.foreground` |
+| `quickInputList.focusForeground` | `quickInput.foreground` |
+| `menu.border` | `editorWidget.border` |
+| `menu.selectionBorder` | `list.hoverBackground`, the selected item's fill |
+| `activityBar.border` | `contrastBorder`, `activityBar.background` |
+| `sideBar.border` | `contrastBorder` |
+| `statusBar.border` | `contrastBorder` |
+| `activityWarningBadge.background` | `activityBarBadge.background` |
+| `statusBar.background` | `editor.background` |
+| `editorGroupHeader.tabsBackground` | `editor.background` |
+| `editorGroupHeader.tabsBorder` | none; high contrast tries `tab.border`, `contrastBorder` |
+| `tab.hoverBackground` | `tab.inactiveBackground` |
+| `tab.hoverForeground` | `tab.inactiveForeground` |
+| `tab.activeBorder` | `editorGroupHeader.tabsBorder`, `tab.activeBackground` |
 
 Each registered color reaches RCSS as a `--vscode-<id>` variable on `body`,
 named after its ID with `.` replaced by `-`, as in
 `--vscode-sideBar-background`. An ID without a color is `#00000000`, so a
-missing border draws nothing. A few IDs instead name the color VS Code shows
-in their place. An undefined `sideBar.foreground`,
-`sideBarTitle.foreground`, `sideBarSectionHeader.foreground`,
-`list.activeSelectionForeground`, `list.inactiveSelectionForeground`,
-`list.hoverForeground` (which menus read) or `quickInputList.focusForeground`
-takes the foreground of its container, as
-in `--vscode-sideBar-foreground: var(--vscode-foreground)`. An undefined
-`tab.hoverForeground` takes `tab.inactiveForeground`, `tab.hoverBackground`
-takes `tab.inactiveBackground`, `statusBar.background` and
-`editorGroupHeader.tabsBackground` take `editor.background`,
-`activityBar.border` takes `activityBar.background`,
-`activityWarningBadge.background` takes `activityBarBadge.background`,
-`menu.border` takes `editorWidget.border` and `menu.selectionBorder` takes
-`list.hoverBackground`, the selected item's fill. An undefined
-`list.focusAndSelectionOutline` takes `contrastActiveBorder`, or
-`list.focusOutline` without it, and `activityBar.activeFocusBorder` takes
-`focusBorder`, or `contrastActiveBorder` under a high-contrast theme. Under a high-contrast theme an
-undefined `editorGroupHeader.tabsBorder` takes `tab.border`, or
-`contrastBorder` without it. An undefined `tab.activeBorder` takes
-`editorGroupHeader.tabsBorder` when that has a color, and
-`tab.activeBackground` otherwise. The workbench's own sheets read colors only
+missing border draws nothing. An ID in the table above instead names the
+color VS Code shows in its place, as in
+`--vscode-sideBar-foreground: var(--vscode-foreground)`. The workbench's own sheets read colors only
 from these variables. The same sheet holds the metric tokens and the popup
 shadows, `--vscode-shadow-lg` and `--vscode-shadow-xl`. The shadows are
 `filter` values, `drop-shadow(…)` or `none` without layers, so a host sheet
@@ -421,10 +444,11 @@ The workbench draws Material Symbols Outlined icons from an embedded subset,
 at 16 dp in controls, rows and menus and at 24 dp in the activity bar. Write `$(name)` wherever the workbench takes a glyph:
 `Control::glyph`, activity items, view header items, editor actions and
 `TitleBarContent::app_icon`. A glyph is exactly one token or a short text
-glyph, and an unknown icon name in a glyph throws `std::invalid_argument`.
+glyph. A glyph shaped as one token whose name is not a known icon, such as
+`$(chevron-right)` or `$(Search)`, throws `std::invalid_argument`.
 Status item labels and Quick Pick rows may mix tokens with text, and an
-unknown name there stays literal. Write `\$(name)` to show the literal text
-`$(name)`.
+unknown name there stays literal. Write `\$(name)`, in a glyph or a label, to
+show the literal text `$(name)`.
 
 `third_party/material-symbols/icons.txt` lists the available names, and
 `codepoints.txt` beside it gives their codepoints. `icon_codepoint()` in
@@ -575,6 +599,11 @@ sheet, for example with `Rml::Factory::InstanceStyleSheetString()` and
   "Could not compile filter" through `Options::log`; return false from
   `supports_layers()` there.
 - Control glyphs are icons. Replace single-letter glyphs with `$(name)`.
+- `icon` and `has-icon` are reserved class names. The workbench styles them
+  in every document, a host's own `DocumentFiles` and content documents
+  included: `.icon` sets the icon font in a 16 dp box, and a `button` with
+  `has-icon` centers its content with flex layout. Rename host classes that
+  use either name.
 - `OperatorRegistry` places Undo and Redo on the `menubar.edit` surface as
   well as on `palette`. A host that builds its Edit menu from that surface and
   also lists them by hand shows them twice.
@@ -1006,7 +1035,8 @@ and action availability as keyboard dispatch.
 
 Version 7 adds `container.activityIcon`, a Material Symbols name such as `description`, for a primary sidebar.
 `activity_destinations()` returns it as the glyph `$(description)`. The library validates the name when it loads the
-manifest, and an unknown name appears as a manifest error in `installed()`. `icon_codepoint()` in
+manifest. An unknown name, or an icon on a container outside the primary sidebar, appears as a manifest error in
+`installed()`. `icon_codepoint()` in
 `<rmlui_visual/icon_names.hpp>` looks names up without linking the workbench. Status items and Quick Pick rows render tokens as icons, so their accessible
 names drop them: `$(check) Ready` reads as "Ready", and an icon-only status item takes its description. `\$(name)`
 displays the literal `$(name)`.
