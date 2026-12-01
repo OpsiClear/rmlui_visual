@@ -2,6 +2,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <atomic>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -15,6 +18,18 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <cstdio>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 namespace rmlui_visual {
 
 namespace {
@@ -27,6 +42,103 @@ inline constexpr auto project_format = "rmlui-visual-project";
 
 // Step N - 1 rewrites version-N JSON as version N + 1 JSON. Version 1 is the first format, so there is none yet.
 const std::vector<void (*)(Json&)> migrations;
+
+std::atomic<unsigned> temporary_serial{0};
+
+// Writes the bytes to a new file named `temporary`, flushes them to the disk and moves the file over `path`, so
+// the path holds the old bytes or all of the new ones. A failure removes the temporary file. `taken` reports that
+// a file or link already had the temporary name; it is never followed or truncated.
+#ifdef _WIN32
+std::error_code last_error() { return {static_cast<int>(GetLastError()), std::system_category()}; }
+
+unsigned long process_id() { return GetCurrentProcessId(); }
+
+std::error_code write_replacing(const fs::path& temporary, const fs::path& path, std::string_view bytes, bool& taken) {
+    const HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        const auto error = GetLastError();
+        taken = error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS;
+        return {static_cast<int>(error), std::system_category()};
+    }
+    std::error_code error;
+    for (std::size_t offset = 0; !error && offset < bytes.size();) {
+        DWORD written = 0;
+        const auto size = static_cast<DWORD>(std::min<std::size_t>(bytes.size() - offset, std::size_t(1) << 30));
+        if (!WriteFile(file, bytes.data() + offset, size, &written, nullptr)) error = last_error();
+        else if (written == 0) error = std::make_error_code(std::errc::io_error);
+        offset += written;
+    }
+    if (!error && !FlushFileBuffers(file)) error = last_error();
+    CloseHandle(file);
+    if (!error && !MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        error = last_error();
+    if (error) DeleteFileW(temporary.c_str());
+    return error;
+}
+#else
+std::error_code last_error() { return {errno, std::generic_category()}; }
+
+unsigned long process_id() { return static_cast<unsigned long>(getpid()); }
+
+std::error_code write_replacing(const fs::path& temporary, const fs::path& path, std::string_view bytes, bool& taken) {
+    const int file = open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
+    if (file == -1) {
+        taken = errno == EEXIST;
+        return last_error();
+    }
+    std::error_code error;
+    for (std::size_t offset = 0; !error && offset < bytes.size();) {
+        const auto written = write(file, bytes.data() + offset, bytes.size() - offset);
+        if (written > 0) offset += static_cast<std::size_t>(written);
+        else if (written == 0) error = std::make_error_code(std::errc::io_error);
+        else if (errno != EINTR) error = last_error();
+    }
+    if (!error && fsync(file) != 0) error = last_error();
+    if (close(file) != 0 && !error) error = last_error();
+    if (!error && std::rename(temporary.c_str(), path.c_str()) != 0) error = last_error();
+    if (error) {
+        unlink(temporary.c_str());
+        return error;
+    }
+    // The rename lasts once the directory is on the disk. The new file is in place by now, so a failure here is
+    // not reported as a failed save.
+    const auto directory = path.has_parent_path() ? path.parent_path() : fs::path(".");
+    const int handle = open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (handle != -1) {
+        fsync(handle);
+        close(handle);
+    }
+    return error;
+}
+#endif
+
+std::string reason(const std::error_code& error) {
+    auto text = error.message();
+    while (!text.empty() && (std::isspace(static_cast<unsigned char>(text.back())) || text.back() == '.'))
+        text.pop_back();
+    return text.empty() ? "error " + std::to_string(error.value()) : text;
+}
+
+// RFC 3629: no overlong forms, surrogates or code points above U+10FFFF, as the JSON writer requires.
+bool valid_utf8(std::string_view text) {
+    static constexpr std::uint32_t smallest[] = {0, 0, 0x80, 0x800, 0x10000};
+    for (std::size_t i = 0; i < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        const std::size_t length = lead < 0x80 ? 1 : (lead >> 5) == 0x6 ? 2 : (lead >> 4) == 0xE ? 3 :
+            (lead >> 3) == 0x1E ? 4 : 0;
+        if (length == 0 || length > text.size() - i) return false;
+        std::uint32_t code = length == 1 ? lead : lead & (0x7F >> length);
+        for (std::size_t k = 1; k < length; ++k) {
+            const auto next = static_cast<unsigned char>(text[i + k]);
+            if ((next & 0xC0) != 0x80) return false;
+            code = code << 6 | (next & 0x3F);
+        }
+        if (code < smallest[length] || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) return false;
+        i += length;
+    }
+    return true;
+}
 
 bool all_finite(std::initializer_list<double> numbers) {
     for (const double number : numbers)
@@ -70,14 +182,24 @@ OrderedJson value_json(const DocumentValue& value) {
     return result;
 }
 
-OrderedJson object_json(const Document& document, const std::string& id) {
+// Recurses once per level, so the depth cap also bounds the stack, here and in the JSON library's dump().
+OrderedJson object_json(const Document& document, const std::string& id, std::size_t depth) {
+    const auto not_utf8 = [](const std::string& what) {
+        return std::runtime_error("Cannot save text that is not UTF-8: " + what);
+    };
+    if (!valid_utf8(id)) throw not_utf8("an object ID");
+    if (depth > project_max_depth) throw std::runtime_error("Project hierarchy too deep: " + id);
+    if (!valid_utf8(document.type(id))) throw not_utf8("the type of " + id);
     OrderedJson properties = OrderedJson::object();
     for (const auto& [name, value] : document.properties(id)) {
+        if (!valid_utf8(name)) throw not_utf8("a property name of " + id);
         if (!finite(value)) throw std::runtime_error("Cannot save a non-finite number: " + id + "." + name);
+        const auto* text = std::get_if<std::string>(&value);
+        if (text && !valid_utf8(*text)) throw not_utf8(id + "." + name);
         properties[name] = value_json(value);
     }
     OrderedJson children = OrderedJson::array();
-    for (const auto& child : document.children(id)) children.push_back(object_json(document, child));
+    for (const auto& child : document.children(id)) children.push_back(object_json(document, child, depth + 1));
     OrderedJson object = OrderedJson::object();
     object["id"] = id;
     object["type"] = std::string(document.type(id));
@@ -106,8 +228,12 @@ Json parse(std::string_view text) {
     Json root;
     try {
         root = Json::parse(text.begin(), text.end(), callback);
+    } catch (const Json::parse_error& error) {
+        throw std::runtime_error("Damaged project file at byte " + std::to_string(error.byte));
+    } catch (const Json::out_of_range&) {
+        throw std::runtime_error("Damaged project file: number out of range");
     } catch (const Json::exception&) {
-        throw std::runtime_error("Not a project file");
+        throw std::runtime_error("Damaged project file");
     }
     const auto format = root.is_object() ? root.find("format") : root.end();
     if (!root.is_object() || format == root.end() || *format != project_format)
@@ -204,16 +330,12 @@ void check_keys(const Json& object, std::initializer_list<const char*> known) {
 
 std::string write_project(const Document& document) {
     OrderedJson objects = OrderedJson::array();
-    for (const auto& id : document.roots()) objects.push_back(object_json(document, id));
+    for (const auto& id : document.roots()) objects.push_back(object_json(document, id, 1));
     OrderedJson root = OrderedJson::object();
     root["format"] = project_format;
     root["version"] = project_version;
     root["objects"] = std::move(objects);
-    try {
-        return root.dump(2) + "\n";
-    } catch (const OrderedJson::type_error&) {
-        throw std::runtime_error("Cannot save text that is not UTF-8");
-    }
+    return root.dump(2) + "\n";
 }
 
 Document read_project(std::string_view text) {
@@ -224,19 +346,32 @@ Document read_project(std::string_view text) {
     const auto objects = root.find("objects");
     if (objects == root.end() || !objects->is_array()) throw std::runtime_error("Not a project file");
 
-    // Breadth first, so every parent is created before its children and siblings keep their order.
+    // Breadth first, so every parent is created before its children and siblings keep their order. The loop
+    // stops at the depth cap, however deep the file nests.
+    struct Pending {
+        const Json* object;
+        std::string parent;
+        std::size_t depth, index;
+    };
     Change change;
-    std::vector<std::pair<const Json*, std::string>> pending;
-    for (const auto& object : *objects) pending.emplace_back(&object, std::string());
+    std::vector<Pending> pending;
+    for (std::size_t index = 0; index < objects->size(); ++index)
+        pending.push_back({&(*objects)[index], std::string(), 1, index});
     for (std::size_t i = 0; i < pending.size(); ++i) {
-        const Json& object = *pending[i].first;
-        const auto parent = pending[i].second;
-        if (!object.is_object()) throw std::runtime_error("Invalid project object");
+        const Json& object = *pending[i].object;
+        const auto parent = pending[i].parent;
+        const auto depth = pending[i].depth;
+        const auto position = std::to_string(pending[i].index);
+        const auto unnamed = [&] {
+            return std::runtime_error("Invalid project object: " +
+                (parent.empty() ? "objects[" + position + "]" : parent + ".children[" + position + "]"));
+        };
+        if (!object.is_object()) throw unnamed();
         check_keys(object, {"id", "type", "properties", "children"});
         const auto id = object.find("id");
-        if (id == object.end() || !id->is_string() || id->get_ref<const std::string&>().empty())
-            throw std::runtime_error("Invalid project object");
+        if (id == object.end() || !id->is_string() || id->get_ref<const std::string&>().empty()) throw unnamed();
         const auto& name = id->get_ref<const std::string&>();
+        if (depth > project_max_depth) throw std::runtime_error("Project hierarchy too deep: " + name);
         const auto type = object.find("type");
         const auto properties = object.find("properties");
         const auto children = object.find("children");
@@ -247,7 +382,8 @@ Document read_project(std::string_view text) {
         for (const auto& entry : properties->items())
             values.emplace(entry.key(), read_value(entry.value(), name, entry.key()));
         change.create_child(parent, name, type->get<std::string>(), std::move(values));
-        for (const auto& child : *children) pending.emplace_back(&child, name);
+        for (std::size_t index = 0; index < children->size(); ++index)
+            pending.push_back({&(*children)[index], name, depth + 1, index});
     }
 
     Document document;
@@ -261,20 +397,16 @@ Document read_project(std::string_view text) {
 
 void save_project(const Document& document, const fs::path& path) {
     const auto text = write_project(document);
-    auto temporary = path;
-    temporary += ".tmp";
-    const auto failure = [&] { return std::runtime_error("Cannot write the project file: " + path.u8string()); };
-    std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
-    if (!stream) throw failure();
-    stream.write(text.data(), static_cast<std::streamsize>(text.size()));
-    stream.close();
     std::error_code error;
-    if (stream) fs::rename(temporary, path, error);
-    if (!stream || error) {
-        std::error_code ignored;
-        fs::remove(temporary, ignored);
-        throw failure();
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        auto temporary = path;
+        temporary += "." + std::to_string(process_id()) + "-" + std::to_string(++temporary_serial) + ".tmp";
+        bool taken = false;
+        error = write_replacing(temporary, path, text, taken);
+        if (!error) return;
+        if (!taken) break;
     }
+    throw std::runtime_error("Cannot write the project file: " + path.u8string() + " (" + reason(error) + ")");
 }
 
 Document load_project(const fs::path& path) {

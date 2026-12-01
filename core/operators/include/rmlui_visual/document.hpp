@@ -26,7 +26,8 @@ struct Transform {
     bool operator!=(const Transform& other) const { return !(*this == other); }
 };
 
-// Straight-alpha RGBA, each channel from 0 to 1.
+// Straight-alpha RGBA, each channel nominally from 0 to 1. A value outside that range is kept as it is, in the
+// document and in project files; only format_color() clamps it.
 struct DocumentColor {
     double r = 0, g = 0, b = 0, a = 1;
     bool operator==(const DocumentColor& other) const;

@@ -3,6 +3,7 @@
 
 #include "check.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -10,12 +11,14 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iostream>
 #include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 using namespace rmlui_visual;
 
@@ -55,6 +58,39 @@ std::string project_with(const std::string& objects) {
 
 std::string object_with(const std::string& properties) {
     return project_with(R"([{"id":"a","type":"cube","properties":)" + properties + R"(,"children":[]}])");
+}
+
+// The names in a directory, sorted, so a test sees every file a save left behind.
+std::vector<std::string> names_in(const fs::path& directory) {
+    std::vector<std::string> names;
+    for (const auto& entry : fs::directory_iterator(directory)) names.push_back(entry.path().filename().u8string());
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+bool write_failure(const std::string& message) {
+    // "Cannot write the project file: <path> (<reason>)"
+    return message.rfind("Cannot write the project file: ", 0) == 0 && message.size() > 3 &&
+        message.back() == ')' && message.find(" (") != std::string::npos &&
+        message[message.size() - 2] != '(';
+}
+
+Document chain(std::size_t depth) {
+    Document document;
+    Change change;
+    change.create("n1", "group");
+    for (std::size_t i = 2; i <= depth; ++i)
+        change.create_child("n" + std::to_string(i - 1), "n" + std::to_string(i), "group");
+    document.apply(change);
+    return document;
+}
+
+std::string chain_text(std::size_t depth) {
+    std::string objects = "[";
+    for (std::size_t i = 1; i <= depth; ++i)
+        objects += R"({"id":"n)" + std::to_string(i) + R"(","type":"group","properties":{},"children":[)";
+    for (std::size_t i = 1; i <= depth; ++i) objects += "]}";
+    return project_with(objects + "]");
 }
 
 std::string read_file(const fs::path& path) {
@@ -97,7 +133,7 @@ int main(int argc, char** argv) {
         std::cerr << "usage: project_test <fixture directory>\n";
         return 2;
     }
-    const fs::path fixtures = fs::u8path(argv[1]);
+    const fs::path fixtures = fs::path(argv[1]);
     return run_cases("project_test.cpp", {
         {"round_trip_keeps_hierarchy_values_and_bytes", [] {
             Document document;
@@ -105,13 +141,24 @@ int main(int argc, char** argv) {
             change.create("a", "group", {{"flag", true}, {"count", std::int64_t(1) << 53}, {"x", 0.1}})
                 .create_child("a", "b", "cube", {{"name", std::string("B\xC3\xA9")}, {"t", Transform{}},
                     {"c", DocumentColor{0.2, 0.4, 0.6, 1}}, {"v", Vec3{1, 2, 3}}})
-                .create("z", "cube").create_child("a", "c", "cube", {}, 0).create_child("c", "d", "cube");
+                .create("z", "cube", {{"negative_zero", -0.0}, {"denormal", 5e-324},
+                    {"smallest_normal", 2.2250738585072014e-308}, {"sum", 0.1 + 0.2},
+                    {"largest", std::numeric_limits<double>::max()},
+                    {"int_max", std::numeric_limits<std::int64_t>::max()},
+                    {"int_min", std::numeric_limits<std::int64_t>::min()},
+                    {"text", std::string("quote\" backslash\\ newline\n nul\0 ctrl\x01 \xF0\x9F\x98\x80", 42)}})
+                .create_child("a", "c", "cube", {}, 0).create_child("c", "d", "cube");
             document.apply(change);
+            check(std::get<std::string>(*document.get("z", "text")).size() == 42 &&
+                std::get<std::string>(*document.get("z", "text"))[30] == '\0', "the test string lost its NUL");
             const auto text = write_project(document);
             const auto loaded = read_project(text);
-            check(text.rfind("{\n  \"format\": \"rmlui-visual-project\",\n  \"version\": 1,\n  \"objects\": [\n    {\n"
-                "      \"id\": \"a\",\n      \"type\": \"group\",\n      \"properties\": {\n        \"count\": {", 0) == 0,
-                "the layout differs from Decision 1");
+            check(std::signbit(std::get<double>(*loaded.get("z", "negative_zero"))), "negative zero lost its sign");
+            check(std::get<double>(*loaded.get("z", "denormal")) == 5e-324, "denormal");
+            check(std::get<double>(*loaded.get("z", "sum")) == 0.1 + 0.2, "0.1 + 0.2");
+            check(text.rfind("{\n  \"format\": \"rmlui-visual-project\",\n  \"version\": 1,\n  \"objects\": [\n"
+                "    {\n      \"id\": \"a\",\n      \"type\": \"group\",\n      \"properties\": {\n"
+                "        \"count\": {", 0) == 0, "the layout differs from Decision 1");
             check(loaded.objects() == document.objects() && loaded.parent("b") == "a", "structure");
             check(loaded.roots() == document.roots() && loaded.children("a") == document.children("a"),
                 "sibling order");
@@ -138,7 +185,8 @@ int main(int argc, char** argv) {
         {"damaged_files_change_nothing", [&] {
             // damaged.rvis-project: valid JSON with an unknown value tag {"vec4": [0,0,0,0]} on the second object.
             check(fails_with(fixtures / "damaged.rvis-project", "Unknown value tag: vec4"), "damaged file accepted");
-            check(throws_runtime([] { read_project("{"); }), "truncated JSON accepted");
+            check(read_message("{") == "Damaged project file at byte 2", "truncated JSON accepted");
+            check(read_message(project_with("[")) == "Damaged project file at byte 57", "truncated objects accepted");
             check(throws_runtime([] { read_project(R"({"format":"other","version":1,"objects":[]})"); }), "foreign");
             check(read_message("[]") == "Not a project file", "a JSON array accepted");
             auto document = sample();
@@ -189,27 +237,58 @@ int main(int argc, char** argv) {
             }
             Document bytes;
             bytes.apply(Change().create("a", "cube", {{"name", std::string("\xFF")}}));
-            check(runtime_message([&] { write_project(bytes); }) == "Cannot save text that is not UTF-8",
+            check(runtime_message([&] { write_project(bytes); }) == "Cannot save text that is not UTF-8: a.name",
                 "text that is not UTF-8 saved");
+            Document key;
+            key.apply(Change().create("a", "cube", {{"bad\xC0\x80", 1.0}}));
+            check(runtime_message([&] { write_project(key); }) ==
+                "Cannot save text that is not UTF-8: a property name of a", "a property name that is not UTF-8 saved");
+            Document type;
+            type.apply(Change().create("a", "\xED\xA0\x80"));
+            check(runtime_message([&] { write_project(type); }) == "Cannot save text that is not UTF-8: the type of a",
+                "a surrogate saved");
+            Document id;
+            id.apply(Change().create("\xF4\x90\x80\x80", "cube"));
+            check(runtime_message([&] { write_project(id); }) == "Cannot save text that is not UTF-8: an object ID",
+                "a code point above U+10FFFF saved");
             TempDirectory temp;
             const auto path = temp.path() / "never.rvis-project";
             check(throws_runtime([&] { save_project(document, path); }), "a non-finite save succeeded");
             check(fs::is_empty(temp.path()), "a refused save wrote a file");
+            const auto kept = temp.path() / "kept.rvis-project";
+            save_project(sample(), kept);
+            check(throws_runtime([&] { save_project(document, kept); }), "a non-finite save over a file succeeded");
+            check(read_file(kept) == write_project(sample()) && names_in(temp.path()) ==
+                std::vector<std::string>{"kept.rvis-project"}, "a refused save touched the previous file");
         }},
         {"failed_save_leaves_the_old_file", [] {
             TempDirectory temp;
             const auto path = temp.path() / "scene.rvis-project";
             save_project(sample(), path);
             const auto missing = temp.path() / "missing" / "dir" / "file";
-            check(contains(runtime_message([&] { save_project(sample(), missing); }),
-                "Cannot write the project file: "), "a save into a missing directory succeeded");
+            check(write_failure(runtime_message([&] { save_project(sample(), missing); })),
+                "a save into a missing directory succeeded or gave no reason");
             check(!fs::exists(temp.path() / "missing"), "a failed save created a directory");
             // A directory in the way makes the rename fail after the temporary file is written.
             const auto blocked = temp.path() / "blocked.rvis-project";
             fs::create_directory(blocked);
-            check(throws_runtime([&] { save_project(sample(), blocked); }), "a save over a directory succeeded");
-            check(!fs::exists(temp.path() / "blocked.rvis-project.tmp"), "a failed rename left the temporary file");
-            check(fs::is_directory(blocked), "a failed rename touched the target");
+            check(write_failure(runtime_message([&] { save_project(sample(), blocked); })),
+                "a save over a directory succeeded or gave no reason");
+            check(fs::is_directory(blocked) && fs::is_empty(blocked), "a failed rename touched the target");
+            Document larger = sample();
+            larger.apply(Change().create("c", "cube"));
+#ifdef _WIN32
+            {
+                // The C runtime opens files without delete sharing, so the target cannot be replaced meanwhile.
+                std::ifstream holder(path, std::ios::binary);
+                check(holder.is_open(), "the target could not be held open");
+                check(write_failure(runtime_message([&] { save_project(larger, path); })),
+                    "replacing a file held open succeeded or gave no reason");
+            }
+#endif
+            check(read_file(path) == write_project(sample()), "a failed save changed the previous file");
+            check(names_in(temp.path()) == std::vector<std::string>{"blocked.rvis-project", "scene.rvis-project"},
+                "a failed save left a temporary file");
             check(load_project(path).objects() == sample().objects(), "the first file no longer loads");
             check(contains(runtime_message([&] { load_project(temp.path() / "absent.rvis-project"); }),
                 "Cannot read the project file: "), "an absent file loaded");
@@ -223,9 +302,8 @@ int main(int argc, char** argv) {
             save_project(larger, path);
             check(load_project(path).objects() == larger.objects(), "the second save did not replace the file");
             check(read_file(path) == write_project(larger), "the file holds other bytes");
-            auto temporary = path;
-            temporary += ".tmp";
-            check(!fs::exists(temporary), "the temporary file remains");
+            check(names_in(temp.path()) == std::vector<std::string>{path.filename().u8string()},
+                "the temporary file remains");
         }},
         {"out_of_range_color_channels_round_trip_exactly", [] {
             // The file keeps each channel as written; only format_color() clamps when the color is shown.
@@ -247,7 +325,26 @@ int main(int argc, char** argv) {
                 R"({"id":"a","type":"cube","properties":{},"children":[]}]}]}])")) == "Duplicate object ID: a",
                 "a child with its ancestor's ID accepted");
             check(read_message(project_with(R"([{"id":"","type":"cube","properties":{},"children":[]}])")) ==
-                "Invalid project object", "empty ID accepted");
+                "Invalid project object: objects[0]", "empty ID accepted");
+            check(read_message(project_with(R"([{"id":"a","type":"cube","properties":{},"children":[{},1]}])")) ==
+                "Invalid project object: a.children[0]", "a child without an ID accepted");
+            check(read_message(project_with(R"([{"id":"a","type":"cube","properties":{},"children":[]},7])")) ==
+                "Invalid project object: objects[1]", "a number as an object accepted");
+        }},
+        {"hierarchy_depth_is_capped", [] {
+            const auto deepest = chain(project_max_depth);
+            const auto text = write_project(deepest);
+            const auto loaded = read_project(text);
+            check(loaded.size() == project_max_depth && write_project(loaded) == text, "the deepest hierarchy");
+            check(read_project(chain_text(project_max_depth)).size() == project_max_depth, "deepest text");
+            const auto too_deep = "Project hierarchy too deep: n" + std::to_string(project_max_depth + 1);
+            const auto deeper = chain(project_max_depth + 1);
+            check(runtime_message([&] { write_project(deeper); }) == too_deep, "a deeper hierarchy saved");
+            TempDirectory temp;
+            check(runtime_message([&] { save_project(deeper, temp.path() / "deep.rvis-project"); }) == too_deep &&
+                fs::is_empty(temp.path()), "a deeper hierarchy wrote a file");
+            check(read_message(chain_text(project_max_depth + 1)) == too_deep, "a deeper hierarchy loaded");
+            check(read_message(chain_text(100000)) == too_deep, "a hostile nesting depth");
         }},
         {"reading_is_strict", [] {
             check(read_message(R"({"format":"rmlui-visual-project","version":1,"objects":[],"extra":1})") ==
@@ -266,8 +363,8 @@ int main(int argc, char** argv) {
                 "string double");
             check(read_message(object_with(R"({"n":{"vec3":[1,2]}})")) == "Invalid value for property: a.n",
                 "short vec3");
-            check(throws_runtime([] { read_project(object_with(R"({"n":{"double":1e400}})")); }),
-                "an overflowing number would read as infinity");
+            check(read_message(object_with(R"({"n":{"double":1e400}})")) ==
+                "Damaged project file: number out of range", "an overflowing number would read as infinity");
             check(read_message(object_with(R"({"n":{"color":[0,0,0]}})")) == "Invalid value for property: a.n",
                 "short color");
             check(read_message(object_with(R"({"n":{"bool":true,"int":1}})")) == "Invalid value for property: a.n",
