@@ -851,6 +851,57 @@ void dispatch(Studio& studio) {
     }
 }
 
+// The provider ID that animation_provider() gives.
+constexpr auto animation_provider_id = "animation";
+
+// The first root of type "sequence" in document order, or empty.
+std::string first_sequence(const Document& document) {
+    for (const auto& root : document.roots())
+        if (document.type(root) == sequence_type) return root;
+    return {};
+}
+
+}
+
+StudioAnimation::StudioAnimation(const Document& document, EvaluatedView& view, ObjectTypes& types)
+    : document_(document), view_(view), types_(types),
+      index_(std::make_shared<AnimationIndex>(document, first_sequence(document))) {
+    const std::pair<const char*, ObjectTypeInfo> registered[] = {{sequence_type, {"Sequence", true}},
+        {track_type, {"Track", false}}, {clip_type, {"Clip", false}}, {channel_type, {"Channel", false}},
+        {key_type, {"Key", false}}};
+    std::size_t added = 0;
+    try {
+        for (const auto& [type, info] : registered) {
+            types_.add(type, info);
+            ++added;
+        }
+        view_.add_provider(animation_provider(index_));
+    } catch (...) {
+        for (std::size_t i = 0; i < added; ++i) types_.remove(registered[i].first);
+        throw;
+    }
+    subscription_ = document_.subscribe([this](const DocumentChange& change) { follow(change); });
+}
+
+StudioAnimation::~StudioAnimation() {
+    document_.unsubscribe(subscription_);
+    view_.remove_provider(animation_provider_id);
+    for (const char* type : {sequence_type, track_type, clip_type, channel_type, key_type}) types_.remove(type);
+}
+
+void StudioAnimation::follow(const DocumentChange& change) {
+    const auto& current = index_->sequence();
+    const auto picks = [&] {
+        if (change.replaced) return true;
+        for (const auto& touched : change.changes) {
+            if (touched.id == current && (touched.created || touched.removed || touched.moved)) return true;
+            if ((touched.created || touched.moved) && document_.contains(touched.id) &&
+                    document_.type(touched.id) == sequence_type && document_.parent(touched.id).empty())
+                return true;
+        }
+        return false;
+    };
+    if (picks()) index_->set_sequence(first_sequence(document_));
 }
 
 Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, StudioOptions options)

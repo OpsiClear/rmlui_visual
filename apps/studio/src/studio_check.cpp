@@ -1,3 +1,4 @@
+#include <rmlui_visual/animation.hpp>
 #include <rmlui_visual/collection.hpp>
 #include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/design_tokens.hpp>
@@ -40,6 +41,8 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <map>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -558,6 +561,17 @@ float title_left(Rml::Element& row) {
 
 Rect outliner_bounds(Studio& studio, const char* object) {
     return studio.workbench.bounds(collection_control_id(outliner_view, object, outliner_view));
+}
+
+// The accessible labels of the Outliner's rows, in row order.
+std::vector<std::string> outliner_labels() {
+    auto* root = workbench_document().GetElementById("rmlui-collection-" + std::string(outliner_view));
+    check(root, "The Outliner's collection element is missing");
+    Rml::ElementList rows;
+    root->GetElementsByClassName(rows, "collection-row");
+    std::vector<std::string> labels;
+    for (auto* row : rows) labels.push_back(row->GetAttribute<Rml::String>("aria-label", ""));
+    return labels;
 }
 
 // Empties the document and adds cube-1 to cube-4 with Add Cube.
@@ -2349,10 +2363,13 @@ void check_draft_frames(Studio& studio, GLFWwindow* window, const std::string& t
     expect_settles(studio, "Draft frames: the studio did not settle after the undos");
 }
 
-// The version 2 fixture, copied into the check's directory: objects of types the studio does not know, holding
-// references and times at the limits of int64, open, show in the Outliner and Properties without an alert or a log
-// line, can be selected without a change, and save back to the same bytes. The clean document at `back` is opened
-// again afterwards.
+// The version 2 fixture, copied into the check's directory: a camera of a type nobody registered, and a sequence with a
+// track, a clip, a channel and a key, whose types the studio's animation registers, holding references and times at
+// the limits of int64. It opens without an alert or a log line. The Outliner lists the camera, the cube and the
+// sequence, and none of the sequence's hidden descendants. The studio follows the sequence, whose channel drives
+// nothing because its component does not fit the transform. Selecting each object, through the Outliner where it has a
+// row and through the selection otherwise, shows it in Properties and changes nothing, and the file saves back to the
+// same bytes. The clean document at `back` is opened again afterwards.
 void check_version2_fixture(Studio& studio, std::vector<std::string>& logged, const std::filesystem::path& dir,
         const std::filesystem::path& back) {
     namespace fs = std::filesystem;
@@ -2375,19 +2392,27 @@ void check_version2_fixture(Studio& studio, std::vector<std::string>& logged, co
     draw(studio);
     check(studio.path == copy && studio.alert.empty() && !undo.modified() && document.size() == 7 &&
         write_project(document) == fixture, "Version 2: the fixture did not open as it is");
-    // No module registers these types, and ObjectTypes shows a type nobody registered, so every object has a row.
-    for (const char* type : {"camera", "sequence", "track", "clip", "channel", "key"})
-        check(!studio.types.find(type) && studio.types.shown(type), "Version 2: a fixture type is registered");
-    for (const char* object : {"camera-1", "cube-1", "sequence-1", "track-1", "clip-1", "channel-1", "key-1"})
-        check(outliner_bounds(studio, object).height > 0, "Version 2: the Outliner does not show every object");
-    for (const char* object : {"key-1", "camera-1", "channel-1", "clip-1"}) {
-        click_row(studio, outliner_bounds(studio, object));
+    check(!studio.types.find("camera") && studio.types.shown("camera") && studio.types.shown(sequence_type),
+        "Version 2: the camera or the sequence is hidden");
+    for (const char* type : {track_type, clip_type, channel_type, key_type})
+        check(studio.types.find(type) && !studio.types.shown(type), "Version 2: a type under the sequence is shown");
+    for (const char* object : {"camera-1", "cube-1", "sequence-1"})
+        check(outliner_bounds(studio, object).height > 0, "Version 2: the Outliner does not show a shown object");
+    for (const char* object : {"track-1", "clip-1", "channel-1", "key-1"})
+        check(outliner_bounds(studio, object).height == 0, "Version 2: the Outliner shows a hidden object");
+    check(outliner_labels().size() == 3, "Version 2: the Outliner does not list three rows");
+    check(studio.animation.index().sequence() == "sequence-1" &&
+        !studio.evaluated.driver("cube-1", object_transform_property),
+        "Version 2: the studio does not follow the sequence, or its channel drives the cube");
+    for (const char* object : {"key-1", "camera-1", "channel-1", "sequence-1", "clip-1", "track-1"}) {
+        if (studio.types.shown(document.type(object))) click_row(studio, outliner_bounds(studio, object));
+        else studio.selection.select(object);
         draw(studio);
         check(studio.selection.objects() == std::vector<std::string>{object} &&
             field(studio, "inspector-location-x") != nullptr && field(studio, "inspector-name") != nullptr,
-            "Version 2: an object of an unknown type is not selected in Properties");
+            "Version 2: a fixture object is not selected in Properties");
         check(studio.alert.empty() && !undo.modified() && write_project(document) == fixture,
-            "Version 2: selecting an object of an unknown type showed an alert or changed the document");
+            "Version 2: selecting a fixture object showed an alert or changed the document");
     }
     check(logged.size() == logged_before, "Version 2: the fixture logged a message");
 
@@ -2405,6 +2430,316 @@ void check_version2_fixture(Studio& studio, std::vector<std::string>& logged, co
     check(studio.path == back && !undo.modified() && write_project(document) == restored && studio.selection.empty(),
         "Version 2: the clean document did not open again");
     check(logged.size() == logged_before, "Version 2: the fixture logged a message");
+}
+
+// The centroid of the selected tint in the view's texture, in texels, or nothing when no texel shows it.
+std::optional<std::array<double, 2>> tint_centroid(Studio& studio, ViewportView& view) {
+    const int width = view.texture_width(), height = view.texture_height();
+    const auto texels = studio.gpu.read_pixels(view.texture(), 0, 0, width, height);
+    double x = 0, y = 0, count = 0;
+    for (int row = 0; row < height; ++row)
+        for (int column = 0; column < width; ++column) {
+            const auto at = (static_cast<std::size_t>(row) * width + column) * 4;
+            if (!tinted({texels[at], texels[at + 1], texels[at + 2], texels[at + 3]})) continue;
+            x += column;
+            y += row;
+            ++count;
+        }
+    if (count == 0) return {};
+    return std::array<double, 2>{x / count, y / count};
+}
+
+// Animation. The studio's interim animation drives its view from the document's first sequence through the animation
+// core. The check-only operator check.key keys cube-1's x location with key_property() at a frame of 24 fps. The
+// Outliner lists the cube and the sequence alone, the viewport draws the cube where the time puts it, and the studio
+// idles between time changes. Without a commit operator, a driven Properties edit and a driven Ctrl+drag are refused,
+// while an undriven property and an undriven object still edit. Undo reaches the empty document and redo brings the
+// keys back. A save writes format 2 with references and times, and Open shows the animation again, while a document
+// without one shows the stored values. With two sequences the first drives, and deleting it falls back to the next.
+// Delete takes a channel with its target, and undo brings both back. Where the cube is drawn is measured by the
+// centroid of its selected tint, against the centroid of the cube stored at that x, so perspective does not count.
+void check_animation(Studio& studio, std::vector<std::string>& logged) {
+    namespace fs = std::filesystem;
+    auto& operators = studio.operators;
+    auto& actions = studio.actions;
+    auto& evaluated = studio.evaluated;
+    const auto& document = studio.document;
+    const auto& undo = studio.undo;
+    const auto& index = studio.animation.index();
+    constexpr FrameRate rate{24, 1};
+    const auto frame = [&](std::int64_t number) { return *frame_time(number, rate); };
+    const auto declared = operators.list();
+    const auto logged_before = logged.size();
+    const auto time_before = evaluated.time();
+    TemporaryDirectory directory(studio);
+    const auto& dir = directory.path;
+
+    // An empty document with no undo steps, and the studio's animation types registered.
+    studio.document.replace(Document());
+    studio.selection.clear();
+    studio.alert.clear();
+    check(!undo.can_undo() && index.sequence().empty(), "Animation: the document did not start empty");
+    const auto* sequence_info = studio.types.find(sequence_type);
+    check(sequence_info && sequence_info->outliner, "Animation: the studio does not show sequences");
+    for (const char* type : {track_type, clip_type, channel_type, key_type}) {
+        const auto* info = studio.types.find(type);
+        check(info && !info->outliner, "Animation: the studio does not hide tracks, clips, channels and keys");
+    }
+
+    // check.key keys the object's transform at translation.x, and its poll refuses with the builder's reason.
+    const auto key_edit = [&](const Document& keyed, const OperatorParams& params) {
+        const auto object = params.find("object");
+        const auto x = params.find("x");
+        const auto number = params.find("frame");
+        if (object == params.end() || x == params.end() || number == params.end()) return AnimationEdit{};
+        KeyRequest request{std::get<std::string>(object->second), object_transform_property, {"translation.x"},
+            Transform{}, Time{}};
+        if (const auto* stored = keyed.get(request.object, object_transform_property)) request.value = *stored;
+        if (auto* transform = std::get_if<Transform>(&request.value))
+            transform->translation.x = std::get<double>(x->second);
+        // A frame without a time keys beyond the limit, which the builder refuses with its reason.
+        request.time = frame_time(std::get<std::int64_t>(number->second), rate).value_or(Time{time_limit + 1});
+        return key_property(keyed, request);
+    };
+    operators.add(OperatorDefinition({"check.key", "Key in the Check", "Check"},
+            "Keys the x location of an object at a frame of 24 fps.",
+            {{"object", "The object to key.", ParameterType::String, true},
+                {"x", "The x location to key.", ParameterType::Real, true},
+                {"frame", "The frame to key at.", ParameterType::Integer, true}}),
+        [&](const Document& keyed, const OperatorParams& params, const ActionContext&) {
+            return key_edit(keyed, params).change;
+        },
+        [&](const Document& keyed, const OperatorParams& params, const ActionContext&) {
+            ActionStatus status;
+            const auto edit = key_edit(keyed, params);
+            status.enabled = edit.refusal.empty();
+            status.disabled_reason = edit.refusal;
+            return status;
+        });
+    const auto key = [&](double x, std::int64_t number) {
+        return operators.run("check.key", {{"object", std::string("cube-1")}, {"x", x}, {"frame", number}});
+    };
+    check(!key(0, 0) && key(0, 0).reason == "The object does not exist.",
+        "Animation: check.key did not refuse a missing object with the builder's reason");
+
+    // cube-1, selected, drawn stored at x = 0, 2 and 4 for the references; each move is undone.
+    check(actions.invoke(add_object_operator) && document.objects() == std::vector<std::string>{"cube-1"},
+        "Animation: Add Cube did not add cube-1");
+    const Document plain(document);
+    studio.selection.select("cube-1");
+    auto* view = studio.viewport.view();
+    check(view && view->element(), "Animation: the viewport has no view");
+    const auto camera = view->camera();
+    // The camera backs off, so x = 4 stays in the view.
+    view->camera().zoom(-6);
+    draw(studio);
+    std::map<int, std::array<double, 2>> stored_at;
+    for (const int x : {0, 2, 4}) {
+        if (x != 0)
+            check(bool(operators.run(set_transform_operator, {{"object", std::string("cube-1")},
+                {"transform", Transform{{double(x), 0, 0}}}})), "Animation: cube-1 did not move for a reference");
+        draw(studio);
+        const auto centroid = tint_centroid(studio, *view);
+        check(centroid && inside(*view, project(*view, {double(x), 0, 0})),
+            "Animation: the selected cube-1 is not drawn in the view");
+        stored_at[x] = *centroid;
+        if (x != 0) check(actions.invoke("edit.undo"), "Animation: the reference move was not undone");
+    }
+    draw(studio);
+    const auto shows_at = [&](int x) {
+        const auto centroid = tint_centroid(studio, *view);
+        const auto& expected = stored_at.at(x);
+        return centroid && std::abs((*centroid)[0] - expected[0]) <= 1 && std::abs((*centroid)[1] - expected[1]) <= 1;
+    };
+
+    // Two keys, two undo steps, and the first key made the sequence that the studio follows.
+    const auto steps = undo.state();
+    check(bool(key(0, 0)) && undo.undo_label() == "Key in the Check", "Animation: check.key at frame 0 did not run");
+    const auto sequence = index.sequence();
+    check(!sequence.empty() && document.roots() == std::vector<std::string>{"cube-1", sequence} &&
+        document.type(sequence) == sequence_type, "Animation: the studio does not follow the new sequence");
+    check(bool(key(4, 48)), "Animation: check.key at frame 48 did not run");
+    check(actions.invoke("edit.undo") && actions.invoke("edit.undo") && undo.state() == steps &&
+        index.sequence().empty() && actions.invoke("edit.redo") && actions.invoke("edit.redo") &&
+        index.sequence() == sequence, "Animation: the two keys were not two undo steps");
+    const auto keyed_text = write_project(document);
+    draw(studio);
+    check(outliner_labels().size() == 2 && outliner_bounds(studio, "cube-1").height > 0 &&
+        outliner_bounds(studio, sequence.c_str()).height > 0,
+        "Animation: the Outliner does not list cube-1 and the sequence alone");
+    expect_idle(studio, "Animation: the studio did not idle with the animation attached");
+
+    // Each time asks for one frame, which draws the cube where the keys put it, and the studio then idles.
+    const std::pair<int, const char*> times[] = {{0, "Animation: the cube is not at x = 0 at frame 0"},
+        {2, "Animation: the cube is not at x = 2 at frame 24"}, {4, "Animation: the cube is not at x = 4 at frame 48"}};
+    // Before the first key, which holds there.
+    evaluated.set_time(frame(-1));
+    draw(studio);
+    for (const auto& [x, failure] : times) {
+        evaluated.set_time(frame(x * 12));
+        check(studio.frame_needed(), "Animation: a time change did not ask for a frame");
+        draw(studio);
+        check(std::get<Transform>(*evaluated.get("cube-1", object_transform_property)).translation.x == x &&
+            shows_at(x), failure);
+        expect_idle(studio, "Animation: the frame after a time change left another frame to draw");
+    }
+
+    // A driven property refuses Properties edits, Location Y as well as Location X, because the property is the
+    // unit a provider drives. The name is not driven and commits.
+    const std::string animated = "The property is animated. Edit its keys instead.";
+    evaluated.set_time(frame(24));
+    draw(studio);
+    for (const char* id : {"inspector-location-x", "inspector-location-y"}) {
+        auto* location = field(studio, id);
+        check(location && location->Focus(), "Animation: a Location field did not take focus");
+        const auto state = undo.state();
+        press_enter(*location, "7");
+        location->Blur();
+        draw(studio);
+        draw(studio);
+        check(shows_alert(studio, animated) && undo.state() == state && write_project(document) == keyed_text,
+            "Animation: a Properties edit of the driven transform was not refused unchanged");
+        studio.alert.clear();
+        draw(studio);
+    }
+    auto* name = field(studio, "inspector-name");
+    check(name, "Animation: the Properties pane has no name field");
+    press_enter(*name, "Animated");
+    check(name_of(studio, "cube-1") == "Animated" && undo.undo_label() == "Rename Object" &&
+        actions.invoke("edit.undo") && write_project(document) == keyed_text,
+        "Animation: the undriven name did not commit");
+    // A Ctrl+drag of the driven cube is refused once and moves nothing.
+    draw(studio);
+    expect_settles(studio, "Animation: the studio did not idle before the driven drag");
+    auto state = undo.state();
+    auto reports = studio.reports;
+    ctrl_drag(*view->element(), composited(studio, project(*view, {2, 0, 0})), 60);
+    // The status bar shows the alert in the frame after the one whose dispatch took the refusal.
+    draw(studio);
+    expect_settles(studio, "Animation: the studio did not idle after the driven drag");
+    check(shows_alert(studio, animated) && studio.reports == reports + 1 && undo.state() == state &&
+        write_project(document) == keyed_text, "Animation: the driven drag was not refused once unchanged");
+    studio.alert.clear();
+    // An undriven cube-2 commits a Properties edit and moves with a Ctrl+drag.
+    check(actions.invoke(add_object_operator) && document.contains("cube-2"), "Animation: Add Cube did not add cube-2");
+    studio.selection.select("cube-2");
+    draw(studio);
+    auto* location_y = field(studio, "inspector-location-y");
+    check(location_y, "Animation: cube-2 shows no Location Y");
+    press_enter(*location_y, "2");
+    check(transform_of(studio, "cube-2").translation.y == 2 && undo.undo_label() == "Set Transform",
+        "Animation: an undriven object did not commit a Properties edit");
+    draw(studio);
+    ctrl_drag(*view->element(), composited(studio, project(*view, {0, 2, 0})), 60);
+    check(transform_of(studio, "cube-2").translation.x > 0 && undo.undo_label() == "Set Transform",
+        "Animation: an undriven object did not move with a Ctrl+drag");
+    for (int step = 0; step < 3; ++step) check(actions.invoke("edit.undo"), "Animation: undo did not run");
+    check(write_project(document) == keyed_text, "Animation: undo did not take cube-2 away");
+    studio.selection.select("cube-1");
+    expect_settles(studio, "Animation: the studio did not idle after cube-2 went");
+
+    // Undo reaches the empty document: the sequence goes and the studio follows none. Redo brings the cube and the
+    // keys back, and the studio follows the sequence again.
+    int undone = 0;
+    while (undo.can_undo() && undone < 8 && actions.invoke("edit.undo")) ++undone;
+    check(undone == 3 && document.objects().empty() && index.sequence().empty(),
+        "Animation: undo did not reach the empty document in three steps");
+    draw(studio);
+    for (int step = 0; step < 3; ++step) check(actions.invoke("edit.redo"), "Animation: redo did not run");
+    studio.selection.select("cube-1");
+    evaluated.set_time(frame(48));
+    draw(studio);
+    check(write_project(document) == keyed_text && index.sequence() == sequence && shows_at(4),
+        "Animation: redo did not bring the keys back");
+    expect_settles(studio, "Animation: the studio did not idle after the redo");
+
+    // Save writes format 2 with references and times. Open of a document without animation shows the stored x, and
+    // Open of the saved one shows the animation again.
+    const auto saved = dir / "animated.rvis-project";
+    check(studio.save_as(saved), "Animation: save_as() did not start");
+    finish_file_job(studio, "Animation: the save did not complete");
+    std::ifstream stream(saved, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    stream.close();
+    check(text.find("\"version\": 2") != std::string::npos && text.find("\"ref\"") != std::string::npos &&
+        text.find("\"time\"") != std::string::npos, "Animation: the saved file does not hold format 2");
+    const auto plain_file = dir / "plain.rvis-project";
+    save_project(plain, plain_file);
+    evaluated.set_time(frame(24));
+    for (const auto& [file, x] : {std::make_pair(plain_file, 0), std::make_pair(saved, 2)}) {
+        check(studio.open(file), "Animation: open() did not start");
+        finish_file_job(studio, "Animation: the load did not complete");
+        studio.selection.select("cube-1");
+        draw(studio);
+        check(studio.path == file && !undo.modified() && index.sequence() == (x == 0 ? std::string() : sequence) &&
+            shows_at(x), x == 0 ? "Animation: a document without animation showed the old document's animation" :
+            "Animation: the opened file does not show the cube at x = 2 at frame 24");
+        expect_settles(studio, "Animation: the studio did not idle after the load");
+    }
+
+    // Delete takes cube-1's channel in the same step, and undo brings both back with the animation.
+    const auto channels = [&] {
+        std::vector<std::string> found;
+        for (const auto& id : document.objects())
+            if (document.type(id) == channel_type) found.push_back(id);
+        return found;
+    };
+    const auto channel = channels();
+    check(channel.size() == 1, "Animation: the opened document does not hold one channel");
+    state = undo.state();
+    check(actions.invoke(delete_object_operator) && !document.contains("cube-1") && channels().empty() &&
+        index.sequence() == sequence && undo.undo_label() == "Delete Object",
+        "Animation: Delete did not take cube-1 and its channel in one step");
+    check(actions.invoke("edit.undo") && undo.state() == state && channels() == channel &&
+        write_project(document) == keyed_text, "Animation: undo did not bring cube-1 and its channel back");
+    studio.selection.select("cube-1");
+    evaluated.set_time(frame(48));
+    draw(studio);
+    check(shows_at(4), "Animation: undo did not bring the animation back");
+
+    // Two sequences: the first drives. Deleting it falls back to the next, which holds x at 4, and undo returns to
+    // the first.
+    Document two(document);
+    two.apply(Change().create("sequence-9", sequence_type, {{start_property, Time{}}, {duration_property, frame(240)},
+        {frame_rate_numerator_property, std::int64_t(24)}, {frame_rate_denominator_property, std::int64_t(1)}}));
+    const auto second = key_property(two, {"cube-1", object_transform_property, {"translation.x"},
+        Transform{{4, 0, 0}}, frame(24), "sequence-9"});
+    check(second.refusal.empty(), "Animation: the second sequence was not keyed");
+    two.apply(second.change);
+    const auto two_file = dir / "two.rvis-project";
+    save_project(two, two_file);
+    check(studio.open(two_file), "Animation: open() of two sequences did not start");
+    finish_file_job(studio, "Animation: the load of two sequences did not complete");
+    studio.selection.select("cube-1");
+    evaluated.set_time(frame(24));
+    draw(studio);
+    check(index.sequence() == sequence && shows_at(2), "Animation: the first of two sequences does not drive");
+    click_row(studio, outliner_bounds(studio, sequence.c_str()));
+    check(studio.selection.objects() == std::vector<std::string>{sequence} && actions.invoke(delete_object_operator) &&
+        !document.contains(sequence) && index.sequence() == "sequence-9",
+        "Animation: deleting the first sequence did not fall back to the next");
+    studio.selection.select("cube-1");
+    draw(studio);
+    check(shows_at(4), "Animation: the next sequence does not drive after the first was deleted");
+    check(actions.invoke("edit.undo") && index.sequence() == sequence,
+        "Animation: undo did not follow the first sequence again");
+    draw(studio);
+    check(shows_at(2), "Animation: the first sequence does not drive after the undo");
+    expect_idle(studio, "Animation: the studio did not idle with two sequences");
+
+    // The check operator goes, and the studio keeps its animation for the steps that follow.
+    check(operators.remove("check.key"), "Animation: check.key was not removed");
+    const auto listed = operators.list();
+    check(listed.size() == declared.size() && std::equal(listed.begin(), listed.end(), declared.begin(),
+        [](const OperatorDescription& a, const OperatorDescription& b) { return a.id == b.id; }),
+        "Animation: the operator list differs from the one before the step");
+    view->camera() = camera;
+    evaluated.set_time(time_before);
+    check(actions.invoke(new_action) && document.objects().empty() && studio.path.empty() &&
+        index.sequence().empty(),
+        "Animation: New did not empty the document or left the studio on a sequence");
+    check(logged.size() == logged_before, "Animation: the step logged a message");
+    expect_settles(studio, "Animation: the studio did not idle after the step");
 }
 
 // 15. Files. New, Open, Save and Save As, from Studio::open() and Studio::save_as(), the shortcuts, the palette, the
@@ -3267,6 +3602,7 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     check_failures(studio, logged);
     check_toolbar_keys(studio);
     check_detached_refusals(studio);
+    check_animation(studio, logged);
     check_files(studio, window, logged);
 
     // 16. Errors.

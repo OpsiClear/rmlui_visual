@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rmlui_visual/actions.hpp>
+#include <rmlui_visual/animation.hpp>
 #include <rmlui_visual/context_keys.hpp>
 #include <rmlui_visual/dawn_backend.hpp>
 #include <rmlui_visual/document.hpp>
@@ -91,8 +92,34 @@ struct LoopDecision {
     double timeout = 0;
 };
 
+// Interim, until a timeline module owns the animation: drives the studio's view from the document's first sequence, the
+// first root of type "sequence" in document order, through an AnimationIndex and its provider, and registers the
+// timeline's object types (sequences shown, tracks, clips, channels and keys hidden). It follows the document: a change
+// that creates, removes or moves a root sequence, or a replace, picks the first sequence again, so deleting the first
+// of two sequences falls back to the next, and with no sequence left nothing is driven. Other changes cost a look at
+// their touched objects and never a scan. The provider has no commit operator, so edits of driven values are refused.
+class StudioAnimation {
+    const Document& document_;
+    EvaluatedView& view_;
+    ObjectTypes& types_;
+    std::shared_ptr<AnimationIndex> index_;
+    std::size_t subscription_ = 0;
+
+    void follow(const DocumentChange& change);
+
+public:
+    // The document and the view outlive it, and the view and the types hold nothing of the animation yet.
+    StudioAnimation(const Document& document, EvaluatedView& view, ObjectTypes& types);
+    // Removes the provider, which holds the index, and the types, and stops following the document.
+    ~StudioAnimation();
+    StudioAnimation(const StudioAnimation&) = delete;
+    StudioAnimation& operator=(const StudioAnimation&) = delete;
+    const AnimationIndex& index() const { return *index_; }
+};
+
 // The studio's host state. ~Studio() releases the input router, restores the window callbacks it replaced, detaches the
-// modules in reverse order and removes the content context. The members then go in reverse order, so the evaluated view
+// modules in reverse order and removes the content context. The members then go in reverse order, so the interim
+// animation removes its provider and types before the type registry and the evaluated view go, the evaluated view
 // goes before the document it reads, the workbench and its backend go before the device, and the job system goes last.
 struct Studio {
     GLFWwindow* window;
@@ -122,6 +149,9 @@ struct Studio {
     Selection selection;
     // The modules register their object types here on attach, and the Outliner and Select All follow it.
     ObjectTypes types;
+    // Declared after the view, the document and the types it lends its provider and types to, and before the
+    // modules, the context and the prompt, which read through the view.
+    StudioAnimation animation{document, evaluated, types};
     Frame frame;
     // The editor area below the toolbar, where the last frame placed the editor groups, in logical coordinates.
     Rect view_bounds;
