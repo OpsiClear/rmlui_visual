@@ -2,6 +2,7 @@
 #include <rmlui_visual/actions.hpp>
 #include <rmlui_visual/canvas.hpp>
 #include <rmlui_visual/canvas_diagnostics.hpp>
+#include <rmlui_visual/canvas_navigation.hpp>
 #include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/color_theme_loader.hpp>
 #include <rmlui_visual/context_keys.hpp>
@@ -3681,29 +3682,18 @@ void verify_editor_views(GLFWwindow* window, const std::vector<unsigned char>& f
     std::puts("Editor views passed the tab menu's Quick Pick session, host pickers and split focus");
 }
 
-// The Canvas Diagnostics view's host side: Ctrl+wheel zooms x at the pointer, a drag from empty space pans, a click
-// selects its item, the arrows move item focus and Enter selects the focused item.
+// Interim: the Canvas Diagnostics view's host side, deleted with the diagnostics. navigate_canvas() zooms x at the
+// pointer with Ctrl+wheel and pans with the wheel and with a drag from empty space; a click selects its item, the
+// arrows move item focus and Enter selects the focused item.
 struct CanvasDiagnosticsHost {
     Canvas& canvas;
     std::vector<std::string> selection;
-    std::optional<CanvasPoint> panning;
+    CanvasNavigation navigation;
 
     void tick() {
-        auto view = canvas.view();
         for (const auto& event : canvas.take_events()) {
+            if (navigate_canvas(canvas, navigation, event)) continue;
             switch (event.type) {
-            case CanvasEventType::Wheel:
-                if (event.ctrl) view.zoom_x_at(event.view.x, std::pow(1.25, -event.wheel_y));
-                break;
-            case CanvasEventType::Down:
-                if (event.button == 0 && event.item.empty()) panning = event.view;
-                break;
-            case CanvasEventType::Drag:
-                if (!panning) break;
-                view.pan(event.view.x - panning->x, event.view.y - panning->y);
-                panning = event.view;
-                break;
-            case CanvasEventType::Up: panning.reset(); break;
             case CanvasEventType::Click:
                 selection.clear();
                 if (!event.item.empty()) selection.push_back(event.item);
@@ -3717,14 +3707,13 @@ struct CanvasDiagnosticsHost {
             default: break;
             }
         }
-        canvas.set_view(view);
         canvas.set_selection(selection);
     }
 };
 
-// The Canvas Diagnostics editor view with 1,000 clips, in a content context on OpenGL, driven through the workbench's
-// editor groups and the content context's input: hits, culling, label pixels, a click, a drag, Ctrl+wheel, the arrows
-// and Enter, both built-in themes and a dp ratio change.
+// Interim, deleted with the diagnostics: the Canvas Diagnostics editor view with 1,000 clips, in a content context on
+// OpenGL, driven through the workbench's editor groups and the content context's input: hits, culling, label pixels, a
+// click, a drag, Ctrl+wheel, the arrows and Enter, both built-in themes and a dp ratio change.
 void verify_canvas(GLFWwindow* window, const std::vector<unsigned char>& font) {
     auto options = check_options(font);
     options.controls.clear();

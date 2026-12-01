@@ -1,5 +1,6 @@
 #include <rmlui_visual/canvas.hpp>
 #include <rmlui_visual/canvas_diagnostics.hpp>
+#include <rmlui_visual/canvas_navigation.hpp>
 
 #include "canvas_harness.hpp"
 #include "canvas_scene.hpp"
@@ -3151,6 +3152,132 @@ void scale_10000_items() {
     }
     check(h.log.empty(), "RmlUi logged a message");
 }
+
+CanvasEvent wheel_at(CanvasPoint view, double wheel_y, bool ctrl, bool shift = false) {
+    CanvasEvent event;
+    event.type = Type::Wheel;
+    event.view = view;
+    event.wheel_y = wheel_y;
+    event.ctrl = ctrl;
+    event.shift = shift;
+    return event;
+}
+
+CanvasEvent pointer_event(Type type, CanvasPoint view, std::string item = {}, int button = 0) {
+    CanvasEvent event;
+    event.type = type;
+    event.view = view;
+    event.item = std::move(item);
+    event.button = button;
+    return event;
+}
+
+// Ctrl+wheel zooms the allowed axes and keeps the content under the pointer where it was.
+void navigation_zooms_about_the_pointer() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    canvas.set_view({{10, 5}, 2, 3});
+    CanvasNavigation navigation;
+    const CanvasPoint pointer{150, 80};
+    auto under = canvas.view().to_content(pointer);
+    check(navigate_canvas(canvas, navigation, wheel_at(pointer, -2, true)), "Ctrl+wheel was not consumed");
+    auto still = canvas.view().to_view(under);
+    check(near(canvas.view().scale_x, 2 * 1.25 * 1.25) && canvas.view().scale_y == 3 && canvas.view().origin.y == 5 &&
+        std::abs(still.x - pointer.x) < 1e-9, "Ctrl+wheel did not zoom x about the pointer alone");
+    navigation.zoom_y = true;
+    under = canvas.view().to_content(pointer);
+    check(navigate_canvas(canvas, navigation, wheel_at(pointer, 1, true)), "Ctrl+wheel on both axes was not consumed");
+    still = canvas.view().to_view(under);
+    check(near(canvas.view().scale_x, 2 * 1.25) && near(canvas.view().scale_y, 3 / 1.25) &&
+        std::abs(still.x - pointer.x) < 1e-9 && std::abs(still.y - pointer.y) < 1e-9,
+        "Ctrl+wheel did not zoom both axes about the pointer");
+    navigation.zoom_x = navigation.zoom_y = false;
+    const auto view = canvas.view();
+    check(!navigate_canvas(canvas, navigation, wheel_at(pointer, 1, true)) && same(canvas.view(), view),
+        "Ctrl+wheel without a zoom axis was consumed or changed the view");
+}
+
+// The wheel pans, a drag from empty space pans with the pointer, and everything else stays the host's.
+void navigation_reports_what_it_consumed() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    canvas.set_view({{10, 5}, 2, 4});
+    CanvasNavigation navigation;
+    check(navigate_canvas(canvas, navigation, wheel_at({100, 100}, 2, false)) && near(canvas.view().origin.y, 25) &&
+        canvas.view().origin.x == 10, "a wheel did not pan the content up by its lines");
+    check(navigate_canvas(canvas, navigation, wheel_at({100, 100}, -1, false, true)) &&
+        near(canvas.view().origin.x, -10), "Shift+wheel did not pan horizontally");
+    auto sideways = wheel_at({100, 100}, 0, false);
+    sideways.wheel_x = 1;
+    check(navigate_canvas(canvas, navigation, sideways) && near(canvas.view().origin.x, 10),
+        "a horizontal wheel did not pan horizontally");
+    navigation.wheel_step = 0;
+    auto view = canvas.view();
+    check(!navigate_canvas(canvas, navigation, wheel_at({100, 100}, 2, false)) && same(canvas.view(), view),
+        "a wheel with no step was consumed or panned");
+
+    check(!navigate_canvas(canvas, navigation, pointer_event(Type::Down, {100, 100}, "a")) && !navigation.pan,
+        "a Down on an item was consumed or started a pan");
+    check(!navigate_canvas(canvas, navigation, pointer_event(Type::Drag, {120, 100}, "a")) && same(canvas.view(), view),
+        "a Drag of an item was consumed or panned");
+    check(!navigate_canvas(canvas, navigation, pointer_event(Type::Up, {120, 100}, "a")),
+        "an Up of an item was consumed");
+    check(!navigate_canvas(canvas, navigation, pointer_event(Type::Down, {100, 100}, {}, 1)) && !navigation.pan,
+        "a Down of another button started a pan");
+    navigation.drag_pans = false;
+    check(!navigate_canvas(canvas, navigation, pointer_event(Type::Down, {100, 100})) && !navigation.pan,
+        "a Down started a pan without drag_pans");
+    navigation.drag_pans = true;
+    check(!navigate_canvas(canvas, navigation, pointer_event(Type::Down, {100, 100})) && navigation.pan,
+        "a Down on empty space was consumed or started no pan");
+    check(navigate_canvas(canvas, navigation, pointer_event(Type::Drag, {130, 90})) &&
+        near(canvas.view().origin.x, view.origin.x - 15) && near(canvas.view().origin.y, view.origin.y + 2.5),
+        "a Drag of the pan was not consumed or did not move the content with the pointer");
+    check(navigate_canvas(canvas, navigation, pointer_event(Type::Up, {130, 90})) && !navigation.pan,
+        "the Up of the pan was not consumed or did not end it");
+    view = canvas.view();
+    for (const auto type : {Type::Click, Type::Move, Type::Key, Type::Focus, Type::Activate})
+        check(!navigate_canvas(canvas, navigation, pointer_event(type, {100, 100})) && same(canvas.view(), view),
+            "an event that does not navigate was consumed or changed the view");
+}
+
+// A press that ends cancelled ends its pan where it is, and nothing after it pans further.
+void cancelled_drags_do_not_pan_further() {
+    CanvasHarness h(1, 640, 400);
+    fill_body(h);
+    auto* document = h.body().GetOwnerDocument();
+    auto* other = h.body().AppendChild(document->CreateElement("div"));
+    other->SetProperty("display", "block");
+    other->SetProperty("tab-index", "auto");
+    other->SetProperty("height", "20px");
+    Canvas canvas(h.body(), "c");
+    canvas.element()->SetProperty("width", "400px");
+    canvas.element()->SetProperty("height", "300px");
+    canvas.set_layer("a", 0, layer_of({rect("r", 300, 200, 350, 250, "charts.blue")}));
+    h.frame();
+    CanvasNavigation navigation;
+    const auto navigate = [&] {
+        for (const auto& event : canvas.take_events()) navigate_canvas(canvas, navigation, event);
+    };
+    const auto top = canvas.element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+    move_to(h, top.x + 100, top.y + 100);
+    h.context().ProcessMouseButtonDown(0, 0);
+    move_to(h, top.x + 110, top.y + 100);
+    move_to(h, top.x + 140, top.y + 120);
+    navigate();
+    check(navigation.pan && near(canvas.view().origin.x, -40) && near(canvas.view().origin.y, -20),
+        "a drag from empty space did not pan with the pointer");
+    other->Focus();
+    navigate();
+    check(!navigation.pan, "a cancelled press did not end the pan");
+    const auto view = canvas.view();
+    move_to(h, top.x + 200, top.y + 150);
+    h.context().ProcessMouseButtonUp(0, 0);
+    navigate();
+    check(!navigate_canvas(canvas, navigation, pointer_event(Type::Drag, {250, 200})) && same(canvas.view(), view),
+        "the pointer went on panning after the press was cancelled");
+    check(h.log.empty(), "RmlUi logged a message");
+}
 }
 
 int main() {
@@ -3239,5 +3366,8 @@ int main() {
         {"blurring_the_content_context_ends_the_focus_claim", blurring_the_content_context_ends_the_focus_claim},
         {"diagnostics_scene_follows_its_contract", diagnostics_scene_follows_its_contract},
         {"scale_10000_items", scale_10000_items},
+        {"navigation_zooms_about_the_pointer", navigation_zooms_about_the_pointer},
+        {"navigation_reports_what_it_consumed", navigation_reports_what_it_consumed},
+        {"cancelled_drags_do_not_pan_further", cancelled_drags_do_not_pan_further},
     });
 }

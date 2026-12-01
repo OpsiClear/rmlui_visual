@@ -4,6 +4,7 @@ add_library(rmlui_visual_canvas STATIC
   src/canvas_element.cpp
   src/canvas_input.cpp
   src/canvas_mesh.cpp
+  src/canvas_navigation.cpp
   src/canvas_scene.cpp
   src/canvas_text.cpp
   src/canvas_theme.cpp
