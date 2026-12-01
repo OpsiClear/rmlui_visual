@@ -805,6 +805,13 @@ void check_replace(Studio& studio) {
     const auto& undo = studio.undo;
     check(!studio.document.objects().empty(), "Replace: the document has no object");
     const auto object = studio.document.objects().front();
+    // A collapsed row expands again, because the replaced document's objects can reuse the IDs.
+    check(studio.document.children(object).size() == 1, "Replace: the first object has no child");
+    const auto child = studio.document.children(object).front();
+    const auto child_bounds = [&] { return outliner_bounds(studio, child.c_str()); };
+    click(studio, studio.workbench.bounds(collection_disclosure_id(outliner_view, object, outliner_view)));
+    draw(studio);
+    check(child_bounds().height == 0, "Replace: the disclosure did not collapse the first object's row");
     studio.selection.select(object);
     draw(studio);
     const auto before = transform_of(studio, object);
@@ -816,6 +823,7 @@ void check_replace(Studio& studio) {
     draw(studio);
     check(studio.selection.objects == std::vector<std::string>{object} && !undo.can_undo(),
         "Replace: the selection or the undo history did not follow the replaced document");
+    check(child_bounds().height > 0, "Replace: the Outliner kept the replaced document's collapse state");
     auto* replaced = field(studio, "inspector-location-x");
     check(replaced != nullptr, "Replace: the pane has no Location X field");
     Rml::Dictionary enter;
@@ -1845,6 +1853,26 @@ void check_loads(Studio& studio, std::vector<std::string>& logged, const std::fi
         finish_file_job(studio, failure);
     };
     load("Load: the first load did not complete");
+    draw(studio);
+
+    // The opened file reuses the IDs of the open document, so an Open clears the selection, and the Outliner's anchor
+    // and collapse state start over: Properties shows no object, cube-1's row is expanded again, and a Shift+click
+    // selects the clicked row alone.
+    click_row(studio, outliner_bounds(studio, "cube-1"));
+    click(studio, workbench.bounds(collection_disclosure_id(outliner_view, "cube-1", outliner_view)));
+    draw(studio);
+    check(studio.selection.objects == std::vector<std::string>{"cube-1"} &&
+        field(studio, "inspector-location-x") != nullptr && outliner_bounds(studio, "cube-2").height == 0,
+        "Load: cube-1 is not selected in Properties with its row collapsed");
+    load("Load: the load after a selection did not complete");
+    draw(studio);
+    check(studio.selection.empty() && workbench.collection_selection(outliner_view).empty() &&
+        field(studio, "inspector-location-x") == nullptr,
+        "Load: the selection or its Properties survived an Open of a file that reuses the IDs");
+    check(outliner_bounds(studio, "cube-2").height > 0, "Load: the Outliner kept the collapse state after an Open");
+    click_row(studio, outliner_bounds(studio, "cube-2"), false, true);
+    check(studio.selection.objects == std::vector<std::string>{"cube-2"},
+        "Load: a Shift+click after an Open ranged from the anchor of the replaced document");
     studio.selection.select("cube-1");
     draw(studio);
 
@@ -1862,8 +1890,9 @@ void check_loads(Studio& studio, std::vector<std::string>& logged, const std::fi
     parameters["mouse_x"] = at[0] + 120;
     view->element()->DispatchEvent("drag", parameters);
     view->element()->DispatchEvent("dragend", parameters);
-    check(transform_of(studio, "cube-1") == Transform{} && !undo.can_undo() && !undo.modified(),
-        "Load: the Ctrl+drag moved the loaded cube-1 after the load");
+    check(transform_of(studio, "cube-1") == Transform{} && !undo.can_undo() && !undo.modified() &&
+        studio.selection.empty(), "Load: the Ctrl+drag moved the loaded cube-1 after the load");
+    studio.selection.select("cube-1");
     draw(studio);
     // A Ctrl+drag that moved cube-1 while the file loaded recorded a step, so the load is refused and the moved cube
     // stays.
@@ -1904,10 +1933,17 @@ void check_loads(Studio& studio, std::vector<std::string>& logged, const std::fi
     draw(studio);
 
     // With a pending Properties draft, which the load drops.
+    studio.selection.select("cube-1");
+    draw(studio);
     auto* pending = field(studio, "inspector-location-x");
     check(pending && pending->Focus(), "Load: Location X did not take focus");
     pending->SetValue("7");
     load("Load: the load with a draft did not complete");
+    draw(studio);
+    check(studio.selection.empty() && field(studio, "inspector-location-x") == nullptr,
+        "Load: the load with a draft kept the selection or its form");
+    studio.selection.select("cube-1");
+    draw(studio);
     auto* field_after = field(studio, "inspector-location-x");
     check(field_after != nullptr, "Load: the pane has no Location X field");
     Rml::Dictionary enter;
@@ -2716,20 +2752,41 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
         shared_x->GetAttribute<Rml::String>("placeholder", "") == "Mixed",
         "Multi-edit: after the undo the viewport or Location X does not show both cubes back in place");
     view->camera() = camera;
-    // A draft left in a field when the selection changes elsewhere is dropped, never committed to the new selection.
+    // A draft left in a field when another Outliner row is clicked commits to the objects it was typed for, as leaving
+    // the field does, never to the new selection, and the pane then shows the new selection.
     studio.selection.select("cube-1");
     draw(studio);
     auto* pending = field(studio, "inspector-location-x");
     check(pending && pending->Focus(), "Multi-edit: Location X did not take focus");
     pending->SetValue("7");
     const auto steps_label = std::string(undo.undo_label());
-    studio.selection.select("cube-2");
+    click_row(studio, outliner_bounds(studio, "cube-2"));
     draw(studio);
-    check(transform_of(studio, "cube-1") == twice && transform_of(studio, "cube-2").translation == beside.translation &&
-        undo.undo_label() == steps_label && undo.can_redo(),
-        "Multi-edit: a draft typed for cube-1 was committed after the selection changed");
+    check(studio.selection.objects == std::vector<std::string>{"cube-2"} &&
+        transform_of(studio, "cube-1").translation == Vec3{7, twice.translation.y, twice.translation.z} &&
+        transform_of(studio, "cube-2").translation == beside.translation && undo.undo_label() == "Set Transform",
+        "Multi-edit: a draft typed for cube-1 was not committed to cube-1 when another Outliner row was clicked");
     check(visible_field(studio, "inspector-location-x", draft_of(studio, "cube-2", "inspector-location-x")) &&
         visible_field(studio, "inspector-name", "Cube 2"), "Multi-edit: the pane does not show cube-2 alone");
+    check(studio.shortcut(GLFW_KEY_Z, GLFW_PRESS, ctrl) && transform_of(studio, "cube-1") == twice &&
+        undo.undo_label() == steps_label && undo.can_redo(), "Multi-edit: one Ctrl+Z did not undo the draft's commit");
+    draw(studio);
+    // A refused draft shows its reason as the alert and changes nothing, and the pane still shows the new selection.
+    click_row(studio, outliner_bounds(studio, "cube-1"));
+    draw(studio);
+    pending = field(studio, "inspector-location-x");
+    check(pending && pending->Focus(), "Multi-edit: Location X did not take focus again");
+    pending->SetValue("abc");
+    click_row(studio, outliner_bounds(studio, "cube-2"));
+    draw(studio);
+    draw(studio);
+    check(shows_alert(studio, "Enter a finite number.") && transform_of(studio, "cube-1") == twice &&
+        undo.undo_label() == steps_label && undo.can_redo(),
+        "Multi-edit: a refused draft did not show its reason, or changed the document");
+    check(studio.selection.objects == std::vector<std::string>{"cube-2"} &&
+        visible_field(studio, "inspector-location-x", draft_of(studio, "cube-2", "inspector-location-x")),
+        "Multi-edit: the pane does not show cube-2 after a refused draft");
+    studio.alert.clear();
     // Leaving an unchanged color field commits nothing, so the stored color is not rounded to its text.
     auto* color = field(studio, "inspector-color");
     check(color && color->Focus(), "Multi-edit: the color field did not take focus");

@@ -76,8 +76,14 @@ void InspectorModule::PropertiesPane::place(const Rect& box) {
     if (!element_) return;
     panes_.place(pane_id, box, context_.frame ? context_.frame->framebuffer_scale : 1.f);
     panes_.set_visible(pane_id, true);
-    if (!built_ || rendered_ != context_.selection) rebuild();
-    else if (dirty_) refresh_values();
+    if (!built_ || rendered_ != context_.selection) {
+        // A draft typed for the objects the form shows commits to them before the form shows the new selection, as
+        // leaving the field would. A replace already dropped the drafts when it rebuilt the form.
+        if (built_) commit_focused();
+        rebuild();
+    } else if (dirty_) {
+        refresh_values();
+    }
     dirty_ = false;
 }
 
@@ -141,6 +147,14 @@ void InspectorModule::PropertiesPane::show_swatch(const std::string& color) {
     swatch_ = color;
 }
 
+void InspectorModule::PropertiesPane::commit_focused() {
+    auto* context = element_->GetContext();
+    auto* control = control_of(context ? context->GetFocusElement() : nullptr);
+    if (!control || control->GetId().empty()) return;
+    for (auto* parent = control->GetParentNode(); parent; parent = parent->GetParentNode())
+        if (parent == element_) return commit(control->GetId(), control->GetValue());
+}
+
 void InspectorModule::PropertiesPane::ProcessEvent(Rml::Event& event) {
     if (updating_) return;
     const auto& type = event.GetType();
@@ -148,15 +162,18 @@ void InspectorModule::PropertiesPane::ProcessEvent(Rml::Event& event) {
     if (!control || control->GetId().empty()) return;
     const bool enter = type == "change" && event.GetParameter<bool>("linebreak", false);
     if (type != "blur" && !enter) return;
+    commit(control->GetId(), enter ? event.GetParameter<Rml::String>("value", "") : control->GetValue());
+}
+
+void InspectorModule::PropertiesPane::commit(const std::string& id, const std::string& draft) {
     // The next frame shows the document's values again, so a control left with a rejected draft gets its value back.
     dirty_ = true;
-    const auto shown = shown_.find(control->GetId());
-    const std::string draft = enter ? event.GetParameter<Rml::String>("value", "") : control->GetValue();
+    const auto shown = shown_.find(id);
     // Only an edit commits. The pane's own text can be older than the document, as right after an undo, and
     // committing it would bring the undone change back as a new step that drops the redo history.
     if (shown == shown_.end() || shown->second == draft) return;
-    // The event comes from RmlUi's input processing, which an exception must not cross, so a commit that throws
-    // anything is reported as a refusal, which says when a listener threw after the change was made.
+    // The commit runs inside RmlUi's input processing or the host's layout, which an exception must not cross, so a
+    // commit that throws anything is reported as a refusal, which says when a listener threw after the change was made.
     auto result = run_guarded(context_.operators, [&] {
         return commit_property(context_.operators, context_.document, rendered_, shown->first, draft,
             context_.translate);

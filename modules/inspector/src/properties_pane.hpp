@@ -15,11 +15,11 @@ namespace Rml { class ElementFormControl; }
 
 namespace rmlui_visual {
 
-// The Properties form for the selection, mounted under the host's content element. A control commits on Enter or
-// when it loses focus, and only when its text differs from what the pane last showed in it. A commit goes to the
-// selection the form was built for, so a draft never reaches objects selected after it was typed. Controls follow
-// the document, except a focused control while it holds an edit. A replaced document can reuse the IDs, so the form
-// is built again at once, and its drafts are dropped without a commit.
+// The Properties form for the selection, mounted under the host's content element. A control commits on Enter, when
+// it loses focus, or when the selection changes while it has focus, and only when its text differs from what the pane
+// last showed in it. A commit goes to the selection the form was built for, so a draft never reaches objects selected
+// after it was typed. Controls follow the document, except a focused control while it holds an edit. A replaced
+// document can reuse the IDs, so the form is built again at once, and its drafts are dropped without a commit.
 class InspectorModule::PropertiesPane final : private Rml::EventListener {
     ModuleContext& context_;
     RmlPanes panes_;
@@ -41,6 +41,10 @@ class InspectorModule::PropertiesPane final : private Rml::EventListener {
     void show(Rml::ElementFormControl& control, const std::string& id, const std::string& draft,
         const std::string& placeholder);
     void show_swatch(const std::string& color);
+    // Commits the control's draft to the objects the form was built for, when it differs from what the pane showed.
+    void commit(const std::string& id, const std::string& draft);
+    // Commits the draft of the pane's focused control, if any.
+    void commit_focused();
     void ProcessEvent(Rml::Event& event) override;
 
 public:

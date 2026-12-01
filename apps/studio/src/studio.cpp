@@ -545,8 +545,9 @@ void after_file_job(Studio& studio) {
     if (std::exchange(studio.close_pending, false)) complete(studio, [&] { request_exit(studio); });
 }
 
-// Replaces the document, as New and a completed load do. A listener that throws leaves the document replaced, which
-// the new path follows, and its exception shows as the alert and goes to the log.
+// Replaces the document, as New and a completed load do. The new document's objects can reuse the IDs of the old
+// one, so the selection is cleared rather than pruned. A listener that throws leaves the document replaced, which the
+// new path and the cleared selection follow, and its exception shows as the alert and goes to the log.
 void replace_document(Studio& studio, Document&& next, const std::filesystem::path& file) {
     const auto revision = studio.document.revision();
     auto result = run_guarded(studio.operators, [&] {
@@ -555,7 +556,7 @@ void replace_document(Studio& studio, Document&& next, const std::filesystem::pa
     }, studio.context.translate);
     if (studio.document.revision() != revision) {
         studio.path = file;
-        studio.selection.prune(studio.document);
+        studio.selection.clear();
     }
     report(studio, result);
 }
