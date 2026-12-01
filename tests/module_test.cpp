@@ -625,7 +625,11 @@ int main() {
             advances([&] { selection.select("a"); }, "select did not advance the revision");
             advances([&] { selection.replace({"a", "b", "c"}); }, "replace did not advance the revision");
             advances([&] { selection.add_all({"a"}); }, "add_all did not advance the revision");
-            advances([&] { selection.replace({"a", "b", "c"}, "a"); }, "a new primary did not advance the revision");
+            advances([&] { selection.replace({"a", "b", "c"}); }, "a new order did not advance the revision");
+            advances([&] { selection.replace({"a", "b", "c"}, "a"); },
+                "a primary-only change did not advance the revision");
+            check(selection.objects() == std::vector<std::string>{"a", "b", "c"} && selection.primary() == "a",
+                "the primary-only change altered the order");
             advances([&] { check(selection.prune(document), "prune removed nothing"); },
                 "prune did not advance the revision");
             advances([&] { selection.clear(); }, "clear did not advance the revision");
