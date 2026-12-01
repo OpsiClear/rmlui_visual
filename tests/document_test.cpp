@@ -207,6 +207,36 @@ Document random_forest(std::mt19937& random, int count) {
     return document;
 }
 
+// Applies the edits in one apply and one per apply, and checks that both reach the same state after the change,
+// after undo and after redo, with the same inverse.
+void agrees_with_one_edit_per_apply(const Document& original, const std::vector<Change>& edits) {
+    Change change;
+    for (const auto& edit : edits) change.append(edit);
+    Document batched(original), sequential(original);
+    std::vector<Change> inverses;
+    for (const auto& edit : edits) inverses.push_back(sequential.apply(edit));
+    Change sequential_inverse;
+    for (auto it = inverses.rbegin(); it != inverses.rend(); ++it) sequential_inverse.append(*it);
+    const auto inverse = batched.apply(change);
+    const auto after = exact_state(sequential);
+    check(exact_state(batched) == after, "the batched apply left another state");
+    check(same_edits(inverse, sequential_inverse), "the batched apply returned another inverse");
+    batched.apply(inverse);
+    check(exact_state(batched) == exact_state(original), "the batched undo is not exact");
+    batched.apply(change);
+    check(exact_state(batched) == after, "the batched redo is not exact");
+}
+
+// p { c0 .. c5 } under a, beside b, and the root q.
+Document family() {
+    Document document;
+    Change make;
+    make.create("a", "group").create_child("a", "p", "group").create("q", "group").create_child("a", "b", "cube");
+    for (int i = 0; i < 6; ++i) make.create_child("p", "c" + std::to_string(i), "cube", {{"size", double(i)}});
+    document.apply(make);
+    return document;
+}
+
 }
 
 int main() {
@@ -661,7 +691,7 @@ int main() {
                 return fastest([&] { if (!inverse.empty()) document.apply(inverse); },
                     [&] { inverse = document.apply(remove); });
             };
-            check(cost(20000) / cost(10000) < 3, "removing siblings is quadratic");
+            check(cost(40000) / cost(20000) < 3, "removing siblings is quadratic");
         }},
         {"removing_a_tenth_of_many_children_is_linear", [] {
             // As above, under one parent, whose list validation also replays.
@@ -676,7 +706,7 @@ int main() {
                 return fastest([&] { if (!inverse.empty()) document.apply(inverse); },
                     [&] { inverse = document.apply(remove); });
             };
-            check(cost(20000) / cost(10000) < 3, "removing children is quadratic");
+            check(cost(40000) / cost(20000) < 3, "removing children is quadratic");
         }},
         {"batched_and_one_at_a_time_removal_agree", [] {
             // Random changes, half of them removals only, applied in one apply and one edit per apply. The states
@@ -743,6 +773,56 @@ int main() {
                 check(exact_state(batched) == after && exact_state(sequential) == after, "redo is not exact");
             }
             check(batched_rounds > 100, "too few rounds remove two siblings in one change");
+        }},
+        {"removing_a_recreated_id_again_agrees", [] {
+            // c1 leaves p, comes back under q and leaves again, so its stored parent is not where it goes from.
+            agrees_with_one_edit_per_apply(family(),
+                {Change().remove("c1"), Change().create_child("q", "c1", "cube"), Change().remove("c1")});
+            agrees_with_one_edit_per_apply(family(), {Change().remove("c1"), Change().remove("c3"),
+                Change().create_child("q", "c1", "cube", {}, 0), Change().remove("c4"), Change().remove("c1")});
+        }},
+        {"removing_children_then_their_parent_or_ancestor_agrees", [] {
+            agrees_with_one_edit_per_apply(family(),
+                {Change().remove("c1"), Change().remove("c4"), Change().remove("c2"), Change().remove("p")});
+            agrees_with_one_edit_per_apply(family(),
+                {Change().remove("c4"), Change().remove("c0"), Change().remove("a")});
+            agrees_with_one_edit_per_apply(family(), {Change().remove("c5"), Change().remove("c3"),
+                Change().remove("b"), Change().remove("p"), Change().remove("q")});
+        }},
+        {"batched_removal_reports_each_object", [] {
+            auto document = family();
+            document.apply(Change().create_child("c3", "g", "cube", {{"name", std::string("G")}}));
+            std::vector<DocumentChange> seen;
+            document.subscribe([&](const DocumentChange& change) { seen.push_back(change); });
+            const auto revision = document.revision();
+            document.apply(Change().remove("c3").remove("c1").remove("c5"));
+            check(seen.size() == 1, "one apply notified more than once");
+            const auto& report = seen.front();
+            check(report.objects == std::vector<std::string>{"c3", "g", "c1", "c5"}, "objects or their order");
+            check(report.properties == std::vector<std::string>{"size", "name"}, "properties or their order");
+            check(report.changes.size() == 4 && report.revision == revision + 1 && !report.replaced, "the summary");
+            for (std::size_t i = 0; i < report.changes.size(); ++i) {
+                const auto& entry = report.changes[i];
+                check(entry.id == report.objects[i] && entry.removed && !entry.created && !entry.moved, "the flags");
+                check(entry.properties == std::vector<std::string>{entry.id == "g" ? "name" : "size"},
+                    "an object's properties");
+            }
+        }},
+        {"a_bad_edit_after_many_removals_changes_nothing", [] {
+            Document document;
+            Change make, change;
+            make.create("p", "group").create("kept", "cube");
+            for (int i = 0; i < 1000; ++i) make.create_child("p", numbered(i), "cube");
+            document.apply(make);
+            for (int i = 0; i < 1000; ++i) change.remove(numbered(i));
+            change.move("kept", "missing");
+            const auto before = exact_state(document);
+            const auto revision = document.revision();
+            int notified = 0;
+            document.subscribe([&](const DocumentChange&) { ++notified; });
+            check(message_of(document, change) == "Unknown parent ID: missing", "the bad move was not refused");
+            check(exact_state(document) == before && document.revision() == revision && notified == 0,
+                "a refused change touched the document");
         }},
     });
 }

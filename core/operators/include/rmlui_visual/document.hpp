@@ -143,7 +143,8 @@ public:
     bool contains(std::string_view id) const;
     std::string_view type(std::string_view id) const;
     // Every ID in pre-order, roots first. Valid until the next apply() that changes the document, a replace() or a
-    // move from it. objects() returns a copy of it.
+    // move from it. objects() returns a copy of it. Both fill a cache, so unlike the other const members, two threads
+    // must not call them on one document at the same time.
     const std::vector<std::string>& preorder() const;
     std::vector<std::string> objects() const;
     // Empty for a root. Throws for an unknown ID. What parent(), children() and roots() return stays valid

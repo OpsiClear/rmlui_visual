@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <optional>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -234,10 +235,16 @@ void Document::validate(const Change& change) const {
         bool children_loaded = false;
         std::string parent;
         std::vector<std::string> children;
-        // Stored children detached before the list was loaded, so removing many siblings copies it at most once.
-        std::unordered_set<std::string> detached;
     };
     std::unordered_map<std::string, Overlay> overlay;
+    // Per parent, the stored children detached before its list was loaded, so removing many siblings copies the
+    // list at most once. Made at the first such detach, because an empty map allocates on some standard libraries.
+    std::optional<std::unordered_map<std::string, std::unordered_set<std::string>>> detached;
+    const auto detached_from = [&](const std::string& parent) -> const std::unordered_set<std::string>* {
+        if (!detached) return nullptr;
+        const auto found = detached->find(parent);
+        return found == detached->end() ? nullptr : &found->second;
+    };
     const auto state = [&](const std::string& id) -> Overlay& {
         const auto found = overlay.find(id);
         if (found != overlay.end()) return found->second;
@@ -255,12 +262,12 @@ void Document::validate(const Change& change) const {
         auto& entry = state(id);
         if (!entry.children_loaded) {
             const auto& stored = objects_.find(id)->second.children;
-            if (entry.detached.empty()) {
-                entry.children = stored;
-            } else {
+            if (const auto* gone = detached_from(id)) {
                 for (const auto& child : stored)
-                    if (!entry.detached.count(child)) entry.children.push_back(child);
-                entry.detached.clear();
+                    if (!gone->count(child)) entry.children.push_back(child);
+                detached->erase(id);
+            } else {
+                entry.children = stored;
             }
             entry.children_loaded = true;
         }
@@ -283,7 +290,8 @@ void Document::validate(const Change& change) const {
         if (parent.empty()) return;
         auto& entry = state(parent);
         if (!entry.children_loaded) {
-            entry.detached.insert(id);
+            if (!detached) detached.emplace();
+            (*detached)[parent].insert(id);
             return;
         }
         entry.children.erase(std::find(entry.children.begin(), entry.children.end(), id));
@@ -303,7 +311,7 @@ void Document::validate(const Change& change) const {
     const auto height_below = [&](const std::string& id, std::size_t limit) {
         const auto listed = [&](const std::string& member) -> const std::vector<std::string>& {
             const auto found = overlay.find(member);
-            if (found != overlay.end() && (found->second.children_loaded || !found->second.detached.empty()))
+            if (found != overlay.end() && (found->second.children_loaded || detached_from(member)))
                 return children(member);
             return objects_.find(member)->second.children;
         };
@@ -412,7 +420,7 @@ Change Document::apply(const Change& change) {
         return position;
     };
 
-    // Decision 4: a parent whose children list only Remove edits of its direct children touch is "pure", and its
+    // A parent whose children list only Remove edits of its direct children touch is "pure", and its
     // removals take the batched path once there are two of them. Any other edit of the list makes it sequential.
     std::unordered_map<std::string, SiblingRemovals> batches;
     const auto removes = std::count_if(change.edits().begin(), change.edits().end(),
