@@ -141,7 +141,8 @@ void InspectorModule::detach(ModuleContext& context) {
 }
 
 bool InspectorModule::tick(ModuleContext&) {
-    return std::exchange(outliner_changed_, false);
+    const bool committed = pane_ && pane_->take_placed_commit();
+    return std::exchange(outliner_changed_, false) || committed;
 }
 
 std::shared_ptr<const CollectionSnapshot> InspectorModule::outliner() {

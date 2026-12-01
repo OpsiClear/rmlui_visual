@@ -87,7 +87,9 @@ public:
     std::string_view id() const override;
     void attach(ModuleContext& context) override;
     void detach(ModuleContext& context) override;
-    // Asks for another frame after a disclosure collapsed or expanded a row.
+    // Asks for another frame after a disclosure collapsed or expanded a row, and after Properties committed or refused
+    // a draft while it was placed, as when the selection changed while a field held an edit, because the host placed
+    // other parts, such as the title or the Outliner, before that change.
     bool tick(ModuleContext& context) override;
     // The next refused or failed Properties commit, or else the Outliner's next refused or failed Add Cube, once,
     // in the order they happened. Each call takes one, so a host that takes one per frame shows each in turn, and

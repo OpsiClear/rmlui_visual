@@ -31,6 +31,8 @@ class InspectorModule::PropertiesPane final : private Rml::EventListener {
     std::unordered_map<std::string, std::string> shown_;
     std::string swatch_;
     bool built_ = false, dirty_ = true, updating_ = false;
+    // Set when place() committed or refused a draft, which the host placed other parts before.
+    bool placed_commit_ = false;
     // The refused or failed commits, until each is taken. A commit that applies drops the refusals without an error,
     // whose reasons it outdates.
     RefusalQueue refusals_;
@@ -42,9 +44,10 @@ class InspectorModule::PropertiesPane final : private Rml::EventListener {
         const std::string& placeholder);
     void show_swatch(const std::string& color);
     // Commits the control's draft to the objects the form was built for, when it differs from what the pane showed.
-    void commit(const std::string& id, const std::string& draft);
-    // Commits the draft of the pane's focused control, if any.
-    void commit_focused();
+    // Returns whether it ran the commit, which may have been refused.
+    bool commit(const std::string& id, const std::string& draft);
+    // Commits the draft of the pane's focused control, if any, unless every object the form showed is gone.
+    bool commit_focused();
     void ProcessEvent(Rml::Event& event) override;
 
 public:
@@ -53,6 +56,8 @@ public:
     void place(const Rect& box);
     void hide();
     void mark_dirty() { dirty_ = true; }
+    // Whether place() committed or refused a draft since the last call.
+    bool take_placed_commit() { return std::exchange(placed_commit_, false); }
     // Builds the form again now, dropping every draft without committing it. For a DocumentChange::replaced.
     void drop_drafts();
     void clear();

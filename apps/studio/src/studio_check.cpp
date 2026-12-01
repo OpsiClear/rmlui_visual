@@ -1979,6 +1979,52 @@ void check_loads(Studio& studio, std::vector<std::string>& logged, const std::fi
     studio.alert.clear();
 }
 
+// Drafts that a selection change commits. The pane commits while the frame places the side bars, after the title bar
+// and the Outliner were placed, so the next frame shows the commit: the title gains the unsaved marker and the
+// Outliner a new name, and the studio then idles on a frame that is not stale. A draft whose objects all went is
+// dropped without an alert, because nothing the user did was refused.
+void check_draft_frames(Studio& studio, GLFWwindow* window, const std::string& title) {
+    const auto& undo = studio.undo;
+    check(!undo.modified() && shows_title(studio, window, title), "Draft frames: the document is not clean");
+    studio.selection.select("cube-1");
+    draw(studio);
+    auto* location = field(studio, "inspector-location-x");
+    check(location && location->Focus(), "Draft frames: Location X did not take focus");
+    location->SetValue("7");
+    click_row(studio, outliner_bounds(studio, "cube-2"));
+    expect_settles(studio, "Draft frames: the studio did not settle after a click committed a draft");
+    check(transform_of(studio, "cube-1").translation.x == 7 && undo.undo_label() == "Set Transform",
+        "Draft frames: the click did not commit the draft to cube-1");
+    check(shows_title(studio, window, unsaved_marker + title),
+        "Draft frames: the title does not show the unsaved marker after a click committed a draft");
+
+    auto* name = field(studio, "inspector-name");
+    check(name && name->Focus(), "Draft frames: the name field did not take focus");
+    name->SetValue("Lid");
+    click_row(studio, outliner_bounds(studio, "cube-1"));
+    expect_settles(studio, "Draft frames: the studio did not settle after a click committed a rename");
+    check(name_of(studio, "cube-2") == "Lid" && outliner_row("Lid, cube") != nullptr,
+        "Draft frames: the Outliner does not show the name that a click committed");
+
+    studio.alert.clear();
+    studio.selection.select("cube-2");
+    draw(studio);
+    location = field(studio, "inspector-location-x");
+    check(location && location->Focus(), "Draft frames: Location X did not take focus for cube-2");
+    location->SetValue("9");
+    check(bool(studio.operators.run(delete_object_operator, {{"object", std::string("cube-2")}})),
+        "Draft frames: cube-2 was not deleted");
+    expect_settles(studio, "Draft frames: the studio did not settle after the draft's object was deleted");
+    check(studio.alert.empty() && studio.selection.empty() && undo.undo_label() == "Delete Object",
+        "Draft frames: a draft whose object was deleted showed an alert or was committed");
+
+    for (int step = 0; step < 3; ++step) check(studio.actions.invoke("edit.undo"), "Draft frames: undo did not run");
+    draw(studio);
+    check(!undo.modified() && studio.document.contains("cube-2") && name_of(studio, "cube-2") != "Lid" &&
+        transform_of(studio, "cube-1") == Transform{}, "Draft frames: undo did not bring the clean document back");
+    expect_settles(studio, "Draft frames: the studio did not settle after the undos");
+}
+
 // 15. Files. New, Open, Save and Save As, from Studio::open() and Studio::save_as(), the shortcuts, the palette, the
 // File menu and their Quick Pick questions. Files go to a new temporary directory.
 void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& logged) {
@@ -2095,6 +2141,7 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
     check(actions.invoke("edit.undo"), "Unsaved marker: undo did not run");
     draw(studio);
     check(shows_title(studio, window, saved_title), "Unsaved marker: undo did not take the marker away");
+    check_draft_frames(studio, window, saved_title);
 
     // Stale save. An edit made while the save runs stays unsaved, and Open is refused until the save completes.
     const auto stale = dir / "stale.rvis-project";
@@ -2761,7 +2808,7 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     pending->SetValue("7");
     const auto steps_label = std::string(undo.undo_label());
     click_row(studio, outliner_bounds(studio, "cube-2"));
-    draw(studio);
+    expect_settles(studio, "Multi-edit: the studio did not settle after a click committed a draft");
     check(studio.selection.objects == std::vector<std::string>{"cube-2"} &&
         transform_of(studio, "cube-1").translation == Vec3{7, twice.translation.y, twice.translation.z} &&
         transform_of(studio, "cube-2").translation == beside.translation && undo.undo_label() == "Set Transform",
