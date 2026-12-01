@@ -7,6 +7,7 @@
 #include <functional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -895,6 +896,119 @@ void declared_operator_through_actions() {
     check(f.undo.state() == state && f.document.size() == 1, "invoke without a required parameter changed nothing");
 }
 
+Change create_item(const OperatorParams& params, const ActionContext& context) {
+    Change change;
+    change.create(context.item, std::get<std::string>(params.at("name")));
+    return change;
+}
+
+void prompt_replaces_a_refusal_for_promptable_parameters() {
+    Fixture f;
+    f.operators.add(OperatorDefinition{{"test.rename", "Rename", "Test"}, "Renames the item.",
+        {{"name", "The new name.", ParameterType::String, true}}},
+        [](const Document&, const OperatorParams& params, const ActionContext& context) {
+            return create_item(params, context);
+        });
+    ActionContext context;
+    context.item = "a";
+    const auto refused = f.actions.status("test.rename", context);
+    check(!refused.enabled && refused.disabled_reason == "The parameter name is required.",
+        "without a prompt, a missing required parameter does not disable the action with its reason");
+    check(!f.actions.invoke("test.rename", context) && f.document.size() == 0, "without a prompt, invoke ran");
+    std::vector<std::string> asked;
+    f.operators.set_prompt([&](std::string_view id, const ActionContext& at) {
+        asked.push_back(std::string(id) + "@" + at.item);
+    });
+    check(f.actions.status("test.rename", context).enabled, "with a prompt, the action is not enabled");
+    check(f.actions.invoke("test.rename", context) && asked == std::vector<std::string>{"test.rename@a"},
+        "invoke did not call the prompt with the context");
+    check(f.document.size() == 0 && !f.undo.can_undo(), "invoke ran instead of prompting");
+    check(bool(f.operators.run("test.rename", {{"name", std::string("cube")}}, context)) &&
+        f.document.type("a") == "cube", "a run with the parameter did not run");
+    // A poll that refuses keeps its reason, and the prompt is not called.
+    f.operators.add(OperatorDefinition{{"test.busy", "Busy", "Test"}, "Never runs.",
+        {{"name", "The new name.", ParameterType::String, true}}},
+        [](const Document&, const OperatorParams& params, const ActionContext& context) {
+            return create_item(params, context);
+        },
+        [](const Document&, const OperatorParams&, const ActionContext&) {
+            ActionStatus status;
+            status.enabled = false;
+            status.disabled_reason = "Busy.";
+            return status;
+        });
+    const auto busy = f.actions.status("test.busy", context);
+    check(!busy.enabled && busy.disabled_reason == "Busy." && !f.actions.invoke("test.busy", context) &&
+        asked.size() == 1, "a refusing poll was overridden by the prompt");
+    // An operator that needs nothing runs as before.
+    f.operators.add({"test.plain", "Plain", "Test"},
+        [](const Document&, const OperatorParams&, const ActionContext&) {
+            Change change;
+            change.create("plain", "cube");
+            return change;
+        });
+    check(f.actions.invoke("test.plain") && f.document.contains("plain") && asked.size() == 1,
+        "an operator without missing parameters prompted");
+    f.operators.set_prompt({});
+    check(!f.actions.status("test.rename", context).enabled, "clearing the prompt did not disable the action");
+}
+
+void non_promptable_parameters_stay_disabled() {
+    Fixture f;
+    int asked = 0;
+    f.operators.set_prompt([&](std::string_view, const ActionContext&) { ++asked; });
+    f.operators.add(OperatorDefinition{{"test.place", "Place", "Test"}, "Places the item.",
+        {{"transform", "The transform.", ParameterType::Transform, true}}},
+        [](const Document&, const OperatorParams&, const ActionContext&) { return Change(); },
+        [](const Document&, const OperatorParams& params, const ActionContext&) {
+            ActionStatus status;
+            if (params.count("transform")) return status;
+            status.enabled = false;
+            status.disabled_reason = "Place needs a transform.";
+            return status;
+        });
+    const auto place = f.actions.status("test.place");
+    check(!place.enabled && place.disabled_reason == "Place needs a transform.",
+        "a required Transform did not keep its poll's reason");
+    check(!f.actions.invoke("test.place") && asked == 0, "a required Transform prompted");
+    // With a promptable and a non-promptable parameter missing, nothing is asked.
+    f.operators.add(OperatorDefinition{{"test.mixed", "Mixed", "Test"}, "Needs both.",
+        {{"name", "The name.", ParameterType::String, true},
+            {"flag", "A flag.", ParameterType::Bool, true}}},
+        [](const Document&, const OperatorParams&, const ActionContext&) { return Change(); });
+    const auto mixed = f.actions.status("test.mixed");
+    check(!mixed.enabled && mixed.disabled_reason == "The parameter flag is required.",
+        "a required Bool did not disable the action with its reason");
+    check(!f.actions.invoke("test.mixed") && asked == 0, "a partly promptable operator prompted");
+    check(is_promptable(ParameterType::String) && is_promptable(ParameterType::Integer) &&
+        is_promptable(ParameterType::Real) && is_promptable(ParameterType::Color) &&
+        !is_promptable(ParameterType::Bool) && !is_promptable(ParameterType::Vec3) &&
+        !is_promptable(ParameterType::Transform), "the promptable types are not String, Integer, Real and Color");
+}
+
+// The action's status polls with the initial values filled in, as run() does, so the palette agrees with a run.
+void action_status_fills_initial_values() {
+    Fixture f;
+    f.operators.add(OperatorDefinition{{"test.sized", "Sized", "Test"}, "Needs a size.",
+        {{"size", "The size.", ParameterType::Real, false, DocumentValue(2.0)}}},
+        [](const Document&, const OperatorParams&, const ActionContext&) {
+            Change change;
+            change.create("sized", "cube");
+            return change;
+        },
+        [](const Document&, const OperatorParams& params, const ActionContext&) {
+            ActionStatus status;
+            if (params.count("size")) return status;
+            status.enabled = false;
+            status.disabled_reason = "No size.";
+            return status;
+        });
+    check(f.actions.status("test.sized").enabled && bool(f.operators.poll("test.sized")),
+        "the action's status did not see the initial value that a run fills in");
+    check(f.actions.invoke("test.sized") && f.document.contains("sized"), "the action did not run");
+    check(&f.operators.document() == &f.document, "the registry does not lend its document");
+}
+
 }
 
 int main() {
@@ -933,6 +1047,9 @@ int main() {
         {"nested_and_empty_groups", nested_and_empty_groups},
         {"group_guard_ends_the_group_on_a_throw", group_guard_ends_the_group_on_a_throw},
         {"declared_operator_through_actions", declared_operator_through_actions},
+        {"prompt_replaces_a_refusal_for_promptable_parameters", prompt_replaces_a_refusal_for_promptable_parameters},
+        {"non_promptable_parameters_stay_disabled", non_promptable_parameters_stay_disabled},
+        {"action_status_fills_initial_values", action_status_fills_initial_values},
         {"replace_clears_undo_and_marks_saved", replace_clears_undo_and_marks_saved},
         {"replace_discards_an_open_group", replace_discards_an_open_group},
         {"clear_during_apply_records_nothing", clear_during_apply_records_nothing},

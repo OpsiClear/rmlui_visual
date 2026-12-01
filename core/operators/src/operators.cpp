@@ -46,6 +46,10 @@ OperatorResult refused(std::string reason) {
     return result;
 }
 
+std::string required_reason(const OperatorParameter& parameter) {
+    return "The parameter " + parameter.name + " is required.";
+}
+
 // Returns why the parameters break the declaration, or nothing when they fit. Each kind of fault is checked
 // across every parameter before the next kind.
 std::string parameter_fault(const OperatorDescription& description, const OperatorParams& params) {
@@ -58,11 +62,15 @@ std::string parameter_fault(const OperatorDescription& description, const Operat
         if (!is_choice(*find_parameter(description, name), value))
             return "The value of " + name + " is not one of its choices.";
     for (const auto& parameter : description.parameters)
-        if (parameter.required && !params.count(parameter.name))
-            return "The parameter " + parameter.name + " is required.";
+        if (parameter.required && !params.count(parameter.name)) return required_reason(parameter);
     return {};
 }
 
+}
+
+bool is_promptable(ParameterType type) {
+    return type == ParameterType::String || type == ParameterType::Integer || type == ParameterType::Real ||
+        type == ParameterType::Color;
 }
 
 OperatorRegistry::OperatorRegistry(Document& document, UndoStack& undo, ActionRegistry& actions)
@@ -99,9 +107,17 @@ void OperatorRegistry::add_entry(ActionDefinition definition, OperatorDescriptio
     auto entry = std::make_shared<const Entry>(Entry{definition.title, std::move(execute), std::move(poll),
         std::move(merge_key), std::move(description)});
     actions_.add_contextual(std::move(definition),
-        [this, id](const ActionContext& context) { run(id, {}, context); },
+        [this, id, entry](const ActionContext& context) {
+            bool prompts = false;
+            const auto status = action_status(*entry, context, prompts);
+            // A copy, so a prompt that replaces itself is not destroyed while it runs.
+            const auto prompt = prompt_;
+            if (prompts && status.enabled && prompt) prompt(id, context);
+            else run(id, {}, context);
+        },
         [this, entry](const ActionContext& context) {
-            return entry->poll ? entry->poll(document_, {}, context) : ActionStatus();
+            bool prompts = false;
+            return action_status(*entry, context, prompts);
         });
     entries_.emplace(id, std::move(entry));
 }
@@ -173,6 +189,29 @@ OperatorResult OperatorRegistry::admit(const Entry& entry, const OperatorParams&
     result.done = true;
     return result;
 }
+
+ActionStatus OperatorRegistry::action_status(const Entry& entry, const ActionContext& context, bool& prompts) const {
+    prompts = false;
+    OperatorParams filled;
+    const auto& parameters = entry.description.parameters;
+    for (const auto& parameter : parameters)
+        if (parameter.initial) filled.emplace(parameter.name, *parameter.initial);
+    auto status = entry.poll ? entry.poll(document_, filled, context) : ActionStatus();
+    if (!status.enabled || !entry.description.declared) return status;
+    for (const auto& parameter : parameters) {
+        if (!parameter.required) continue;
+        if (!prompt_ || !is_promptable(parameter.type)) {
+            status.enabled = false;
+            status.disabled_reason = required_reason(parameter);
+            prompts = false;
+            return status;
+        }
+        prompts = true;
+    }
+    return status;
+}
+
+void OperatorRegistry::set_prompt(Prompt prompt) { prompt_ = std::move(prompt); }
 
 OperatorResult OperatorRegistry::poll(std::string_view id, const OperatorParams& params,
         const ActionContext& context) const {

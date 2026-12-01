@@ -79,6 +79,9 @@ using OperatorParams = std::map<std::string, DocumentValue, std::less<>>;
 // DocumentColor.
 enum class ParameterType { Bool, Integer, Real, String, Vec3, Transform, Color };
 
+// The types a prompt can ask for as typed text or a choice: String, Integer, Real and Color.
+bool is_promptable(ParameterType type);
+
 struct OperatorParameter {
     std::string name, description;          // the description is one sentence
     ParameterType type = ParameterType::String;
@@ -120,6 +123,7 @@ public:
     using Execute = std::function<Change(const Document&, const OperatorParams&, const ActionContext&)>;
     using Poll = std::function<ActionStatus(const Document&, const OperatorParams&, const ActionContext&)>;
     using MergeKey = std::function<std::string(const OperatorParams&, const ActionContext&)>;
+    using Prompt = std::function<void(std::string_view id, const ActionContext& context)>;
 
 private:
     struct Entry {
@@ -133,12 +137,16 @@ private:
     UndoStack& undo_;
     ActionRegistry& actions_;
     std::map<std::string, std::shared_ptr<const Entry>, std::less<>> entries_;
+    Prompt prompt_;
 
     void add_entry(ActionDefinition definition, OperatorDescription description, Execute execute, Poll poll,
         MergeKey merge_key);
     // Fills initial values into filled, then refuses parameters that break the declaration or a disabled poll.
     OperatorResult admit(const Entry& entry, const OperatorParams& params, const ActionContext& context,
         OperatorParams& filled) const;
+    // The status of the operator as an action, which passes no parameters. Sets prompts when the action would call
+    // the prompt instead of running.
+    ActionStatus action_status(const Entry& entry, const ActionContext& context, bool& prompts) const;
 
 public:
     OperatorRegistry(Document& document, UndoStack& undo, ActionRegistry& actions);
@@ -164,6 +172,15 @@ public:
     // checks the current document, so it cannot foresee a refusal that an earlier run of a batch would cause.
     OperatorResult poll(std::string_view id, const OperatorParams& params = {},
         const ActionContext& context = {}) const;
+    // An operator invoked as an action runs without parameters, and its action's status is its poll with the
+    // initial values filled in. A declared operator that lacks a required parameter is disabled with "The parameter
+    // <name> is required." when its poll allows it. With a prompt set, an operator invoked as an action whose
+    // missing required parameters are all promptable (String, Integer, Real or Color) reports its poll's status
+    // and calls the prompt instead of running. Other missing parameters keep it disabled with "The parameter
+    // <name> is required." when the poll allows it. An empty prompt removes it.
+    void set_prompt(Prompt prompt);
+    // The document the operators edit, for observers such as a prompt that must notice a replace.
+    const Document& document() const { return document_; }
     // Forward to the UndoStack, so a module holding only the registry can make several runs one undo step.
     // Prefer OperatorGroup, which also ends the group when a run throws. end_group() throws std::logic_error
     // when no group is open.
