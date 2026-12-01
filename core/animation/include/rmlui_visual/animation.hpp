@@ -80,7 +80,8 @@ struct Key {
 // - Between two keys the earlier key's interpolation applies. Keys at one time have no segment between them, so the
 //   value steps to the last of them at that time.
 // - A time on a key gives that key's value exactly, and linear values are monotone between two keys.
-// - A non-finite value or handle value makes the segments beside its key non-finite.
+// - A non-finite value makes the segments beside its key non-finite. A non-finite right handle value affects only the
+//   segment after its key and a left handle value only the one before it, and only where that segment is a bezier.
 // - Keys out of order still give a defined value: a key's, or one from the segment between two neighbours that hold
 //   the time between them.
 // The lookup is a binary search, so its cost grows with the logarithm of the number of keys.
