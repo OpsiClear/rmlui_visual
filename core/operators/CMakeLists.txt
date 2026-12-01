@@ -1,5 +1,6 @@
 add_library(rmlui_visual_operators STATIC
   src/document.cpp
+  src/evaluated_view.cpp
   src/operators.cpp
   src/undo.cpp)
 add_library(rmlui_visual::operators ALIAS rmlui_visual_operators)

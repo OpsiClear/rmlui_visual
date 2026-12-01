@@ -6,6 +6,10 @@ add_executable(document_test document_test.cpp)
 target_link_libraries(document_test PRIVATE rmlui_visual::operators)
 add_test(NAME document COMMAND document_test)
 
+add_executable(evaluated_view_test evaluated_view_test.cpp)
+target_link_libraries(evaluated_view_test PRIVATE rmlui_visual::operators)
+add_test(NAME evaluated_view COMMAND evaluated_view_test)
+
 add_executable(jobs_test jobs_test.cpp)
 target_link_libraries(jobs_test PRIVATE rmlui_visual::jobs)
 add_test(NAME jobs COMMAND jobs_test)
