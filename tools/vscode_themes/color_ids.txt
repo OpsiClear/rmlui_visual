@@ -175,3 +175,6 @@ charts.yellow
 charts.orange
 charts.green
 charts.purple
+
+# Viewport box selection marquee fill, which VS Code requires to be translucent
+editor.inactiveSelectionBackground

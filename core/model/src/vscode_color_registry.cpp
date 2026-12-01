@@ -90,6 +90,11 @@ ColorRegistry make_registry() {
             reference("foreground")});
     registry.add("editor.background", {hex("#1e1e1e"), hex("#ffffff"), hex("#000000"), hex("#ffffff")});
     registry.add("editor.foreground", {hex("#bbbbbb"), hex("#333333"), hex("#ffffff"), reference("foreground")});
+    registry.add("editor.inactiveSelectionBackground", {transparent(reference("editor.selectionBackground"), 0.5),
+            transparent(reference("editor.selectionBackground"), 0.5),
+            transparent(reference("editor.selectionBackground"), 0.7),
+            transparent(reference("editor.selectionBackground"), 0.5)});
+    registry.add("editor.selectionBackground", {hex("#264f78"), hex("#add6ff"), hex("#f3f518"), hex("#0f4a85")});
     registry.add("editorError.foreground", {hex("#f14c4c"), hex("#e51400"), hex("#f48771"), hex("#b5200d")});
     registry.add("editorGroupHeader.tabsBackground", {hex("#252526"), hex("#f3f3f3"), no_color(), no_color()});
     registry.add("editorGroupHeader.tabsBorder", {});
