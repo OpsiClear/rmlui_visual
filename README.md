@@ -173,7 +173,8 @@ on the others. Keep utility actions such as Settings at the bottom.
   `focus_view_header(command_center_mount)` to include it in keyboard
   navigation. The top bar's bottom edge bounds tab tooltip placement. The
   command center is one pill: a search icon and label, then a palette icon
-  button.
+  button. A host that calls `place_title_bar()` does not call
+  `place_command_center()`, because the title bar places the command center.
 - Call `place_title_bar()` each frame to draw VS Code's title bar across the
   top of the window, and use its returned height as the top inset. It places
   the app icon, the command center and the `layout_controls`, which name
@@ -266,7 +267,8 @@ on the others. Keep utility actions such as Settings at the bottom.
   owns focus. Use `clear_focus()` on transfer and `focus_control()` to restore
   the control when the picker closes. Hidden and disabled controls refuse focus.
 - Supply font bytes that live through workbench destruction. Default controls
-  use a short text glyph or an optional icon provider. For retained icon meshes
+  draw a `$(name)` icon (see [Icons](#icons)), a short text glyph or an
+  optional icon provider's mesh. For retained icon meshes
   supply triangle indices and premultiplied RGBA colors and texture data. Advance
   the frame's icon revision when the provider's underlying assets change.
 
@@ -311,7 +313,15 @@ its corresponding region. Set a control's `required_since` to admit older
 layouts that omitted it. Reload swaps in a validated document and keeps the
 prior live one if validation fails.
 
-## Color themes
+## Theming and VS Code parity
+
+The workbench follows VS Code 1.148.0: its color themes and color IDs, its
+part sizes, its title bar and menu bar, and its icon placement, with Material
+Symbols in place of VS Code's codicons. This section is the theming guide.
+[Migrating from the previous look](#migrating-from-the-previous-look) lists
+what changed for existing hosts.
+
+### Color themes
 
 The workbench draws with a VS Code color theme. Without a host theme it uses
 the built-in Dark 2026 theme, or Light 2026 when `Frame::light` is set. Pass a
@@ -333,6 +343,11 @@ auto loaded = load_color_theme(path, ColorThemeType::Dark, "My Theme");
 if (loaded.theme)
     workbench.set_color_theme(std::make_shared<const ColorTheme>(std::move(*loaded.theme)));
 ```
+
+`read_theme_extension()` takes the folder of an unpacked extension, such as a
+marketplace theme extracted from its `.vsix`, and maps each contribution's
+`uiTheme` to a `ColorThemeType`: `vs` is light, `vs-dark` dark, `hc-black`
+high-contrast dark and `hc-light` high-contrast light.
 
 `set_color_customizations()` is the equivalent of VS Code's
 `workbench.colorCustomizations` and replaces the previous set. A color
@@ -399,6 +414,154 @@ border and disabled foreground. They remain for host stylesheets. Under a
 high-contrast theme the workbench outlines the hovered, selected and checked
 item in `contrastActiveBorder`, as VS Code does. Keyboard focus, which high
 contrast gives the same color, draws at twice that width.
+
+### Icons
+
+The workbench draws Material Symbols Outlined icons from an embedded subset,
+at 16 dp in controls, rows and menus and at 24 dp in the activity bar. Write `$(name)` wherever the workbench takes a glyph:
+`Control::glyph`, activity items, view header items, editor actions and
+`TitleBarContent::app_icon`. A glyph is exactly one token or a short text
+glyph, and an unknown icon name in a glyph throws `std::invalid_argument`.
+Status item labels and Quick Pick rows may mix tokens with text, and an
+unknown name there stays literal. Write `\$(name)` to show the literal text
+`$(name)`.
+
+`third_party/material-symbols/icons.txt` lists the available names, and
+`codepoints.txt` beside it gives their codepoints. `icon_codepoint()` in
+`<rmlui_visual/icon_names.hpp>` looks a name up without linking the
+workbench. For native controls or another toolkit, `icon_font()` returns the
+embedded font as a `FontFace` whose family is `icon_font_family`. The
+workbench loads that font into RmlUi, so a host's own RmlUi document can draw
+an icon with `font-family` set to `icon_font_family` and the codepoint as its
+text. In a `DocumentFiles` workspace, leave each control element empty and the
+workbench renders its `$(name)` glyph into it. A version 7 extension manifest
+names its activity bar icon with `container.activityIcon`; see
+[Local UI extensions](#local-ui-extensions).
+
+### Title bar and menu bar
+
+Set `Options::title_bar` to `TitleBar::Custom` to draw VS Code's title bar in
+place of the native caption on Windows, and call `place_title_bar()` each
+frame. It places the app icon, the menu bar, the command center, the layout
+controls and the window controls, and returns the height to reserve at the
+top. A host that places the title bar does not call `place_command_center()`.
+Layout controls are registered controls named in
+`TitleBarContent::layout_controls`. Set their `ControlState::visible` to
+false to keep them out of the toolbar; the title bar shows them regardless.
+Their activations arrive from `take_commands()`.
+
+The custom frame moves the caption into the client area, so the client area
+is one caption taller than the size the window was created or resized with.
+Read the window and framebuffer sizes from GLFW each frame. Over the caption,
+only the parts the bar places take input, and the rest of the bar drags the
+window. The close button only sets `glfwWindowShouldClose()`; the host's loop
+decides what happens next. Alt+F4 closes the window and Alt+Space opens the
+window menu. The control IDs `title_bar_id`, `window_minimize_id`,
+`window_maximize_id`, `window_close_id` and `application_menu_id` are
+reserved, and registering a control with one of them throws
+`std::invalid_argument`.
+
+Fill `TitleBarContent::menus` with `MenuBarMenu` entries to show a menu bar.
+Each frame, drain `take_menu_bar_request()`, then the open menu's
+`take_quick_pick_result()`, then open the requested menu with
+`open_menu_bar_menu()` and place it with `place_view_menu()` below the
+request's anchor. List the actions on the request's surface, such as
+`menubar.edit`, with their placement group as the row category so groups
+draw separators. A narrow bar collapses the titles into one `$(menu)` title
+whose request lists the menus. `GlfwInput` focuses the bar on Alt and
+restores focus when the bar is left. A host without `GlfwInput` calls
+`focus_menu_bar()` itself and, when `take_menu_bar_return()` is true, restores
+its own focus. The bullets under
+[Embed in an application](#embed-in-an-application) give each call's
+contract, and the studio and Notes show the whole flow.
+
+### Migrating from the previous look
+
+The look changed for every host. The public API only gained additions, saved
+layouts (version 3) and manifests (versions 1 to 6) load unchanged, and
+`Options::title_bar` defaults to `TitleBar::Native`.
+
+**Colors.** The `--color-*` role tokens are gone, and `body.light` no longer
+switches token values. Read the `--vscode-<id>` variable of the matching VS
+Code color instead, or change a color for every part that uses it with
+`set_color_customizations()`.
+
+| Removed token | Read instead |
+|---|---|
+| `--color-bg` | `--vscode-editor-background` |
+| `--color-surface` | `--vscode-sideBar-background` |
+| `--color-surface-rail` | `--vscode-activityBar-background` |
+| `--color-hover` | `--vscode-list-hoverBackground` |
+| `--color-border` | `--vscode-sideBar-border` |
+| `--color-border-strong` | `--vscode-input-border` |
+| `--color-fg` | `--vscode-foreground` |
+| `--color-fg-muted` | `--vscode-descriptionForeground` |
+| `--color-accent` | `--vscode-focusBorder` |
+| `--color-accent-wash` | `--vscode-list-activeSelectionBackground` |
+| `--color-accent-fill` | `--vscode-button-background` |
+| `--color-on-accent-fill` | `--vscode-button-foreground` |
+| `--color-on-badge` | `--vscode-badge-foreground` |
+| `--color-warning` | `--vscode-editorWarning-foreground` |
+| `--color-danger` | `--vscode-errorForeground` |
+| `--color-scrollbar` | `--vscode-scrollbarSlider-background` |
+| `--color-scrollbar-active` | `--vscode-scrollbarSlider-activeBackground` |
+
+The body keeps its `light` and `contrast` classes, and `--workbench-contrast-*`
+stays defined under high contrast.
+
+**Sizes.** Metric tokens keep their names and take VS Code's values. These
+changed: `--size-control` 28 to 22 dp, `--line-control` 26 to 20 dp,
+`--line-tab` 25 to 32 dp, `--size-scrollbar` 8 to 10 dp, `--size-popup-max`
+320 to 450 dp, `--size-menu-min` 120 to 160 dp and `--font-micro` 10 to 9 dp.
+New tokens cover part titles (`--size-header`, `--line-header`), inputs
+(`--size-input`), the Quick Pick (`--size-quick-pick`,
+`--size-quick-pick-separator`, `--line-quick-pick-separator`, `--line-detail`),
+menus (`--size-menu-item`, `--line-menu-item`, `--size-menu-separator`,
+`--space-menu-separator`), editor tabs (`--line-editor-tab`,
+`--size-editor-tab`, `--size-tab-close`, `--space-tab`, `--space-tab-inset`),
+the title bar (`--size-window-control`, `--size-menubar-more`,
+`--space-menubar`, `--space-title`, `--size-icon-search`), lists
+(`--space-indent`, `--space-description`, `--font-description`,
+`--opacity-description`, `--radius-row`), status items (`--space-status`,
+`--space-status-margin`), and the remaining details (`--space-chip-x`,
+`--space-chip-y`, `--space-icon`, `--size-icon-toast`,
+`--size-toolbar-separator`, `--radius-xl`, `--radius-xxl`, `--radius-hover`).
+Tokens the library stopped using stay defined.
+
+**Behavior hosts will notice.**
+
+- Each region has one 35 dp title row, and its view options open as a menu in
+  the Quick Pick. A host that places view headers must route Quick Pick input
+  and render the Quick Pick (see
+  [View and command contributions](#view-and-command-contributions)).
+- `ActivityBarPosition::Top` reserves no strip; the primary side bar's title
+  row shows the containers as icon tabs.
+- A container with a single view has no view tab, and dragging its container
+  tab moves that view.
+- Tabs that do not fit in a title row are listed in its view menu.
+- Editor actions sit at the end of the editor tab strip. When its overflow
+  command arrives, call `open_view_header_overflow()`, which lists the tabs
+  and actions that do not fit. A host that shows its own overflow picker must
+  list the omitted actions too: an omitted control has zero-width bounds.
+- Menus draw a category change as a separator without the category text and
+  keep a check slot on every row; set `CommandContribution::checked` to fill
+  it.
+- Lists draw no border and paint the background of their part: pass the
+  view's `ViewArea` to `place_collection()`. A list without an area, or in
+  `ViewArea::Floating`, now paints `sideBar.background` instead of
+  `editor.background`.
+- Progress rows have no track: a row at 0 % draws no bar.
+- A pinned tab shows its pin in the close button's slot.
+- The Quick Pick takes at most `--size-quick-pick` or 62 % of the window
+  width and centers in its limits.
+- Popup shadows are `filter` values in `--vscode-shadow-lg` and
+  `--vscode-shadow-xl`. They are `none` on a backend whose
+  `RenderBackend::supports_layers()` returns false and under high contrast.
+  A custom backend that supports layers but not filters logs
+  "Could not compile filter" through `Options::log`; return false from
+  `supports_layers()` there.
+- Control glyphs are icons. Replace single-letter glyphs with `$(name)`.
+
 ## Dawn renderer and modules
 
 The workbench can also draw with Dawn, the WebGPU implementation in the
@@ -528,27 +691,34 @@ the contract:
   Camera input is view state and is never undoable.
 
 Module panes live in the host's content document. Put
-`design_tokens_stylesheet()` from `rmlui_visual/design_tokens.hpp` first in
-that document, so the panes use the workbench's tokens. That sheet holds the
-dark values on `body` and the light values on `body.light`, so give the
-content body the `light` class while `Frame::light` is set and
-`Frame::contrast` is empty, the rule the workbench applies to its own body.
-Keep the content context at the framebuffer size with a dp ratio of the
-frame's scale times its framebuffer scale, and call `refresh_design_metrics()`
-on the document body when that ratio changes.
+`Workbench::theme_stylesheet()` first in that document, so the panes use the
+workbench's metric tokens and `--vscode-*` colors. After `update()`, compare
+it with the sheet the document holds and replace the document's style sheet
+when it changed, as it does when the theme, the customizations,
+`Frame::light` or `Frame::contrast` change. Keep the content context at the
+framebuffer size with a dp ratio of the frame's scale times its framebuffer
+scale, and call `refresh_design_metrics()` on the document body when that
+ratio changes.
 
 The panes bring markup but no stylesheet. Style the Properties form with
 rules for `.property`, `.property label` and `.property input`, and its empty
 message with `.properties-empty`. The studio's sheet in
-`apps/studio/src/studio_stylesheet.hpp` styles them with tokens only.
+`apps/studio/src/studio_stylesheet.hpp` styles them with tokens only: a pane
+paints `sideBar.background`, a field `input.background` with an
+`input.border` that turns `focusBorder` under focus.
 
 ### Studio
 
 `apps/studio` assembles all of this into one window: the viewport in the
 editor area, the Outliner and Properties in the side bars, Add Cube, Undo and
 Redo in the toolbar, and the last operator in the status bar. Selecting that
-status item undoes it. The command center and Ctrl+Shift+P open the Command
-Palette. Ctrl+Z undoes and Ctrl+Shift+Z redoes.
+status item undoes it. The window uses `TitleBar::Custom`. Its title bar holds
+the File, Edit and View menus, which list the actions on `menubar.file`,
+`menubar.edit` and `menubar.view`, the command center, and layout controls
+that toggle the side bars. The command center, the View menu and
+Ctrl+Shift+P open the Command Palette. Ctrl+Z undoes and Ctrl+Shift+Z redoes.
+`OperatorRegistry` places Undo and Redo on `menubar.edit` as well as on
+`palette`.
 
 ```sh
 build-dawn/Release/rmlui_visual_studio examples/notes/resources/IBMPlexSans-Regular.ttf
@@ -557,7 +727,9 @@ build-dawn/Release/rmlui_visual_studio examples/notes/resources/IBMPlexSans-Regu
 Add `--check` after the font to run its scenario in a hidden window with
 offscreen frames. CTest runs it as `studio`. It adds, selects, drags, renames
 and deletes a cube through the studio's controls, reads back viewport and
-frame pixels, and checks each undo step.
+frame pixels, and checks each undo step. It then opens the menus, collapses
+the menu bar in a narrow frame and switches to the light theme, and reads its
+expected colors from `theme_color()`.
 
 ## View and command contributions
 
@@ -909,7 +1081,13 @@ the current session or roll back or remove it. To install or update, choose
 ## Source and licenses
 
 The workbench is AGPL-3.0-only and includes presentation code extracted from an earlier desktop application. CMake pins the RmlUi (MIT), GLFW (zlib/libpng) and FreeType (FTL)
-sources and the JSON parser (MIT). Set `RMLUI_VISUAL_NOTICE_DIRECTORY` before adding the subdirectory to
+sources and the JSON parser (MIT). The color registry and the built-in themes
+are generated from VS Code 1.148.0 (MIT) by `tools/vscode_themes/generate.py`,
+and the icon font is a subset of Material Symbols Outlined (Apache-2.0) made
+by `tools/material_symbols/subset.py`. Their notices are
+`third_party/vscode/LICENSE.txt` and `third_party/material-symbols/LICENSE`,
+and both install with the others. The generators run with `uv run`, their
+outputs are committed, and the build never runs them. Set `RMLUI_VISUAL_NOTICE_DIRECTORY` before adding the subdirectory to
 install their notices and the workbench license with your application. Include
 the matching companion source when distributing a build that uses this workbench.
 The Notes Draft Index module is AGPL-3.0-only. The SDK includes its matching

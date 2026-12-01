@@ -16,13 +16,13 @@ foundations, named gaps), **Planned** (designed, not built), **Not started**
 | # | Requirement | Status | Evidence on `main` | What is missing |
 |---|---|---|---|---|
 | R1 | Stay a library that applications build on, not the application itself | Done | Five `core/` targets; installed components `model`, `extensions`, `jobs`, `workbench`; README "Embed in an application" | Install `operators` once its API settles |
-| R2 | A workbench as clean as VS Code | Partial | Activity bar, sidebars, Panel, editor groups, Quick Pick, command center, status bar, settings and keybinding editors (see inventory below) | Built-in icon set; public theming guide; a recorded visual comparison with VS Code |
-| R3 | Principled layout, spacing, sizing and color | Done | Token table in `core/workbench/src/design_tokens.cpp`; 4dp grid, 22/28/48dp sizes, 16/20/24dp icons, color roles with one accent; CTest `design_tokens_literals`; `design_metric()` for C++ geometry | Follow-ups: contrast token block and light/dark recolouring lack behavioural tests |
+| R2 | A workbench as clean as VS Code | Partial | Activity bar, sidebars, Panel, editor groups, Quick Pick, command center, status bar, settings and keybinding editors (see inventory below), drawn with VS Code 1.148.0's color themes, part sizes, title bar, menu bar and icon placement; Material Symbols icons; README "Theming and VS Code parity" | A recorded side-by-side comparison with VS Code (the hand checks of the parity plan's Task D8) |
+| R3 | Principled layout, spacing, sizing and color | Done | Metric tokens in `core/workbench/src/design_tokens.cpp` with VS Code's values (22dp rows and controls, 35dp part titles, 48dp activity bar, 16/24dp icons); every color read from a `--vscode-<id>` variable of VS Code's color registry; CTest `design_tokens_literals` rejects literals and role tokens; `design_metric()` for C++ geometry; theme switches checked in the example and the studio | — |
 | R4 | Project organized and abstracted ahead of time, with enforced boundaries | Done | `core/{model,operators,jobs,extensions,workbench,gpu_dawn,module}`, `modules/{scene,inspector,viewport}` and `apps/studio`, each with private `src/`; the `boundaries` CTest rejects undeclared includes and unmapped directories in `core/` and `modules/`, RmlUi, GLFW and Dawn includes where they do not belong, and quoted includes that leave an app's `src/` | — |
 | R5 | A written code style standard | Done | `CLAUDE.md` "Code style" and "Design tokens" | — |
 | R6 | Blender-level power without Blender's confusion | Partial | `core/operators`: addressable `Document`, undoable operators with grouping and drag merging, operators registered in `ActionRegistry` so palette, menus and shortcuts share them (17 test cases); the studio runs the `scene` operators from the Outliner, Properties, viewport Ctrl+drag, toolbar, Command Palette, status bar and Ctrl+Z / Ctrl+Shift+Z | No "adjust last operation" panel; no written UX rules for discoverability and consistency |
 | R7 | Background work that never blocks the UI | Done | `core/jobs`: worker pool, progress, cancellation, completions only in `drain()` (8 test cases); Notes Outline Checks use it | — |
-| R8 | Modular UI components like DaVinci Resolve and ComfyUI | Partial | View containers, drag placement, stacked views, portable layouts, extension packages v1–v6 with native providers; the `Module` contract with the linked `scene`, `inspector` and `viewport` modules | Workspace pages; node graph editor |
+| R8 | Modular UI components like DaVinci Resolve and ComfyUI | Partial | View containers, drag placement, stacked views, portable layouts, extension packages v1–v7 with native providers; the `Module` contract with the linked `scene`, `inspector` and `viewport` modules | Workspace pages; node graph editor |
 | R9 | Built-in video editing | Not started | Primitives only: `TextureViewport`, `TimelineAxis`, `TimelineScrubber` in `media_widgets.hpp` | Media decoding, playback, timeline model and operators, timeline view, export |
 | R10 | 3D rendering with `vispy_vulkan` (Dawn), used from C++ | Partial | `ViewportRenderer` seam; `TestSceneRenderer` draws the document's cubes on the shared Dawn device into a `ViewportView` that the workbench composites without a copy | Four changes in `vispy_vulkan` and a renderer on its scene layer (see roadmap phase 2) |
 | R11 | One application-owned GPU device, with OpenGL kept for existing hosts | Done | `RenderBackend` seam; the two-argument constructor keeps OpenGL with identical output; opt-in `core/gpu_dawn` (`GpuDevice`, `DawnBackend`); the studio draws the workbench and its viewport on one device | Follow-ups: RmlUi layers, filters and shaders on Dawn; Dawn off Windows |
@@ -42,18 +42,18 @@ What a host gets today, compared with VS Code. The README documents each item.
 | Editors | `EditorGroups<Id>` with N-way splits, pin, reorder, cross-group drag, close and dirty markers | No text or code editor component |
 | Commands | `ActionRegistry` with `when` and `enablement` clauses, context keys, captured action targets, palette and menu placement | — |
 | Quick Pick | Command Palette, Quick Open, menus, multi-select, Unicode case folding, IME caret | — |
-| Command center | Title-bar search and command buttons with compact captions | — |
+| Title bar | VS Code's custom title bar on Windows (`TitleBar::Custom`): app icon, menu bar with keyboard and Alt handling and a collapsed form, command center pill with compact captions, layout controls, window controls with snap layouts; the same bar inside the client area elsewhere | Custom caption only on Windows; no menu mnemonics or submenus |
 | Settings and keys | `PreferencesEditor` for typed settings and layered shortcut profiles, chord recording, conflict handling | — |
 | Status bar | Actions with exact targets, alerts, keyboard focus | — |
 | Lists and trees | Virtualized collections, tree projection, filtering, controlled multi-select, progress rows, empty and error actions | — |
 | Feedback | Overlays (toasts with actions), breadcrumbs, action bars, tooltips | No notification centre or history |
-| Extensions | `.rvis.json` packages v1–v6, live providers, native C provider modules, install, update and rollback, package browser | No marketplace |
-| Theming | Dark, light and Windows high contrast through design tokens; host stylesheet overrides | Token reference is only in `CLAUDE.md`; nothing in the README for hosts |
-| Icons | Optional host icon provider with retained meshes; single-letter glyph fallback | No built-in icon set |
+| Extensions | `.rvis.json` packages v1–v7, live providers, native C provider modules, install, update and rollback, package browser | No marketplace |
+| Theming | VS Code color themes: built-in Dark 2026, Light 2026 and both high-contrast themes, VS Code theme files and unpacked theme extensions, color customizations, `theme_color()`, `--vscode-*` variables for host sheets, Windows contrast palettes; README guide and migration notes | No theme picker UI; no product icon themes |
+| Icons | Embedded Material Symbols subset (86 names) through `$(name)` glyphs and labels; `icon_font()` for other toolkits; manifest `activityIcon`; optional host icon provider with retained meshes | A name outside the subset needs `tools/material_symbols/subset.py` |
 | Accessibility | Windows UI Automation for buttons, tabs, collections and Quick Pick | No macOS or Linux accessibility |
 | Localization | Host `Translate` callbacks; localized labels throughout | No bundled translations |
 | Platforms | OpenGL 3.3 path documented for Windows, Linux and macOS (4.1 core); opt-in Dawn path on Windows | Dawn off Windows (its SDK export is Windows/MSVC x64 only) |
-| Quality gates | 11 CTest tests (token literals, eight boundary checks, operators, jobs) plus example and Notes `--check` and the installed-SDK build; the Dawn build adds `gpu_dawn`, `module`, `scene`, `inspector`, `viewport` and `studio` | No CI; Windows is the only platform exercised recently |
+| Quality gates | 16 CTest tests (token literals, eight boundary checks, operators, jobs, color_theme, theme_loader, icons, extensions_manifest, title_bar) plus example and Notes `--check` and the installed-SDK build; the Dawn build adds `gpu_dawn`, `module`, `scene`, `inspector`, `viewport` and `studio` | No CI; Windows is the only platform exercised recently |
 
 ## Architecture spec coverage
 
@@ -65,7 +65,7 @@ What a host gets today, compared with VS Code. The README documents each item.
 | Goal 4: enforced module boundaries | Done | `core/`, `modules/` and `apps/` |
 | Goal 5: vertical slice (`viewport`, `inspector`, `studio`) | Done | `modules/{scene,inspector,viewport}`, `apps/studio` |
 | `Module` contract, derived from two real consumers | Done | `core/module`; `scene`, `inspector` and `viewport` use it |
-| Headless tests and boundary test | Done | 11 CTest tests; the Dawn build adds the headless `module`, `scene` and `inspector` |
+| Headless tests and boundary test | Done | 16 CTest tests; the Dawn build adds the headless `module`, `scene` and `inspector` |
 | Studio `--check` with pixel readback (skips without Vulkan) | Done | CTest `studio`; exits 77 without Vulkan |
 | `vispy_vulkan` changes (linkable runtime, external device, render to texture, C++ scene layer) | Not started | Phase 2, in that repository |
 
@@ -184,8 +184,8 @@ P7 cross-cutting work runs alongside every phase
 
 ### P7 — Cross-cutting (continuous)
 
-- A built-in, license-compatible icon set, plus a README theming guide covering
-  token overrides and `body.light`.
+- Done with the VS Code parity work: the Material Symbols icon set and the
+  README theming guide.
 - Written UX rules for "powerful but not confusing":
   - every command reachable from the palette;
   - disabled reasons instead of hidden controls;
@@ -205,4 +205,4 @@ P7 cross-cutting work runs alongside every phase
 | P4 | Decoder dependency and codecs; target containers and frame rates |
 | P5 | Model providers (cloud, local or both); which operators the agent may run without confirmation |
 | P6 | Python version, and whether the interpreter is bundled or found on the system |
-| P7 | Which icon set to adopt |
+| P7 | Decided: Material Symbols Outlined (Apache-2.0), as a static subset |
