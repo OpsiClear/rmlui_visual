@@ -550,6 +550,11 @@ Transform at_x(double x) {
     return transform;
 }
 
+std::string name(const Document& document, std::string_view id) {
+    const auto* value = document.contains(id) ? document.get(id, "name") : nullptr;
+    return value && std::holds_alternative<std::string>(*value) ? std::get<std::string>(*value) : std::string();
+}
+
 }
 
 int main() {
@@ -1422,12 +1427,12 @@ int main() {
                     is("channel-4", channel_type, "clip-4") && is("key-3", key_type, "channel-3") &&
                     is("key-4", key_type, "channel-4") && document.size() == 9, "the IDs do not follow type-N");
             const auto frames_240 = *frame_time(240, {24, 1});
-            check(document.properties("sequence-3") == Properties{{"name", std::string("Sequence 3")},
+            check(document.properties("sequence-3") == Properties{{"name", std::string("Sequence 1")},
                     {frame_rate_numerator_property, std::int64_t(24)}, {frame_rate_denominator_property,
                     std::int64_t(1)}, {start_property, Time{0}}, {duration_property, frames_240}}, "the sequence");
-            check(document.properties("track-3") == Properties{{"name", std::string("Track 3")},
+            check(document.properties("track-3") == Properties{{"name", std::string("Track 1")},
                     {kind_property, std::string(animation_track_kind)}, {mute_property, false}}, "the track");
-            check(document.properties("clip-4") == Properties{{"name", std::string("Clip 4")},
+            check(document.properties("clip-4") == Properties{{"name", std::string("Clip 1")},
                     {start_property, Time{0}}, {duration_property, frames_240}, {offset_property, Time{0}}},
                     "the clip");
             check(document.properties("channel-4") == channel_of("cube-1", "scale.y"), "the channel");
@@ -1900,6 +1905,47 @@ int main() {
                 undo.pop_back();
             }
             check(document.size() == 2, "undoing every round left objects behind");
+        }},
+        {"new_animation_objects_are_named_per_type", [] {
+            Document document;
+            document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}})
+                    .create("cube-2", "cube", {{"transform", Transform{}}}));
+            const auto first = key_property(document, {"cube-1", "transform", {"translation.x"}, Transform{}, Time{0}});
+            const auto undo = document.apply(first.change);
+            // The IDs still probe from the document's size + 1.
+            check(name(document, "sequence-3") == "Sequence 1" && name(document, "track-3") == "Track 1" &&
+                    name(document, "clip-3") == "Clip 1", "names counted the document's size");
+            // Undo, redo, then create again: the new objects never take an ID or a name of the redone ones.
+            const auto redo = document.apply(undo);
+            check(document.size() == 2, "undo");
+            document.apply(redo);
+            check(name(document, "sequence-3") == "Sequence 1" && document.size() == 7, "redo");
+            document.apply(Change().set("track-3", mute_property, true));
+            key(document, {"cube-2", "transform", {"translation.x"}, Transform{}, Time{0}});
+            auto tracks = children_of_type(document, "sequence-3", track_type);
+            check(tracks.size() == 2 && tracks[0] == "track-3" && name(document, tracks[1]) == "Track 2",
+                    "a second track beside a muted one");
+            auto clips = children_of_type(document, tracks[1], clip_type);
+            check(clips.size() == 1 && name(document, clips[0]) == "Clip 1", "the second track's clip");
+            check(of_type(document, sequence_type).size() == 1 && document.size() == 11, "the new objects");
+            // A name one of the siblings already has is stepped past.
+            document.apply(Change().set(tracks[1], mute_property, true).set("track-3", "name", std::string("Track 3")));
+            key(document, {"cube-2", "transform", {"translation.y"}, Transform{}, Time{0}});
+            tracks = children_of_type(document, "sequence-3", track_type);
+            check(tracks.size() == 3 && name(document, tracks[2]) == "Track 4", "a name in use was given again");
+            // A clip counts its track's clips, even those the index cannot read.
+            document.apply(Change().create_child(tracks[2], "broken-clip", clip_type, clip_at(0, 0))
+                    .set(tracks[2], mute_property, false).set("track-3", mute_property, true)
+                    .set(tracks[1], mute_property, true));
+            document.apply(Change().remove(children_of_type(document, tracks[2], clip_type)[0]));
+            key(document, {"cube-1", "transform", {"scale.x"}, Transform{}, Time{0}});
+            clips = children_of_type(document, tracks[2], clip_type);
+            check(clips.size() == 2 && clips[0] == "broken-clip" && name(document, clips[1]) == "Clip 2",
+                    "a clip beside an unreadable one");
+            // Every created ID is new, so no create collided with an object that existed.
+            std::vector<std::string> ids = document.objects();
+            std::sort(ids.begin(), ids.end());
+            check(std::adjacent_find(ids.begin(), ids.end()) == ids.end(), "two objects share an ID");
         }},
         {"state_cost_follows_the_pairs_channels", [] {
             // The state of one pair asked in a clip of n and of 8n channels: a bound of 3.

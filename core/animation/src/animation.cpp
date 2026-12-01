@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <limits>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -243,16 +244,36 @@ class IdMaker {
 
 public:
     explicit IdMaker(const Document& document) : document_(document) {}
-    // The ID and its N.
-    std::pair<std::string, std::size_t> make(std::string_view type) {
+    std::string make(std::string_view type) {
         auto found = next_.find(type);
         if (found == next_.end()) found = next_.emplace(std::string(type), document_.size() + 1).first;
         for (auto& number = found->second;; ++number) {
             auto id = std::string(type) + "-" + std::to_string(number);
-            if (!document_.contains(id)) return {std::move(id), number++};
+            if (!document_.contains(id)) {
+                ++number;
+                return id;
+            }
         }
     }
 };
+
+// "<label> N" for a new object of the type under the parent, or among the roots for an empty parent: N is one more than
+// the objects of the type there, stepped past a name one of them already has. A parent that the change creates is not
+// in the document yet and counts nothing.
+std::string fresh_name(const Document& document, const std::string& parent, const char* type, const char* label) {
+    std::set<std::string, std::less<>> names;
+    std::size_t count = 0;
+    if (parent.empty() || document.contains(parent))
+        for (const auto& id : parent.empty() ? document.roots() : document.children(parent)) {
+            if (document.type(id) != type) continue;
+            ++count;
+            if (const auto* name = typed<std::string>(document, id, name_property)) names.insert(*name);
+        }
+    for (auto number = count + 1;; ++number) {
+        auto name = std::string(label) + " " + std::to_string(number);
+        if (!names.count(name)) return name;
+    }
+}
 
 // The children of the parent with the type, in sibling order.
 std::vector<std::string> children_of(const Document& document, const std::string& parent, const char* type) {
@@ -671,9 +692,9 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
 
     Change change;
     IdMaker ids(document);
-    const auto create = [&](const std::string& parent, const char* type, Properties properties, const char* name) {
-        auto [id, number] = ids.make(type);
-        if (name) properties.emplace(name_property, std::string(name) + " " + std::to_string(number));
+    const auto create = [&](const std::string& parent, const char* type, Properties properties, const char* label) {
+        auto id = ids.make(type);
+        if (label) properties.emplace(name_property, fresh_name(document, parent, type, label));
         if (parent.empty())
             change.create(id, type, std::move(properties));
         else

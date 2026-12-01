@@ -201,9 +201,10 @@ struct KeyRequest {
 // - Every key at that content time that the index reads gets the new value and keeps its interpolation and handles.
 //   A new key has the request's interpolation and no handles; a Bezier key without handles evaluates as linear in
 //   time until its handles are set.
-// - New objects are named <type>-<N>, with N counted up from the document's size + 1 to the first free ID; a new
-//   sequence, track or clip is also named "Sequence N", "Track N" or "Clip N" with the same N, so the first sequence
-//   of a document of two objects is "Sequence 3".
+// - New objects get the ID <type>-<N>, with N counted up from the document's size + 1 to the first free ID. A new
+//   sequence, track or clip is also named "Sequence N", "Track N" or "Clip N", with N counted per type instead: one
+//   more than the root sequences, the sequence's tracks or the track's clips, stepped past a name one of them already
+//   has. So the first sequence of a document of two objects is "Sequence 1".
 // The change is empty when it refuses, with the first of these reasons that applies:
 // 1. "The object does not exist."
 // 2. "The property cannot be animated." The property is absent, or its stored type has no components.
