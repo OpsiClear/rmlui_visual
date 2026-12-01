@@ -3285,6 +3285,7 @@ std::optional<Rect> Workbench::quick_pick_caret() const {
 void Workbench::render_quick_pick(int width, int height) {
     if (!quick_pick_open()) return;
     auto& p = *impl_;
+    p.quick_pick->update_context();
     p.backend->begin_frame(width, height);
     p.quick_pick->render();
     p.backend->end_frame();

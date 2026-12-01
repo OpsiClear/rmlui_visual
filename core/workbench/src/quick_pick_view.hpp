@@ -78,6 +78,9 @@ public:
     Rect bounds(std::string_view id, QuickPickPart part) const;
     void describe_accessibility(AccessibilityFrame&) const;
     void accessibility_request(const AccessibilityRequest&);
+    // Updates the open picker's context, so a change after the last placement is drawn in this frame. Call it before
+    // the backend's begin_frame(), as Workbench::render() updates the workbench's context.
+    void update_context();
     void render();
 };
 
