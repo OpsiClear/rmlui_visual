@@ -52,6 +52,10 @@ if(TARGET rmlui_visual::workbench)
   add_executable(property_panel_test property_panel_test.cpp)
   target_link_libraries(property_panel_test PRIVATE rmlui_visual::workbench)
   add_test(NAME property_panel COMMAND property_panel_test)
+
+  add_executable(editor_views_test editor_views_test.cpp)
+  target_link_libraries(editor_views_test PRIVATE rmlui_visual::workbench)
+  add_test(NAME editor_views COMMAND editor_views_test)
 endif()
 
 if(RMLUI_VISUAL_BUILD_MODULES AND RMLUI_VISUAL_BUILD_DAWN)

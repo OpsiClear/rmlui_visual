@@ -3,6 +3,7 @@
 #include <rmlui_visual/actions.hpp>
 #include <rmlui_visual/activity_bar.hpp>
 #include <rmlui_visual/context_keys.hpp>
+#include <rmlui_visual/editor_groups.hpp>
 #include <rmlui_visual/extensions.hpp>
 #include <rmlui_visual/view_header.hpp>
 #include <rmlui_visual/view_stack.hpp>
@@ -11,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -37,6 +39,12 @@ struct ViewPaneDescriptor {
     std::function<void(const CollectionInteraction&)> on_interaction;
     std::function<void(bool)> on_visibility_changed;
     std::function<bool()> on_focus;
+    // Editor-area views: registers a copy of this view and returns its ID, or nothing when it cannot. Split Right
+    // and Split Down open the copy beside the original.
+    std::function<std::optional<std::string>()> duplicate;
+    // Editor-area views: runs after the view's tab closed, unless unregister_view() closed it. A copy made by
+    // duplicate unregisters itself here.
+    std::function<void()> on_close;
 };
 
 // Unified VS Code-style part/container/view-pane lifecycle manager.
@@ -71,8 +79,20 @@ class WorkbenchController {
     float last_scale_ = 1.f;
     bool blocked_ = false;
     bool layout_actions_registered_ = false;
+    ViewHeader::Translate translate_;
+    EditorGroups<std::string> editors_;
+    std::vector<std::pair<std::size_t, Rect>> editor_groups_;
+    Rect editor_area_{}, viewport_{};
+    std::size_t editor_mounts_ = 0;
+    bool editors_placed_ = false;
+    // The tab whose context menu holds the Quick Pick, and its group.
+    std::optional<std::pair<std::size_t, std::string>> tab_menu_;
 
     void notify_visibility();
+    bool editor_view(std::string_view id) const;
+    void closed_editors(const std::vector<std::string>& before);
+    void place_tab_menu(Workbench& workbench);
+    void dispatch_editors(Workbench& workbench);
 
 public:
     WorkbenchController(ViewLayout& layout, ActionRegistry& actions, ContextKeyService& context,
@@ -120,6 +140,17 @@ public:
     std::string_view pending_focus() const { return pending_focus_view_; }
     void flush_pending_focus(Workbench& workbench);
     const WorkbenchLayout& last_layout() const { return last_layout_; }
+
+    // Views registered with ViewArea::Editor stay out of the ViewLayout and open as tabs in editor groups that the
+    // controller owns, in the focused group when open_by_default is set. place_editors() lays them out inside area,
+    // in logical coordinates: a tab strip per group, sashes between groups, and each selected view's body through
+    // on_layout. Hosts that draw their own editors never call it, and then dispatch() leaves editor tab gestures to
+    // them. Call it after present(), whose scale, blocked state and translation it uses, and before dispatch().
+    void place_editors(Workbench& workbench, const Rect& area);
+    bool open_editor(std::string_view view);
+    bool close_editor(std::string_view view);
+    bool split_editor(std::string_view view, SplitDirection direction);
+    const EditorGroups<std::string>& editors() const { return editors_; }
 };
 
 }
