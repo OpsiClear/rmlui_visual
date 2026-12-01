@@ -19,9 +19,26 @@ namespace rmlui_visual {
 // the change left the document as it was. A replace of the document drops every step and any open group, and
 // the replaced content becomes the saved state.
 class UndoStack {
+    // One (object, property) pair of a run of Set and Unset commits: the value before the run's first change to
+    // it and the value after its last, where an empty optional stands for an unset property.
+    struct Slot {
+        std::string id, property;
+        bool has_before = false, has_after = false;
+        std::optional<DocumentValue> before, after;
+        // The serial of the commit that recorded before.
+        std::uint64_t recorded = 0;
+    };
+    // A commit, or a run of consecutive Set and Unset commits coalesced per pair, so a merged drag or a large
+    // group costs time and memory in proportion to what it touches.
+    struct Segment {
+        bool coalesced = false;
+        Change forward, inverse;
+        std::vector<Slot> slots;
+        std::map<std::pair<std::string, std::string>, std::size_t> index;
+    };
     struct Step {
         std::string label, merge_key;
-        Change forward, inverse;
+        std::vector<Segment> segments;
         std::uint64_t serial = 0;
     };
     Document& document_;
@@ -41,6 +58,9 @@ class UndoStack {
 
     void trim();
     Change apply(const Change& change);
+    static void record(Step& step, const Change& change, const Change& inverse, std::uint64_t serial);
+    static Change forward_of(const Step& step);
+    static Change inverse_of(const Step& step);
 
 public:
     // Subscribes to the document, which must outlive the stack. Document::replace() clears the stack. Construct
@@ -60,8 +80,8 @@ public:
     std::string_view redo_label() const;
     bool undo();
     bool redo();
-    // Drops every step and any open group. The current document state becomes the saved one. The end_group()
-    // calls that would have closed a discarded group do nothing.
+    // Drops every step and any open group, and keeps modified() as it was: a document with unsaved changes still
+    // has them. The end_group() calls that would have closed a discarded group do nothing.
     void clear();
     // Identifies the document state at the cursor, or the open group's state while a group is open. A commit
     // that changes the document, including one that merges into a step, always gives a new state.

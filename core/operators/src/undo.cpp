@@ -1,15 +1,28 @@
 #include <rmlui_visual/operators.hpp>
 
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
 namespace rmlui_visual {
 
+namespace {
+
+void append_slot(Change& change, const std::string& id, const std::string& property,
+        const std::optional<DocumentValue>& value) {
+    if (value) change.set(id, property, *value);
+    else change.unset(id, property);
+}
+
+}
+
 UndoStack::UndoStack(Document& document, std::size_t limit) : document_(document), limit_(limit) {
     if (limit == 0) throw std::invalid_argument("The undo limit must be positive");
     base_ = saved_ = next_serial_++;
     subscription_ = document_.subscribe([this](const DocumentChange& change) {
-        if (change.replaced) clear();
+        if (!change.replaced) return;
+        clear();
+        saved_ = base_;
     });
 }
 
@@ -37,36 +50,105 @@ void UndoStack::trim() {
     steps_.erase(steps_.begin(), steps_.begin() + static_cast<std::ptrdiff_t>(dropped));
 }
 
+void UndoStack::record(Step& step, const Change& change, const Change& inverse, std::uint64_t serial) {
+    const auto& edits = change.edits();
+    const bool coalesces = std::all_of(edits.begin(), edits.end(), [](const Change::Edit& edit) {
+        return edit.kind == Change::Kind::Set || edit.kind == Change::Kind::Unset;
+    });
+    if (!coalesces) {
+        Segment segment;
+        segment.forward = change;
+        segment.inverse = inverse;
+        step.segments.push_back(std::move(segment));
+        return;
+    }
+    if (step.segments.empty() || !step.segments.back().coalesced) {
+        step.segments.emplace_back();
+        step.segments.back().coalesced = true;
+    }
+    auto& segment = step.segments.back();
+    const auto slot = [&segment](const std::string& id, const std::string& property) -> Slot& {
+        const auto [found, added] = segment.index.emplace(std::make_pair(id, property), segment.slots.size());
+        if (added) {
+            Slot entry;
+            entry.id = id;
+            entry.property = property;
+            segment.slots.push_back(std::move(entry));
+        }
+        return segment.slots[found->second];
+    };
+    const auto value_of = [](const Change::Edit& edit) {
+        return edit.kind == Change::Kind::Set ? std::optional<DocumentValue>(edit.value) : std::nullopt;
+    };
+    for (const auto& edit : edits) {
+        auto& entry = slot(edit.id, edit.property);
+        entry.has_after = true;
+        entry.after = value_of(edit);
+    }
+    // An earlier commit's value is older and stays. Within this commit's inverse, which runs newest first, the
+    // last edit of a pair holds the oldest value.
+    for (const auto& edit : inverse.edits()) {
+        auto& entry = slot(edit.id, edit.property);
+        if (entry.has_before && entry.recorded != serial) continue;
+        entry.has_before = true;
+        entry.before = value_of(edit);
+        entry.recorded = serial;
+    }
+}
+
+Change UndoStack::forward_of(const Step& step) {
+    Change forward;
+    for (const auto& segment : step.segments) {
+        if (!segment.coalesced) {
+            forward.append(segment.forward);
+            continue;
+        }
+        for (const auto& entry : segment.slots)
+            if (entry.has_after) append_slot(forward, entry.id, entry.property, entry.after);
+    }
+    return forward;
+}
+
+Change UndoStack::inverse_of(const Step& step) {
+    Change inverse;
+    for (auto segment = step.segments.rbegin(); segment != step.segments.rend(); ++segment) {
+        if (!segment->coalesced) {
+            inverse.append(segment->inverse);
+            continue;
+        }
+        for (const auto& entry : segment->slots)
+            if (entry.has_before) append_slot(inverse, entry.id, entry.property, entry.before);
+    }
+    return inverse;
+}
+
 void UndoStack::commit(std::string label, const Change& change, std::string_view merge_key) {
     if (change.empty()) return;
     const auto clears = clears_;
     auto inverse = apply(change);
     if (inverse.empty() || clears_ != clears) return;
+    const auto serial = next_serial_++;
     if (group_depth_ > 0) {
-        // The group undoes in reverse order, so each new inverse goes in front.
-        group_.forward.append(change);
-        inverse.append(group_.inverse);
-        group_.inverse = std::move(inverse);
-        group_.serial = next_serial_++;
+        record(group_, change, inverse, serial);
+        group_.serial = serial;
         return;
     }
     steps_.resize(cursor_);
     if (mergeable_ && !merge_key.empty() && !steps_.empty() && steps_.back().merge_key == merge_key) {
-        // The inverse undoes the newest commit first.
-        steps_.back().forward.append(change);
-        inverse.append(steps_.back().inverse);
-        steps_.back().inverse = std::move(inverse);
-        steps_.back().serial = next_serial_++;
+        record(steps_.back(), change, inverse, serial);
+        steps_.back().serial = serial;
         return;
     }
-    steps_.push_back(Step{std::move(label), std::string(merge_key), change, std::move(inverse), next_serial_++});
+    Step step{std::move(label), std::string(merge_key), {}, serial};
+    record(step, change, inverse, serial);
+    steps_.push_back(std::move(step));
     trim();
     cursor_ = steps_.size();
     mergeable_ = !merge_key.empty();
 }
 
 void UndoStack::begin_group(std::string label) {
-    if (group_depth_++ == 0) group_ = Step{std::move(label), {}, {}, {}, next_serial_++};
+    if (group_depth_++ == 0) group_ = Step{std::move(label), {}, {}, next_serial_++};
 }
 
 void UndoStack::end_group() {
@@ -77,7 +159,7 @@ void UndoStack::end_group() {
     }
     if (--group_depth_ > 0) return;
     mergeable_ = false;
-    if (group_.forward.empty()) return;
+    if (group_.segments.empty()) return;
     steps_.resize(cursor_);
     steps_.push_back(std::move(group_));
     group_ = Step();
@@ -100,7 +182,7 @@ bool UndoStack::undo() {
     if (cursor_ == 0) return false;
     mergeable_ = false;
     const auto clears = clears_;
-    apply(steps_[cursor_ - 1].inverse);
+    apply(inverse_of(steps_[cursor_ - 1]));
     if (clears_ == clears) --cursor_;
     return true;
 }
@@ -110,12 +192,13 @@ bool UndoStack::redo() {
     if (cursor_ == steps_.size()) return false;
     mergeable_ = false;
     const auto clears = clears_;
-    apply(steps_[cursor_].forward);
+    apply(forward_of(steps_[cursor_]));
     if (clears_ == clears) ++cursor_;
     return true;
 }
 
 void UndoStack::clear() {
+    const auto saved = !modified();
     ++clears_;
     steps_.clear();
     cursor_ = 0;
@@ -123,7 +206,9 @@ void UndoStack::clear() {
     discarded_groups_ += group_depth_;
     group_depth_ = 0;
     group_ = Step();
-    base_ = saved_ = next_serial_++;
+    // A saved serial that no state can take again keeps an unsaved document modified.
+    base_ = next_serial_++;
+    if (saved) saved_ = base_;
 }
 
 std::uint64_t UndoStack::state() const {

@@ -4,10 +4,13 @@
 
 #include "check.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <functional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -358,7 +361,7 @@ void saved_marker_follows_the_cursor() {
     check(undo.undo() && !undo.modified() && undo.state() == fresh, "undo to the base");
     check(undo.redo() && undo.modified(), "redo");
     undo.clear();
-    check(!undo.modified() && undo.state() != fresh, "clear starts a new saved base");
+    check(undo.modified() && !undo.can_redo() && undo.state() != fresh, "clear marked the unsaved change saved");
 }
 
 void open_group_has_its_own_state() {
@@ -387,7 +390,7 @@ void clear_discards_an_open_group() {
     undo.commit("A", move_to(2));
     undo.clear();
     undo.end_group();
-    check(!undo.can_undo() && !undo.modified(), "the discarded group became a step");
+    check(!undo.can_undo() && undo.modified(), "the discarded group became a step or looked saved");
     check(!undo.undo() && *transform_of(document) == moved(2), "undo reverted the cleared state");
     bool threw = false;
     try { undo.end_group(); } catch (const std::logic_error&) { threw = true; }
@@ -546,17 +549,17 @@ void clear_during_apply_records_nothing() {
     undo.begin_group("Nudge");
     undo.commit("Move", move_to(3));
     undo.end_group();
-    check(!undo.can_undo() && !undo.modified(), "a group recorded a step on the stack cleared during it");
+    check(!undo.can_undo() && undo.modified(), "a group recorded a step on the stack cleared during it");
     clear = false;
     undo.commit("Move", move_to(4));
     undo.commit("Move", move_to(5));
     check(undo.undo(), "undo");
     clear = true;
-    check(undo.redo() && !undo.can_undo() && !undo.can_redo() && !undo.modified(), "redo kept the cleared steps");
+    check(undo.redo() && !undo.can_undo() && !undo.can_redo() && undo.modified(), "redo kept the cleared steps");
     clear = false;
     undo.commit("Move", move_to(6));
     clear = true;
-    check(undo.undo() && !undo.can_undo() && !undo.can_redo() && !undo.modified(), "undo kept the cleared steps");
+    check(undo.undo() && !undo.can_undo() && !undo.can_redo() && undo.modified(), "undo kept the cleared steps");
     document.unsubscribe(token);
     check(*transform_of(document) == moved(5), "the cleared undo did not apply");
 }
@@ -1009,6 +1012,188 @@ void action_status_fills_initial_values() {
     check(&f.operators.document() == &f.document, "the registry does not lend its document");
 }
 
+// Everything observable about the document, in pre-order, so two states compare exactly.
+using ObjectState = std::tuple<std::string, std::string, std::string, std::vector<std::string>, Properties>;
+std::vector<ObjectState> state_of(const Document& document) {
+    std::vector<ObjectState> state;
+    for (const auto& id : document.objects())
+        state.emplace_back(id, std::string(document.type(id)), std::string(document.parent(id)),
+            document.children(id), document.properties(id));
+    return state;
+}
+
+std::string numbered(int i) { return "o" + std::to_string(i); }
+
+using Seconds = std::chrono::duration<double>;
+
+// The fastest of three runs, so a pause on a busy machine does not count.
+template <typename Run>
+Seconds fastest(Run run) {
+    auto best = run();
+    for (int i = 0; i < 2; ++i) best = std::min(best, run());
+    return best;
+}
+
+// m merged commits that each move all k objects, as a Ctrl+drag of k objects over m pointer events.
+Seconds merged_drag(int k, int m) {
+    Document document;
+    Change create;
+    for (int i = 0; i < k; ++i) create.create(numbered(i), "cube", {{"transform", moved(0)}});
+    document.apply(create);
+    UndoStack undo(document);
+    const auto start = std::chrono::steady_clock::now();
+    for (int step = 1; step <= m; ++step) {
+        Change drag;
+        for (int i = 0; i < k; ++i) drag.set(numbered(i), "transform", moved(step));
+        undo.commit("Move", drag, "object.set_transform:drag");
+    }
+    return std::chrono::steady_clock::now() - start;
+}
+
+// One group of k commits, each setting one of k objects, as a Properties edit of k selected objects.
+Seconds grouped_edit(int k) {
+    Document document;
+    Change create;
+    for (int i = 0; i < k; ++i) create.create(numbered(i), "cube");
+    document.apply(create);
+    UndoStack undo(document);
+    const auto start = std::chrono::steady_clock::now();
+    undo.begin_group("Set");
+    for (int i = 0; i < k; ++i) {
+        Change set;
+        set.set(numbered(i), "x", double(i));
+        undo.commit("Set", set);
+    }
+    undo.end_group();
+    return std::chrono::steady_clock::now() - start;
+}
+
+void merged_drag_cost_is_linear() {
+    // Linear work grows about 4 times from m to 4m, and copying the accumulated inverse on each commit about 16 times.
+    const auto ratio = fastest([] { return merged_drag(4, 1000); }) / fastest([] { return merged_drag(4, 250); });
+    check(ratio < 8, "merged commits copy the whole step on each commit");
+}
+
+void group_cost_is_linear() {
+    const auto ratio = fastest([] { return grouped_edit(2000); }) / fastest([] { return grouped_edit(500); });
+    check(ratio < 8, "grouped commits copy the whole group on each commit");
+}
+
+void merged_drag_of_several_objects_undoes_exactly() {
+    Document document;
+    Change create;
+    create.create("a", "cube", {{"transform", moved(1)}, {"color", std::string("red")}}).create("b", "cube")
+        .create("c", "cube", {{"transform", moved(3)}});
+    document.apply(create);
+    UndoStack undo(document);
+    const auto before = state_of(document);
+    for (int step = 1; step <= 5; ++step) {
+        Change drag;
+        // b has no transform before the drag, a's color goes and comes back, and c is set twice in one change.
+        drag.set("a", "transform", moved(10 + step)).set("b", "transform", moved(20 + step))
+            .set("c", "transform", moved(0)).set("c", "transform", moved(30 + step));
+        if (step == 2) drag.unset("a", "color");
+        if (step == 4) drag.set("a", "color", std::string("blue"));
+        undo.commit("Move", drag, "object.set_transform:drag");
+    }
+    const auto after = state_of(document);
+    check(undo.undo() && !undo.can_undo(), "the drag is not one step");
+    check(state_of(document) == before, "undo did not restore the state before the drag");
+    check(undo.redo() && state_of(document) == after, "redo did not restore the state after the drag");
+    check(undo.undo() && state_of(document) == before, "a second undo is not exact");
+}
+
+void group_mixing_sets_and_structure_undoes_exactly() {
+    Document document;
+    Change create;
+    create.create("a", "group", {{"x", 1.0}}).create_child("a", "b", "cube", {{"x", 2.0}}).create("c", "group")
+        .create("d", "cube");
+    document.apply(create);
+    UndoStack undo(document);
+    const auto before = state_of(document);
+    undo.begin_group("Mixed");
+    const auto commit = [&](const Change& change) { undo.commit("Edit", change); };
+    commit(Change().set("a", "x", 5.0));
+    commit(Change().set("b", "x", 6.0).set("a", "x", 7.0));
+    commit(Change().create_child("c", "e", "cube", {{"x", 1.0}}));
+    commit(Change().set("e", "x", 8.0).set("a", "y", 1.0));
+    commit(Change().move("b", "c", 0));
+    commit(Change().set("b", "x", 9.0).unset("a", "y"));
+    commit(Change().remove("d"));
+    commit(Change().set("a", "x", 10.0));
+    commit(Change().remove("e"));
+    commit(Change().create("d", "mesh", {{"x", 3.0}}).set("c", "x", 4.0));
+    undo.end_group();
+    const auto after = state_of(document);
+    check(undo.undo() && !undo.can_undo(), "the group is not one step");
+    check(state_of(document) == before, "undo did not restore the state before the group");
+    check(undo.redo() && state_of(document) == after, "redo did not restore the state after the group");
+    check(undo.undo() && state_of(document) == before, "a second undo is not exact");
+}
+
+void merged_steps_mixing_sets_and_structure_undo_exactly() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    const auto before = state_of(document);
+    undo.commit("Edit", move_to(2), "edit");
+    undo.commit("Edit", Change().create("extra", "mesh", {{"x", 1.0}}), "edit");
+    undo.commit("Edit", Change().set("extra", "x", 2.0).set("cube", "transform", moved(3)), "edit");
+    undo.commit("Edit", Change().remove("extra"), "edit");
+    undo.commit("Edit", move_to(4), "edit");
+    const auto after = state_of(document);
+    check(undo.undo() && !undo.can_undo() && state_of(document) == before, "undo is not exact");
+    check(undo.redo() && state_of(document) == after, "redo is not exact");
+}
+
+void no_merge_across_an_undo() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    undo.commit("Move", move_to(2), "drag:cube");
+    undo.commit("Color", Change().set("cube", "color", std::string("red")));
+    check(undo.undo(), "undo");
+    undo.commit("Move", move_to(3), "drag:cube");
+    check(undo.undo() && *transform_of(document) == moved(2), "a commit after an undo merged into the older step");
+    check(undo.undo() && *transform_of(document) == moved(1) && !undo.can_undo(), "the older step changed");
+}
+
+void merged_drag_keeps_the_saved_marker_rules() {
+    Document document;
+    Change create;
+    create.create("a", "cube").create("b", "cube");
+    document.apply(create);
+    UndoStack undo(document);
+    const auto drag = [&](double x) {
+        undo.commit("Move", Change().set("a", "x", x).set("b", "x", x), "drag");
+    };
+    drag(1);
+    undo.mark_saved(undo.state());
+    drag(2);
+    check(undo.modified(), "a merge into the saved step looked saved");
+    undo.mark_saved(undo.state());
+    check(undo.undo() && undo.modified(), "undo of the saved drag looked saved");
+    check(undo.redo() && !undo.modified(), "redo to the saved drag looked modified");
+    drag(2);
+    check(undo.can_redo() == false && !undo.modified(), "a no-op commit after a redo renewed the state");
+}
+
+void clear_keeps_the_document_modified() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    undo.commit("Move", move_to(2));
+    undo.clear();
+    check(!undo.can_undo() && undo.modified(), "clear marked unsaved work as saved");
+    undo.mark_saved(undo.state());
+    check(!undo.modified(), "a save after clear did not mark it saved");
+    undo.clear();
+    check(!undo.modified(), "clear of a saved document made it modified");
+    undo.commit("Move", move_to(3));
+    document.replace(Document(document));
+    check(!undo.modified(), "a replace did not mark the document saved");
+}
+
 }
 
 int main() {
@@ -1056,5 +1241,13 @@ int main() {
         {"destroyed_stack_has_unsubscribed", destroyed_stack_has_unsubscribed},
         {"throwing_listener_does_not_skip_the_replace", throwing_listener_does_not_skip_the_replace},
         {"throwing_listener_leaves_the_edit_modified", throwing_listener_leaves_the_edit_modified},
+        {"merged_drag_cost_is_linear", merged_drag_cost_is_linear},
+        {"group_cost_is_linear", group_cost_is_linear},
+        {"merged_drag_of_several_objects_undoes_exactly", merged_drag_of_several_objects_undoes_exactly},
+        {"group_mixing_sets_and_structure_undoes_exactly", group_mixing_sets_and_structure_undoes_exactly},
+        {"merged_steps_mixing_sets_and_structure_undo_exactly", merged_steps_mixing_sets_and_structure_undo_exactly},
+        {"no_merge_across_an_undo", no_merge_across_an_undo},
+        {"merged_drag_keeps_the_saved_marker_rules", merged_drag_keeps_the_saved_marker_rules},
+        {"clear_keeps_the_document_modified", clear_keeps_the_document_modified},
     });
 }
