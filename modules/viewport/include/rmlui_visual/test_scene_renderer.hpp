@@ -5,6 +5,7 @@
 #include <rmlui_visual/viewport.hpp>
 #include <webgpu/webgpu.h>
 
+#include <array>
 #include <memory>
 
 namespace rmlui_visual {
@@ -19,11 +20,14 @@ class TestSceneRenderer final : public ViewportRenderer {
     std::unique_ptr<Impl> impl_;
 
 public:
-    TestSceneRenderer(GpuDevice& gpu, const Document& document, const Selection& selection);
+    TestSceneRenderer(GpuDevice& gpu, const Document& document, const Selection& selection,
+        const std::array<double, 4>& clear_color = test_scene_clear_color);
     ~TestSceneRenderer() override;
     TestSceneRenderer(const TestSceneRenderer&) = delete;
     TestSceneRenderer& operator=(const TestSceneRenderer&) = delete;
     void render(WGPUTexture target, const ViewportCamera& camera, int width, int height) override;
+    // The color each frame clears to, as opaque straight-alpha RGBA with channels from 0 to 1.
+    void set_clear_color(const std::array<double, 4>& color);
 };
 
 }

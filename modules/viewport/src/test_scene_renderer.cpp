@@ -29,8 +29,6 @@ constexpr std::size_t initial_uniform_slots = 64;
 constexpr double pi = 3.14159265358979323846;
 // Below this determinant the model's upper 3x3 counts as singular.
 constexpr double singular_determinant = 1e-12;
-// The fixture's own opaque clear color, (31, 31, 31), which tests compare pixels against.
-constexpr double background = 31.0 / 255;
 constexpr std::array<float, 4> base_color{0.78f, 0.78f, 0.78f, 1};
 constexpr std::array<float, 4> selected_color{0x72 / 255.f, 0xa4 / 255.f, 0xdc / 255.f, 1};
 
@@ -249,6 +247,7 @@ struct TestSceneRenderer::Impl {
     wgpu::Queue queue;
     const Document& document;
     const Selection& selection;
+    std::array<double, 4> clear_color;
     wgpu::BindGroupLayout layout;
     Pipelines pipelines;
     wgpu::Buffer vertices, indices;
@@ -263,8 +262,8 @@ struct TestSceneRenderer::Impl {
     wgpu::Texture depth;
     wgpu::TextureView depth_view;
 
-    Impl(GpuDevice& gpu, const Document& scene, const Selection& selected)
-        : device(gpu.device()), queue(gpu.queue()), document(scene), selection(selected) {
+    Impl(GpuDevice& gpu, const Document& scene, const Selection& selected, const std::array<double, 4>& clear)
+        : device(gpu.device()), queue(gpu.queue()), document(scene), selection(selected), clear_color(clear) {
         wgpu::BindGroupLayoutEntry entry;
         entry.binding = 0;
         entry.visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment;
@@ -338,10 +337,13 @@ struct TestSceneRenderer::Impl {
     }
 };
 
-TestSceneRenderer::TestSceneRenderer(GpuDevice& gpu, const Document& document, const Selection& selection)
-    : impl_(std::make_unique<Impl>(gpu, document, selection)) {}
+TestSceneRenderer::TestSceneRenderer(GpuDevice& gpu, const Document& document, const Selection& selection,
+        const std::array<double, 4>& clear_color)
+    : impl_(std::make_unique<Impl>(gpu, document, selection, clear_color)) {}
 
 TestSceneRenderer::~TestSceneRenderer() = default;
+
+void TestSceneRenderer::set_clear_color(const std::array<double, 4>& color) { impl_->clear_color = color; }
 
 void TestSceneRenderer::render(WGPUTexture target, const ViewportCamera& camera, int width, int height) {
     auto& impl = *impl_;
@@ -353,7 +355,8 @@ void TestSceneRenderer::render(WGPUTexture target, const ViewportCamera& camera,
     color.view = wgpu::Texture(target).CreateView();
     color.loadOp = wgpu::LoadOp::Clear;
     color.storeOp = wgpu::StoreOp::Store;
-    color.clearValue = {background, background, background, 1};
+    const auto& clear = impl.clear_color;
+    color.clearValue = {clear[0], clear[1], clear[2], clear[3]};
     wgpu::RenderPassDepthStencilAttachment depth;
     depth.view = impl.depth_view;
     depth.depthLoadOp = wgpu::LoadOp::Clear;

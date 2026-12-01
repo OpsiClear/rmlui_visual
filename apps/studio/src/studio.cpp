@@ -79,11 +79,19 @@ std::string content_markup(const std::string& theme_sheet) {
         "</body></rml>";
 }
 
+// The viewport clears to the editor area's background.
+void use_editor_background(Studio& studio) {
+    const auto color = studio.workbench.theme_color("editor.background");
+    if (!color) return;
+    studio.viewport.set_clear_color({color->r / 255, color->g / 255, color->b / 255, 1});
+}
+
 // The content document's sheet starts with the workbench's theme sheet, which changes with the theme, the
-// customizations and the frame's light and contrast settings.
+// customizations and the frame's light and contrast settings. The viewport's background changes with it.
 void follow_theme(Studio& studio) {
     const auto& sheet = studio.workbench.theme_stylesheet();
     if (sheet == studio.theme_sheet) return;
+    use_editor_background(studio);
     auto styles = Rml::Factory::InstanceStyleSheetString(sheet + studio_stylesheet);
     if (!styles) throw std::runtime_error("The studio content style sheet did not load");
     studio.context.content->GetOwnerDocument()->SetStyleSheetContainer(std::move(styles));
@@ -237,6 +245,7 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
         scene.attach(context);
         inspector.attach(context);
         viewport.attach(context);
+        use_editor_background(*this);
         GlfwInputOptions routing;
         routing.key = [this](int key, int action, int mods) { return shortcut(key, action, mods); };
         routing.layout = [this]() -> const ViewLayout* { return &layout; };

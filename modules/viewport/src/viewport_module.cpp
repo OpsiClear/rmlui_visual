@@ -21,7 +21,8 @@ std::string_view ViewportModule::id() const { return "viewport"; }
 void ViewportModule::attach(ModuleContext& context) {
     if (context_) throw std::logic_error("Module is already attached: viewport");
     if (context.gpu && context.renderer && context.content) {
-        auto renderer = std::make_unique<TestSceneRenderer>(*context.gpu, context.document, context.selection);
+        auto renderer = std::make_unique<TestSceneRenderer>(*context.gpu, context.document, context.selection,
+            clear_color_);
         auto view = std::make_unique<ViewportView>(*context.gpu, *context.renderer, *renderer);
         view->mount(*context.content, view_id);
         view->on_object_drag([this](const Vec3& offset, std::int64_t gesture, bool finished) {
@@ -46,6 +47,11 @@ void ViewportModule::detach(ModuleContext&) {
 }
 
 ViewportView* ViewportModule::view() { return view_.get(); }
+
+void ViewportModule::set_clear_color(const std::array<double, 4>& color) {
+    clear_color_ = color;
+    if (renderer_) renderer_->set_clear_color(color);
+}
 
 void ViewportModule::drag_object(const Vec3& offset, std::int64_t gesture, bool finished) {
     const auto& document = context_->document;

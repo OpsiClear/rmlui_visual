@@ -79,10 +79,20 @@ bool near(const Pixel& pixel, const Pixel& expected, int tolerance) {
     return true;
 }
 
-// The view's opaque clear color, (31, 31, 31), with Task 8's thresholds: within 1 is background, and a difference of
-// more than 8 in some channel shows an object.
-bool background(const Pixel& pixel) { return near(pixel, {31, 31, 31, 255}, 1); }
-bool shows_object(const Pixel& pixel) { return !near(pixel, {31, 31, 31, pixel[3]}, 8); }
+// The view's opaque clear color, the theme's editor.background, with Task 8's thresholds: within 1 is background, and
+// a difference of more than 8 in some channel shows an object.
+Pixel clear_color(const Studio& studio) {
+    const auto color = studio.workbench.theme_color("editor.background");
+    check(color.has_value(), "The theme has no editor.background");
+    return {static_cast<int>(std::lround(color->r)), static_cast<int>(std::lround(color->g)),
+        static_cast<int>(std::lround(color->b)), 255};
+}
+bool background(const Studio& studio, const Pixel& pixel) { return near(pixel, clear_color(studio), 1); }
+bool shows_object(const Studio& studio, const Pixel& pixel) {
+    auto clear = clear_color(studio);
+    clear[3] = pixel[3];
+    return !near(pixel, clear, 8);
+}
 
 // The texel of the view's texture, counted from its top-left corner, where a world point projects.
 Position project(ViewportView& view, const Vec3& point) {
@@ -129,7 +139,7 @@ bool composited_line(Studio& studio, ViewportView& view, int at, bool row) {
     for (std::size_t i = 0; i < texels.size(); i += 4) {
         const Pixel texel{texels[i], texels[i + 1], texels[i + 2], texels[i + 3]};
         if (!near({shown[i], shown[i + 1], shown[i + 2], shown[i + 3]}, texel, 2)) return false;
-        crosses_object = crosses_object || shows_object(texel);
+        crosses_object = crosses_object || shows_object(studio, texel);
     }
     return crosses_object;
 }
@@ -305,7 +315,8 @@ void check_menus(Studio& studio, GLFWwindow* window) {
     pick("edit.undo");
     check(!workbench.quick_pick_open() && !studio.menu && undo.redo_label() == undone,
         "Menus: Undo in the Edit menu did not undo the last step");
-    check(studio.actions.invoke("edit.redo") && undo.undo_label() == undone, "Menus: redo after the menu's undo failed");
+    check(studio.actions.invoke("edit.redo") && undo.undo_label() == undone,
+        "Menus: redo after the menu's undo failed");
 
     // The View menu's side bar toggles are checked while their side bars show, and the title bar's layout control
     // toggles the same side bar.
@@ -393,6 +404,9 @@ void check_theme(Studio& studio) {
         const auto height = name->GetBox().GetSize(Rml::BoxArea::Border).y;
         const Position inside{static_cast<int>(offset.x + 2), static_cast<int>(offset.y + height / 2)};
         check(shows(frame_pixel(studio, inside), over(theme_color(studio, "input.background"), pane)), when);
+        // The viewport clears to editor.background, so a corner texel away from the cube shows it.
+        check(shows(frame_pixel(studio, composited(studio, {2, 2})), theme_color(studio, "editor.background")),
+            "Theme: the viewport does not clear to editor.background");
     };
     expect("Theme: the Properties pane or its field does not paint the dark theme's colors");
     const auto dark = theme_color(studio, "sideBar.background");
@@ -439,7 +453,7 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     check(view && view->element() && view->texture(), "Viewport pixels: the viewport has no view");
     const auto centre = project(*view, {});
     const auto texel = read(studio, view->texture(), centre);
-    check(shows_object(texel), "Viewport pixels: cube-1's projected centre is background");
+    check(shows_object(studio, texel), "Viewport pixels: cube-1's projected centre is background");
     check(near(frame_pixel(studio, composited(studio, centre)), texel, 2),
         "Viewport pixels: the frame does not show the view's texel at the view's origin plus the texel");
     check(composited_line(studio, *view, centre[1], true) && composited_line(studio, *view, centre[0], false),
@@ -452,8 +466,8 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     check(moved.translation.x > 0 && undo.undo_label() == "Set Transform",
         "Drag: Ctrl+drag did not move cube-1 through object.set_transform");
     draw(studio);
-    check(background(read(studio, view->texture(), centre)), "Drag: the old centre pixel is not background");
-    check(shows_object(read(studio, view->texture(), project(*view, moved.translation))),
+    check(background(studio, read(studio, view->texture(), centre)), "Drag: the old centre pixel is not background");
+    check(shows_object(studio, read(studio, view->texture(), project(*view, moved.translation))),
         "Drag: the new projected centre is background");
     check(studio.shortcut(GLFW_KEY_Z, GLFW_PRESS, ctrl) && transform_of(studio, "cube-1") == Transform{},
         "Drag: Ctrl+Z (edit.undo) did not restore Transform{}");
@@ -465,7 +479,8 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     // The second drag brings the cube back, so it stays in view at every frame size below.
     ctrl_drag(surface, composited(studio, project(*view, moved.translation)), -120);
     const auto twice = transform_of(studio, "cube-1");
-    // The toolbar's Undo and Redo buttons run edit.undo and edit.redo. A button takes its state from the frame's update.
+    // The toolbar's Undo and Redo buttons run edit.undo and edit.redo. A button takes its state from the frame's
+    // update.
     click(studio, workbench.bounds("edit.undo"));
     check(twice != moved && transform_of(studio, "cube-1") == moved,
         "Drag: a second Ctrl+drag did not add a second undo step, or the toolbar's Undo did not undo it");
@@ -572,7 +587,7 @@ void run_steps(Studio& studio, GLFWwindow* window) {
 
     // 8. Delete, from the Command Palette that Ctrl+Shift+P opens with the selected object as its item.
     const auto last = project(*view, twice.translation);
-    check(inside(*view, last) && shows_object(read(studio, view->texture(), last)),
+    check(inside(*view, last) && shows_object(studio, read(studio, view->texture(), last)),
         "Delete: cube-1 is not drawn before the delete");
     check(studio.shortcut(GLFW_KEY_P, GLFW_PRESS, ctrl_shift) && workbench.quick_pick_open(),
         "Delete: Ctrl+Shift+P did not open the Command Palette");
@@ -584,11 +599,11 @@ void run_steps(Studio& studio, GLFWwindow* window) {
         "Delete: Delete Object from the palette did not delete cube-1 and clear the selection");
     draw(studio);
     check(shows_empty_message(studio), "Delete: the Properties pane does not show its empty message");
-    check(background(read(studio, view->texture(), last)), "Delete: cube-1's centre pixel is not background");
+    check(background(studio, read(studio, view->texture(), last)), "Delete: cube-1's centre pixel is not background");
     check(actions.invoke("edit.undo") && document.contains("cube-1") && name_of(studio, "cube-1") == "Box",
         "Delete: undo did not restore cube-1");
     draw(studio);
-    check(shows_object(read(studio, view->texture(), last)), "Delete: the restored cube-1 is not drawn");
+    check(shows_object(studio, read(studio, view->texture(), last)), "Delete: the restored cube-1 is not drawn");
     // Selection is view state, so undo does not restore it, and the Outliner follows the empty selection.
     check(studio.selection.object.empty() && workbench.collection_selection(outliner_view).empty(),
         "Delete: the Outliner highlights a row without a selection");
