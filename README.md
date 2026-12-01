@@ -147,11 +147,17 @@ on the others. Keep utility actions such as Settings at the bottom.
 - Pass the editor's actions to `editor_tab_header()` as `Command` items with
   an icon glyph such as `$(add)` and a title. They follow the overflow at the
   strip's end as 22 px icon buttons, 4 px apart, with the strip's line under
-  them. Narrowing the strip moves tabs into the overflow and keeps the
-  actions. Dispatch an action when `take_view_commands()` yields its
-  `view_header_id(ViewHeaderAction::Command, id)`. Its accessible name is its
-  title. Notes places **New note** and **More tools** there instead of a
-  toolbar row, so its editor body starts directly below the strip.
+  them. Narrowing the strip keeps the overflow first, then the actions, then
+  the selected tab, then the other tabs. When the overflow's command arrives,
+  call `open_view_header_overflow()`: its menu lists the tabs that do not
+  fit, with the selected one checked, and after a separator the actions that
+  do not fit, with their enabled state and disabled reason. A choice arrives
+  from `take_view_commands()` as the item's own ID, so dispatch an action when
+  it yields `view_header_id(ViewHeaderAction::Command, id)`, whether from its
+  button or the menu. Its accessible name is its title. Notes places
+  **New note** and **More tools** in every group's strip instead of a toolbar
+  row, and each acts on its own group. Its editor body starts directly below
+  the strip.
 - Mount `PreferencesEditor` when opening Settings or Keyboard Shortcuts.
   Supply the typed values and shortcut profiles, pass the host's physical
   chord to `record()`, and commit a successful edit through the host's normal
@@ -516,7 +522,9 @@ choices. Notes uses it to open a draft by ID.
 Compact view headers can include a `ViewHeaderAction::Overflow` button in the
 same row as their tabs. The workbench shows it when tabs are omitted and moves
 focus to it if a focused tab is hidden. The host handles the mounted overflow
-command and supplies the omitted choices with their original action IDs.
+command and supplies the omitted choices with their original action IDs, or
+calls `open_view_header_overflow()` to show the omitted tabs and actions in a
+menu whose choice returns through `take_view_commands()`.
 
 Open Quick Pick with `QuickPickPresentation::Menu` and use `place_view_menu()`
 with the triggering control's rectangle and the available viewport. It

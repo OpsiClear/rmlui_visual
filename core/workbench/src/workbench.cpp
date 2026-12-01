@@ -621,6 +621,25 @@ struct HeaderMount {
     }
 };
 
+// The choices a header's overflow omits: its tabs that do not fit, the selected one checked, then its actions that do
+// not fit, each under its own ID so a choice dispatches like the button. A menu shows the change of group as a
+// separator.
+std::vector<CommandContribution> overflow_entries(const HeaderMount& header) {
+    std::vector<CommandContribution> entries;
+    for (const bool tabs : {true, false})
+        for (std::size_t i = 0; i < header.items.size(); ++i) {
+            const auto& item = header.items[i];
+            const bool tab = !item.editor_tab().empty() || !item.container_tab().empty() ||
+                (!item.view_tab().empty() && !item.stack_section());
+            if ((tabs ? !tab : !item.is_command()) || !header.buttons[i]->IsClassSet("overflowed")) continue;
+            CommandContribution entry{item.id, item.title, tabs ? "tabs" : "actions", {}, item.enabled};
+            entry.disabled_reason = item.disabled_reason;
+            entry.checked = tabs && item.selected;
+            entries.push_back(entry);
+        }
+    return entries;
+}
+
 struct BreadcrumbsMount {
     float placed_scale = 0, cached_height = 0;
     bool last_blocked = false;
@@ -1068,6 +1087,8 @@ struct Workbench::Impl final : Rml::EventListener {
     struct ViewMenu {
         std::string mount;
         std::uint64_t session = 0;
+        // The menu lists what the header's overflow omits, and its host keeps no state for it.
+        bool overflow = false;
     };
     std::optional<ViewMenu> view_menu;
 
@@ -1082,6 +1103,20 @@ struct Workbench::Impl final : Rml::EventListener {
         auto& header = headers.find(mount)->second;
         const bool owner = view_menu && view_menu->mount == mount;
         const bool live = owner && view_menu_live();
+        if (owner && view_menu->overflow) {
+            const auto more = std::find_if(header.items.begin(), header.items.end(),
+                [](const auto& item) { return item.is_overflow(); });
+            const auto box = more == header.items.end() ? Rect{} :
+                button_bounds(header.buttons[static_cast<std::size_t>(more - header.items.begin())]);
+            const auto entries = overflow_entries(header);
+            if (live && box.width > 0 && box.height > 0 && !entries.empty()) {
+                place_choices(entries, {0, 0, static_cast<float>(frame.width), static_cast<float>(frame.height)}, box);
+                return;
+            }
+            if (live) self.close_quick_pick();
+            view_menu.reset();
+            return;
+        }
         if (header.menu.empty()) {
             if (live) self.close_quick_pick();
             if (owner) view_menu.reset();
@@ -2669,14 +2704,33 @@ std::vector<std::string> Workbench::take_view_commands(std::string_view mount) {
     if (p.view_menu && p.view_menu->mount == mount && p.view_menu_live())
         if (auto result = p.quick_pick->take_result()) {
             close_quick_pick();
-            p.view_menu.reset();
+            const bool overflow = std::exchange(p.view_menu, std::nullopt)->overflow;
             const auto anchor = std::find_if(header.items.begin(), header.items.end(),
                 [](const auto& item) { return item.is_menu() && !item.is_overflow() && item.selected; });
             if (!result->dismissed()) header.commands.push_back(result->id);
-            else if (anchor != header.items.end()) header.commands.push_back(anchor->id);
-            header.menu_refused = true;
+            else if (!overflow && anchor != header.items.end()) header.commands.push_back(anchor->id);
+            if (!overflow) header.menu_refused = true;
         }
     return std::exchange(header.commands, {});
+}
+
+bool Workbench::open_view_header_overflow(std::string_view mount) {
+    auto& p = *impl_;
+    const auto at = p.headers.find(mount);
+    if (at == p.headers.end() || !at->second.visible || p.frame.blocked || quick_pick_open() || p.view_menu)
+        return false;
+    const auto& header = at->second;
+    const auto more = std::find_if(header.items.begin(), header.items.end(),
+        [](const auto& item) { return item.is_overflow(); });
+    if (more == header.items.end()) return false;
+    const auto box = p.button_bounds(header.buttons[static_cast<std::size_t>(more - header.items.begin())]);
+    const auto entries = overflow_entries(header);
+    if (box.width <= 0 || box.height <= 0 || entries.empty()) return false;
+    open_quick_pick({more->title, {}, QuickPickPresentation::Menu});
+    if (!quick_pick_open()) return false;
+    p.view_menu = Impl::ViewMenu{std::string(mount), p.picker_session, true};
+    p.place_choices(entries, {0, 0, static_cast<float>(p.frame.width), static_cast<float>(p.frame.height)}, box);
+    return true;
 }
 
 std::vector<EditorTabGesture> Workbench::take_editor_tab_gestures() {

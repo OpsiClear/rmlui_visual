@@ -218,6 +218,10 @@ public:
     void hide_view_header(std::string_view mount = {});
     Rect view_header_bounds(std::string_view mount = {}) const;
     std::vector<std::string> take_view_commands(std::string_view mount = {});
+    // Opens a header's overflow as a menu under its More button: the tabs that do not fit, the selected one checked,
+    // then the actions that do not fit. A choice arrives from take_view_commands() as the item's own ID. Returns false
+    // when the Quick Pick is in use or nothing is omitted.
+    bool open_view_header_overflow(std::string_view mount = {});
     std::vector<EditorTabGesture> take_editor_tab_gestures();
     void place_view_sashes(std::string_view mount, const std::vector<Rect>& sashes);
     bool focus_view_header(std::string_view mount = {});

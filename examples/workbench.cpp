@@ -1077,6 +1077,7 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
         std::vector<ViewHeaderItem> actions;
         actions.emplace_back(ViewHeaderAction::Command, "split", "Split Editor", 0).glyph = "$(add)";
         actions.emplace_back(ViewHeaderAction::Command, "more", "More Actions", 0).glyph = "$(more_horiz)";
+        actions.emplace_back(ViewHeaderAction::Command, "close", "Close Group", 0).glyph = "$(close)";
         workbench.place_view_header(editor_tab_header({{"doc-1", "Main", true, false, true},
             {"doc-2", "Notes", false, false, true}}, "More", "Close", false, std::move(actions)), 400, 100, width, 60,
             "strip", true);
@@ -1086,11 +1087,13 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
     const auto strip = workbench.view_header_bounds("strip");
     const auto split = workbench.bounds(control("strip", ViewHeaderAction::Command, "split"));
     const auto actions_more = workbench.bounds(control("strip", ViewHeaderAction::Command, "more"));
+    const auto actions_last = workbench.bounds(control("strip", ViewHeaderAction::Command, "close"));
     auto* split_button = document->GetElementById(control("strip", ViewHeaderAction::Command, "split"));
     check(split_button && split_button->IsClassSet("has-icon") &&
         split_button->GetAttribute<Rml::String>("aria-label", "") == "Split Editor" && split.width == 22 &&
         split.height == 22 && actions_more.width == 22 && actions_more.x - split.x - split.width == 4 &&
-        std::abs(strip.x + strip.width - actions_more.x - actions_more.width - 8) < 1 &&
+        actions_last.x - actions_more.x - actions_more.width == 4 &&
+        std::abs(strip.x + strip.width - actions_last.x - actions_last.width - 8) < 1 &&
         split.y > strip.y && split.y + split.height < strip.y + strip.height,
         "An editor strip's actions are not 22 px icon buttons 4 px apart at its end");
     expect(frame, split.x + split.width * .5f, strip.y + strip.height - .5f, "editorGroupHeader.tabsBorder",
@@ -1105,10 +1108,60 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
     workbench.input({10, 590});
     place_actions(200);
     check(workbench.bounds(control("strip", ViewHeaderAction::Command, "split")).width == 22 &&
-        workbench.bounds(control("strip", ViewHeaderAction::Command, "more")).width == 22 &&
+        workbench.bounds(control("strip", ViewHeaderAction::Command, "close")).width == 22 &&
         workbench.bounds(control("strip", ViewHeaderAction::View, "doc-2")).width == 0 &&
         workbench.bounds(control("strip", ViewHeaderAction::Overflow, {})).width > 0,
         "A narrow editor strip hid its actions before its tabs");
+
+    // Below 30 px plus 26 px per action, the actions that do not fit join the overflow's menu after the tabs, with the
+    // selected tab checked, and a choice by keyboard or pointer reports the action's own ID.
+    place_actions(75);
+    const auto overflow_id = control("strip", ViewHeaderAction::Overflow, {});
+    const auto action_hidden = [&](const char* id) {
+        return workbench.bounds(control("strip", ViewHeaderAction::Command, id)).width == 0;
+    };
+    check(!action_hidden("split") && action_hidden("more") && action_hidden("close") &&
+        workbench.bounds(control("strip", ViewHeaderAction::View, "doc-1")).width == 0 &&
+        workbench.bounds(overflow_id).width > 0, "A 75 px strip did not keep its overflow and first action");
+    const auto open_overflow = [&] {
+        check(workbench.take_view_commands("strip") == std::vector<std::string>{
+            view_header_id(ViewHeaderAction::Overflow, {})} && workbench.open_view_header_overflow("strip") &&
+            workbench.quick_pick_open(), "The editor strip's overflow did not open its menu");
+    };
+    check(workbench.focus_control(overflow_id), "The editor strip's overflow cannot take focus");
+    Input enter;
+    enter.enter = true;
+    workbench.input(enter);
+    open_overflow();
+    auto* picker = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0);
+    Rml::ElementList checks, first_row_checks;
+    picker->GetElementsByClassName(checks, "icon");
+    if (auto* first = picker->GetElementById("quick-pick-row-0"))
+        first->GetElementsByClassName(first_row_checks, "icon");
+    const auto menu_row = [&](const char* id, QuickPickPart part = QuickPickPart::Row) {
+        return workbench.quick_pick_bounds(view_header_id(ViewHeaderAction::Command, id), part);
+    };
+    check(workbench.quick_pick_bounds(view_header_id(ViewHeaderAction::View, "doc-1")).height > 0 &&
+        checks.size() == 1 && first_row_checks.size() == 1 && menu_row("more").y >
+        workbench.quick_pick_bounds(view_header_id(ViewHeaderAction::View, "doc-2")).y &&
+        menu_row("more", QuickPickPart::Separator).height > 0 && menu_row("close").height > 0 &&
+        menu_row("split").height == 0,
+        "The overflow menu does not list the hidden tabs, the selected one checked, then the hidden actions");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::End, QuickPickKey::Accept}});
+    check(workbench.take_view_commands("strip") == std::vector<std::string>{
+        view_header_id(ViewHeaderAction::Command, "close")} && !workbench.quick_pick_open() &&
+        workbench.focused_control() == overflow_id, "A hidden action chosen by keyboard did not report its own ID");
+    const auto more_button = workbench.bounds(overflow_id);
+    workbench.input({more_button.x + 5, more_button.y + 5, 0, true});
+    workbench.input({more_button.x + 5, more_button.y + 5, 0, false, true});
+    open_overflow();
+    const auto more_entry = menu_row("more");
+    workbench.input_quick_pick({{more_entry.x + 5, more_entry.y + more_entry.height * .5f, 0, true}});
+    workbench.input_quick_pick({{more_entry.x + 5, more_entry.y + more_entry.height * .5f, 0, false, true}});
+    check(workbench.take_view_commands("strip") == std::vector<std::string>{
+        view_header_id(ViewHeaderAction::Command, "more")} && !workbench.quick_pick_open(),
+        "A hidden action chosen by pointer did not report its own ID");
+    workbench.input({10, 590});
     workbench.hide_view_header("strip");
 
     // A single-view container's tab stands for its view: dragging it onto another container moves the view.
