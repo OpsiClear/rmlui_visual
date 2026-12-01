@@ -916,7 +916,7 @@ literals and `.light` selectors.
     `list.inactiveSelectionBackground` otherwise;
   - the focused row gets a 1 px inset outline in `list.focusOutline`.
 - **Quick Pick rows:** a `quickInputList.focusBackground` fill with radius 3 (`--radius-row`), and no border-left.
-- **Menus:** a `menu.selectionBackground` fill.
+- **Menus:** a `list.hoverBackground` fill with `list.hoverForeground` text, as VS Code 1.148's menus draw it (ruling P24); `menu.selectionBorder` only for keyboard focus and high contrast.
 - **Toasts:**
   - no stripe;
   - an 18 px `$(info)`, `$(warning)` or `$(error)` (`--size-icon-toast`) in its notification icon color, in a
