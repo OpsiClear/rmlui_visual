@@ -1136,8 +1136,9 @@ void verify_toolbar_overflow(Workbench& workbench) {
 void verify_command_center(Workbench& workbench) {
     Notes notes;
     notes.notes.push_back({"other-draft", "Other draft", {}});
-    // The narrow frame leaves the pill room beside the app icon and, on Windows, the window controls.
-    const Frame wide{820, 600, 2}, narrow{600, 600, 2};
+    // At scale 2 the wide pill keeps the full label (38 % of 1600 is over 272 × 2), and the narrow one turns compact
+    // while leaving room beside the app icon and, on Windows, the window controls.
+    const Frame wide{1600, 600, 2}, narrow{600, 600, 2};
     const auto search = command_center_control(CommandCenterAction::QuickOpen);
     const auto commands = command_center_control(CommandCenterAction::CommandPalette);
     const auto geometry = [&](const Frame& frame) {
@@ -1164,6 +1165,8 @@ void verify_command_center(Workbench& workbench) {
     };
     notes.present(workbench, wide);
     geometry(wide);
+    check(workbench.view_header_bounds(command_center_mount).width >= 272 * wide.scale,
+        "The wide command center is already compact");
     click(search);
     notes.place_picker(workbench, wide);
     check(workbench.quick_pick_bounds("other-draft").width > 0, "The header search did not open the draft finder");
@@ -1173,6 +1176,8 @@ void verify_command_center(Workbench& workbench) {
     check(workbench.focus_control(commands), "Could not focus the command center's command button");
     notes.present(workbench, narrow);
     geometry(narrow);
+    check(workbench.view_header_bounds(command_center_mount).width < 272 * narrow.scale,
+        "The narrow command center did not turn compact");
     check(workbench.focused_control() == commands, "Changing to the compact header lost focus");
     Input enter;
     enter.enter = true;

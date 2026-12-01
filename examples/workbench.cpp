@@ -1198,17 +1198,21 @@ void verify_icons(GLFWwindow* window, const std::vector<unsigned char>& font) {
 }
 
 #ifdef _WIN32
-// The custom title bar on the hidden window: the client area covers the caption, WM_NCHITTEST follows the bar, the
-// window controls are buttons named through Translate and the command center is one pill. Minimizing, maximizing and
-// restoring are not automated, because each would show the hidden window on the desktop.
+// The custom title bar on the hidden window: the client area takes the caption and keeps the native resize borders,
+// WM_NCHITTEST follows the bar, the window controls are buttons named through Translate and the command center is one
+// pill. Minimizing, maximizing and restoring are not automated, because each would show the hidden window on the
+// desktop. The frame uses scale 1 whatever the monitor's, so the pill's compact threshold does not depend on it.
 void verify_custom_title_bar(GLFWwindow* window, const std::vector<unsigned char>& font) {
     auto* native = glfwGetWin32Window(window);
-    const auto client_covers_caption = [&] {
-        RECT outer{}, inner{};
-        GetWindowRect(native, &outer);
-        GetClientRect(native, &inner);
-        return inner.right == outer.right - outer.left && inner.bottom == outer.bottom - outer.top;
+    struct WindowFrame { RECT outer{}, inner{}; POINT origin{}; };
+    const auto window_frame = [&] {
+        WindowFrame state;
+        GetWindowRect(native, &state.outer);
+        GetClientRect(native, &state.inner);
+        ClientToScreen(native, &state.origin);
+        return state;
     };
+    const auto before = window_frame();
     const auto dark_frame = [&] {
         BOOL dark = FALSE;
         return SUCCEEDED(DwmGetWindowAttribute(native, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark)) && dark;
@@ -1219,7 +1223,7 @@ void verify_custom_title_bar(GLFWwindow* window, const std::vector<unsigned char
             inner.y + inner.height <= outer.y + outer.height + .5f;
     };
     const auto about = [](float a, float b) { return std::abs(a - b) <= .5f; };
-    check(!client_covers_caption(), "The hidden window had no native caption before the title bar check");
+    check(before.origin.y > before.outer.top, "The hidden window had no native caption before the title bar check");
     {
         auto options = check_options(font);
         options.controls.push_back({"toggle-panel", Section::Toolbar, 0, "$(dock_to_bottom)"});
@@ -1227,13 +1231,14 @@ void verify_custom_title_bar(GLFWwindow* window, const std::vector<unsigned char
         std::vector<ControlState> states(options.controls.size());
         states.back() = {"Toggle Panel"};
         Workbench workbench(window, std::move(options));
-        // client_covers_caption
-        check(client_covers_caption(), "The custom frame left the caption outside the client area");
+        // client_covers_caption: the client starts at the window's top edge and keeps the native side borders.
+        const auto custom = window_frame();
+        check(custom.origin.y == custom.outer.top, "The custom frame left the caption outside the client area");
+        check(custom.inner.right == before.inner.right && custom.origin.x - custom.outer.left ==
+            before.origin.x - before.outer.left, "The custom frame did not keep the native side borders");
 
         Frame frame;
         glfwGetWindowSize(window, &frame.width, &frame.height);
-        float y_scale = 1;
-        glfwGetWindowContentScale(window, &frame.scale, &y_scale);
         workbench.update(frame, states);
         TitleBarContent content;
         content.app_icon = "$(code)";
@@ -1260,7 +1265,12 @@ void verify_custom_title_bar(GLFWwindow* window, const std::vector<unsigned char
         check(hit((35 * frame.scale + pill.x) / 2, bar / 2) == HTCAPTION, "The empty title bar is not a caption");
         check(hit_center(maximize) == HTMAXBUTTON, "The maximize button is not HTMAXBUTTON");
         check(hit_center(close) == HTCLIENT, "The close button is not client area");
-        check(hit(2, frame.height / 2.f) == HTLEFT, "The left edge does not resize");
+        check(hit((35 * frame.scale + pill.x) / 2, 1) == HTTOP, "The bar's top edge does not resize");
+        const LONG left_edge = (custom.outer.left + custom.origin.x) / 2;
+        const LONG middle = (custom.outer.top + custom.outer.bottom) / 2;
+        check(SendMessageW(native, WM_NCHITTEST, 0, MAKELPARAM(left_edge, middle)) == HTLEFT,
+            "The native left border does not resize");
+        check(hit(2, frame.height / 2.f) == HTCLIENT, "The client's left edge is a resize band");
         check(hit_center(minimize) == HTCLIENT && hit_center(pill) == HTCLIENT && hit_center(layout) == HTCLIENT,
             "An interactive title bar part is not client area");
         check(hit(frame.width / 2.f, frame.height / 2.f) == HTCLIENT,
@@ -1271,12 +1281,15 @@ void verify_custom_title_bar(GLFWwindow* window, const std::vector<unsigned char
         const float border = static_cast<float>(GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) +
             GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi));
         const Rect proposed{-border, -border, 1920 + 2 * border, 1040 + 2 * border};
-        const auto maximized = caption_free_client_area(proposed, true, border);
+        const Rect native_client{0, 23, 1920, 1017};
+        const auto maximized = caption_free_client_area(proposed, native_client, true, border);
         check(maximized.x == 0 && maximized.y == 0 && maximized.width == 1920 && maximized.height == 1040,
             "A maximized window's client area is not inset by the frame size");
-        const auto restored = caption_free_client_area(proposed, false, border);
-        check(restored.x == proposed.x && restored.y == proposed.y && restored.width == proposed.width &&
-            restored.height == proposed.height, "A restored window's client area is not its whole window");
+        const auto taskbar = caption_free_client_area(proposed, native_client, true, border, TaskbarEdge::Bottom);
+        check(taskbar.height == 1038, "A maximized window covers an auto-hide taskbar's edge");
+        const auto restored = caption_free_client_area(proposed, native_client, false, border);
+        check(restored.x == 0 && restored.y == proposed.y && restored.width == 1920 && restored.height == 1040 + border,
+            "A restored window's client area does not take only the caption");
 
         // window_controls_are_accessible
         auto* document = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
@@ -1320,6 +1333,23 @@ void verify_custom_title_bar(GLFWwindow* window, const std::vector<unsigned char
         icons.clear();
         document->GetElementById(palette_id)->GetElementsByClassName(icons, "icon");
         check(icons.size() == 1, "The palette button is not drawn as an icon");
+        check(pill.width >= 272 * frame.scale &&
+            document->GetElementById(search_id)->GetInnerRML().find("Search files") != std::string::npos,
+            "The wide pill does not show the full search label");
+        // A narrow window shows the compact label, still after the 14 px search icon.
+        auto narrow = frame;
+        narrow.width = 600;
+        workbench.update(narrow, states);
+        workbench.place_title_bar(content, translate);
+        check(workbench.view_header_bounds(command_center_mount).width < 272 * narrow.scale &&
+            document->GetElementById(search_id)->GetInnerRML().find("Search files") == std::string::npos,
+            "The narrow pill does not show the compact search label");
+        icons.clear();
+        document->GetElementById(search_id)->GetElementsByClassName(icons, "icon");
+        check(icons.size() == 1 && about(icons.front()->GetBox().GetSize(Rml::BoxArea::Border).y, 14 * narrow.scale),
+            "The compact pill's search icon is not 14 px");
+        workbench.update(frame, states);
+        workbench.place_title_bar(content, translate);
         std::function<bool(Rml::Element*)> angle_text = [&](Rml::Element* element) {
             if (const auto* text = rmlui_dynamic_cast<Rml::ElementText*>(element))
                 if (text->GetText().find('>') != std::string::npos) return true;
@@ -1348,12 +1378,39 @@ void verify_custom_title_bar(GLFWwindow* window, const std::vector<unsigned char
         glfwSetWindowShouldClose(window, GLFW_FALSE);
         workbench.input({-1, -1});
 
+        // Repeated layout controls are rejected before anything changes.
+        auto repeated = content;
+        repeated.layout_controls = {"toggle-panel", "toggle-panel"};
+        std::string rejected;
+        try { workbench.place_title_bar(repeated, translate); }
+        catch (const std::invalid_argument& error) { rejected = error.what(); }
+        check(rejected == "Duplicate title bar control: toggle-panel", "Repeated title bar controls were accepted");
+        Rml::ElementList layout_buttons;
+        document->GetElementsByClassName(layout_buttons, "title-bar-layout-control");
+        check(layout_buttons.size() == 1, "A rejected title bar changed the layout controls");
+
+        // A part placed over the bar's empty area takes the pointer, also after a reload.
+        const std::vector<ViewHeaderItem> probe{{ViewHeaderAction::View, "probe", "Probe", 0, true}};
+        const Rect over{35 * frame.scale + 4, 4, std::max(8.f, pill.x - 35 * frame.scale - 8), 24};
+        workbench.place_view_header(probe, over.x, over.y, over.width, 0, "over-bar");
+        check(workbench.reload(), "The workbench did not reload");
+        workbench.update(frame, states);
+        workbench.place_title_bar(content, translate);
+        workbench.place_view_header(probe, over.x, over.y, over.width, 0, "over-bar");
+        workbench.take_view_commands("over-bar");
+        click({over.x, over.y, 8, 8});
+        check(!workbench.take_view_commands("over-bar").empty(), "The title bar took the pointer from a part over it");
+        workbench.hide_view_header("over-bar");
+        workbench.input({-1, -1});
+
         frame.light = true;
         workbench.update(frame, states);
         workbench.place_title_bar(content, translate);
         check(!dark_frame(), "The light theme left the window frame dark");
     }
-    check(!client_covers_caption(), "Destroying the workbench did not restore the native frame");
+    const auto after = window_frame();
+    check(after.origin.y > after.outer.top && after.inner.right == before.inner.right,
+        "Destroying the workbench did not restore the native frame");
     check(!IsWindowVisible(native), "The title bar check showed the hidden window");
     check_no_messages();
     std::puts("Custom title bar passed frame, hit testing, window controls and the command center pill");

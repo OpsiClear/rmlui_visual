@@ -6,8 +6,7 @@ namespace rmlui_visual {
 // Colors come from the title bar and command center IDs, and the window controls' hover fills from
 // --window-control-hover and --window-close-hover, which the theme sheet writes for the theme type.
 inline constexpr char title_bar_stylesheet[] = R"rcss(
-/* The bar stacks beneath every other part, so the command center pill and any part placed over it take the pointer. */
-.workbench-title-bar { position: absolute; left: 0; top: 0; z-index: -1; box-sizing: border-box; display: flex;
+.workbench-title-bar { position: absolute; left: 0; top: 0; box-sizing: border-box; display: flex;
     align-items: center; height: var(--size-header); overflow: hidden; font-size: var(--font-small);
     color: var(--vscode-titleBar-activeForeground); background-color: var(--vscode-titleBar-activeBackground);
     border-bottom: var(--border-width) var(--vscode-titleBar-border); pointer-events: auto; }
@@ -51,7 +50,7 @@ inline constexpr char title_bar_stylesheet[] = R"rcss(
 .workbench-view-header.command-center button.view-command:hover { background-color: transparent; }
 .workbench-view-header.command-center button.view-command.has-icon:hover {
     background-color: var(--vscode-commandCenter-activeBackground); }
-.workbench-view-header.command-center button.view-command:first-child .icon { font-size: var(--size-icon-search);
+.workbench-view-header.command-center button.command-center-search .icon { font-size: var(--size-icon-search);
     line-height: var(--size-icon-search); width: var(--size-icon-search); height: var(--size-icon-search);
     margin-right: var(--space-2); }
 .keyboard-navigation .workbench-view-header.command-center button.view-command:focus {

@@ -70,6 +70,29 @@ void scaled_geometry_hits() {
     check(hit_test_title_bar(g, 400, 70) == TitleBarRegion::Client, "scaled bar end");
 }
 
+bool same(const Rect& a, const Rect& b) {
+    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+
+void client_area_removes_only_the_caption() {
+    // A restored window: 8 px side and bottom borders and a 31 px caption beneath an 8 px top border.
+    const Rect window{100, 50, 916, 639}, native{108, 89, 900, 592};
+    check(same(caption_free_client_area(window, native, false, 8), {108, 50, 900, 631}), "restored client area");
+    check(same(caption_free_client_area(window, native, false, 8, TaskbarEdge::Bottom), {108, 50, 900, 631}),
+        "a restored window ignores an auto-hide taskbar");
+    // A maximized window extends the frame past the monitor's 1920 x 1040 work area.
+    const Rect zoomed{-8, -8, 1936, 1056}, zoomed_native{0, 23, 1920, 1017};
+    check(same(caption_free_client_area(zoomed, zoomed_native, true, 8), {0, 0, 1920, 1040}), "maximized client area");
+    check(same(caption_free_client_area(zoomed, zoomed_native, true, 8, TaskbarEdge::Bottom), {0, 0, 1920, 1038}),
+        "bottom auto-hide taskbar");
+    check(same(caption_free_client_area(zoomed, zoomed_native, true, 8, TaskbarEdge::Left), {2, 0, 1918, 1040}),
+        "left auto-hide taskbar");
+    check(same(caption_free_client_area(zoomed, zoomed_native, true, 8, TaskbarEdge::Top), {0, 2, 1920, 1038}),
+        "top auto-hide taskbar");
+    check(same(caption_free_client_area(zoomed, zoomed_native, true, 8, TaskbarEdge::Right), {0, 0, 1918, 1040}),
+        "right auto-hide taskbar");
+}
+
 }
 
 int main() {
@@ -79,5 +102,6 @@ int main() {
         {"caption_below_bar_is_client", caption_below_bar_is_client},
         {"maximized_has_no_resize_edges", maximized_has_no_resize_edges},
         {"scaled_geometry_hits", scaled_geometry_hits},
+        {"client_area_removes_only_the_caption", client_area_removes_only_the_caption},
     });
 }

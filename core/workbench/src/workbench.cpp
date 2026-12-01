@@ -441,6 +441,10 @@ struct HeaderMount {
         position(frame.framebuffer_scale);
         if (!visible) root->SetProperty("display", "none");
         commands.clear();
+        // RmlUi orders a new element among its positioned siblings in the next context update's hover pass, before
+        // its styles apply, and a later change of position never reorders it. Styling the header now keeps it above
+        // the parts placed before it, such as the title bar.
+        document.UpdateDocument();
     }
 
     bool fit_labels(float scale) {
@@ -803,7 +807,10 @@ struct TitleBarMount {
         auto element = document.CreateElement("div");
         element->SetId(title_bar_id);
         element->SetClass("workbench-title-bar", true);
-        root = document.AppendChild(std::move(element));
+        // RmlUi stacks positioned siblings in document order, so the bar goes first and every other part, the command
+        // center and the header mounts a reload attaches before it among them, stays above it.
+        auto* first = document.GetFirstChild();
+        root = first ? document.InsertBefore(std::move(element), first) : document.AppendChild(std::move(element));
         root->SetInnerRML("<span class=\"title-bar-app-icon\" aria-hidden=\"true\" />"
             "<span class=\"title-bar-spacer\" /><div class=\"title-bar-layout\" role=\"group\" />"
             "<div class=\"title-bar-window\">" + window_button(window_minimize_id, "window-minimize", "$(minimize)") +
@@ -1928,6 +1935,7 @@ Rect Workbench::place_command_center(const Rect& slot, const CommandCenterLabels
     // back in whenever it is missing.
     auto* search = p.headers.find(command_center_mount)->second.buttons.front();
     if (!search->GetNumChildren() || !search->GetChild(0)->IsClassSet("icon")) {
+        search->SetClass("command-center-search", true);
         const auto label = compact && !labels.compact_search.empty() ? labels.compact_search : labels.quick_open;
         search->SetInnerRML(label_markup("$(search)") + escaped(label));
         p.context->Update();
@@ -1945,8 +1953,11 @@ float Workbench::place_title_bar(const TitleBarContent& content,
     auto& bar = p.title_bar;
     // Unknown icons and controls throw before any state changes.
     glyph_markup(content.app_icon);
-    for (const auto& id : content.layout_controls)
+    std::unordered_set<std::string_view> layout_ids;
+    for (const auto& id : content.layout_controls) {
         if (!p.find_control(id)) throw std::invalid_argument("Unknown title bar layout control: " + id);
+        if (!layout_ids.insert(id).second) throw std::invalid_argument("Duplicate title bar control: " + id);
+    }
     const auto text = [&](const char* source) { return translate ? translate(source) : std::string(source); };
     const bool custom = p.title_frame && p.title_frame->active();
     const bool maximized = custom && p.title_frame->maximized();

@@ -39,7 +39,7 @@ target_include_directories(rmlui_visual_workbench PUBLIC
 target_include_directories(rmlui_visual_workbench PRIVATE src "${icon_generated}" "${rmlui_source}/Backends")
 target_link_libraries(rmlui_visual_workbench PUBLIC rmlui_visual::extensions PRIVATE RmlUi::Core glfw OpenGL::GL)
 if(WIN32)
-  target_link_libraries(rmlui_visual_workbench PRIVATE uiautomationcore oleaut32 comctl32 dwmapi user32)
+  target_link_libraries(rmlui_visual_workbench PRIVATE uiautomationcore oleaut32 comctl32 dwmapi shell32 user32)
 endif()
 if(MSVC)
   target_compile_options(rmlui_visual_workbench PRIVATE /utf-8)

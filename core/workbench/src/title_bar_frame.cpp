@@ -8,12 +8,15 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <shellapi.h>
 #include <windowsx.h>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 
+#include <algorithm>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -27,18 +30,41 @@ float frame_size(HWND window) {
         GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi));
 }
 
-LRESULT hit_code(TitleBarRegion region) {
+Rect to_rect(const RECT& rect) {
+    return {static_cast<float>(rect.left), static_cast<float>(rect.top), static_cast<float>(rect.right - rect.left),
+        static_cast<float>(rect.bottom - rect.top)};
+}
+
+// The edge of an auto-hide taskbar on the window's monitor, if there is one.
+TaskbarEdge autohide_edge(HWND window) {
+    APPBARDATA state{};
+    state.cbSize = sizeof state;
+    if (!(SHAppBarMessage(ABM_GETSTATE, &state) & ABS_AUTOHIDE)) return TaskbarEdge::None;
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof monitor;
+    if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) return TaskbarEdge::None;
+    constexpr std::pair<UINT, TaskbarEdge> edges[] = {{ABE_LEFT, TaskbarEdge::Left}, {ABE_TOP, TaskbarEdge::Top},
+        {ABE_RIGHT, TaskbarEdge::Right}, {ABE_BOTTOM, TaskbarEdge::Bottom}};
+    for (const auto& [edge, value] : edges) {
+        APPBARDATA bar{};
+        bar.cbSize = sizeof bar;
+        bar.uEdge = edge;
+        bar.rc = monitor.rcMonitor;
+        if (SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &bar)) return value;
+    }
+    return TaskbarEdge::None;
+}
+
+// Inside the client only the top edge resizes: the native borders around it answer the sides and the bottom.
+std::optional<LRESULT> hit_code(TitleBarRegion region) {
     switch (region) {
     case TitleBarRegion::Caption: return HTCAPTION;
     case TitleBarRegion::Maximize: return HTMAXBUTTON;
-    case TitleBarRegion::Left: return HTLEFT;
-    case TitleBarRegion::Right: return HTRIGHT;
     case TitleBarRegion::Top: return HTTOP;
-    case TitleBarRegion::Bottom: return HTBOTTOM;
     case TitleBarRegion::TopLeft: return HTTOPLEFT;
     case TitleBarRegion::TopRight: return HTTOPRIGHT;
-    case TitleBarRegion::BottomLeft: return HTBOTTOMLEFT;
-    case TitleBarRegion::BottomRight: return HTBOTTOMRIGHT;
+    case TitleBarRegion::Left: case TitleBarRegion::Right: case TitleBarRegion::Bottom:
+    case TitleBarRegion::BottomLeft: case TitleBarRegion::BottomRight: return {};
     // The workbench handles minimize, close and every interactive part as client input.
     default: return HTCLIENT;
     }
@@ -78,15 +104,25 @@ struct TitleBarFrame::Impl {
         apply_frame(window, 0);
     }
 
-    TitleBarRegion hit(POINT point) const {
-        auto current = geometry;
+    // The hit test code for a client point, or nothing where the native handling answers.
+    std::optional<LRESULT> hit(POINT point) const {
         RECT client{};
         GetClientRect(window, &client);
+        if (point.x < 0 || point.y < 0 || point.x >= client.right || point.y >= client.bottom) return {};
+        auto current = geometry;
         current.width = static_cast<float>(client.right);
         current.height = static_cast<float>(client.bottom);
         current.resize_border = frame_size(window);
         current.maximized = IsZoomed(window) != FALSE;
-        return hit_test_title_bar(current, static_cast<float>(point.x), static_cast<float>(point.y));
+        const float x = static_cast<float>(point.x), y = static_cast<float>(point.y);
+        auto region = hit_test_title_bar(current, x, y);
+        // A side band below the top corners belongs to what lies inward of it, the bar's caption among them.
+        if (region == TitleBarRegion::Left || region == TitleBarRegion::Right) {
+            const float inward =
+                std::max(current.resize_border, std::min(x, current.width - current.resize_border - 1));
+            region = hit_test_title_bar(current, inward, y);
+        }
+        return hit_code(region);
     }
 
     void hover(bool over) {
@@ -102,18 +138,22 @@ struct TitleBarFrame::Impl {
         auto& self = *reinterpret_cast<Impl*>(context);
         switch (message) {
         case WM_NCCALCSIZE: {
+            // The native calculation keeps the resize borders, and only the caption is taken back.
             auto& proposed = w ? reinterpret_cast<NCCALCSIZE_PARAMS*>(l)->rgrc[0] : *reinterpret_cast<RECT*>(l);
-            const auto area = caption_free_client_area({static_cast<float>(proposed.left),
-                static_cast<float>(proposed.top), static_cast<float>(proposed.right - proposed.left),
-                static_cast<float>(proposed.bottom - proposed.top)}, IsZoomed(window) != FALSE, frame_size(window));
+            const auto outer = to_rect(proposed);
+            const auto result = DefSubclassProc(window, message, w, l);
+            const bool maximized = IsZoomed(window) != FALSE;
+            const auto area = caption_free_client_area(outer, to_rect(proposed), maximized, frame_size(window),
+                maximized ? autohide_edge(window) : TaskbarEdge::None);
             proposed = {static_cast<LONG>(area.x), static_cast<LONG>(area.y),
                 static_cast<LONG>(area.x + area.width), static_cast<LONG>(area.y + area.height)};
-            return 0;
+            return w ? 0 : result;
         }
         case WM_NCHITTEST: {
             POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             ScreenToClient(window, &point);
-            return hit_code(self.hit(point));
+            if (const auto code = self.hit(point)) return *code;
+            break;
         }
         // The maximize button answers HTMAXBUTTON for the snap layout flyout, so its input arrives as non-client
         // messages. They stop here, because the default handling would draw and run a classic caption button.

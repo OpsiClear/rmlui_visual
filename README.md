@@ -155,7 +155,9 @@ fill on hover. Keep utility actions such as Settings at the bottom.
   `Options::title_bar` to `TitleBar::Custom` to replace the native caption on
   Windows: the workbench subclasses the window, draws minimize, maximize and
   close, and answers hit testing so dragging, snapping, the snap layout flyout
-  and resizing work. Pass `translate` to name the window controls. Other
+  and resizing work. Under `TitleBar::Custom` only the parts the bar places are
+  interactive over the caption area; the rest of the bar drags the window.
+  Pass `translate` to name the window controls. Other
   platforms, and `TitleBar::Native`, keep the native caption and draw the bar
   without window controls.
 - Quick Pick, collections and settings use `fold_search_text()` for canonical
