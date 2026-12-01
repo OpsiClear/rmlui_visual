@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace rmlui_visual {
@@ -65,6 +67,19 @@ Change& Change::append(const Change& other) {
     return *this;
 }
 
+Document::Document(const Document& other)
+        : objects_(other.objects_), roots_(other.roots_), revision_(other.revision_) {}
+
+Document& Document::operator=(const Document& other) {
+    if (this == &other) return *this;
+    auto objects = other.objects_;
+    auto roots = other.roots_;
+    objects_.swap(objects);
+    roots_.swap(roots);
+    revision_ = other.revision_;
+    return *this;
+}
+
 bool Document::contains(std::string_view id) const { return objects_.find(id) != objects_.end(); }
 
 std::string_view Document::type(std::string_view id) const {
@@ -120,12 +135,15 @@ const DocumentValue* Document::get(std::string_view id, std::string_view propert
 
 void Document::validate(const Change& change) const {
     // Replays the structure of every edit on an overlay of the touched IDs, so each edit sees the earlier ones.
+    // An entry copies its stored children only when an attach, detach or cascade needs them, so a Set on an
+    // object with many children stays cheap.
     struct Overlay {
         bool exists = false;
+        bool children_loaded = false;
         std::string parent;
         std::vector<std::string> children;
     };
-    std::map<std::string, Overlay, std::less<>> overlay;
+    std::unordered_map<std::string, Overlay> overlay;
     const auto state = [&](const std::string& id) -> Overlay& {
         const auto found = overlay.find(id);
         if (found != overlay.end()) return found->second;
@@ -134,9 +152,18 @@ void Document::validate(const Change& change) const {
         if (stored != objects_.end()) {
             entry.exists = true;
             entry.parent = stored->second.parent;
-            entry.children = stored->second.children;
+        } else {
+            entry.children_loaded = true;
         }
         return overlay.emplace(id, std::move(entry)).first->second;
+    };
+    const auto children = [&](const std::string& id) -> std::vector<std::string>& {
+        auto& entry = state(id);
+        if (!entry.children_loaded) {
+            entry.children = objects_.find(id)->second.children;
+            entry.children_loaded = true;
+        }
+        return entry.children;
     };
     const auto existing = [&](const std::string& id) -> Overlay& {
         auto& entry = state(id);
@@ -147,13 +174,13 @@ void Document::validate(const Change& change) const {
         if (!parent.empty() && !state(parent).exists) throw std::invalid_argument("Unknown parent ID: " + parent);
     };
     const auto attach = [&](const std::string& id, const std::string& parent) {
-        if (!parent.empty()) state(parent).children.push_back(id);
+        if (!parent.empty()) children(parent).push_back(id);
         state(id).parent = parent;
     };
     const auto detach = [&](const std::string& id) {
         const auto parent = state(id).parent;
         if (parent.empty()) return;
-        auto& siblings = state(parent).children;
+        auto& siblings = children(parent);
         siblings.erase(std::find(siblings.begin(), siblings.end(), id));
     };
 
@@ -172,11 +199,12 @@ void Document::validate(const Change& change) const {
             detach(edit.id);
             std::vector<std::string> pending{edit.id};
             while (!pending.empty()) {
-                auto& entry = state(pending.back());
+                const auto id = std::move(pending.back());
                 pending.pop_back();
-                entry.exists = false;
-                pending.insert(pending.end(), entry.children.begin(), entry.children.end());
-                entry.children.clear();
+                auto& removed = children(id);
+                state(id).exists = false;
+                pending.insert(pending.end(), removed.begin(), removed.end());
+                removed.clear();
             }
             break;
         }
@@ -207,13 +235,25 @@ Change Document::apply(const Change& change) {
     std::vector<Change> segments;
     segments.reserve(change.edits().size());
     DocumentChange report;
+    std::unordered_map<std::string, std::size_t> object_index;
+    std::unordered_set<std::string> property_names;
+    // An object's report index and a property name, joined by a character no index contains.
+    std::unordered_set<std::string> object_properties;
+    // Returns the object's index in the report.
     const auto note_object = [&](const std::string& id) {
-        if (std::find(report.objects.begin(), report.objects.end(), id) == report.objects.end())
+        const auto [found, added] = object_index.emplace(id, report.changes.size());
+        if (added) {
             report.objects.push_back(id);
+            ObjectChange entry;
+            entry.id = id;
+            report.changes.push_back(std::move(entry));
+        }
+        return found->second;
     };
-    const auto note_property = [&](const std::string& name) {
-        if (std::find(report.properties.begin(), report.properties.end(), name) == report.properties.end())
-            report.properties.push_back(name);
+    const auto note_property = [&](std::size_t object, const std::string& name) {
+        if (object_properties.insert(std::to_string(object) + ':' + name).second)
+            report.changes[object].properties.push_back(name);
+        if (property_names.insert(name).second) report.properties.push_back(name);
     };
     const auto insert = [&](const std::string& id, const std::string& parent, std::size_t position) {
         auto& list = siblings(parent);
@@ -229,13 +269,14 @@ Change Document::apply(const Change& change) {
     };
 
     for (const auto& edit : change.edits()) {
-        note_object(edit.id);
+        const auto touched = note_object(edit.id);
         Change segment;
         switch (edit.kind) {
         case Change::Kind::Create:
             objects_.emplace(edit.id, Object{edit.type, edit.properties, edit.parent, {}});
             insert(edit.id, edit.parent, edit.position);
-            for (const auto& entry : edit.properties) note_property(entry.first);
+            report.changes[touched].created = true;
+            for (const auto& entry : edit.properties) note_property(touched, entry.first);
             segment.remove(edit.id);
             break;
         case Change::Kind::Remove: {
@@ -247,8 +288,9 @@ Change Document::apply(const Change& change) {
                 pending.pop_back();
                 auto node = objects_.extract(id);
                 auto& object = node.mapped();
-                note_object(id);
-                for (const auto& entry : object.properties) note_property(entry.first);
+                const auto removed = note_object(id);
+                report.changes[removed].removed = true;
+                for (const auto& entry : object.properties) note_property(removed, entry.first);
                 for (auto i = object.children.size(); i-- > 0;) pending.emplace_back(object.children[i], i);
                 segment.create_child(std::move(object.parent), id, std::move(object.type),
                     std::move(object.properties), position);
@@ -261,7 +303,7 @@ Change Document::apply(const Change& change) {
             if (old == object.properties.end()) segment.unset(edit.id, edit.property);
             else segment.set(edit.id, edit.property, old->second);
             object.properties.insert_or_assign(edit.property, edit.value);
-            note_property(edit.property);
+            note_property(touched, edit.property);
             break;
         }
         case Change::Kind::Unset: {
@@ -270,7 +312,7 @@ Change Document::apply(const Change& change) {
             if (old == object.properties.end()) break;
             segment.set(edit.id, edit.property, std::move(old->second));
             object.properties.erase(old);
-            note_property(edit.property);
+            note_property(touched, edit.property);
             break;
         }
         case Change::Kind::Move: {
@@ -279,6 +321,7 @@ Change Document::apply(const Change& change) {
             const auto old_position = detach(edit.id, old_parent);
             object.parent = edit.parent;
             insert(edit.id, edit.parent, edit.position);
+            report.changes[touched].moved = true;
             segment.move(edit.id, std::move(old_parent), old_position);
             break;
         }
@@ -289,7 +332,8 @@ Change Document::apply(const Change& change) {
     Change reverse;
     for (auto it = segments.rbegin(); it != segments.rend(); ++it) reverse.append(*it);
 
-    if (!report.objects.empty()) {
+    if (!report.changes.empty()) {
+        report.revision = ++revision_;
         std::vector<std::size_t> tokens;
         for (const auto& entry : listeners_) tokens.push_back(entry.first);
         for (const auto token : tokens) {

@@ -21,15 +21,23 @@ const Transform* transform_of(const Document& document) {
     return value ? std::get_if<Transform>(value) : nullptr;
 }
 
-void add_cube(Document& document) {
+Change add_change() {
     Change change;
     change.create("cube", "mesh", {{"name", std::string("Cube")}, {"transform", moved(1)}});
-    document.apply(change);
+    return change;
 }
+
+void add_cube(Document& document) { document.apply(add_change()); }
 
 Change move_to(double x) {
     Change change;
     change.set("cube", "transform", moved(x));
+    return change;
+}
+
+Change move_to_new_cube(double x) {
+    Change change;
+    change.create("cube", "mesh", {{"name", std::string("Cube")}, {"transform", moved(x)}});
     return change;
 }
 
@@ -314,6 +322,70 @@ void undo_and_redo_join_the_palette_and_edit_menu() {
     check(actions.status("edit.undo").enabled, "undo disabled after a commit");
 }
 
+void save_then_edit_stays_modified() {
+    Document document;
+    UndoStack undo(document);
+    undo.commit("Add", add_change());
+    const auto saved = undo.state();
+    undo.commit("Move", move_to(2));          // an edit while the save job runs
+    undo.mark_saved(saved);
+    check(undo.modified(), "a later edit was marked saved");
+    undo.undo();
+    check(!undo.modified(), "undo back to the saved state still modified");
+}
+
+void merge_into_saved_step_is_modified() {
+    Document document;
+    UndoStack undo(document);
+    undo.commit("Move", move_to_new_cube(1), "drag:1");
+    undo.mark_saved(undo.state());
+    undo.commit("Move", move_to(2), "drag:1");
+    check(undo.modified(), "a merge into the saved step looked saved");
+}
+
+void saved_marker_follows_the_cursor() {
+    Document document;
+    UndoStack undo(document);
+    check(!undo.modified(), "a fresh stack is modified");
+    const auto fresh = undo.state();
+    undo.commit("Add", add_change());
+    check(undo.modified() && undo.state() != fresh, "a commit kept the state");
+    check(undo.undo() && !undo.modified() && undo.state() == fresh, "undo to the base");
+    check(undo.redo() && undo.modified(), "redo");
+    undo.clear();
+    check(!undo.modified() && undo.state() != fresh, "clear starts a new saved base");
+}
+
+void open_group_has_its_own_state() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    const auto before = undo.state();
+    undo.begin_group("Nudge");
+    check(undo.state() != before, "an open group reports the state before it");
+    undo.commit("A", move_to(2));
+    undo.mark_saved(undo.state());
+    undo.commit("B", move_to(3));
+    undo.end_group();
+    check(undo.modified(), "a commit after the save inside the group looked saved");
+    undo.begin_group("Empty");
+    undo.end_group();
+    undo.mark_saved(undo.state());
+    check(!undo.modified(), "an empty group changed the state");
+}
+
+void trimmed_base_keeps_the_saved_state() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document, 2);
+    undo.commit("A", move_to(2));
+    undo.mark_saved(undo.state());
+    undo.commit("B", move_to(3));
+    undo.commit("C", move_to(4));
+    check(undo.undo() && undo.undo() && !undo.can_undo(), "two steps");
+    check(!undo.modified(), "the base after trimming is not the trimmed step's state");
+}
+
 void destructor_removes_actions() {
     Document document;
     UndoStack undo(document);
@@ -352,5 +424,10 @@ int main() {
         {"undo_redo_actions", undo_redo_actions},
         {"undo_and_redo_join_the_palette_and_edit_menu", undo_and_redo_join_the_palette_and_edit_menu},
         {"destructor_removes_actions", destructor_removes_actions},
+        {"save_then_edit_stays_modified", save_then_edit_stays_modified},
+        {"merge_into_saved_step_is_modified", merge_into_saved_step_is_modified},
+        {"saved_marker_follows_the_cursor", saved_marker_follows_the_cursor},
+        {"open_group_has_its_own_state", open_group_has_its_own_state},
+        {"trimmed_base_keeps_the_saved_state", trimmed_base_keeps_the_saved_state},
     });
 }

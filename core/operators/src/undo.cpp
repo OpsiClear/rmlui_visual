@@ -7,6 +7,14 @@ namespace rmlui_visual {
 
 UndoStack::UndoStack(Document& document, std::size_t limit) : document_(document), limit_(limit) {
     if (limit == 0) throw std::invalid_argument("The undo limit must be positive");
+    base_ = saved_ = next_serial_++;
+}
+
+void UndoStack::trim() {
+    if (steps_.size() <= limit_) return;
+    const auto dropped = steps_.size() - limit_;
+    base_ = steps_[dropped - 1].serial;
+    steps_.erase(steps_.begin(), steps_.begin() + static_cast<std::ptrdiff_t>(dropped));
 }
 
 void UndoStack::commit(std::string label, const Change& change, std::string_view merge_key) {
@@ -17,6 +25,7 @@ void UndoStack::commit(std::string label, const Change& change, std::string_view
         group_.forward.append(change);
         inverse.append(group_.inverse);
         group_.inverse = std::move(inverse);
+        group_.serial = next_serial_++;
         return;
     }
     steps_.resize(cursor_);
@@ -25,16 +34,17 @@ void UndoStack::commit(std::string label, const Change& change, std::string_view
         steps_.back().forward.append(change);
         inverse.append(steps_.back().inverse);
         steps_.back().inverse = std::move(inverse);
+        steps_.back().serial = next_serial_++;
         return;
     }
-    steps_.push_back(Step{std::move(label), std::string(merge_key), change, std::move(inverse)});
-    if (steps_.size() > limit_) steps_.erase(steps_.begin(), steps_.begin() + (steps_.size() - limit_));
+    steps_.push_back(Step{std::move(label), std::string(merge_key), change, std::move(inverse), next_serial_++});
+    trim();
     cursor_ = steps_.size();
     mergeable_ = !merge_key.empty();
 }
 
 void UndoStack::begin_group(std::string label) {
-    if (group_depth_++ == 0) group_ = Step{std::move(label), {}, {}, {}};
+    if (group_depth_++ == 0) group_ = Step{std::move(label), {}, {}, {}, next_serial_++};
 }
 
 void UndoStack::end_group() {
@@ -45,7 +55,7 @@ void UndoStack::end_group() {
     steps_.resize(cursor_);
     steps_.push_back(std::move(group_));
     group_ = Step();
-    if (steps_.size() > limit_) steps_.erase(steps_.begin(), steps_.begin() + (steps_.size() - limit_));
+    trim();
     cursor_ = steps_.size();
 }
 
@@ -81,6 +91,16 @@ void UndoStack::clear() {
     steps_.clear();
     cursor_ = 0;
     mergeable_ = false;
+    base_ = saved_ = next_serial_++;
 }
+
+std::uint64_t UndoStack::state() const {
+    if (group_depth_ > 0) return group_.serial;
+    return cursor_ == 0 ? base_ : steps_[cursor_ - 1].serial;
+}
+
+void UndoStack::mark_saved(std::uint64_t state) { saved_ = state; }
+
+bool UndoStack::modified() const { return state() != saved_; }
 
 }

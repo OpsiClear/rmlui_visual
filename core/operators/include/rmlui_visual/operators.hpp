@@ -3,6 +3,7 @@
 #include <rmlui_visual/actions.hpp>
 #include <rmlui_visual/document.hpp>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -17,6 +18,7 @@ class UndoStack {
     struct Step {
         std::string label, merge_key;
         Change forward, inverse;
+        std::uint64_t serial = 0;
     };
     Document& document_;
     std::size_t limit_;
@@ -25,6 +27,10 @@ class UndoStack {
     bool mergeable_ = false;
     int group_depth_ = 0;
     Step group_;
+    // base_ identifies the state before the oldest step, and saved_ the state a save wrote.
+    std::uint64_t next_serial_ = 1, base_ = 0, saved_ = 0;
+
+    void trim();
 
 public:
     explicit UndoStack(Document& document, std::size_t limit = 256);
@@ -37,7 +43,16 @@ public:
     std::string_view redo_label() const;
     bool undo();
     bool redo();
+    // Drops every step. The current document state becomes the saved one.
     void clear();
+    // Identifies the document state at the cursor, or the open group's state while a group is open. A commit,
+    // including one that merges into a step, always gives a new state.
+    std::uint64_t state() const;
+    // Records the state a save wrote. Pass the state() taken when the save copied the document, so edits
+    // made while the save ran stay modified.
+    void mark_saved(std::uint64_t state);
+    // True when state() differs from the saved state.
+    bool modified() const;
 };
 
 using OperatorParams = std::map<std::string, DocumentValue, std::less<>>;

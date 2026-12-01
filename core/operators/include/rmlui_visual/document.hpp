@@ -28,9 +28,23 @@ struct Transform {
 using DocumentValue = std::variant<bool, std::int64_t, double, std::string, Vec3, Transform>;
 using Properties = std::map<std::string, DocumentValue, std::less<>>;
 
+// One touched object: the properties set or unset on it, in first-touch order, and what happened to it. A
+// created or removed object lists every property it came or went with.
+struct ObjectChange {
+    std::string id;
+    std::vector<std::string> properties;
+    bool created = false, removed = false, moved = false;
+};
+
 // The objects and property names one apply() touched, each listed once.
 struct DocumentChange {
     std::vector<std::string> objects, properties;
+    // Each touched object once, in first-touch order.
+    std::vector<ObjectChange> changes;
+    // The document's revision after the change.
+    std::uint64_t revision = 0;
+    // True when the whole content was swapped at once instead of edited.
+    bool replaced = false;
 };
 
 // An ordered list of edits. Document::apply returns the Change that reverses it.
@@ -60,7 +74,8 @@ public:
     Change& remove(std::string id);
     Change& set(std::string id, std::string property, DocumentValue value);
     Change& unset(std::string id, std::string property);
-    // Moves an object under another parent, or to the roots with an empty parent.
+    // Moves an object under another parent, or to the roots with an empty parent. The position is the
+    // object's final index among its new siblings, counted with the object already taken out.
     Change& move(std::string id, std::string parent, std::size_t position = static_cast<std::size_t>(-1));
     Change& append(const Change& other);
     bool empty() const { return edits_.empty(); }
@@ -77,6 +92,7 @@ class Document {
     };
     std::map<std::string, Object, std::less<>> objects_;
     std::vector<std::string> roots_;
+    std::uint64_t revision_ = 0;
     mutable std::map<std::size_t, std::function<void(const DocumentChange&)>> listeners_;
     mutable std::size_t next_token_ = 1;
 
@@ -84,11 +100,21 @@ class Document {
     std::vector<std::string>& siblings(const std::string& parent);
 
 public:
+    Document() = default;
+    // Copies the objects and the revision. Listeners stay with the original, and assignment keeps this
+    // document's own listeners without notifying them.
+    Document(const Document& other);
+    Document& operator=(const Document& other);
+
+    // Increases on every apply that touched something.
+    std::uint64_t revision() const { return revision_; }
+    std::size_t size() const { return objects_.size(); }
     bool contains(std::string_view id) const;
     std::string_view type(std::string_view id) const;
     // Every ID in pre-order, roots first in their order.
     std::vector<std::string> objects() const;
-    // Empty for a root. Throws for an unknown ID.
+    // Empty for a root. Throws for an unknown ID. What parent(), children() and roots() return stays valid
+    // until the next successful apply() or an assignment to the document.
     std::string_view parent(std::string_view id) const;
     // Throws for an unknown ID.
     const std::vector<std::string>& children(std::string_view id) const;
