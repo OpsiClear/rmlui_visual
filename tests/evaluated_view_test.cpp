@@ -1,6 +1,7 @@
 #include <rmlui_visual/evaluated_view.hpp>
 
 #include "check.hpp"
+#include "cost.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -61,17 +62,6 @@ bool throws_invalid(Function function, const std::string& message) {
         return error.what() == message;
     }
     return false;
-}
-
-// The cost tests compare two sizes instead of wall-clock bounds, so a slow machine or a Debug build passes.
-using Seconds = std::chrono::duration<double>;
-
-// The fastest of three runs, so a pause on a busy machine does not count.
-template <typename Run>
-Seconds fastest(Run run) {
-    auto best = run();
-    for (int i = 0; i < 2; ++i) best = std::min(best, run());
-    return best;
 }
 
 std::string numbered(int i) { return "o" + std::to_string(i); }
@@ -434,7 +424,7 @@ int main() {
                     return Seconds(std::chrono::steady_clock::now() - start);
                 });
             };
-            check(cost(20000) / cost(2500) < 3, "a read grows with the table");
+            check(cost(20000) / cost(2500) < constant_bound, "a read grows with the table");
         }},
         {"an_evaluation_is_linear_in_its_overrides", [] {
             // Time changes, each read once, with n and 8n overrides: linear against quadratic, a bound of 24. The two
@@ -457,16 +447,11 @@ int main() {
                     return Seconds(std::chrono::steady_clock::now() - start);
                 }
             };
-            const auto ratio = [](int n, int evaluations) {
+            const auto linear_in = [](int n, int evaluations) {
                 Setup small(n), large(8 * n);
-                auto fast_small = small.run(evaluations), fast_large = large.run(evaluations);
-                for (int i = 0; i < 4; ++i) {
-                    fast_small = std::min(fast_small, small.run(evaluations));
-                    fast_large = std::min(fast_large, large.run(evaluations));
-                }
-                return fast_large / fast_small;
+                return linear_cost([&] { return small.run(evaluations); }, [&] { return large.run(evaluations); });
             };
-            check(ratio(2500, 160) < 24, "an evaluation is quadratic");
+            check(linear_in(2500, 160), "an evaluation is quadratic");
         }},
         {"a_provider_that_uses_its_view_is_refused", [] {
             // Last, because a regression recurses until the stack overflows.
