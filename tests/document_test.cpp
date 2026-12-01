@@ -133,6 +133,22 @@ Seconds one_apply(int k) {
     return std::chrono::steady_clock::now() - start;
 }
 
+// 4 000 reorders among the roots of an object with n children, whose depth never grows.
+Seconds root_reorders(int n) {
+    Document document;
+    Change create;
+    create.create("first", "cube").create("big", "group").create("last", "cube");
+    for (int i = 0; i < n; ++i) create.create_child("big", numbered(i), "cube");
+    document.apply(create);
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 4000; ++i) {
+        Change move;
+        move.move("big", "", static_cast<std::size_t>(i % 3));
+        document.apply(move);
+    }
+    return std::chrono::steady_clock::now() - start;
+}
+
 }
 
 int main() {
@@ -313,6 +329,13 @@ int main() {
             // linear search per reported ID about 16 times.
             const auto ratio = fastest([] { return one_apply(40000); }) / fastest([] { return one_apply(10000); });
             check(ratio < 8, "report is quadratic");
+        }},
+        {"a_reorder_does_not_walk_the_moved_subtree", [] {
+            // The same 4 000 reorders of an object with 2 500 and with 20 000 children. A move that cannot deepen
+            // the object must not measure the subtree below it.
+            const auto ratio = fastest([] { return root_reorders(20000); }) /
+                fastest([] { return root_reorders(2500); });
+            check(ratio < 3, "a reorder walks the moved subtree");
         }},
         {"noop_edits_touch_nothing", [] {
             auto document = tree();

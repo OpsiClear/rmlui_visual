@@ -295,9 +295,12 @@ void Document::validate(const Change& change) const {
             existing(edit.id);
             require_parent(edit.parent);
             const auto depth = child_depth(edit.parent, &edit.id);
-            const auto room = depth > document_max_depth ? 0 : document_max_depth - depth;
-            if (depth > document_max_depth || height_below(edit.id, room) > room)
-                throw std::invalid_argument("Hierarchy too deep: " + edit.id);
+            // The subtree already fits where it is, so only a move that deepens it measures it.
+            if (depth > child_depth(state(edit.id).parent, nullptr)) {
+                const auto room = depth > document_max_depth ? 0 : document_max_depth - depth;
+                if (depth > document_max_depth || height_below(edit.id, room) > room)
+                    throw std::invalid_argument("Hierarchy too deep: " + edit.id);
+            }
             detach(edit.id);
             attach(edit.id, edit.parent);
             break;

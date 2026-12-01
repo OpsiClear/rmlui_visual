@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -135,6 +134,10 @@ std::string system_text(const std::error_code& error) {
     return error.message();
 }
 
+// The ASCII characters that end an OS message. An explicit set, because std::isspace depends on the locale and could
+// cut a byte of a multi-byte UTF-8 sequence.
+bool trimmed(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '.'; }
+
 // A fragment without the trailing line break, period or ideographic full stop, or the code when there is no text.
 std::string reason(const std::error_code& error) {
     static constexpr std::string_view full_stop = "\xE3\x80\x82";
@@ -143,7 +146,7 @@ std::string reason(const std::error_code& error) {
         if (text.size() >= full_stop.size() && text.compare(text.size() - full_stop.size(), full_stop.size(),
                 full_stop) == 0)
             text.resize(text.size() - full_stop.size());
-        else if (!text.empty() && (std::isspace(static_cast<unsigned char>(text.back())) || text.back() == '.'))
+        else if (!text.empty() && trimmed(text.back()))
             text.pop_back();
         else
             break;
