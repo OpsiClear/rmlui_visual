@@ -1017,7 +1017,8 @@ struct Notes {
                 if (menu_request && menu_request->surface != menu_bar_surface)
                     picker_targets = actions.capture_actions(menu_request->surface,
                         extensions.action_context(focused_view(workbench)));
-                workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
+                if (!menu_request || !workbench.open_menu_bar_menu(*menu_request, {"Menu", "No commands."}))
+                    menu_request.reset();
                 break;
             }
         }
@@ -1237,6 +1238,37 @@ void verify_menu_bar(Workbench& workbench) {
     escape.escape = true;
     workbench.input(escape);
     check(!workbench.menu_bar_focused(), "Escape on the File title did not leave the menu bar");
+
+    // A narrow bar collapses into the application menu, and the menu chosen in it keeps the menu bar's behavior.
+    const Frame narrow{360, 600};
+    notes.present(workbench, narrow);
+    const auto more = workbench.bounds(application_menu_id);
+    check(more.width > 0 && workbench.bounds(menu_bar_title("file")).width == 0,
+        "Notes' narrow menu bar did not collapse");
+    pointer = Input{more.x + more.width / 2, more.y + more.height / 2};
+    pointer.down = true;
+    workbench.input(pointer);
+    pointer.down = false;
+    pointer.up = true;
+    workbench.input(pointer);
+    notes.dispatch(workbench);
+    notes.place_picker(workbench, narrow);
+    check(workbench.quick_pick_bounds("edit").width > 0, "The collapsed menu does not list Notes' menus");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Down, QuickPickKey::Accept}});
+    notes.dispatch(workbench);
+    notes.place_picker(workbench, narrow);
+    const auto find = workbench.quick_pick_bounds("notes.find");
+    check(find.width > 0 && find.x >= more.x && find.x < more.x + more.width,
+        "Choosing Edit in the collapsed menu did not open it under the collapsed title");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Right}});
+    notes.dispatch(workbench);
+    notes.place_picker(workbench, narrow);
+    check(workbench.quick_pick_bounds("notes.stack-views").width > 0, "Right in the chosen menu did not open View");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    notes.dispatch(workbench);
+    check(!workbench.quick_pick_open() && workbench.focused_control() == application_menu_id,
+        "Escape in the chosen menu did not return to the collapsed title");
+    workbench.clear_focus();
     std::cout << "Notes menu bar listed its File, Edit and View surfaces, moved between menus and ran a command\n";
 }
 
@@ -3147,8 +3179,9 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
                     input.tab = false;
             const auto resize = std::exchange(notes.stack_resize, 0);
             if (std::exchange(notes.toggle_menu_bar, false)) {
-                if (workbench.menu_bar_focused()) workbench.clear_focus();
-                else workbench.focus_menu_bar();
+                // Alt again leaves the bar as Escape does, which restores the focus Alt found.
+                if (!workbench.menu_bar_focused()) workbench.focus_menu_bar();
+                else input.escape = true;
             }
             if (!notes.controller.input_stacks(workbench, input, resize, false))
                 workbench.input(input, &notes.layout);

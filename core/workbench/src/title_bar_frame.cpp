@@ -16,6 +16,7 @@
 #include <GLFW/glfw3native.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -177,13 +178,18 @@ struct TitleBarFrame::Impl {
                 else glfwMaximizeWindow(self.glfw);
             }
             return 0;
-        // Alt alone belongs to the menu bar, so it does not enter the system's menu mode. Alt+Space opens the window
-        // menu, which GLFW drops unless the host asked for keyboard menus.
-        case WM_SYSCOMMAND:
-            if ((w & 0xfff0) != SC_KEYMENU) break;
-            if (l == 0) return 0;
-            if (l == VK_SPACE) return DefWindowProcW(window, message, w, l);
+        // Alt+Space opens the window menu: its WM_SYSCHAR becomes SC_KEYMENU in the default handling, and both
+        // bypass GLFW, which drops them unless the host enabled keyboard menus. Alt alone never enters menu mode.
+        case WM_SYSCHAR:
+        case WM_SYSCOMMAND: {
+            const bool character = message == WM_SYSCHAR;
+            if (!character && (w & 0xfff0) != SC_KEYMENU) break;
+            const auto route = route_key_menu(character ? KeyMenuMessage::SystemCharacter : KeyMenuMessage::KeyMenu,
+                static_cast<std::uint32_t>(character ? w : l));
+            if (route == KeyMenuRoute::Swallow) return 0;
+            if (route == KeyMenuRoute::Default) return DefWindowProcW(window, message, w, l);
             break;
+        }
         case WM_NCDESTROY:
             RemoveWindowSubclass(window, procedure, reinterpret_cast<UINT_PTR>(&self));
             self.window = nullptr;

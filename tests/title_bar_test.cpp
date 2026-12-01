@@ -20,6 +20,16 @@ TitleBarGeometry geometry(float scale, bool maximized) {
     return g;
 }
 
+// Alt+Space reaches the window menu past GLFW, Alt alone belongs to the menu bar, and other Alt keys keep GLFW's
+// handling.
+void key_menu_routes() {
+    check(route_key_menu(KeyMenuMessage::SystemCharacter, U' ') == KeyMenuRoute::Default, "Alt+Space character");
+    check(route_key_menu(KeyMenuMessage::SystemCharacter, U'f') == KeyMenuRoute::Chain, "other Alt characters");
+    check(route_key_menu(KeyMenuMessage::KeyMenu, 0) == KeyMenuRoute::Swallow, "Alt alone");
+    check(route_key_menu(KeyMenuMessage::KeyMenu, U' ') == KeyMenuRoute::Default, "window menu command");
+    check(route_key_menu(KeyMenuMessage::KeyMenu, U'f') == KeyMenuRoute::Chain, "mnemonic command");
+}
+
 void edges_and_corners() {
     const auto g = geometry(1, false);
     check(hit_test_title_bar(g, 2, 300) == TitleBarRegion::Left, "left edge");
@@ -97,6 +107,7 @@ void client_area_removes_only_the_caption() {
 
 int main() {
     return run_cases("title_bar_test", {
+        {"key_menu_routes", key_menu_routes},
         {"edges_and_corners", edges_and_corners},
         {"controls_and_interactive_beat_caption", controls_and_interactive_beat_caption},
         {"caption_below_bar_is_client", caption_below_bar_is_client},

@@ -868,8 +868,6 @@ struct TitleBarMount {
         for (const auto& menu : menus) menu_titles.push_back(menubar->GetElementById(menu_bar_title(menu.id)));
         application_menu = menus.empty() ? nullptr : menubar->GetElementById(application_menu_id);
         expanded_width = expanded_scale = 0;
-        const auto open = std::exchange(open_menu, std::nullopt);
-        set_open(open);
         show_collapsed(collapsed, true);
     }
 
@@ -883,11 +881,15 @@ struct TitleBarMount {
         if (!application_menu) return;
         if (value) application_menu->RemoveProperty("display");
         else application_menu->SetProperty("display", "none");
+        set_open(open_menu);
     }
 
     Rml::Element* menu_title(std::size_t index) const {
         return index < menu_titles.size() ? menu_titles[index] : application_menu;
     }
+
+    // The title that stands for a menu: its own, or the application menu while collapsed.
+    Rml::Element* shown_title(std::size_t index) const { return collapsed ? application_menu : menu_title(index); }
 
     // The index of a shown title the element belongs to: a menu, or menus.size() for the application menu.
     std::optional<std::size_t> menu_at(const Rml::Element* element) const {
@@ -899,10 +901,10 @@ struct TitleBarMount {
     }
 
     void set_open(std::optional<std::size_t> index) {
-        if (open_menu == index) return;
-        if (open_menu) if (auto* title = menu_title(*open_menu)) title->SetClass("open", false);
         open_menu = index;
-        if (open_menu) if (auto* title = menu_title(*open_menu)) title->SetClass("open", true);
+        auto* open = index ? shown_title(*index) : nullptr;
+        for (std::size_t i = 0; i <= menu_titles.size(); ++i)
+            if (auto* title = menu_title(i)) title->SetClass("open", title == open);
     }
 
     void rebuild_layout(const Options& options, const std::vector<State>& states) {
@@ -1029,8 +1031,14 @@ struct Workbench::Impl final : Rml::EventListener {
         std::optional<std::pair<float, float>> pointer;
     };
     std::optional<std::pair<std::size_t, MenuBarRequest>> menu_request;
-    std::optional<std::pair<std::size_t, bool>> menu_link;
     std::optional<MenuSession> menu_session;
+    // The focus focus_menu_bar() found, restored when the bar is left: a workbench control, or the host's focus.
+    struct MenuReturn {
+        std::string control;
+        bool keyboard = false;
+    };
+    std::optional<MenuReturn> menu_return;
+    bool menu_bar_return = false;
     std::vector<AccessibilityRequest> picker_requests, collection_requests;
     // The live document's head up to its style element, and the host stylesheet in that element.
     std::string document_head, stylesheet;
@@ -1173,7 +1181,7 @@ struct Workbench::Impl final : Rml::EventListener {
     }
 
     void request_menu(std::size_t index, bool keyboard) {
-        const auto anchor = button_bounds(title_bar.menu_title(index));
+        const auto anchor = button_bounds(title_bar.shown_title(index));
         if (frame.blocked || anchor.width <= 0 || anchor.height <= 0) return;
         const bool all = index >= title_bar.menus.size();
         menu_request.emplace(index, MenuBarRequest{all ? std::string() : title_bar.menus[index].id,
@@ -1201,12 +1209,63 @@ struct Workbench::Impl final : Rml::EventListener {
             return true;
         }
         if (input.escape) {
-            context->GetFocusElement()->Blur();
-            focused = false;
-            show_keyboard_navigation(false);
+            leave_menu_bar();
             return true;
         }
         return navigation != CollectionNavigation::None;
+    }
+
+    // Leaves the bar for the focus focus_menu_bar() found: a workbench control, or the host, which
+    // take_menu_bar_return() tells.
+    void leave_menu_bar() {
+        if (focused_menu()) {
+            context->GetFocusElement()->Blur();
+            focused = false;
+            show_keyboard_navigation(false);
+        }
+        const auto saved = std::exchange(menu_return, std::nullopt);
+        if (!saved || (!saved->control.empty() && restore_button(saved->control, saved->keyboard))) return;
+        menu_bar_return = true;
+    }
+
+    void open_picker(QuickPickPrompt prompt, bool keyboard) {
+        if (view_drag || container_drag) {
+            if (view_drag) view_drag->cancelled = true;
+            if (container_drag) container_drag->cancelled = true;
+            context->ProcessMouseButtonUp(0, 0);
+            view_drag.reset();
+            container_drag.reset();
+            indicate_drop({});
+        }
+        if (sash_controller.active() || !sash_controller.hovered_id().empty()) {
+            sash_controller.clear_active();
+            sync_sash_classes(true);
+        }
+        if (!quick_pick || picker_generation != generation) {
+            quick_pick.reset();
+            const auto family =
+                options.fonts.empty() ? std::string_view{} : std::string_view(options.fonts.front().family);
+            system.diagnostic.clear();
+            system.loading = true;
+            try {
+                auto picker = std::make_unique<QuickPickView>(family, stylesheet, theme_sheet, theme_type);
+                if (!system.diagnostic.empty())
+                    throw std::runtime_error("Invalid Quick Pick resources: " + system.diagnostic);
+                quick_pick = std::move(picker);
+                picker_generation = generation;
+            } catch (...) {
+                system.loading = false;
+                throw;
+            }
+            system.loading = false;
+        }
+        quick_pick->open(prompt, ++picker_session, keyboard);
+        menu_session.reset();
+        title_bar.set_open({});
+        hover = nullptr;
+        tooltip->SetProperty("display", "none");
+        document->SetClass("keyboard-navigation", false);
+        sync_list_focus();
     }
 
     void fit_toolbar() {
@@ -1846,7 +1905,6 @@ bool Workbench::reload() {
 void Workbench::update(const Frame& frame, const std::vector<ControlState>& states) {
     auto& p = *impl_;
     if (states.size() != p.states.size()) throw std::invalid_argument("Expected one state per workbench control");
-    p.menu_link.reset();
     const double width = double(frame.width) * frame.framebuffer_scale;
     const double height = double(frame.height) * frame.framebuffer_scale;
     const auto scale = frame.scale * frame.framebuffer_scale;
@@ -2125,7 +2183,6 @@ float Workbench::place_title_bar(const TitleBarContent& content,
         if (p.focused && belongs_to(p.context->GetFocusElement(), bar.menubar)) clear_focus();
         if (belongs_to(p.hover, bar.menubar)) p.hover = nullptr;
         p.menu_request.reset();
-        p.menu_link.reset();
         bar.menus = content.menus;
         bar.application_label = std::move(application_label);
         bar.rebuild_menus();
@@ -2166,8 +2223,10 @@ float Workbench::place_title_bar(const TitleBarContent& content,
             p.context->Update();
         }
         const auto titles = p.element_bounds(bar.menubar);
+        // The titles keep their width in a narrow bar, so the last one's edge measures them all.
         if (!bar.collapsed) {
-            bar.expanded_width = titles.width;
+            const auto last = p.element_bounds(bar.menu_titles.back());
+            bar.expanded_width = last.x + last.width - titles.x;
             bar.expanded_scale = ratio;
         }
         const bool collapse = right - (titles.x + bar.expanded_width) < command_center_min_width * p.frame.scale;
@@ -2206,17 +2265,44 @@ std::optional<MenuBarRequest> Workbench::take_menu_bar_request() {
     auto& p = *impl_;
     auto pending = std::exchange(p.menu_request, std::nullopt);
     if (!pending) return {};
-    p.menu_link.emplace(pending->first, pending->second.keyboard);
     return std::move(pending->second);
+}
+
+bool Workbench::open_menu_bar_menu(const MenuBarRequest& request, QuickPickPrompt prompt) {
+    auto& p = *impl_;
+    const auto& bar = p.title_bar;
+    if (!bar.visible || bar.menus.empty() || p.frame.blocked) return false;
+    auto index = bar.menus.size();
+    if (!request.menu.empty()) {
+        const auto found = std::find_if(bar.menus.begin(), bar.menus.end(),
+            [&](const auto& menu) { return menu.id == request.menu; });
+        if (found == bar.menus.end() || found->surface != request.surface) return false;
+        index = static_cast<std::size_t>(found - bar.menus.begin());
+    } else if (request.surface != menu_bar_surface) return false;
+    if (p.button_bounds(bar.shown_title(index)).width <= 0) return false;
+    prompt.presentation = QuickPickPresentation::Menu;
+    p.open_picker(prompt, request.keyboard);
+    p.menu_session = Impl::MenuSession{index, p.picker_session};
+    p.title_bar.set_open(index);
+    return true;
 }
 
 bool Workbench::focus_menu_bar() {
     auto& p = *impl_;
     if (quick_pick_open() || !p.title_bar.visible || p.title_bar.menus.empty()) return false;
-    return p.focus_button(p.title_bar.menu_title(p.title_bar.collapsed ? p.title_bar.menus.size() : 0));
+    const bool entering = !p.focused_menu();
+    Impl::MenuReturn saved{p.focused ? std::string(focused_control()) : std::string(), p.keyboard_navigation};
+    if (!p.focus_button(p.title_bar.shown_title(0))) return false;
+    if (entering) {
+        p.menu_return = std::move(saved);
+        p.menu_bar_return = false;
+    }
+    return true;
 }
 
 bool Workbench::menu_bar_focused() const { return impl_->focused_menu().has_value(); }
+
+bool Workbench::take_menu_bar_return() { return std::exchange(impl_->menu_bar_return, false); }
 
 std::vector<CommandCenterAction> Workbench::take_command_center_actions() {
     std::vector<CommandCenterAction> result;
@@ -2796,47 +2882,7 @@ bool Workbench::collection_focused(std::string_view mount) const {
     return p.focused && at != p.collections.end() && at->second.owns(p.context->GetFocusElement());
 }
 
-void Workbench::open_quick_pick(QuickPickPrompt prompt) {
-    auto& p = *impl_;
-    if (p.view_drag || p.container_drag) {
-        if (p.view_drag) p.view_drag->cancelled = true;
-        if (p.container_drag) p.container_drag->cancelled = true;
-        p.context->ProcessMouseButtonUp(0, 0);
-        p.view_drag.reset();
-        p.container_drag.reset();
-        p.indicate_drop({});
-    }
-    if (p.sash_controller.active() || !p.sash_controller.hovered_id().empty()) {
-        p.sash_controller.clear_active();
-        p.sync_sash_classes(true);
-    }
-    if (!p.quick_pick || p.picker_generation != p.generation) {
-        p.quick_pick.reset();
-        const auto family = p.options.fonts.empty() ? std::string_view{} : std::string_view(p.options.fonts.front().family);
-        p.system.diagnostic.clear();
-        p.system.loading = true;
-        try {
-            auto picker = std::make_unique<QuickPickView>(family, p.stylesheet, p.theme_sheet, p.theme_type);
-            if (!p.system.diagnostic.empty()) throw std::runtime_error("Invalid Quick Pick resources: " + p.system.diagnostic);
-            p.quick_pick = std::move(picker);
-            p.picker_generation = p.generation;
-        } catch (...) {
-            p.system.loading = false;
-            throw;
-        }
-        p.system.loading = false;
-    }
-    const auto link = std::exchange(p.menu_link, std::nullopt);
-    const bool menu_bar = link && prompt.presentation == QuickPickPresentation::Menu;
-    p.quick_pick->open(prompt, ++p.picker_session, menu_bar && link->second);
-    if (menu_bar) p.menu_session = Impl::MenuSession{link->first, p.picker_session};
-    else p.menu_session.reset();
-    p.title_bar.set_open(menu_bar ? std::optional{link->first} : std::nullopt);
-    p.hover = nullptr;
-    p.tooltip->SetProperty("display", "none");
-    p.document->SetClass("keyboard-navigation", false);
-    p.sync_list_focus();
-}
+void Workbench::open_quick_pick(QuickPickPrompt prompt) { impl_->open_picker(prompt, false); }
 
 bool Workbench::quick_pick_open() const { return impl_->quick_pick && impl_->quick_pick->is_open(); }
 
@@ -2862,8 +2908,8 @@ void Workbench::close_quick_pick() {
     // Escape returns to the menu's title, as VS Code's menu bar does. Anything else leaves the bar.
     p.menu_session.reset();
     p.title_bar.set_open({});
-    if (session->escape) p.focus_button(p.title_bar.menu_title(session->menu));
-    else if (menu_bar_focused()) clear_focus();
+    if (session->escape) p.focus_button(p.title_bar.shown_title(session->menu));
+    else p.leave_menu_bar();
 }
 
 float Workbench::place_quick_pick(const std::vector<CommandContribution>& items, const Rect& limits) {
@@ -2893,7 +2939,7 @@ void Workbench::input_quick_pick(const QuickPickInput& input) {
                 menu->escape = true;
                 break;
             }
-            if ((key == QuickPickKey::Left || key == QuickPickKey::Right) && !bar.collapsed && menu->menu < count)
+            if ((key == QuickPickKey::Left || key == QuickPickKey::Right) && menu->menu < count)
                 next.emplace((menu->menu + (key == QuickPickKey::Right ? 1 : count - 1)) % count, true);
         }
         if (next && next->first != menu->menu) {
@@ -2977,6 +3023,7 @@ std::string_view Workbench::focused_control() const {
 
 void Workbench::clear_focus() {
     auto& p = *impl_;
+    p.menu_return.reset();
     for (auto& [mount, collection] : p.collections) collection.release_pointer();
     auto* element = p.context->GetFocusElement();
     if (p.focused && belongs_to(element, p.document)) element->Blur();
@@ -3303,6 +3350,8 @@ void Workbench::input(const Input& input, const ViewLayout* views) {
         key(input.enter, Rml::Input::KI_RETURN);
         key(input.space, Rml::Input::KI_SPACE);
     }
+    // Focus that left the bar some other way, such as Tab, ends its return.
+    if (p.menu_return && !p.focused_menu() && !p.active_menu()) p.menu_return.reset();
     p.update_tooltip();
     p.context->Update();
     p.sync_collection_rows();

@@ -3,6 +3,7 @@
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/ObserverPtr.h>
 #include <RmlUi_Platform_GLFW.h>
 
 #include <cmath>
@@ -133,6 +134,9 @@ private:
     int mods_ = 0;
     // An Alt key pressed with no other key or button since. Its release toggles the menu bar, as in VS Code.
     bool alt_alone_ = false;
+    // The content element Alt took focus from, and the document focus it parked there, restored when the menu bar
+    // returns focus to the host unless something else took content focus since.
+    Rml::ObserverPtr<Rml::Element> content_return_, content_parked_;
 
     static std::unordered_map<GLFWwindow*, Impl*>& routers() {
         static std::unordered_map<GLFWwindow*, Impl*> instances;
@@ -187,6 +191,15 @@ private:
 
     void send_workbench(const Input& input) {
         workbench_.input(input, options_.layout ? options_.layout() : nullptr);
+        return_from_menu_bar();
+    }
+
+    void return_from_menu_bar() {
+        if (!workbench_.take_menu_bar_return()) return;
+        auto* target = content_return_.get();
+        if (target && content_.GetFocusElement() == content_parked_.get()) target->Focus();
+        content_return_.reset();
+        content_parked_.reset();
     }
 
     void send_picker(const Input& input, std::u32string_view text = {},
@@ -250,6 +263,7 @@ private:
 
     void key(int key, int, int action, int mods) {
         mods_ = mods;
+        return_from_menu_bar();
         sync_modal();
         const bool alt = key == GLFW_KEY_LEFT_ALT || key == GLFW_KEY_RIGHT_ALT;
         if (action == GLFW_PRESS) alt_alone_ = alt && !(mods & (GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_SUPER));
@@ -262,13 +276,19 @@ private:
         }
         if (modal_ == Modal::None) {
             if (options_.key && options_.key(key, action, mods)) return;
+            // Alt again leaves the bar as Escape does.
             if (alt_alone && workbench_.menu_bar_focused()) {
-                workbench_.clear_focus();
-                focus_content_document();
+                auto input = cursor();
+                input.escape = true;
+                send_workbench(input);
                 return;
             }
+            auto* previous = alt_alone ? content_.GetFocusElement() : nullptr;
             if (alt_alone && workbench_.focus_menu_bar()) {
+                content_return_ = previous ? previous->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>{};
                 focus_content_document();
+                auto* parked = content_.GetFocusElement();
+                content_parked_ = parked ? parked->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>{};
                 return;
             }
             if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS && capture_ == Surface::Workbench &&
@@ -300,6 +320,7 @@ private:
     }
 
     void character(unsigned int codepoint) {
+        return_from_menu_bar();
         sync_modal();
         if (modal_ == Modal::Picker) {
             const auto character = static_cast<char32_t>(codepoint);
@@ -329,6 +350,7 @@ private:
         if (button < 0 || button > GLFW_MOUSE_BUTTON_LAST) return;
         mods_ = mods;
         alt_alone_ = false;
+        return_from_menu_bar();
         sync_modal();
         auto input = cursor();
         const auto bit = 1u << button;

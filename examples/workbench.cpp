@@ -1692,15 +1692,17 @@ struct MenuBarHost {
     std::vector<std::string> groups;
     std::vector<std::string> invoked;
 
-    void open(MenuBarRequest next) {
+    bool open(MenuBarRequest next) {
         presented.clear();
         groups.clear();
         if (next.surface != menu_bar_surface) {
             presented = actions.actions_at(next.surface);
             for (const auto& action : presented) groups.push_back(std::to_string(action.group));
         }
-        workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
+        request.reset();
+        if (!workbench.open_menu_bar_menu(next, {"Menu", "No commands."})) return false;
         request = std::move(next);
+        return true;
     }
 
     std::vector<CommandContribution> items() const {
@@ -1807,6 +1809,9 @@ void verify_menu_bar(GLFWwindow* window, const std::vector<unsigned char>& font)
         about(file_title->GetBox().GetEdge(Rml::BoxArea::Padding, Rml::BoxEdge::Left) +
             file_title->GetBox().GetEdge(Rml::BoxArea::Border, Rml::BoxEdge::Left), 8 * frame.scale),
         "A menu title is not 13 px text with 8 px sides");
+    check(about(file_title->GetBox().GetSize(Rml::BoxArea::Content).x,
+        static_cast<float>(Rml::ElementUtilities::GetStringWidth(file_title, "File"))),
+        "A menu title is not as wide as its text");
     const auto hit = [&](const Rect& box) {
         POINT point{static_cast<LONG>(box.x + box.width / 2), static_cast<LONG>(box.y + box.height / 2)};
         ClientToScreen(native, &point);
@@ -1921,14 +1926,58 @@ void verify_menu_bar(GLFWwindow* window, const std::vector<unsigned char>& font)
     host.present(limits);
     workbench.input({-1, -1});
 
-    // Alt alone through GlfwInput toggles the menu bar; Alt with another key, such as Alt+F4, does not.
+    // Only open_menu_bar_menu() gives a menu the menu bar's behavior. A view menu opened while a request is pending
+    // gets none of it, a request opened a frame late keeps it, and a stale request opens nothing.
+    click(file);
+    const auto pending = workbench.take_menu_bar_request();
+    check(pending && pending->menu == "file", "Clicking File did not request its menu");
+    workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
+    const Rect overflow{600, 100, 20, 20};
+    const auto plain = workbench.place_view_menu({{"a", "Go", "", ""}}, overflow, limits);
+    check(about(plain.x + plain.width, overflow.x + overflow.width) && !file_title->IsClassSet("open"),
+        "A view menu opened beside a menu bar request took the menu bar's placement");
+    keys = {};
+    keys.keys = {QuickPickKey::Right};
+    workbench.input_quick_pick(keys);
+    check(workbench.quick_pick_open() && !workbench.take_menu_bar_request(),
+        "Right in a view menu requested a menu bar menu");
+    workbench.close_quick_pick();
+    workbench.update(frame, states);
+    workbench.place_title_bar(content, translate);
+    check(host.open(*pending) && file_title->IsClassSet("open"), "A request opened a frame late lost its menu");
+    host.present(limits);
+    workbench.input_quick_pick(keys);
+    const auto late = workbench.take_menu_bar_request();
+    check(late && late->menu == "edit", "Right in a menu opened a frame late did not request Edit");
+    workbench.close_quick_pick();
+    host.present(limits);
+    auto stale = *pending;
+    stale.menu = "gone";
+    auto moved = *pending;
+    moved.surface = "menubar.edit";
+    check(!workbench.open_menu_bar_menu(stale, {}) && !workbench.open_menu_bar_menu(moved, {}) &&
+        !workbench.quick_pick_open(), "A stale menu bar request opened a menu");
+    workbench.input({-1, -1});
+
+    // Alt alone through GlfwInput toggles the menu bar; Alt with another key, such as Alt+F4, does not. Leaving the
+    // bar returns focus where Alt found it: a workbench control or a focused content field.
     {
         auto* content_context = Rml::CreateContext("menu-bar-content", {frame.width, frame.height});
+        auto* content_document = content_context->LoadDocumentFromMemory("<rml><head><style>"
+            "body { font-family: \"Workbench Sans\"; } input { display: block; width: 100px; height: 20px; }"
+            "</style></head><body><input id=\"field\" type=\"text\" /></body></rml>");
+        check(content_document != nullptr, "The content document did not load");
+        content_document->Show();
+        auto* field = content_document->GetElementById("field");
         {
             GlfwInput input(window, workbench, *content_context);
             auto* callback = glfwSetKeyCallback(window, nullptr);
             glfwSetKeyCallback(window, callback);
             const auto alt = [&](int action, int mods) { callback(window, GLFW_KEY_LEFT_ALT, 0, action, mods); };
+            const auto tap = [&](int key) {
+                callback(window, key, 0, GLFW_PRESS, key == GLFW_KEY_LEFT_ALT ? GLFW_MOD_ALT : 0);
+                callback(window, key, 0, GLFW_RELEASE, 0);
+            };
             alt(GLFW_PRESS, GLFW_MOD_ALT);
             alt(GLFW_RELEASE, 0);
             check(workbench.menu_bar_focused(), "Alt alone did not focus the menu bar");
@@ -1940,6 +1989,37 @@ void verify_menu_bar(GLFWwindow* window, const std::vector<unsigned char>& font)
             callback(window, GLFW_KEY_F4, 0, GLFW_RELEASE, GLFW_MOD_ALT);
             alt(GLFW_RELEASE, 0);
             check(!workbench.menu_bar_focused(), "Alt+F4 focused the menu bar");
+
+            check(workbench.focus_control("toggle-details"), "The toolbar control could not take focus");
+            tap(GLFW_KEY_LEFT_ALT);
+            check(workbench.focused_control() == menu_bar_title("file"), "Alt did not move focus to the menu bar");
+            tap(GLFW_KEY_ESCAPE);
+            check(workbench.focused_control() == "toggle-details",
+                "Escape on the menu bar did not return focus to the toolbar control");
+            tap(GLFW_KEY_LEFT_ALT);
+            tap(GLFW_KEY_LEFT_ALT);
+            check(workbench.focused_control() == "toggle-details",
+                "Alt again did not return focus to the toolbar control");
+            workbench.clear_focus();
+            field->Focus();
+            check(content_context->GetFocusElement() == field, "The content field could not take focus");
+            tap(GLFW_KEY_LEFT_ALT);
+            check(workbench.menu_bar_focused() && content_context->GetFocusElement() != field,
+                "Alt did not take focus from the content field");
+            tap(GLFW_KEY_ESCAPE);
+            check(!workbench.menu_bar_focused() && content_context->GetFocusElement() == field,
+                "Escape on the menu bar did not return focus to the content field");
+            // A menu closed without a choice leaves the bar and returns focus too.
+            tap(GLFW_KEY_LEFT_ALT);
+            tap(GLFW_KEY_DOWN);
+            host.present(limits);
+            check(workbench.quick_pick_open(), "Down on the File title did not open its menu");
+            workbench.input_quick_pick({{5, frame.height - 5.f, 0, true}});
+            host.present(limits);
+            tap(GLFW_KEY_LEFT_SHIFT);
+            check(!workbench.quick_pick_open() && !workbench.menu_bar_focused() &&
+                content_context->GetFocusElement() == field,
+                "A menu closed without a choice did not return focus to the content field");
         }
         Rml::RemoveContext("menu-bar-content");
     }
@@ -1981,6 +2061,34 @@ void verify_menu_bar(GLFWwindow* window, const std::vector<unsigned char>& font)
     workbench.input_quick_pick(keys);
     host.present(limits);
     check(workbench.quick_pick_bounds("edit.undo").width > 0, "Choosing Edit in the collapsed menu did not open it");
+    // The chosen menu keeps the menu bar's behavior at the collapsed title.
+    const auto chosen = workbench.place_view_menu(host.items(), host.request->anchor, limits);
+    check(about(chosen.x, more.x) && about(chosen.y, more.y + more.height) && more_title->IsClassSet("open"),
+        "The menu chosen in the collapsed menu lost its place under the collapsed title");
+    keys.keys = {QuickPickKey::Right};
+    workbench.input_quick_pick(keys);
+    const auto next = workbench.take_menu_bar_request();
+    check(next && next->menu == "view" && next->surface == "menubar.view" && about(next->anchor.x, more.x),
+        "Right in a menu chosen in the collapsed menu did not request View");
+    host.open(*next);
+    host.present(limits);
+    check(workbench.quick_pick_bounds("view.palette").width > 0 && more_title->IsClassSet("open"),
+        "The collapsed bar did not open the View menu under its title");
+    keys.keys = {QuickPickKey::Dismiss};
+    workbench.input_quick_pick(keys);
+    host.present(limits);
+    check(!workbench.quick_pick_open() && workbench.focused_control() == application_menu_id,
+        "Escape in a menu chosen in the collapsed menu did not return to the collapsed title");
+    // Enter on the collapsed title carries keyboard mode into the chosen menu.
+    key = {-1, -1};
+    key.enter = true;
+    workbench.input(key);
+    host.present(limits);
+    keys.keys = {QuickPickKey::Down, QuickPickKey::Accept};
+    workbench.input_quick_pick(keys);
+    host.present(limits);
+    check(workbench.quick_pick_bounds("edit.undo").width > 0 && picker->IsClassSet("keyboard"),
+        "A menu chosen by keyboard in the collapsed menu does not start in keyboard mode");
     workbench.close_quick_pick();
     host.present(limits);
 
@@ -2455,8 +2563,12 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
             picker.keys = keys;
             workbench.input_quick_pick(picker);
         } else if (focus_menu_bar) {
-            if (workbench.menu_bar_focused()) workbench.clear_focus();
-            else workbench.focus_menu_bar();
+            // Alt again leaves the bar as Escape does, which restores the focus Alt found.
+            if (!workbench.menu_bar_focused()) workbench.focus_menu_bar();
+            else {
+                input.escape = true;
+                workbench.input(input);
+            }
         } else {
             workbench.input(input);
         }

@@ -35,10 +35,10 @@ inline constexpr char title_bar_stylesheet[] = R"rcss(
 /* Menu bar titles: 13 px text in a 22 px button with 8 px sides. Hover, focus and an open menu fill it with the menubar
    selection colors, and only menubar.selectionBorder outlines it, which is empty outside high contrast. */
 .workbench-title-bar .title-bar-menubar { display: flex; align-items: center; flex-shrink: 0; height: 100%; }
-.workbench-title-bar button.menubar-title { height: var(--size-control); padding: 0 var(--space-menubar);
-    font-size: var(--font-body); line-height: var(--line-control); white-space: nowrap;
-    border-radius: var(--radius-hover); }
-.workbench-title-bar button.menubar-more { width: var(--size-menubar-more); padding: 0; }
+.workbench-title-bar button.menubar-title { display: block; flex-shrink: 0; width: auto; height: var(--size-control);
+    padding: 0 var(--space-menubar); font-size: var(--font-body); line-height: var(--line-control); white-space: nowrap;
+    text-align: center; border-radius: var(--radius-hover); }
+.workbench-title-bar button.menubar-more { display: flex; width: var(--size-menubar-more); padding: 0; }
 .workbench-title-bar button.menubar-title:hover, .workbench-title-bar button.menubar-title:focus,
 .workbench-title-bar button.menubar-title.open { color: var(--vscode-menubar-selectionForeground);
     background-color: var(--vscode-menubar-selectionBackground); border-color: var(--vscode-menubar-selectionBorder); }

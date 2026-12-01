@@ -50,4 +50,10 @@ Rect caption_free_client_area(const Rect& window, const Rect& native_client, boo
     return area;
 }
 
+KeyMenuRoute route_key_menu(KeyMenuMessage message, std::uint32_t character) {
+    if (character == U' ') return KeyMenuRoute::Default;
+    if (message == KeyMenuMessage::KeyMenu && character == 0) return KeyMenuRoute::Swallow;
+    return KeyMenuRoute::Chain;
+}
+
 }

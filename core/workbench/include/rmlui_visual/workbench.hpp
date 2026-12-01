@@ -70,9 +70,9 @@ struct TitleBarContent {
     std::vector<MenuBarMenu> menus;
 };
 
-// The menu the user opened, in logical coordinates. The anchor is its title. The host opens it as it opens a view
-// menu, in the same frame: open_quick_pick with QuickPickPresentation::Menu, then place_view_menu(items, anchor,
-// limits) each frame. The collapsed title's request has an empty menu and the surface menu_bar_surface.
+// The menu the user opened, in logical coordinates. The anchor is its title. The host opens it with
+// open_menu_bar_menu(), then calls place_view_menu(items, anchor, limits) each frame. The collapsed title's request has
+// an empty menu and the surface menu_bar_surface.
 struct MenuBarRequest {
     std::string menu, surface;
     Rect anchor;
@@ -230,12 +230,21 @@ public:
     float place_title_bar(const TitleBarContent& content,
         const std::function<std::string(std::string_view)>& translate = {});
     // A click on a menu title, Down, Enter or Space on a focused title, and Left or Right in an open menu request a
-    // menu. A Menu Quick Pick opened in the frame of the request belongs to the menu bar: Left and Right move to the
-    // adjacent menu, the pointer over another title opens that menu, and Escape returns focus to the title.
+    // menu.
     std::optional<MenuBarRequest> take_menu_bar_request();
-    // Alt alone: focuses the first menu title, as GlfwInput does on the release of an Alt pressed alone.
+    // Opens a request's menu as a Menu Quick Pick that belongs to the menu bar: it opens at the left edge of the
+    // shown title, which draws open, starts with keyboard selection for a keyboard request, gives way to the
+    // adjacent menu on Left and Right and to another title's menu under the pointer, and returns focus to the title
+    // on Escape. The request may name any menu of the bar, so the collapsed title can open the menu chosen in it.
+    // Returns false and opens nothing when the bar no longer has the request's menu and surface.
+    bool open_menu_bar_menu(const MenuBarRequest& request, QuickPickPrompt prompt);
+    // Alt alone: focuses the first menu title and remembers the focus to return to when the bar is left by Escape,
+    // Alt again or a closed menu. GlfwInput calls it on the release of an Alt pressed alone.
     bool focus_menu_bar();
     bool menu_bar_focused() const;
+    // True once after the bar was left with no workbench control to return to. Restore the host's own focus from
+    // before focus_menu_bar(). GlfwInput restores its content context's focus.
+    bool take_menu_bar_return();
     // Status items carry captured targets. Hosts validate them before dispatch.
     void place_status_bar(const Rect& slot, const StatusBarSnapshot&);
     std::vector<StatusInvocation> take_status_actions();
