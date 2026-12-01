@@ -565,6 +565,8 @@ void dense_tile_stops_at_the_vertex_cap() {
     check(same_rgb(h.pixel(70, 50), h.theme_color("charts.blue")), "the dense tile did not draw what fits");
     check(h.log.size() == 1 && vertex_warnings(h) == 1, "the cap did not log exactly one warning");
     h.frame();
+    check(canvas.stats().tiles_built == 0 && canvas.stats().dropped_items == stats.dropped_items,
+        "a retained dense tile did not report its dropped items");
     canvas.set_view({{0, 0}, 1.01, 1});
     h.frame();
     check(canvas.stats().dropped_items > 0, "a rebuilt dense tile did not count dropped items");
@@ -596,6 +598,129 @@ void selection_rebuilds_its_tiles() {
     canvas.set_selection({"missing", "far"});
     h.frame();
     check(canvas.stats().tiles_built == 0, "the same selection rebuilt tiles");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// A RoundedRect thinner than a pixel and a Marker under the feather's size draw like a Rect: one pixel at the color's
+// alpha, nothing beyond.
+void thin_shapes_draw_one_pixel_at_the_alpha() {
+    CanvasHarness h(1, 640, 400);
+    h.workbench().set_color_customizations({{"charts.green", ThemeColor{134, 207, 134, 0.5}}});
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto thin = shape("thin", CanvasShape::RoundedRect, {{100.3, 50}, {100.7, 70}}, "charts.green");
+    thin.radius_dp = 4;
+    auto dot = shape("dot", CanvasShape::Marker, {{200.5, 60.5}}, "charts.green");
+    dot.size_dp = 1;
+    // Just under the threshold and centred on a pixel corner, it still covers one pixel.
+    auto corner = shape("corner", CanvasShape::Marker, {{220, 60}}, "charts.green");
+    corner.size_dp = 1.4f;
+    canvas.set_layer("a", 0, layer_of({thin, dot, corner, rect("reference", 300, 50, 301, 70, "charts.green")}));
+    h.frame();
+    const auto pixels = h.pixels();
+    const auto reference = pixel_at(pixels, 640, 300, 60), background = h.theme_color("editor.background");
+    check(!same_rgb(reference, background), "the reference Rect did not draw");
+    for (int y = 40; y < 80; ++y)
+        for (int x = 90; x < 110; ++x) {
+            const bool inside = x == 100 && y >= 50 && y < 70;
+            check(same_rgb(pixel_at(pixels, 640, x, y), inside ? reference : background),
+                inside ? "the thin RoundedRect is not one pixel at the alpha" : "the thin RoundedRect drew outside");
+        }
+    for (int y = 50; y < 70; ++y)
+        for (int x = 190; x < 230; ++x) {
+            const bool inside = (x == 200 || x == 220) && y == 60;
+            check(same_rgb(pixel_at(pixels, 640, x, y), inside ? reference : background),
+                inside ? "the small Marker is not one pixel at the alpha" : "the small Marker drew outside");
+        }
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// The coverage of the region, in pixels of the full color, read from the channel where it differs most from the
+// background.
+double coverage(const std::vector<std::uint8_t>& pixels, int x0, int y0, int x1, int y1, const Rgba& full,
+        const Rgba& background) {
+    int channel = 0;
+    for (int k = 1; k < 3; ++k)
+        if (std::abs(full[k] - background[k]) > std::abs(full[channel] - background[channel])) channel = k;
+    const double range = full[channel] - background[channel];
+    double sum = 0;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) sum += (pixel_at(pixels, 640, x, y)[channel] - background[channel]) / range;
+    return sum;
+}
+
+// Growing a RoundedRect or a Marker through the size where it switches from the snapped to the feathered path never
+// loses more coverage than its rounded ends cost (a quarter of a pixel).
+void coverage_grows_with_size() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    const auto blue = h.theme_color("charts.blue"), background = h.theme_color("editor.background");
+    double round_before = 0, marker_before = 0;
+    for (int step = 0; step <= 58; ++step) {
+        const double size = 0.1 + 0.05 * step;
+        auto round = shape("round", CanvasShape::RoundedRect, {{100.3, 50}, {100.3 + size, 70}}, "charts.blue");
+        round.radius_dp = 4;
+        auto marker = shape("marker", CanvasShape::Marker, {{200.3, 60.3}}, "charts.blue");
+        marker.size_dp = static_cast<float>(size);
+        canvas.set_layer("a", 0, layer_of({round, marker}));
+        h.frame();
+        const auto pixels = h.pixels();
+        const double round_now = coverage(pixels, 90, 40, 115, 80, blue, background);
+        const double marker_now = coverage(pixels, 190, 50, 210, 70, blue, background);
+        check(round_now >= round_before - 0.25, "a wider RoundedRect covers less");
+        check(marker_now >= marker_before - 0.25, "a larger Marker covers less");
+        check(round_now >= 19 && marker_now >= 0.9, "a thin shape lost its minimum pixel");
+        round_before = round_now;
+        marker_before = marker_now;
+    }
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// Layers draw in ascending order, then by name, whatever their names; a new order with the same snapshot applies.
+void layers_draw_by_order_then_name() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    const auto red = h.theme_color("charts.red"), blue = h.theme_color("charts.blue");
+    const auto top = layer_of({rect("top", 10, 10, 60, 60, "charts.red")});
+    canvas.set_layer("a", 1, top);
+    canvas.set_layer("b", 0, layer_of({rect("under", 10, 10, 60, 60, "charts.blue")}));
+    h.frame();
+    check(same_rgb(h.pixel(30, 30), red), "a layer with a higher order did not draw on top");
+    canvas.set_layer("a", 0, top);
+    h.frame();
+    check(canvas.stats().tiles_built == 0, "a new order for the same snapshot rebuilt tiles");
+    check(same_rgb(h.pixel(30, 30), blue), "layers of the same order did not draw by name");
+    canvas.set_layer("a", 2, top);
+    h.frame();
+    check(same_rgb(h.pixel(30, 30), red), "a new order for the same snapshot did not apply");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// A tall canvas in a scrolled container builds only the tiles its clip shows.
+void clipped_parent_limits_visible_tiles() {
+    CanvasHarness h(1, 640, 400);
+    fill_body(h);
+    auto* pane = h.body().AppendChild(h.body().GetOwnerDocument()->CreateElement("div"));
+    for (const auto& [name, value] : {std::pair<const char*, const char*>{"display", "block"}, {"width", "640px"},
+            {"height", "100px"}, {"overflow", "hidden"}})
+        pane->SetProperty(name, value);
+    Canvas canvas(*pane, "c");
+    canvas.element()->SetProperty("width", "640px");
+    canvas.element()->SetProperty("height", "3000px");
+    canvas.set_layer("a", 0, layer_of({rect("first", 10, 10, 60, 40, "charts.blue"),
+        rect("second", 10, 1050, 60, 1080, "charts.red")}));
+    h.frame();
+    // The 640 x 100 clip grown by the margin meets tile columns -1 to 1 and rows -1 to 0.
+    check(canvas.stats().visible_tiles == 6 && canvas.stats().tiles_built == 6,
+        "the canvas built tiles its parent's clip hides");
+    check(same_rgb(h.pixel(30, 20), h.theme_color("charts.blue")), "the first Rect did not draw");
+    pane->SetScrollTop(1000);
+    h.frame();
+    check(canvas.stats().visible_tiles == 6 && canvas.stats().tiles_built == 6,
+        "the scrolled canvas built tiles its parent's clip hides");
+    check(same_rgb(h.pixel(30, 65), h.theme_color("charts.red")), "the second Rect did not draw after the scroll");
     check(h.log.empty(), "RmlUi logged a message");
 }
 
@@ -647,6 +772,10 @@ int main() {
         {"culling_builds_only_visible_items", culling_builds_only_visible_items},
         {"dense_tile_stops_at_the_vertex_cap", dense_tile_stops_at_the_vertex_cap},
         {"selection_rebuilds_its_tiles", selection_rebuilds_its_tiles},
+        {"thin_shapes_draw_one_pixel_at_the_alpha", thin_shapes_draw_one_pixel_at_the_alpha},
+        {"coverage_grows_with_size", coverage_grows_with_size},
+        {"layers_draw_by_order_then_name", layers_draw_by_order_then_name},
+        {"clipped_parent_limits_visible_tiles", clipped_parent_limits_visible_tiles},
         {"draws_far_from_the_origin", draws_far_from_the_origin},
     });
 }

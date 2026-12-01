@@ -11,12 +11,12 @@ namespace rmlui_visual {
 namespace {
 
 using Vec = Rml::Vector2f;
-using Color = Rml::ColourbPremultiplied;
+using Premultiplied = Rml::ColourbPremultiplied;
 
 inline constexpr float miter_limit = 4;
 inline constexpr float pi = 3.14159265358979f;
 
-Color scaled(Color color, float factor) {
+Premultiplied scaled(Premultiplied color, float factor) {
     const auto channel = [factor](Rml::byte value) { return Rml::byte(std::lround(value * factor)); };
     return {channel(color.red), channel(color.green), channel(color.blue), channel(color.alpha)};
 }
@@ -48,7 +48,9 @@ Vec miter(Vec a, Vec b) {
     return direction * std::min(1 / std::max(direction.DotProduct(a), 1e-6f), miter_limit);
 }
 
-void add_vertex(Rml::Mesh& mesh, Vec position, Color color) { mesh.vertices.push_back({position, color, {}}); }
+void add_vertex(Rml::Mesh& mesh, Vec position, Premultiplied color) {
+    mesh.vertices.push_back({position, color, {}});
+}
 
 // The quad a, b, c, d in order around its edge.
 void add_quad(Rml::Mesh& mesh, std::size_t a, std::size_t b, std::size_t c, std::size_t d) {
@@ -79,11 +81,12 @@ std::vector<Vec> offset_outline(const std::vector<Vec>& outline, float distance)
     return out;
 }
 
-void add_feathered_fill(Rml::Mesh& mesh, const std::vector<Vec>& outline, Color color) {
+void add_feathered_fill(Rml::Mesh& mesh, const std::vector<Vec>& outline, Premultiplied color) {
     const auto points = distinct(outline, true);
     const auto n = points.size();
     if (n < 3) return;
-    const auto core = offset_outline(points, -0.5f), fringe = offset_outline(points, 0.5f);
+    const auto core = offset_outline(points, -feather_half_width);
+    const auto fringe = offset_outline(points, feather_half_width);
     const auto base = mesh.vertices.size();
     for (std::size_t i = 0; i < n; ++i) {
         add_vertex(mesh, core[i], color);
@@ -98,12 +101,13 @@ void add_feathered_fill(Rml::Mesh& mesh, const std::vector<Vec>& outline, Color 
     }
 }
 
-void add_feathered_polyline(Rml::Mesh& mesh, const std::vector<Vec>& points, float width, Color color, bool closed) {
+void add_feathered_polyline(Rml::Mesh& mesh, const std::vector<Vec>& points, float width, Premultiplied color,
+        bool closed) {
     const auto p = distinct(points, closed);
     const auto n = p.size();
     if (n < 2 || (closed && n < 3) || !(width > 0)) return;
-    const float inner = std::max(0.f, width / 2 - 0.5f), outer = width / 2 + 0.5f;
-    const Color core = width >= 1 ? color : scaled(color, width), clear{0, 0, 0, 0};
+    const float inner = std::max(0.f, width / 2 - feather_half_width), outer = width / 2 + feather_half_width;
+    const Premultiplied core = width >= 1 ? color : scaled(color, width), clear{0, 0, 0, 0};
     const auto segments = closed ? n : n - 1;
     std::vector<Vec> normals(segments);
     for (std::size_t k = 0; k < segments; ++k) normals[k] = unit_normal(p[k], p[(k + 1) % n]);
@@ -161,7 +165,7 @@ std::vector<Vec> rounded_rect_outline(Rml::Rectanglef rect, float radius) {
     return out;
 }
 
-void add_snapped_rect(Rml::Mesh& mesh, Rml::Rectanglef rect, Color fill) {
+void add_snapped_rect(Rml::Mesh& mesh, Rml::Rectanglef rect, Premultiplied fill) {
     const float left = std::round(rect.Left()), top = std::round(rect.Top());
     const float right = std::round(rect.Right()), bottom = std::round(rect.Bottom());
     if (!(right > left) || !(bottom > top)) return;
@@ -173,7 +177,7 @@ void add_snapped_rect(Rml::Mesh& mesh, Rml::Rectanglef rect, Color fill) {
     add_quad(mesh, base, base + 1, base + 2, base + 3);
 }
 
-void add_snapped_rect_stroke(Rml::Mesh& mesh, Rml::Rectanglef rect, float width, Color color) {
+void add_snapped_rect_stroke(Rml::Mesh& mesh, Rml::Rectanglef rect, float width, Premultiplied color) {
     const float left = std::round(rect.Left()), top = std::round(rect.Top());
     const float right = std::round(rect.Right()), bottom = std::round(rect.Bottom());
     const float s = std::max(1.f, std::round(width));

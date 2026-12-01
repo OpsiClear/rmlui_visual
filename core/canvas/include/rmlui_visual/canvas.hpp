@@ -75,6 +75,9 @@ struct CanvasStats {
     std::size_t strings_generated = 0, text_sizes = 0, text_size_fallbacks = 0, dropped_items = 0, widgets = 0;
 };
 
+// The canvas draws its tiles under scissors in framebuffer pixels, so a CSS transform on the canvas or an ancestor is
+// not supported, and CSS opacity on the canvas or an ancestor does not apply to its drawing. visibility and display
+// hide it as usual.
 class Canvas {
     struct Impl;
     std::unique_ptr<Impl> impl_;

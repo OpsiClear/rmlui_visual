@@ -15,8 +15,12 @@ namespace rmlui_visual {
 // transparent, so both renderers draw the same coverage without relying on multisampling. Axis-aligned rectangles are
 // snapped to whole pixels instead and drawn hard.
 
-// A convex outline, either winding. The solid core is the outline offset inward by 0.5 px; a ring from there to 0.5 px
-// outward fades to transparent, covering one pixel of edge.
+// Half the feather band, in device pixels, on each side of an edge.
+inline constexpr float feather_half_width = 0.5f;
+
+// A convex outline, either winding, whose inradius is at least feather_half_width; a thinner one would invert its
+// core. The solid core is the outline offset inward by 0.5 px; a ring from there to 0.5 px outward fades to
+// transparent, covering one pixel of edge.
 void add_feathered_fill(Rml::Mesh& mesh, const std::vector<Rml::Vector2f>& outline, Rml::ColourbPremultiplied color);
 // Offsets a convex outline, outward for a positive distance. Each vertex moves along the normalised sum of its two
 // edge normals scaled by 1 / cos(half angle), clamped to 4x, so the band keeps its width at corners.

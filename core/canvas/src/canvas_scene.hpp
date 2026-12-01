@@ -49,6 +49,8 @@ struct LayerIndex {
 // One tile's geometry in tile-local device pixels.
 struct Tile {
     Rml::Geometry shapes;
+    // The items past canvas_max_mesh_vertices, reported each frame the tile is drawn.
+    std::size_t dropped = 0;
 };
 
 struct TileKey {
