@@ -1,5 +1,7 @@
 #include <rmlui_visual/animation.hpp>
 
+#include "animation_schema.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -67,18 +69,6 @@ struct Pair {
     // pair walks only these tracks.
     std::map<std::size_t, std::size_t> tracks;
 };
-
-template <typename Value>
-const Value* typed(const Document& document, std::string_view id, std::string_view property) {
-    const auto* value = document.get(id, property);
-    return value ? std::get_if<Value>(value) : nullptr;
-}
-
-template <typename Value>
-Value typed_or(const Document& document, std::string_view id, std::string_view property, Value fallback) {
-    const auto* value = typed<Value>(document, id, property);
-    return value ? *value : fallback;
-}
 
 // The types a component address can name; copying one never allocates.
 bool animatable(const DocumentValue& value) {

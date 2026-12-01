@@ -1,6 +1,7 @@
 #include <rmlui_visual/animation.hpp>
 
 #include "animation_naming.hpp"
+#include "animation_schema.hpp"
 
 #include <algorithm>
 #include <array>
@@ -233,21 +234,6 @@ double bezier(double t0, double v0, double right_dt, double right_dv, double t1,
     return r * r * r * y0 + 3 * r * r * s * y1 + 3 * r * s * s * y2 + s * s * s * y3;
 }
 
-constexpr FrameRate default_rate{24, 1};
-constexpr std::int64_t default_frames = 240;
-
-template <typename Value>
-const Value* typed(const Document& document, std::string_view id, std::string_view property) {
-    const auto* value = document.get(id, property);
-    return value ? std::get_if<Value>(value) : nullptr;
-}
-
-template <typename Value>
-Value typed_or(const Document& document, std::string_view id, std::string_view property, Value fallback) {
-    const auto* value = typed<Value>(document, id, property);
-    return value ? *value : fallback;
-}
-
 const char* interpolation_name(Interpolation interpolation) {
     switch (interpolation) {
         case Interpolation::Constant: return "constant";
@@ -255,27 +241,6 @@ const char* interpolation_name(Interpolation interpolation) {
         case Interpolation::Linear: break;
     }
     return "linear";
-}
-
-// A clip's window as the index reads it: start <= t < end, at content time t - start + offset.
-struct Window {
-    Time start, end, offset;
-};
-
-bool valid(const Window& window) {
-    const auto duration = window.end - window.start;
-    return duration.flicks > 0 && within_time_limit(window.start) && within_time_limit(duration) &&
-            within_time_limit(window.offset) && within_time_limit(window.end);
-}
-
-// The window of a clip the index reads, or nothing for one it leaves out.
-std::optional<Window> clip_window(const Document& document, const std::string& id) {
-    const auto* start = typed<Time>(document, id, start_property);
-    const auto* duration = typed<Time>(document, id, duration_property);
-    if (!start || !duration || !within_time_limit(*start) || !within_time_limit(*duration)) return {};
-    const Window window{*start, *start + *duration, typed_or(document, id, offset_property, Time{})};
-    if (!valid(window)) return {};
-    return window;
 }
 
 // The children of the parent with the type, in sibling order.
