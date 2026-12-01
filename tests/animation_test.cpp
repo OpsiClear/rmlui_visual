@@ -236,6 +236,20 @@ Document many_channels(int n, int keys) {
     return document;
 }
 
+// A clip of n channels with two keys each, and its index.
+struct ChannelClip {
+    Document document;
+    AnimationIndex index;
+    explicit ChannelClip(int channels) : document(many_channels(channels, 2)), index(document, "sequence-1") {}
+};
+
+// The clips of 5,000 and 40,000 channels that the cost cases compare, built once at first use and shared, because the
+// larger one takes most of a second to build. The cases only read them.
+ChannelClip& channel_clip(bool large) {
+    static ChannelClip small(5000), big(40000);
+    return large ? big : small;
+}
+
 // Adds unrelated objects in groups of ten: a cube, and a channel of sequence-2 with eight keys that drives it.
 void add_unrelated(Document& document, int objects) {
     Change change;
@@ -312,7 +326,8 @@ struct RandomEdits {
     static constexpr int kinds = 22;
     std::mt19937 random{1};
     std::vector<Change> undo, redo;
-    // How often each kind applied something.
+    // How often each kind applied a non-empty change. A Set to the value already there counts, though it changes
+    // nothing.
     int applied[kinds] = {};
     bool undone = false;
 };
@@ -1286,25 +1301,17 @@ int main() {
         }},
         {"state_cost_follows_the_pairs_channels", [] {
             // The state of one pair asked in a clip of n and of 8n channels: a bound of 3.
-            struct Setup {
-                Document document;
-                AnimationIndex index;
-                explicit Setup(int channels) : document(many_channels(channels, 8)), index(document, "sequence-1") {
-                    index.state(Time{0}, "cube-0", "transform", "");
-                }
-                Seconds run() {
-                    int keyed = 0;
-                    const auto start = std::chrono::steady_clock::now();
-                    for (int i = 0; i < 40000; ++i)
-                        keyed += index.state(Time{i % 8 * 100}, "cube-0", "transform", "translation.x") ==
-                                PropertyState::Keyed;
-                    const auto elapsed = std::chrono::steady_clock::now() - start;
-                    check(keyed == 40000, "a key was not reported");
-                    return elapsed;
-                }
+            const auto run = [](ChannelClip& clip) {
+                int keyed = 0;
+                const auto start = std::chrono::steady_clock::now();
+                for (int i = 0; i < 40000; ++i)
+                    keyed += clip.index.state(Time{i % 2 * 100}, "cube-0", "transform", "translation.x") ==
+                            PropertyState::Keyed;
+                const auto elapsed = std::chrono::steady_clock::now() - start;
+                check(keyed == 40000, "a key was not reported");
+                return Seconds(elapsed);
             };
-            Setup small(500), large(4000);
-            check(cost_ratio([&] { return small.run(); }, [&] { return large.run(); }) < 3,
+            check(cost_ratio([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }) < 3,
                     "a state walks every channel of the clip");
         }},
         {"steady_evaluation_does_not_allocate", [] {
@@ -1329,21 +1336,15 @@ int main() {
         }},
         {"evaluation_cost_follows_channels", [] {
             // n against 8n channels: linear against quadratic, a bound of 24, the fastest of five runs.
-            struct Setup {
-                Document document;
-                AnimationIndex index;
-                explicit Setup(int channels) : document(many_channels(channels, 8)), index(document, "sequence-1") {}
-                Seconds run() {
-                    Tally out;
-                    const auto start = std::chrono::steady_clock::now();
-                    for (int t = 0; t < 20; ++t) index.evaluate(Time{t * 35}, out);
-                    const auto elapsed = std::chrono::steady_clock::now() - start;
-                    check(out.sets > 0, "nothing was evaluated");
-                    return elapsed;
-                }
+            const auto run = [](ChannelClip& clip) {
+                Tally out;
+                const auto start = std::chrono::steady_clock::now();
+                for (int t = 0; t < 20; ++t) clip.index.evaluate(Time{t * 35}, out);
+                const auto elapsed = std::chrono::steady_clock::now() - start;
+                check(out.sets > 0, "nothing was evaluated");
+                return Seconds(elapsed);
             };
-            Setup small(5000), large(40000);
-            check(cost_ratio([&] { return small.run(); }, [&] { return large.run(); }, 5) < 24,
+            check(cost_ratio([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }, 5) < 24,
                     "evaluation is not linear in the channels");
         }},
         {"evaluation_cost_ignores_unrelated_objects", [] {
@@ -1351,15 +1352,15 @@ int main() {
             struct Setup {
                 Document document;
                 AnimationIndex index;
-                explicit Setup(int unrelated) : document(many_channels(100, 8)), index(document, "sequence-1") {
+                explicit Setup(int unrelated) : document(many_channels(100, 2)), index(document, "sequence-1") {
                     add_unrelated(document, unrelated);
                 }
                 Seconds run() {
                     Tally out;
                     const auto start = std::chrono::steady_clock::now();
-                    for (int t = 0; t < 400; ++t) index.evaluate(Time{t % 100 * 7}, out);
+                    for (int t = 0; t < 600; ++t) index.evaluate(Time{t % 100 * 7}, out);
                     const auto elapsed = std::chrono::steady_clock::now() - start;
-                    check(out.sets == 40000, "the unrelated sequence took part");
+                    check(out.sets == 60000, "the unrelated sequence took part");
                     return elapsed;
                 }
             };
@@ -1391,6 +1392,46 @@ int main() {
             Setup small(1000), large(8000);
             check(cost_ratio([&] { return small.run(); }, [&] { return large.run(); }) < 3,
                     "a key edit rebuilds more than its clip");
+        }},
+        {"creating_and_removing_keys_costs_their_clip", [] {
+            // A key and a channel with eight keys, each created and removed, among n and 8n clips: a bound of 3. Only
+            // the evaluations after the edits, which bring the index up to date, are timed.
+            struct Setup {
+                Document document;
+                AnimationIndex index;
+                explicit Setup(int clips) : document(many_clips(clips)), index(document, "sequence-1") {}
+                Seconds run() {
+                    Tally out;
+                    Seconds elapsed{};
+                    const auto refresh = [&] {
+                        const auto start = std::chrono::steady_clock::now();
+                        index.evaluate(Time{0}, out);
+                        elapsed += std::chrono::steady_clock::now() - start;
+                    };
+                    Change channel;
+                    channel.create_child("clip-0", "extra-channel", channel_type,
+                            channel_of("cube-1", "translation.x"));
+                    for (int k = 0; k < 8; ++k)
+                        channel.create_child("extra-channel", "extra-key-" + std::to_string(k), key_type,
+                                key_at(k * 10, 60 + k));
+                    for (int i = 0; i < 250; ++i) {
+                        // At time 0 the later of two keys, and the later of two channels, wins.
+                        document.apply(Change().create_child("channel-0", "extra-key", key_type, key_at(0, 50)));
+                        refresh();
+                        document.apply(Change().remove("extra-key"));
+                        refresh();
+                        document.apply(channel);
+                        refresh();
+                        document.apply(Change().remove("extra-channel"));
+                        refresh();
+                    }
+                    check(out.sets == 1000 && out.sum == 250 * 110, "the edits were not seen");
+                    return elapsed;
+                }
+            };
+            Setup small(1000), large(8000);
+            check(cost_ratio([&] { return small.run(); }, [&] { return large.run(); }) < 3,
+                    "creating or removing a key rebuilds more than its clip");
         }},
     });
 }
