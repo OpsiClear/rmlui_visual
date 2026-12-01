@@ -1,6 +1,7 @@
 #include <rmlui_visual/animation.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -49,6 +50,47 @@ Wide divide(Wide dividend, std::uint64_t divisor, std::uint64_t& remainder) {
 
 double to_double(Wide value) {
     return double(value.high) * 18446744073709551616.0 + double(value.low);
+}
+
+// An unsigned 192-bit number, low limb first, for a 53-bit frame times the flicks of a second times a denominator.
+using Long = std::array<std::uint64_t, 3>;
+
+Long multiply(Wide a, std::uint64_t b) {
+    const auto low = multiply(a.low, b), high = multiply(a.high, b);
+    const auto middle = low.high + high.low;
+    // The caller's operands keep the product within 192 bits.
+    return {low.low, middle, high.high + (middle < low.high ? 1 : 0)};
+}
+
+bool bit(const Long& value, std::size_t index) {
+    return index < 192 && (value[index / 64] >> (index % 64)) & 1;
+}
+
+Long shifted_left(const Long& value, std::size_t bits) {
+    Long result{};
+    for (std::size_t i = 0; i + bits < 192; ++i)
+        if (bit(value, i)) result[(i + bits) / 64] |= std::uint64_t(1) << ((i + bits) % 64);
+    return result;
+}
+
+Long shifted_right(const Long& value, std::size_t bits) {
+    Long result{};
+    for (std::size_t i = bits; i < 192; ++i)
+        if (bit(value, i)) result[(i - bits) / 64] |= std::uint64_t(1) << ((i - bits) % 64);
+    return result;
+}
+
+// Long division by a divisor below 2^63, so the remainder never needs a carry.
+Long divide(const Long& dividend, std::uint64_t divisor, std::uint64_t& remainder) {
+    Long quotient{};
+    remainder = 0;
+    for (std::size_t index = 192; index-- > 0;) {
+        remainder = (remainder << 1) | (bit(dividend, index) ? 1 : 0);
+        if (remainder < divisor) continue;
+        remainder -= divisor;
+        quotient[index / 64] |= std::uint64_t(1) << (index % 64);
+    }
+    return quotient;
 }
 
 // |time| * numerator / (flicks_per_second * denominator) in exact integers: the frames are
@@ -443,6 +485,39 @@ std::optional<std::int64_t> frame_floor(Time time, FrameRate rate) {
     if (whole > largest + (between ? 0 : 1)) return {};
     const auto frames = whole + (between ? 1 : 0);
     return frames > largest ? std::numeric_limits<std::int64_t>::min() : -std::int64_t(frames);
+}
+
+std::optional<Time> time_at(double frame, FrameRate rate) {
+    if (!std::isfinite(frame) || rate.numerator <= 0 || rate.denominator <= 0) return {};
+    // An estimate first, with room for its rounding, so a frame whose time lies far beyond the limit stops here. The
+    // exact product below then fits 192 bits: below 2^146 for a frame under 2^53, and below 2^54 times the numerator
+    // for a larger one.
+    const auto per_frame = double(flicks_per_second) * double(rate.denominator) / double(rate.numerator);
+    if (!(std::abs(frame) * per_frame <= 2 * double(time_limit))) return {};
+    // |frame| = mantissa * 2^exponent exactly, so |frame| * flicks_per_second * denominator / numerator is the integer
+    // product over numerator * 2^-exponent.
+    int exponent = 0;
+    const auto mantissa = std::uint64_t(std::ldexp(std::frexp(std::abs(frame), &exponent), 53));
+    exponent -= 53;
+    auto product = multiply(multiply(mantissa, std::uint64_t(flicks_per_second)), std::uint64_t(rate.denominator));
+    std::size_t below = 0;
+    if (exponent > 0)
+        product = shifted_left(product, std::size_t(exponent));
+    else
+        below = std::size_t(-exponent);
+    // The quotient and remainder of the product over 2^below, then over the numerator.
+    const auto halfway_bit = below > 0 && bit(product, below - 1);
+    std::uint64_t remainder = 0;
+    const auto numerator = std::uint64_t(rate.numerator);
+    const auto quotient = divide(shifted_right(product, below), numerator, remainder);
+    // The fraction left is (remainder * 2^below + lower bits) / (numerator * 2^below), so it reaches one half when
+    // 2 * remainder >= numerator, or when 2 * remainder + 1 == numerator and the lower bits reach half of 2^below.
+    const bool up = 2 * remainder >= numerator || (2 * remainder + 1 == numerator && halfway_bit);
+    if (quotient[1] != 0 || quotient[2] != 0 || quotient[0] > std::uint64_t(time_limit)) return {};
+    const auto flicks = std::int64_t(quotient[0]) + (up ? 1 : 0);
+    const Time time{frame < 0 ? -flicks : flicks};
+    if (!within_time_limit(time)) return {};
+    return time;
 }
 
 std::optional<Interpolation> parse_interpolation(std::string_view name) {

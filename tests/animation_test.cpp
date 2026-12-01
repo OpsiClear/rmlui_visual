@@ -550,9 +550,107 @@ Transform at_x(double x) {
     return transform;
 }
 
+// The time of a frame at 24 fps.
+Time frame(std::int64_t number) {
+    return *frame_time(number, {24, 1});
+}
+
+std::string first_sequence(const Document& document) {
+    for (const auto& root : document.roots())
+        if (document.type(root) == sequence_type) return root;
+    return {};
+}
+
 std::string name(const Document& document, std::string_view id) {
     const auto* value = document.contains(id) ? document.get(id, "name") : nullptr;
     return value && std::holds_alternative<std::string>(*value) ? std::get<std::string>(*value) : std::string();
+}
+
+// The same type, and every component equal, which for finite numbers means the same bits but for the sign of a zero,
+// as Document::apply compares them. A value without components compares whole.
+bool same_value(const DocumentValue& value, const DocumentValue& expected) {
+    if (value.index() != expected.index()) return false;
+    const auto names = components(value);
+    if (names.empty()) return value == expected;
+    for (const auto& component : names)
+        if (*component_value(value, component) != *component_value(expected, component)) return false;
+    return true;
+}
+
+// The value the index shows, which must be a transform.
+Transform shown(const AnimationIndex& index, Time time, std::string_view id = "cube-1") {
+    return std::get<Transform>(*index.value(time, id, "transform"));
+}
+
+// cube-1 with a stored transform at the origin, its translation.x keyed through key_property() at frame 0 (0) and at
+// frame 48 (4), in a clip of 240 frames from 0.
+Document keyed_cube() {
+    Document document;
+    document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}}));
+    key(document, {"cube-1", "transform", {"translation.x"}, Transform{}, frame(0)});
+    key(document, {"cube-1", "transform", {"translation.x"}, at_x(4), frame(48)});
+    return document;
+}
+
+template <typename Value>
+Value stored_or(const Document& document, std::string_view id, std::string_view property, Value fallback) {
+    const auto* value = document.get(id, property);
+    return value && std::holds_alternative<Value>(*value) ? std::get<Value>(*value) : fallback;
+}
+
+// The reference that animates() is held to: a channel of the component of the stored value, with a key whose time
+// lies within the limit and whose numbers are finite, in a clip of a valid window, on an unmuted animation track of
+// the sequence.
+bool animated_in(const Document& document, const std::string& sequence, std::string_view object,
+        std::string_view property, std::string_view component) {
+    const auto* stored = document.get(object, property);
+    if (!stored || !component_value(*stored, component) || !document.contains(sequence) ||
+            document.type(sequence) != sequence_type)
+        return false;
+    const auto finite = [&](const std::string& id, const char* name) {
+        return std::isfinite(stored_or(document, id, name, 0.0));
+    };
+    for (const auto& track : children_of_type(document, sequence, track_type)) {
+        if (stored_or(document, track, kind_property, std::string(animation_track_kind)) != animation_track_kind ||
+                stored_or(document, track, mute_property, false))
+            continue;
+        for (const auto& clip : children_of_type(document, track, clip_type)) {
+            const auto* start = document.get(clip, start_property);
+            const auto* duration = document.get(clip, duration_property);
+            if (!start || !duration || !std::holds_alternative<Time>(*start) ||
+                    !std::holds_alternative<Time>(*duration))
+                continue;
+            const auto from = std::get<Time>(*start), length = std::get<Time>(*duration);
+            if (!within_time_limit(from) || !within_time_limit(length) || length.flicks <= 0 ||
+                    !within_time_limit(stored_or(document, clip, offset_property, Time{})) ||
+                    !within_time_limit(from + length))
+                continue;
+            for (const auto& channel : children_of_type(document, clip, channel_type)) {
+                if (stored_or(document, channel, target_property, Ref{}).id != object ||
+                        stored_or(document, channel, channel_property_property, std::string()) != property ||
+                        stored_or(document, channel, component_property, std::string()) != component)
+                    continue;
+                for (const auto& key : children_of_type(document, channel, key_type)) {
+                    const auto* time = document.get(key, time_property);
+                    const auto* value = document.get(key, value_property);
+                    if (time && std::holds_alternative<Time>(*time) && within_time_limit(std::get<Time>(*time)) &&
+                            value && std::holds_alternative<double>(*value) &&
+                            std::isfinite(std::get<double>(*value)) && finite(key, left_value_property) &&
+                            finite(key, right_value_property))
+                        return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// Whether the change sets a window property of a clip that the document holds, which is how a clip grows.
+bool grows_a_clip(const Document& document, const Change& change) {
+    for (const auto& edit : change.edits())
+        if (edit.kind == Change::Kind::Set && document.contains(edit.id) && document.type(edit.id) == clip_type)
+            return true;
+    return false;
 }
 
 }
@@ -1202,15 +1300,38 @@ int main() {
             document.apply(Change().create("cube-2", "cube", {{"transform", Transform{}}, {"label", std::string("a")}})
                     .create_child("sequence-1", "track-2", track_type, {{mute_property, false}}));
             AnimationIndex live(document, "sequence-1");
+            int animated = 0;
             for (int i = 0; i < 900; ++i) {
                 apply_random_edit(document, edits);
                 AnimationIndex fresh(document, "sequence-1");
-                for (const std::int64_t t : {-10, 0, 37, 100, 999})
-                    check(sample(live, t) == sample(fresh, t), "the incremental index diverged");
+                for (const std::int64_t t : {-10, 0, 37, 100, 999}) {
+                    const auto evaluated = sample(live, t);
+                    check(evaluated == sample(fresh, t), "the incremental index diverged");
+                    // value() lays over the stored value what evaluate() sets for the pair, or nothing.
+                    for (const auto* object : {"cube-1", "cube-2"})
+                        for (const auto* property : {"transform", "label", "missing"}) {
+                            const DocumentValue* expected = document.get(object, property);
+                            for (const auto& recorded : evaluated)
+                                if (recorded.object == object && recorded.property == property)
+                                    expected = &recorded.value;
+                            const auto value = live.value(Time{t}, object, property);
+                            check(bool(value) == bool(expected) && (!value || same_value(*value, *expected)),
+                                    "value() differs from evaluate()");
+                        }
+                }
                 for (const auto* component : {"translation.x", "translation.y", ""})
                     check(live.state(Time{37}, "cube-1", "transform", component) ==
                             fresh.state(Time{37}, "cube-1", "transform", component), "the states diverged");
+                for (const auto* object : {"cube-1", "cube-2"})
+                    for (const auto* component : random_addresses) {
+                        const bool expected = animated_in(document, "sequence-1", object, "transform", component);
+                        check(live.animates(object, "transform", component) == expected &&
+                                fresh.animates(object, "transform", component) == expected,
+                                "animates() differs from the document");
+                        animated += expected;
+                    }
             }
+            check(animated > 400 && animated < 8600, "too few components were animated, or too few were not");
             for (int kind = 0; kind < RandomEdits::kinds; ++kind)
                 check(edits.applied[kind] >= 10, "an edit kind was too rare to count");
         }},
@@ -1947,6 +2068,373 @@ int main() {
             std::sort(ids.begin(), ids.end());
             check(std::adjacent_find(ids.begin(), ids.end()) == ids.end(), "two objects share an ID");
         }},
+        {"time_at_rounds_to_the_nearest_flick", [] {
+            check(time_at(24, {24, 1}) == Time{flicks_per_second} &&
+                    time_at(-1, {24, 1}) == Time{-flicks_per_second / 24}, "whole frames");
+            check(*time_at(0.5, {30000, 1001}) == Time{11'771'760}, "an inexact half frame did not round");
+            check(!time_at(std::nan(""), {24, 1}) && !time_at(1, {0, 1}) && !time_at(1e20, {24, 1}), "invalid input");
+            const auto infinite = std::numeric_limits<double>::infinity();
+            check(!time_at(infinite, {24, 1}) && !time_at(-infinite, {24, 1}) && !time_at(1, {24, 0}) &&
+                    !time_at(1, {-24, 1}) && !time_at(1, {24, -1}), "more invalid input");
+            // Every whole frame of a common rate gives frame_time(), up to the limit and not past it.
+            for (std::size_t i = 0; i < common_rates.size(); ++i) {
+                const auto rate = common_rates[i];
+                for (const auto number : sample_frames(rate, common_frame_flicks[i]))
+                    check(time_at(double(number), rate) == frame_time(number, rate), "a whole frame");
+                const auto last = time_limit / common_frame_flicks[i];
+                check(!time_at(double(last + 1), rate) && !time_at(-double(last + 1), rate), "past the limit");
+            }
+            // 11 fps: 64,145,454.5... flicks per frame.
+            check(time_at(1, {11, 1}) == Time{64'145'455} && time_at(2, {11, 1}) == Time{128'290'909} &&
+                    time_at(-1, {11, 1}) == Time{-64'145'455}, "an inexact rate");
+            // Half a flick per frame: halves round away from zero.
+            const FrameRate halves{2 * flicks_per_second, 1};
+            check(time_at(1, halves) == Time{1} && time_at(3, halves) == Time{2} && time_at(-1, halves) == Time{-1} &&
+                    time_at(-3, halves) == Time{-2} && time_at(2, halves) == Time{1}, "ties");
+            // One flick per frame reaches the limit exactly.
+            const FrameRate flicks{flicks_per_second, 1};
+            const auto limit = double(time_limit);
+            check(time_at(limit, flicks) == Time{time_limit} && time_at(-limit, flicks) == Time{-time_limit} &&
+                    !time_at(limit + 1, flicks) && !time_at(-limit - 1, flicks), "the limit");
+            check(time_at(2 * limit, halves) == Time{time_limit} && !time_at(2 * limit + 2, halves) &&
+                    time_at(2 * limit - 1, halves) == Time{time_limit}, "the limit at half a flick per frame");
+            // Products far beyond 64 bits stay exact.
+            const FrameRate slowest{1, int64_max}, fastest{int64_max, 1};
+            check(time_at(std::ldexp(1.0, -60), slowest) == Time{8 * flicks_per_second}, "a huge frame length");
+            check(!time_at(1, slowest) && !time_at(std::ldexp(1.0, -20), slowest), "a huge frame length's limit");
+            check(time_at(std::ldexp(1.0, 40), fastest) == Time{84} && time_at(1e6, fastest) == Time{0},
+                    "a tiny frame length");
+            check(time_at(1, {int64_max, int64_max}) == Time{flicks_per_second} &&
+                    time_at(-2.5, {int64_max, int64_max}) == Time{-flicks_per_second * 5 / 2}, "large equal parts");
+            check(time_at(0.1, {1, 1}) == Time{70'560'000}, "a tenth of a second");
+            // Zeros and the smallest numbers.
+            const auto tiny = std::numeric_limits<double>::denorm_min();
+            check(time_at(0, {24, 1}) == Time{0} && time_at(-0.0, {24, 1}) == Time{0} &&
+                    time_at(tiny, {24, 1}) == Time{0} && time_at(-tiny, slowest) == Time{0}, "zeros");
+        }},
+        {"time_at_stays_exact_where_doubles_round", [] {
+            // At 11 fps a frame lasts 64,145,454 and 6/11 flicks, which no double holds, so near the limit a product of
+            // doubles misses the nearest flick. The expected times are exact integer quotients, rounded half up.
+            const FrameRate eleven{11, 1};
+            const auto last = time_limit * 11 / flicks_per_second;
+            for (auto number = last - 20000; number < last; ++number) {
+                const auto whole = (2 * number * flicks_per_second + 11) / 22;
+                const auto half = ((2 * number + 1) * flicks_per_second + 11) / 22;
+                check(time_at(double(number), eleven) == Time{whole} &&
+                        time_at(-double(number), eleven) == Time{-whole}, "a whole frame missed its flick");
+                check(time_at(double(number) + 0.5, eleven) == Time{half} &&
+                        time_at(-double(number) - 0.5, eleven) == Time{-half}, "a half frame missed its flick");
+            }
+            check(time_at(double(last), eleven) && !time_at(double(last + 1), eleven), "the last frame");
+        }},
+        {"value_and_animates_read_one_sequence", [] {
+            Document document;
+            Transform stored;
+            stored.translation = {1, 2, 3};
+            // A muted track, a video track, a key beyond the limit, and another sequence: none animates cube-1.
+            document.apply(Change().create("cube-1", "cube", {{"transform", stored}, {"name", std::string("A")}})
+                    .create("sequence-1", sequence_type)
+                    .create_child("sequence-1", "track-m", track_type, {{mute_property, true}})
+                    .create_child("track-m", "clip-m", clip_type, clip_at(0, 1000))
+                    .create_child("clip-m", "channel-m", channel_type, channel_of("cube-1", "translation.y"))
+                    .create_child("channel-m", "key-m", key_type, key_at(0, 9))
+                    .create_child("sequence-1", "track-v", track_type, {{kind_property, std::string("video")}})
+                    .create_child("track-v", "clip-v", clip_type, clip_at(0, 1000))
+                    .create_child("clip-v", "channel-v", channel_type, channel_of("cube-1", "scale.x"))
+                    .create_child("channel-v", "key-v", key_type, key_at(0, 9))
+                    .create_child("sequence-1", "track-1", track_type)
+                    .create_child("track-1", "clip-1", clip_type, clip_at(0, 1000))
+                    .create_child("clip-1", "channel-u", channel_type, channel_of("cube-1", "rotation_degrees.x"))
+                    .create_child("channel-u", "key-u", key_type, key_at(time_limit + 1, 9))
+                    .create_child("clip-1", "channel-w", channel_type, channel_of("cube-1", "w"))
+                    .create_child("channel-w", "key-w", key_type, key_at(0, 9))
+                    .create("sequence-2", sequence_type)
+                    .create_child("sequence-2", "track-2", track_type)
+                    .create_child("track-2", "clip-2", clip_type, clip_at(0, 1000))
+                    .create_child("clip-2", "channel-2", channel_type, channel_of("cube-1", "translation.z"))
+                    .create_child("channel-2", "key-2", key_type, key_at(0, 9)));
+            AnimationIndex index(document, "sequence-1");
+            check(!index.animates("cube-1", "transform", "translation.y"), "a muted channel animates");
+            for (const auto* component : {"scale.x", "rotation_degrees.x", "translation.z", "translation.x", "w", ""})
+                check(!index.animates("cube-1", "transform", component), "a channel that writes nothing animates");
+            check(*index.value(Time{0}, "cube-1", "transform") == *document.get("cube-1", "transform"), "value");
+            check(!index.value(Time{0}, "cube-1", "missing"), "a missing property has a value");
+            check(!index.value(Time{0}, "gone", "transform") && !index.animates("gone", "transform", "translation.x"),
+                    "an unknown object");
+            check(*index.value(Time{0}, "cube-1", "name") == DocumentValue(std::string("A")), "a text property");
+            // A key the index reads animates its component at every time, though its clip holds only some.
+            document.apply(Change().create_child("channel-u", "key-r", key_type, key_at(500, 7)));
+            check(index.animates("cube-1", "transform", "rotation_degrees.x") &&
+                    !index.animates("cube-1", "transform", "rotation_degrees.y"), "a readable key");
+            check(shown(index, Time{10}).rotation_degrees.x == 7 && shown(index, Time{1000}) == stored &&
+                    shown(index, Time{-1}) == stored && shown(index, Time{int64_max}) == stored, "the clip's window");
+            document.apply(Change().set("track-m", mute_property, false));
+            check(index.animates("cube-1", "transform", "translation.y") && shown(index, Time{0}).translation.y == 9,
+                    "unmuting");
+            // evaluate()'s winners: a later track over an earlier one, and a later sibling within a clip.
+            document.apply(Change().create_child("clip-1", "channel-y", channel_type, channel_of("cube-1",
+                    "translation.y")).create_child("channel-y", "key-y", key_type, key_at(0, 4))
+                    .create_child("clip-1", "channel-s1", channel_type, channel_of("cube-1", "scale.y"))
+                    .create_child("channel-s1", "key-s1", key_type, key_at(0, 2))
+                    .create_child("clip-1", "channel-s2", channel_type, channel_of("cube-1", "scale.y"))
+                    .create_child("channel-s2", "key-s2", key_type, key_at(0, 3)));
+            Recorder out;
+            index.evaluate(Time{10}, out);
+            check(shown(index, Time{10}).translation.y == 4 && shown(index, Time{10}).scale.y == 3 &&
+                    *index.value(Time{10}, "cube-1", "transform") == out.last("cube-1")->value, "the winners");
+            index.set_sequence("sequence-2");
+            check(index.animates("cube-1", "transform", "translation.z") &&
+                    !index.animates("cube-1", "transform", "translation.y") && shown(index, Time{0}).translation.z == 9,
+                    "another sequence");
+            index.set_sequence("");
+            check(!index.animates("cube-1", "transform", "translation.z") && shown(index, Time{0}) == stored,
+                    "no sequence");
+        }},
+        {"commit_keys_changed_animated_components_and_stores_the_rest", [] {
+            Document document;
+            document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}}));
+            document.apply(key_property(document, {"cube-1", "transform", {"translation.x"}, Transform{}, Time{0}})
+                    .change);
+            AnimationIndex index(document, document.roots().back());
+            const auto at48 = *frame_time(48, {24, 1});
+            Transform moved;
+            moved.translation = {4, 5, 0};
+            const Document before(document);
+            const auto edit = commit_value(document, index, {"cube-1", "transform", moved, at48});
+            check(edit.refusal.empty(), "refused");
+            const auto inverse = document.apply(edit.change);
+            const auto& stored = std::get<Transform>(*document.get("cube-1", "transform"));
+            check(stored.translation.y == 5 && stored.translation.x == 0, "y was not stored, or x was");
+            check(std::get<Transform>(*index.value(at48, "cube-1", "transform")).translation.x == 4, "x was not keyed");
+            check(shown(index, at48) == moved, "the whole value is not the committed one");
+            check(std::get<Transform>(*index.value(Time{0}, "cube-1", "transform")).translation.x == 0,
+                    "the first key moved");
+            check(of_type(document, key_type).size() == 2 && of_type(document, channel_type).size() == 1,
+                    "y was keyed, or x got a channel of its own");
+            document.apply(inverse);
+            check(std::get<Transform>(*document.get("cube-1", "transform")) == Transform{}, "the inverse is not exact");
+            check(same_document(document, before), "undo did not restore the document");
+        }},
+        {"commit_of_the_shown_value_changes_nothing", [] {
+            auto document = keyed_cube();
+            AnimationIndex index(document, first_sequence(document));
+            check(shown(index, frame(24)).translation.x == 2, "the shown value at frame 24");
+            // Between, on and beyond the keys, and outside the clip, where the stored value shows.
+            for (const std::int64_t number : {24, 0, 48, 100, 300, -10}) {
+                const auto at = frame(number);
+                check(commit_value(document, index, {"cube-1", "transform", *index.value(at, "cube-1", "transform"),
+                        at}).change.empty(), "an unchanged value changed the document");
+            }
+            // A change of one unanimated component writes only the stored value.
+            auto moved = shown(index, frame(24));
+            moved.scale.y = 3;
+            const auto edit = commit_value(document, index, {"cube-1", "transform", moved, frame(24)});
+            check(edit.change.edits().size() == 1 && edit.change.edits()[0].kind == Change::Kind::Set &&
+                    edit.change.edits()[0].id == "cube-1", "more than the stored value changed");
+            Transform expected;
+            expected.scale.y = 3;
+            check(std::get<Transform>(edit.change.edits()[0].value) == expected, "the stored write");
+        }},
+        {"commit_refuses_in_key_propertys_order", [] {
+            auto document = keyed_cube();
+            document.apply(Change().set("cube-1", "name", std::string("A")));
+            AnimationIndex index(document, first_sequence(document));
+            const auto refusal = [&](const Document& in, const AnimationIndex& by, const CommitRequest& request) {
+                const auto edit = commit_value(in, by, request);
+                check(edit.change.empty(), "a refusal came with a change");
+                return edit.refusal;
+            };
+            const auto refused = [&](const CommitRequest& request) { return refusal(document, index, request); };
+            check(refused({"gone", "transform", Transform{}, Time{0}}) == "The object does not exist.",
+                    "missing object");
+            check(refused({"cube-1", "name", std::string("B"), Time{0}}) == "The property cannot be animated.",
+                    "text");
+            check(refused({"cube-1", "missing", 1.0, Time{0}}) == "The property cannot be animated.", "missing");
+            check(refused({"cube-1", "transform", DocumentColor{}, Time{0}}) ==
+                    "The component does not fit the property.", "wrong type");
+            // scale.z is not animated, and is checked all the same.
+            Transform bad;
+            bad.scale.z = std::nan("");
+            check(refused({"cube-1", "transform", bad, Time{0}}) == "A value must be a finite number.", "NaN");
+            bad.scale.z = -std::numeric_limits<double>::infinity();
+            check(refused({"cube-1", "transform", bad, Time{0}}) == "A value must be a finite number.", "infinity");
+            const char* beyond = "A time must lie within about 74 days of zero.";
+            check(refused({"cube-1", "transform", Transform{}, Time{time_limit + 1}}) == beyond, "time");
+            check(refused({"cube-1", "transform", Transform{}, Time{-time_limit - 1}}) == beyond, "negative time");
+            check(refused({"cube-1", "transform", Transform{}, Time{int64_min}}) == beyond, "the smallest time");
+            // In order, each check before the next.
+            check(refused({"gone", "name", DocumentColor{}, Time{time_limit + 1}}) == "The object does not exist.",
+                    "first reason");
+            check(refused({"cube-1", "name", bad, Time{time_limit + 1}}) == "The property cannot be animated.",
+                    "second reason");
+            check(refused({"cube-1", "transform", DocumentColor{std::nan(""), 0, 0, 1}, Time{time_limit + 1}}) ==
+                    "The component does not fit the property.", "third reason");
+            check(refused({"cube-1", "transform", bad, Time{time_limit + 1}}) == "A value must be a finite number.",
+                    "fourth reason");
+            check(commit_value(document, index, {"cube-1", "transform", Transform{}, Time{time_limit}}).refusal
+                    .empty(), "the limit itself was refused");
+            // At the limit an unanimated change is stored, but no clip can grow to hold a key there.
+            Transform raised;
+            raised.translation.y = 1;
+            check(!commit_value(document, index, {"cube-1", "transform", raised, Time{time_limit}}).change.empty(),
+                    "a stored write at the limit");
+            check(refused({"cube-1", "transform", at_x(1), Time{time_limit}}) == beyond, "a clip that cannot grow");
+            // An index of a nested sequence animates, but key_property() keys only a root sequence.
+            Document nested;
+            nested.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}})
+                    .create_child("cube-1", "sequence-n", sequence_type)
+                    .create_child("sequence-n", "track-n", track_type)
+                    .create_child("track-n", "clip-n", clip_type, clip_at(0, 1000))
+                    .create_child("clip-n", "channel-n", channel_type, channel_of("cube-1", "translation.x"))
+                    .create_child("channel-n", "key-n", key_type, key_at(0, 1)));
+            AnimationIndex nested_index(nested, "sequence-n");
+            check(nested_index.animates("cube-1", "transform", "translation.x"), "the nested sequence");
+            check(refusal(nested, nested_index, {"cube-1", "transform", at_x(2), Time{10}}) ==
+                    "The sequence does not exist.", "a nested sequence");
+            raised.translation.x = 1;
+            check(!commit_value(nested, nested_index, {"cube-1", "transform", raised, Time{10}}).change.empty(),
+                    "an unanimated change beside a nested sequence");
+            bool threw = false;
+            try {
+                commit_value(nested, index, {"cube-1", "transform", raised, Time{10}});
+            } catch (const std::invalid_argument&) {
+                threw = true;
+            }
+            check(threw, "an index of another document was taken");
+        }},
+        {"commit_keys_what_a_grown_clip_would_change", [] {
+            Document document;
+            document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}})
+                    .create("cube-2", "cube", {{"transform", Transform{}}}));
+            Transform early;
+            early.translation = {1, 2, 3};
+            key(document, {"cube-1", "transform", {"translation.x", "translation.y", "translation.z",
+                    "rotation_degrees.x"}, early, frame(0)});
+            // cube-2's channel in the same clip may start writing where the clip grows; that is key_property()'s rule.
+            key(document, {"cube-2", "transform", {"translation.x"}, at_x(5), frame(0)});
+            auto index = std::make_shared<AnimationIndex>(document, first_sequence(document));
+            EvaluatedView view(document);
+            view.add_provider(animation_provider(index));
+            // Frame 300 lies past the clip's 240 frames, where the stored value shows.
+            const auto at = frame(300);
+            check(shown(*index, at) == Transform{}, "the stored value");
+            // Growing the clip to key x would let its y and z channels write 2 and 3 there; its rotation channel
+            // would write the stored 0, and scale is not animated.
+            auto request = at_x(9);
+            request.scale.y = 2;
+            const auto edit = commit_value(document, *index, {"cube-1", "transform", request, at});
+            check(edit.refusal.empty() && grows_a_clip(document, edit.change), "the clip did not grow");
+            const auto keys = of_type(document, key_type).size();
+            const Document before(document);
+            const auto inverse = document.apply(edit.change);
+            check(same_value(*index->value(at, "cube-1", "transform"), request), "the index shows another value");
+            view.set_time(at);
+            check(same_value(*view.get("cube-1", "transform"), request), "the view shows another value");
+            Transform scaled;
+            scaled.scale.y = 2;
+            check(of_type(document, key_type).size() == keys + 3, "x, y and z were not keyed alone");
+            check(*document.get("cube-1", "transform") == DocumentValue(scaled), "the stored write");
+            document.apply(inverse);
+            check(same_document(document, before), "undo did not restore the document");
+        }},
+        {"commit_keeps_the_bits_the_document_keeps", [] {
+            auto document = keyed_cube();
+            AnimationIndex index(document, first_sequence(document));
+            // Document::apply skips a Set of an equal value, so a zero of the other sign changes nothing.
+            auto request = shown(index, frame(0));
+            request.translation.x = -0.0;
+            request.translation.y = -0.0;
+            check(commit_value(document, index, {"cube-1", "transform", request, frame(0)}).change.empty(),
+                    "a zero of the other sign made a change that touches nothing");
+            // A new number keeps its bits, a negative zero included.
+            request.translation.x = 0.1 + 0.2;
+            request.translation.y = std::nextafter(1.0, 2.0);
+            request.scale.z = std::numeric_limits<double>::denorm_min();
+            document.apply(commit_value(document, index, {"cube-1", "transform", request, frame(0)}).change);
+            auto value = shown(index, frame(0));
+            check(same_bits(value.translation.x, 0.1 + 0.2) && same_bits(value.translation.y,
+                    std::nextafter(1.0, 2.0)) && same_bits(value.scale.z, request.scale.z), "the bits of new numbers");
+            request = shown(index, frame(48));
+            request.translation.x = -0.0;
+            document.apply(commit_value(document, index, {"cube-1", "transform", request, frame(48)}).change);
+            value = shown(index, frame(48));
+            check(same_bits(value.translation.x, -0.0), "a negative zero over another number");
+        }},
+        {"commit_value_round_trips_at_random", [] {
+            std::mt19937 random(1);
+            Document document;
+            document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}, {"color", DocumentColor{}},
+                    {"pivot", Vec3{}}, {"opacity", 1.0}}).create("cube-2", "cube", {{"transform", Transform{}}}));
+            key(document, {"cube-1", "transform", {"translation.x"}, Transform{}, Time{0}});
+            const auto sequence = first_sequence(document);
+            auto index = std::make_shared<AnimationIndex>(document, sequence);
+            EvaluatedView view(document);
+            view.add_provider(animation_provider(index));
+            const char* const properties[] = {"transform", "color", "pivot", "opacity"};
+            const auto initial = Document(document);
+            std::vector<Change> undo;
+            int keyed = 0, stored = 0, unchanged = 0, grown = 0, undone = 0;
+            const auto number = [&] { return double(int(random() % 2001) - 1000) / 8; };
+            for (int round = 0; round < 500; ++round) {
+                const std::string object = random() % 3 ? "cube-1" : "cube-2";
+                const std::string property = object == "cube-2" ? "transform" : properties[random() % 4];
+                // Now and then key a component, mute or unmute a track, or add a track with a clip of its own.
+                const auto tracks = of_type(document, track_type);
+                if (random() % 4 == 0) {
+                    auto value = *document.get(object, property);
+                    const auto names = components(value);
+                    const auto component = names[random() % names.size()];
+                    set_component(value, component, number());
+                    undo.push_back(document.apply(key_property(document, {object, property, {component}, value,
+                            frame(std::int64_t(random() % 400) - 80)}).change));
+                } else if (random() % 8 == 0) {
+                    const auto track = tracks[random() % tracks.size()];
+                    undo.push_back(document.apply(Change().set(track, mute_property,
+                            !std::get<bool>(*document.get(track, mute_property)))));
+                } else if (random() % 12 == 0) {
+                    const auto id = "extra-" + std::to_string(round);
+                    undo.push_back(document.apply(Change().create_child(sequence, id + "-track", track_type,
+                            {{mute_property, false}}).create_child(id + "-track", id + "-clip", clip_type,
+                            clip_at(frame(std::int64_t(random() % 300) - 50).flicks, frame(24).flicks))));
+                }
+                CommitRequest request{object, property, {}, frame(std::int64_t(random() % 500) - 100)};
+                view.set_time(request.time);
+                request.value = *view.get(object, property);
+                for (const auto& component : components(request.value))
+                    if (random() % 3 == 0) set_component(request.value, component, number());
+                const Document before(document);
+                const auto edit = commit_value(document, *index, request);
+                check(edit.refusal.empty(), "a valid commit was refused");
+                unchanged += edit.change.empty();
+                grown += grows_a_clip(document, edit.change);
+                for (const auto& change : edit.change.edits()) {
+                    keyed += change.kind == Change::Kind::Create && change.type == key_type;
+                    stored += change.kind == Change::Kind::Set && change.id == object;
+                }
+                undo.push_back(document.apply(edit.change));
+                check(same_value(*index->value(request.time, object, property), request.value),
+                        "the index does not show the committed value");
+                check(same_value(*view.get(object, property), request.value),
+                        "the view does not show the committed value");
+                check(commit_value(document, *index, request).change.empty(), "committing it again changed something");
+                AnimationIndex fresh(document, sequence);
+                check(sample(*index, request.time.flicks) == sample(fresh, request.time.flicks),
+                        "the index is not current after a commit");
+                if (random() % 4 == 0) {
+                    document.apply(undo.back());
+                    undo.pop_back();
+                    check(same_document(document, before), "undo did not restore the document");
+                    ++undone;
+                }
+            }
+            check(keyed > 100 && stored > 100 && unchanged > 20 && grown > 10 && undone > 50,
+                    "the rounds did too little");
+            while (!undo.empty()) {
+                document.apply(undo.back());
+                undo.pop_back();
+            }
+            check(same_document(document, initial), "undoing every round did not restore the document");
+        }},
         {"state_cost_follows_the_pairs_channels", [] {
             // The state of one pair asked in a clip of n and of 8n channels: a bound of 3.
             const auto run = [](ChannelClip& clip) {
@@ -1976,6 +2464,39 @@ int main() {
             };
             check(constant_cost([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }),
                     "keying walks every channel of the clip");
+        }},
+        {"value_and_animates_cost_the_pairs_channels", [] {
+            // The value of one pair, and whether a component animates, asked in a clip of n and of 8n channels: a
+            // bound of 3.
+            const auto run = [](ChannelClip& clip) {
+                double sum = 0;
+                int animated = 0;
+                const auto start = std::chrono::steady_clock::now();
+                for (int i = 0; i < 40000; ++i) {
+                    sum += shown(clip.index, Time{i % 2 * 100}, "cube-0").translation.x;
+                    animated += clip.index.animates("cube-0", "transform", "translation.x");
+                }
+                const auto elapsed = std::chrono::steady_clock::now() - start;
+                check(sum == 20000 && animated == 40000, "the values were not read");
+                return Seconds(elapsed);
+            };
+            check(constant_cost([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }),
+                    "a value walks every channel of the clip");
+        }},
+        {"commit_costs_the_objects_own_channels", [] {
+            // One object's commit among n and among 8n other animated channels in its clip: a bound of 3.
+            const auto run = [](ChannelClip& clip) {
+                std::size_t edits = 0;
+                const auto start = std::chrono::steady_clock::now();
+                for (int i = 0; i < 2000; ++i)
+                    edits += commit_value(clip.document, clip.index, {"cube-0", "transform", at_x(i + 1), Time{50}})
+                            .change.edits().size();
+                const auto elapsed = std::chrono::steady_clock::now() - start;
+                check(edits == 2000, "a commit was not built");
+                return Seconds(elapsed);
+            };
+            check(constant_cost([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }),
+                    "a commit walks every channel of the clip");
         }},
         {"steady_evaluation_does_not_allocate", [] {
             auto document = many_channels(50, 8);

@@ -59,6 +59,10 @@ double frame_at(Time time, FrameRate rate);
 // one flick before zero is frame -1. It holds for any int64 time and for inexact rates too. Nothing for a rate whose
 // parts are not both positive, or for a frame outside int64.
 std::optional<std::int64_t> frame_floor(Time time, FrameRate rate);
+// The time nearest to a fractional frame, rounded to the nearest flick: nothing for a frame that is not finite, a rate
+// whose parts are not both positive, or a time beyond time_limit. A whole frame of an exact rate gives frame_time().
+// The product is exact for any double and any int64 rate, and a time halfway between two flicks rounds away from zero.
+std::optional<Time> time_at(double frame, FrameRate rate);
 
 enum class Interpolation { Constant, Linear, Bezier };
 
@@ -97,6 +101,9 @@ std::optional<double> component_value(const DocumentValue& value, std::string_vi
 // False, leaving the value as it was, when the component does not fit the value's type. Other components never change.
 bool set_component(DocumentValue& value, std::string_view component, double number);
 
+struct AnimationEdit;
+struct CommitRequest;
+
 // Indexes one sequence of a document for evaluation. It subscribes to the document, which outlives it, and keeps
 // clip-sized parts current from each change; it rebuilds everything after a replace, or when it finds that the
 // document moved past what its listener saw.
@@ -121,6 +128,8 @@ class AnimationIndex {
     struct Impl;
     std::unique_ptr<Impl> impl_;
     friend EvaluationProvider animation_provider(std::shared_ptr<AnimationIndex> index);
+    friend AnimationEdit commit_value(const Document& document, const AnimationIndex& index,
+        const CommitRequest& request);
 
 public:
     AnimationIndex(const Document& document, std::string sequence);
@@ -150,6 +159,14 @@ public:
     // when any winning channel is keyed. It costs a search per unmuted track and the asked pair's own channels.
     PropertyState state(Time time, std::string_view object, std::string_view property,
         std::string_view component) const;
+    // The stored value with this index's channels at the time laid over it, as evaluate() would set it, or the stored
+    // value when no channel writes it. Nothing when the document does not store the property. Costs a search per
+    // unmuted track and the pair's channels.
+    std::optional<DocumentValue> value(Time time, std::string_view object, std::string_view property) const;
+    // Whether an unmuted animation track of the sequence holds a channel for the component with a key the index reads,
+    // at any time. False for a component that does not fit the stored value, which no channel can write. Costs the
+    // pair's animated components, not its channels.
+    bool animates(std::string_view object, std::string_view property, std::string_view component) const;
 };
 
 // The provider "animation", order 100, with the index's evaluation, state and revision. It has no commit or key
@@ -216,5 +233,26 @@ struct KeyRequest {
 // 6. "The sequence does not exist." The named sequence is not a root of type "sequence".
 // The change passes Document::apply, and the inverse it returns restores the document exactly.
 AnimationEdit key_property(const Document& document, const KeyRequest& request);
+
+struct CommitRequest {
+    std::string object, property;
+    DocumentValue value;   // the whole new value, of the stored type
+    Time time;             // sequence time
+};
+// Records an edit of a driven property at the time in one change: each component that the index animates and whose
+// number differs from the one value() shows is keyed through key_property() in the index's sequence; each other
+// component whose number differs from the stored one is written to the stored value, which keeps the stored numbers of
+// the keyed components. Equal numbers change nothing, so an unchanged value gives an empty change. Zeros of either sign
+// are equal, as they are to Document::apply, which skips a Set of an equal value.
+// - When keying grows a clip whose other channels would then write a component of the property at the time, that
+//   component is keyed too, at its requested number. Applying the change and evaluating at the time through the index
+//   gives exactly the requested numbers.
+// - It refuses with key_property()'s reasons, in its order, with an empty change: the time is checked before anything
+//   is built, and every component of the value must be finite, keyed or not. "The sequence does not exist." and the
+//   clip reach of reason 5 apply only when a component is keyed.
+// It throws std::invalid_argument when the index reads another document, and std::logic_error for an unreachable state,
+// as key_property() does. Its cost follows the object's channels; a change that grows a clip also costs a copy of the
+// document and an index of the copy.
+AnimationEdit commit_value(const Document& document, const AnimationIndex& index, const CommitRequest& request);
 
 }

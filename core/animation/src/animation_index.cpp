@@ -23,6 +23,8 @@ struct Channel {
     // The working-copy slot of the object and property.
     std::size_t pair = 0;
     std::vector<Key> keys;
+    // Whether it counts in its pair's animated components: it has a key and lies on an unmuted track.
+    bool animating = false;
 };
 
 struct Clip {
@@ -50,6 +52,8 @@ struct Track {
 struct Pair {
     std::string object, property;
     std::size_t users = 0;
+    // Each component with the number of its animating channels, so animates() needs no walk of the clips.
+    std::vector<std::pair<std::string, std::size_t>> animated;
 };
 
 template <typename Value>
@@ -90,6 +94,14 @@ std::optional<Key> read_key(const Document& document, const std::string& id) {
     key.right_value = typed_or(document, id, right_value_property, 0.0);
     if (!std::isfinite(key.value) || !std::isfinite(key.left_value) || !std::isfinite(key.right_value)) return {};
     return key;
+}
+
+// Whether the change sets a property of a clip the document holds, which is how key_property() grows one.
+bool grows_a_clip(const Document& document, const Change& change) {
+    for (const auto& edit : change.edits())
+        if (edit.kind == Change::Kind::Set && document.contains(edit.id) && document.type(edit.id) == clip_type)
+            return true;
+    return false;
 }
 
 }
@@ -167,8 +179,23 @@ struct AnimationIndex::Impl {
         return found->second;
     }
 
+    void count_animating(const Channel& channel, bool add) {
+        auto& animated = pairs[channel.pair].animated;
+        auto found = std::find_if(animated.begin(), animated.end(),
+                [&](const auto& entry) { return entry.first == channel.component; });
+        if (add) {
+            if (found == animated.end()) found = animated.insert(animated.end(), {channel.component, 0});
+            ++found->second;
+        } else if (--found->second == 0) {
+            animated.erase(found);
+        }
+    }
+
     void forget(Clip& clip) {
-        for (const auto& channel : clip.channels) release(channel.pair);
+        for (const auto& channel : clip.channels) {
+            if (channel.animating) count_animating(channel, false);
+            release(channel.pair);
+        }
         clip.channels.clear();
         clip.by_pair.clear();
         for (const auto& member : clip.members) {
@@ -198,6 +225,8 @@ struct AnimationIndex::Impl {
             std::stable_sort(channel.keys.begin(), channel.keys.end(),
                     [](const Key& a, const Key& b) { return a.time < b.time; });
             channel.pair = acquire(channel.object, channel.property);
+            channel.animating = !channel.keys.empty() && !tracks[clip.track].mute;
+            if (channel.animating) count_animating(channel, true);
             clip.by_pair.emplace_back(channel.pair, clip.channels.size());
             clip.channels.push_back(std::move(channel));
         }
@@ -440,6 +469,48 @@ struct AnimationIndex::Impl {
         for (const auto slot : touched) out.set(pairs[slot].object, pairs[slot].property, work[slot]);
     }
 
+    using Entry = std::vector<std::pair<std::size_t, std::size_t>>::const_iterator;
+
+    // The clip's channels of the pair, in sibling order.
+    static std::pair<Entry, Entry> channels_of(const Clip& clip, std::size_t pair) {
+        const auto& by_pair = clip.by_pair;
+        const auto first = std::lower_bound(by_pair.begin(), by_pair.end(), std::make_pair(pair, std::size_t(0)));
+        return {first, std::upper_bound(first, by_pair.end(),
+                std::make_pair(pair, std::numeric_limits<std::size_t>::max()))};
+    }
+
+    // Lays the pair's channels over the stored value in evaluate()'s order, so the last write of a component wins.
+    std::optional<DocumentValue> value(Time time, std::string_view object, std::string_view property) const {
+        const auto* stored = document.get(object, property);
+        if (!stored) return {};
+        DocumentValue result = *stored;
+        const auto pair = find_pair(object, property);
+        if (!pair) return result;
+        for (const auto& track : tracks) {
+            if (track.mute) continue;
+            const auto* clip = active(track, time);
+            if (!clip) continue;
+            const auto content = time - clip->start + clip->offset;
+            const auto [first, last] = channels_of(*clip, *pair);
+            for (auto entry = first; entry != last; ++entry) {
+                const auto& channel = clip->channels[entry->second];
+                const auto number = evaluate_keys(channel.keys, content);
+                if (number && std::isfinite(*number)) set_component(result, channel.component, *number);
+            }
+        }
+        return result;
+    }
+
+    bool animates(std::string_view object, std::string_view property, std::string_view component) const {
+        const auto pair = find_pair(object, property);
+        if (!pair) return false;
+        const auto& animated = pairs[*pair].animated;
+        if (std::none_of(animated.begin(), animated.end(), [&](const auto& entry) { return entry.first == component; }))
+            return false;
+        const auto* stored = document.get(object, property);
+        return stored && component_value(*stored, component);
+    }
+
     PropertyState state(Time time, std::string_view object, std::string_view property,
             std::string_view component) const {
         const auto pair = find_pair(object, property);
@@ -454,10 +525,7 @@ struct AnimationIndex::Impl {
             const auto* clip = active(*track, time);
             if (!clip) continue;
             const auto content = time - clip->start + clip->offset;
-            const auto& by_pair = clip->by_pair;
-            const auto first = std::lower_bound(by_pair.begin(), by_pair.end(), std::make_pair(*pair, std::size_t(0)));
-            auto entry = std::upper_bound(first, by_pair.end(),
-                    std::make_pair(*pair, std::numeric_limits<std::size_t>::max()));
+            auto [first, entry] = channels_of(*clip, *pair);
             while (entry != first) {
                 const auto* channel = &clip->channels[(--entry)->second];
                 if (!component.empty() && channel->component != component) continue;
@@ -507,6 +575,17 @@ PropertyState AnimationIndex::state(Time time, std::string_view object, std::str
     return impl_->state(time, object, property, component);
 }
 
+std::optional<DocumentValue> AnimationIndex::value(Time time, std::string_view object,
+        std::string_view property) const {
+    impl_->refresh();
+    return impl_->value(time, object, property);
+}
+
+bool AnimationIndex::animates(std::string_view object, std::string_view property, std::string_view component) const {
+    impl_->refresh();
+    return impl_->animates(object, property, component);
+}
+
 EvaluationProvider animation_provider(std::shared_ptr<AnimationIndex> index) {
     if (!index) throw std::invalid_argument("The animation provider needs an index");
     const auto* own = &index->impl_->document;
@@ -527,6 +606,61 @@ EvaluationProvider animation_provider(std::shared_ptr<AnimationIndex> index) {
     };
     provider.revision = [index] { return index->revision(); };
     return provider;
+}
+
+AnimationEdit commit_value(const Document& document, const AnimationIndex& index, const CommitRequest& request) {
+    if (&index.impl_->document != &document) throw std::invalid_argument("The animation index reads another document");
+    const auto refuse = [](const char* reason) { return AnimationEdit{Change(), reason}; };
+    const auto& object = request.object;
+    const auto& property = request.property;
+    if (!document.contains(object)) return refuse("The object does not exist.");
+    const auto* stored = property.empty() ? nullptr : document.get(object, property);
+    if (!stored || components(*stored).empty()) return refuse("The property cannot be animated.");
+    if (request.value.index() != stored->index()) return refuse("The component does not fit the property.");
+    const auto names = components(*stored);
+    for (const auto& name : names)
+        if (!std::isfinite(*component_value(request.value, name))) return refuse("A value must be a finite number.");
+    if (!within_time_limit(request.time)) return refuse("A time must lie within about 74 days of zero.");
+
+    const auto requested = [&](const std::string& name) { return *component_value(request.value, name); };
+    const auto shown = *index.value(request.time, object, property);
+    std::vector<std::string> keyed, written;
+    for (const auto& name : names)
+        if (index.animates(object, property, name)) {
+            if (requested(name) != *component_value(shown, name)) keyed.push_back(name);
+        } else if (requested(name) != *component_value(*stored, name)) {
+            written.push_back(name);
+        }
+    const auto build = [&](Change keys) {
+        if (written.empty()) return keys;
+        // The keyed components keep their stored numbers.
+        auto value = *stored;
+        for (const auto& name : written) set_component(value, name, requested(name));
+        keys.set(object, property, std::move(value));
+        return keys;
+    };
+    if (keyed.empty()) return {build(Change()), {}};
+    for (;;) {
+        auto edit = key_property(document, {object, property, keyed, request.value, request.time, index.sequence()});
+        if (!edit.refusal.empty()) return edit;
+        auto change = build(std::move(edit.change));
+        if (!grows_a_clip(document, change)) return {std::move(change), {}};
+        // A grown clip's other channels may write components that were not keyed, so the result is read from a copy
+        // and every component that would differ is keyed too.
+        Document after(document);
+        after.apply(change);
+        const auto result = *AnimationIndex(after, index.sequence()).value(request.time, object, property);
+        bool added = false;
+        for (const auto& name : names) {
+            if (*component_value(result, name) == requested(name)) continue;
+            if (std::find(keyed.begin(), keyed.end(), name) != keyed.end())
+                throw std::logic_error("A keyed component does not show its value: " + name);
+            keyed.push_back(name);
+            written.erase(std::remove(written.begin(), written.end(), name), written.end());
+            added = true;
+        }
+        if (!added) return {std::move(change), {}};
+    }
 }
 
 }
