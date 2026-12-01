@@ -355,6 +355,8 @@ struct HeaderMount {
     std::vector<ViewHeaderItem> menu;
     std::vector<Rml::Element*> buttons;
     std::vector<std::string> commands;
+    // The box that holds an editor strip's actions at its end, or null.
+    Rml::Element* actions_box = nullptr;
     Rect box;
     float maximum_height = 0;
     float measured_scale = 0;
@@ -368,10 +370,14 @@ struct HeaderMount {
         placed_scale = 0;
         std::string markup;
         std::optional<unsigned> row;
-        bool spacer = false;
+        bool spacer = false, actions = false;
+        const bool editor_strip = std::any_of(items.begin(), items.end(), [](const auto& item) {
+            return !item.editor_tab().empty();
+        });
         for (std::size_t idx = 0; idx < items.size(); ++idx) {
             const auto& item = items[idx];
             if (row != item.row) {
+                if (std::exchange(actions, false)) markup += "</div>";
                 if (row) markup += "</div>";
                 markup += "<div class=\"view-header-row\" role=\"group\">";
                 row = item.row;
@@ -380,6 +386,11 @@ struct HeaderMount {
             if (!spacer && !command_center && (item.is_menu() || item.is_command() || item.is_order_action())) {
                 markup += "<span class=\"view-header-spacer\" aria-hidden=\"true\" />";
                 spacer = true;
+            }
+            // An editor strip's actions share one box at its end, which carries the strip's line under them.
+            if (editor_strip && item.is_command() && !actions) {
+                markup += "<div class=\"editor-actions\">";
+                actions = true;
             }
             const auto id = escaped(view_mount_control_id(mount, item.id));
             if (item.is_title()) {
@@ -417,10 +428,9 @@ struct HeaderMount {
             markup += "<button id=\"" + id + "\"" + (classes.empty() ? std::string{} : " class=\"" + classes + "\"") +
                 ">" + label + "</button>";
         }
+        if (actions) markup += "</div>";
         if (row) markup += "</div>";
-        root->SetClass("editor-tabs", std::any_of(items.begin(), items.end(), [](const auto& item) {
-            return !item.editor_tab().empty();
-        }));
+        root->SetClass("editor-tabs", editor_strip);
         root->SetClass("stack-header", std::any_of(items.begin(), items.end(), [](const auto& item) {
             return item.stack_section();
         }));
@@ -429,6 +439,9 @@ struct HeaderMount {
             return item.is_menu() && !item.is_overflow();
         }));
         root->SetInnerRML(markup);
+        Rml::ElementList boxes;
+        root->GetElementsByClassName(boxes, "editor-actions");
+        actions_box = boxes.empty() ? nullptr : boxes.front();
         buttons.clear();
         buttons.reserve(items.size());
         for (const auto& item : items) buttons.push_back(root->GetElementById(view_mount_control_id(mount, item.id)));
@@ -497,7 +510,12 @@ struct HeaderMount {
         const float control = design_metric(*root, "--size-control") * scale;
         // A row's own padding, such as a title row's, narrows the room its items share.
         auto* first_row = root->GetFirstChild();
-        const float available = (first_row ? first_row : root)->GetBox().GetSize(Rml::BoxArea::Content).x;
+        float available = (first_row ? first_row : root)->GetBox().GetSize(Rml::BoxArea::Content).x;
+        // So does the padding of the box that holds an editor strip's actions.
+        if (actions_box) {
+            const auto& actions = actions_box->GetBox();
+            available -= actions.GetSize(Rml::BoxArea::Border).x - actions.GetSize(Rml::BoxArea::Content).x;
+        }
         const auto width = [&](std::size_t i) {
             auto* button = buttons[i];
             const auto& box = button->GetBox();
@@ -551,10 +569,12 @@ struct HeaderMount {
                 row.push_back({i, ideal, margin});
             }
             std::stable_sort(row.begin(), row.end(), [&](const auto& a, const auto& b) {
-                // The menu keeps its place first, then the selected view's tab, then the container's tab or title.
+                // The menu keeps its place first, then the selected view's tab, then the container's tab or title. An
+                // editor strip's actions stay with its overflow, so tabs move into the overflow first.
                 const auto rank = [&](auto i) {
                     const auto& item = items[i];
                     if (item.is_menu() || (item.is_order_action() && !item.glyph.empty())) return 0;
+                    if (item.is_command() && actions_box) return 0;
                     if (item.selected && item.container_tab().empty()) return 1;
                     return item.selected || item.is_title() ? 2 : 3;
                 };
@@ -600,6 +620,25 @@ struct HeaderMount {
         return changed;
     }
 };
+
+// The choices a header's overflow omits: its tabs that do not fit, the selected one checked, then its actions that do
+// not fit, each under its own ID so a choice dispatches like the button. A menu shows the change of group as a
+// separator.
+std::vector<CommandContribution> overflow_entries(const HeaderMount& header) {
+    std::vector<CommandContribution> entries;
+    for (const bool tabs : {true, false})
+        for (std::size_t i = 0; i < header.items.size(); ++i) {
+            const auto& item = header.items[i];
+            const bool tab = !item.editor_tab().empty() || !item.container_tab().empty() ||
+                (!item.view_tab().empty() && !item.stack_section());
+            if ((tabs ? !tab : !item.is_command()) || !header.buttons[i]->IsClassSet("overflowed")) continue;
+            CommandContribution entry{item.id, item.title, tabs ? "tabs" : "actions", {}, item.enabled};
+            entry.disabled_reason = item.disabled_reason;
+            entry.checked = tabs && item.selected;
+            entries.push_back(entry);
+        }
+    return entries;
+}
 
 struct BreadcrumbsMount {
     float placed_scale = 0, cached_height = 0;
@@ -1136,6 +1175,8 @@ struct Workbench::Impl final : Rml::EventListener {
     struct ViewMenu {
         std::string mount;
         std::uint64_t session = 0;
+        // The menu lists what the header's overflow omits, and its host keeps no state for it.
+        bool overflow = false;
     };
     std::optional<ViewMenu> view_menu;
 
@@ -1150,6 +1191,20 @@ struct Workbench::Impl final : Rml::EventListener {
         auto& header = headers.find(mount)->second;
         const bool owner = view_menu && view_menu->mount == mount;
         const bool live = owner && view_menu_live();
+        if (owner && view_menu->overflow) {
+            const auto more = std::find_if(header.items.begin(), header.items.end(),
+                [](const auto& item) { return item.is_overflow(); });
+            const auto box = more == header.items.end() ? Rect{} :
+                button_bounds(header.buttons[static_cast<std::size_t>(more - header.items.begin())]);
+            const auto entries = overflow_entries(header);
+            if (live && box.width > 0 && box.height > 0 && !entries.empty()) {
+                place_choices(entries, {0, 0, static_cast<float>(frame.width), static_cast<float>(frame.height)}, box);
+                return;
+            }
+            if (live) self.close_quick_pick();
+            view_menu.reset();
+            return;
+        }
         if (header.menu.empty()) {
             if (live) self.close_quick_pick();
             if (owner) view_menu.reset();
@@ -2948,14 +3003,33 @@ std::vector<std::string> Workbench::take_view_commands(std::string_view mount) {
     if (p.view_menu && p.view_menu->mount == mount && p.view_menu_live())
         if (auto result = p.quick_pick->take_result()) {
             close_quick_pick();
-            p.view_menu.reset();
+            const bool overflow = std::exchange(p.view_menu, std::nullopt)->overflow;
             const auto anchor = std::find_if(header.items.begin(), header.items.end(),
                 [](const auto& item) { return item.is_menu() && !item.is_overflow() && item.selected; });
             if (!result->dismissed()) header.commands.push_back(result->id);
-            else if (anchor != header.items.end()) header.commands.push_back(anchor->id);
-            header.menu_refused = true;
+            else if (!overflow && anchor != header.items.end()) header.commands.push_back(anchor->id);
+            if (!overflow) header.menu_refused = true;
         }
     return std::exchange(header.commands, {});
+}
+
+bool Workbench::open_view_header_overflow(std::string_view mount) {
+    auto& p = *impl_;
+    const auto at = p.headers.find(mount);
+    if (at == p.headers.end() || !at->second.visible || p.frame.blocked || quick_pick_open() || p.view_menu)
+        return false;
+    const auto& header = at->second;
+    const auto more = std::find_if(header.items.begin(), header.items.end(),
+        [](const auto& item) { return item.is_overflow(); });
+    if (more == header.items.end()) return false;
+    const auto box = p.button_bounds(header.buttons[static_cast<std::size_t>(more - header.items.begin())]);
+    const auto entries = overflow_entries(header);
+    if (box.width <= 0 || box.height <= 0 || entries.empty()) return false;
+    open_quick_pick({more->title, {}, QuickPickPresentation::Menu});
+    if (!quick_pick_open()) return false;
+    p.view_menu = Impl::ViewMenu{std::string(mount), p.picker_session, true};
+    p.place_choices(entries, {0, 0, static_cast<float>(p.frame.width), static_cast<float>(p.frame.height)}, box);
+    return true;
 }
 
 std::vector<EditorTabGesture> Workbench::take_editor_tab_gestures() {

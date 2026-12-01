@@ -144,6 +144,20 @@ on the others. Keep utility actions such as Settings at the bottom.
   The strip's overflow is `$(more_horiz)`. Hosts retain their document state
   and can validate a saved group snapshot with `restore()`. Notes
   demonstrates the same actions on two drafts with matching titles.
+- Pass the editor's actions to `editor_tab_header()` as `Command` items with
+  an icon glyph such as `$(add)` and a title. They follow the overflow at the
+  strip's end as 22 px icon buttons, 4 px apart, with the strip's line under
+  them. Narrowing the strip keeps the overflow first, then the actions, then
+  the selected tab, then the other tabs. When the overflow's command arrives,
+  call `open_view_header_overflow()`: its menu lists the tabs that do not
+  fit, with the selected one checked, and after a separator the actions that
+  do not fit, with their enabled state and disabled reason. A choice arrives
+  from `take_view_commands()` as the item's own ID, so dispatch an action when
+  it yields `view_header_id(ViewHeaderAction::Command, id)`, whether from its
+  button or the menu. Its accessible name is its title. Notes places
+  **New note** and **More tools** in every group's strip instead of a toolbar
+  row, and each acts on its own group. Its editor body starts directly below
+  the strip.
 - Mount `PreferencesEditor` when opening Settings or Keyboard Shortcuts.
   Supply the typed values and shortcut profiles, pass the host's physical
   chord to `record()`, and commit a successful edit through the host's normal
@@ -235,9 +249,10 @@ on the others. Keep utility actions such as Settings at the bottom.
   interaction carries the collection scope and action ID. Notes uses these
   controls for **Outline Checks**.
 - Pass an editor title and a localized overflow label to `place_toolbar()`
-  for a single row. `toolbar_overflow()` lists the commands that do not fit.
-  When `take_commands()` yields `toolbar_overflow_id`, present those same
-  commands with the application's normal availability and dispatch. A lower
+  for a single toolbar row outside the editor strips. `toolbar_overflow()`
+  lists the commands that do not fit. When `take_commands()` yields
+  `toolbar_overflow_id`, present those same commands with the application's
+  normal availability and dispatch. A lower
   `Control::overflow_priority` keeps a command visible sooner.
 - Send pointer events and Tab, Enter and Space through `input()`. Respect
   `keyboard_active()` when sharing those keys with host controls. Draw the
@@ -547,7 +562,9 @@ choices. Notes uses it to open a draft by ID.
 Compact view headers can include a `ViewHeaderAction::Overflow` button in the
 same row as their tabs. The workbench shows it when tabs are omitted and moves
 focus to it if a focused tab is hidden. The host handles the mounted overflow
-command and supplies the omitted choices with their original action IDs.
+command and supplies the omitted choices with their original action IDs, or
+calls `open_view_header_overflow()` to show the omitted tabs and actions in a
+menu whose choice returns through `take_view_commands()`.
 
 Open Quick Pick with `QuickPickPresentation::Menu` and use `place_view_menu()`
 with the triggering control's rectangle and the available viewport. It

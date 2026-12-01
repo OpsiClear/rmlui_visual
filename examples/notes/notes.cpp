@@ -40,6 +40,7 @@ constexpr auto extension_secondary = "notes.extensions.secondary";
 constexpr auto editor_mount = "notes.editor";
 constexpr auto checks_view = "notes.outline-checks";
 constexpr auto check_outlines = "notes.check-outlines";
+constexpr auto more_tools = "notes.more-tools";
 constexpr auto draft_index_id = "org.rmlui-visual.draft-index";
 constexpr auto draft_source_id = "notes.drafts";
 std::filesystem::path draft_index_binary;
@@ -59,6 +60,11 @@ std::string editor_body_mount(std::size_t group) {
 
 std::string draft_control(std::size_t group, std::string_view id, Action action = Action::View) {
     return view_mount_control_id(editor_header_mount(group), view_header_id(action, id));
+}
+
+// The mounted control of an editor action in a group's tab strip.
+std::string editor_action(std::string_view id, std::size_t group = 0) {
+    return view_mount_control_id(editor_header_mount(group), view_header_id(Action::Command, id));
 }
 
 void check(bool value, const char* reason) {
@@ -163,9 +169,7 @@ ViewLayout contributions() {
 }
 
 struct Notes {
-    enum class Picker {
-        Drafts, SeveralDrafts, DraftTabs, TabActions, Commands, ExtensionFile, RowActions, Toolbar, MenuBar
-    };
+    enum class Picker { Drafts, SeveralDrafts, TabActions, Commands, ExtensionFile, RowActions, Toolbar, MenuBar };
     struct Note {
         std::string id, title;
         std::vector<CollectionRow> outline;
@@ -277,7 +281,6 @@ struct Notes {
     std::string outline_filter, outline_draft;
     Picker picker = Picker::Drafts;
     std::optional<Picker> next_picker;
-    std::size_t draft_picker_group = 0;
     std::optional<std::pair<std::size_t, std::string>> tab_action;
     bool focus_draft_tab = false;
     std::string command_center_view;
@@ -504,7 +507,9 @@ struct Notes {
         extensions.set_editor_target("drafts", active_draft());
         controller.sync_context_keys(&workbench, focused_view(workbench),
             editors.active_groups().size(), !active_draft().empty(), frame.blocked);
-        workbench.update(frame, {{"New note"}});
+        workbench.update(frame, {});
+        // The editor's actions live in its tab strips, so the workbench toolbar stays hidden.
+        workbench.set_toolbar_visible(false);
         workbench.take_accessibility_requests();
         if (!workbench.quick_pick_open())
             if (const auto view = focused_view(workbench); !view.empty()) command_center_view = view;
@@ -534,6 +539,11 @@ struct Notes {
             workbench.place_rail(geometry.activity_bar.x, geometry.activity_bar.y, 0);
 
         editor_tools = actions.capture_actions(editor_title_actions, extensions.action_context(editor_action_view));
+        std::vector<ViewHeaderItem> editor_actions;
+        editor_actions.emplace_back(Action::Command, "notes.new", "New note", 1, false,
+            actions.status("notes.new").enabled).glyph = "$(add)";
+        if (!actions.present(editor_tools).empty())
+            editor_actions.emplace_back(Action::Command, more_tools, "More tools", 1).glyph = "$(more_horiz)";
         const auto editor_slot = geometry.editor;
         std::vector<SashDescriptor> editor_sashes;
         const auto group_rects = editors.layout_groups(editor_slot, frame.scale, &editor_sashes);
@@ -551,7 +561,7 @@ struct Notes {
             const auto hdr_mount = editor_header_mount(group_index);
             if (tabs.empty()) workbench.hide_view_header(hdr_mount);
             else tab_height = std::max(tab_height, workbench.place_view_header(
-                editor_tab_header(tabs, "More draft tabs", "Close Draft Tab", frame.blocked),
+                editor_tab_header(tabs, "More draft tabs", "Close Draft Tab", frame.blocked, editor_actions),
                 column.x, column.y, column.width, 0, hdr_mount, true));
         }
         for (std::size_t g = 0; g < max_mounted_groups; ++g) {
@@ -561,11 +571,9 @@ struct Notes {
                 workbench.hide_breadcrumbs(editor_body_mount(g));
             }
         }
-        const float toolbar = workbench.place_toolbar(editor_slot.x, editor_slot.y + tab_height, editor_slot.width,
-            active_draft().empty() ? "Notes" : "", "More tools", !actions.present(editor_tools).empty());
         for (const auto& [group_index, column] : group_rects) {
             const auto body_mount = editor_body_mount(group_index);
-            float top_offset = tab_height + toolbar;
+            float top_offset = tab_height;
             const auto* note = find_draft(editors.group(group_index).selected);
             if (show_breadcrumbs && note && column.width > 0 && column.height > top_offset + 22.f * frame.scale) {
                 std::vector<BreadcrumbItem> bc{{"workspace", "Notes"}, {"draft:" + note->id, note->title}};
@@ -714,9 +722,7 @@ struct Notes {
         switch (picker) {
         case Picker::Drafts:
         case Picker::SeveralDrafts:
-        case Picker::DraftTabs:
             for (const auto& note : notes) {
-                if (picker == Picker::DraftTabs && editors.location(note.id) != draft_picker_group) continue;
                 const bool available = note.id != active_draft();
                 items.push_back({note.id, note.title, {}, {}, available, {},
                     available ? "" : "This draft is already open."});
@@ -779,7 +785,6 @@ struct Notes {
         if (workbench.view_header_focused(command_center_mount)) return {WorkbenchRegion::CommandBar, {}};
         for (std::size_t g = 0; g < max_mounted_groups; ++g)
             if (workbench.view_header_focused(editor_header_mount(g))) return {WorkbenchRegion::EditorToolbar, editor_action_view};
-        if (workbench.toolbar_focused()) return {WorkbenchRegion::EditorToolbar, editor_action_view};
         for (std::size_t g = 0; g < max_mounted_groups; ++g)
             if (workbench.collection_focused(editor_body_mount(g))) return {WorkbenchRegion::Editor, editor_action_view};
         if (const auto view = controller.focused_stack_view(workbench); !view.empty())
@@ -798,7 +803,8 @@ struct Notes {
         if (!step || workbench.quick_pick_open()) return;
         cycle_workbench_focus(focus_location(workbench).first, step, [&](WorkbenchRegion region) {
             if (region == WorkbenchRegion::ActivityBar) return sidebar_mode && workbench.focus_section(Section::Activity);
-            if (region == WorkbenchRegion::EditorToolbar) return workbench.focus_section(Section::Toolbar);
+            if (region == WorkbenchRegion::EditorToolbar)
+                return workbench.focus_view_header(editor_header_mount(editors.focused()));
             if (region == WorkbenchRegion::Editor) return workbench.focus_collection(editor_body_mount(editors.focused()));
             if (region == WorkbenchRegion::StatusBar) return workbench.focus_status_bar();
             if (region == WorkbenchRegion::CommandBar) return workbench.focus_view_header(command_center_mount);
@@ -872,8 +878,18 @@ struct Notes {
             if (workbench.collection_focused(body_mount)) editors.focus(index);
             for (const auto& command : workbench.take_view_commands(hdr_mount)) {
                 if (command == view_header_id(Action::Overflow, {})) {
-                    draft_picker_group = index;
-                    next_picker = Picker::DraftTabs;
+                    workbench.open_view_header_overflow(hdr_mount);
+                    continue;
+                }
+                // A group's actions act on that group, so its draft becomes the editor target first.
+                if (command == view_header_id(Action::Command, more_tools)) {
+                    editors.focus(index);
+                    next_picker = Picker::Toolbar;
+                    continue;
+                }
+                if (command == view_header_id(Action::Command, "notes.new")) {
+                    editors.focus(index);
+                    actions.invoke("notes.new");
                     continue;
                 }
                 for (const auto& id : editors.group(index).tabs) {
@@ -929,7 +945,6 @@ struct Notes {
                 for (const auto& section : controller.stack_for(group).sections()) row_actions(section.view);
         }
         for (const auto& command : workbench.take_commands()) {
-            if (command == toolbar_overflow_id) { next_picker = Picker::Toolbar; continue; }
             if (actions.invoke(command)) continue;
             const auto view = activity.activate(command, extensions.activity_destinations());
             if (extensions.has_view(view)) moved_view_focus = view;
@@ -966,9 +981,6 @@ struct Notes {
                     for (const auto& id : picked->ids) editors.open_background(id);
                     open_draft(picked->ids.front());
                 }
-                break;
-            case Picker::DraftTabs:
-                if (editors.location(picked->id) == draft_picker_group) focus_draft_tab = editors.open(picked->id);
                 break;
             case Picker::TabActions:
                 if (tab_action) focus_draft_tab = apply_editor_tab_action(editors,tab_action->second,tab_action->first,picked->id);
@@ -1013,7 +1025,6 @@ struct Notes {
             case Picker::SeveralDrafts:
                 workbench.open_quick_pick({"Find drafts", "No matching drafts.", QuickPickPresentation::Picker, "Open Selected Drafts"});
                 break;
-            case Picker::DraftTabs: workbench.open_quick_pick({"Find open draft", "No matching drafts."}); break;
             case Picker::TabActions:
                 workbench.open_quick_pick({"Tab Actions", "No available tab actions.", QuickPickPresentation::Menu});
                 break;
@@ -1025,9 +1036,8 @@ struct Notes {
                 break;
             }
             case Picker::Toolbar:
-                picker_targets = editor_tools;
-                for (const auto& id : workbench.toolbar_overflow())
-                    if (auto action = actions.capture_action(id)) picker_targets.push_back(std::move(*action));
+                picker_targets = actions.capture_actions(editor_title_actions,
+                    extensions.action_context(editor_action_view));
                 workbench.open_quick_pick({"More tools", "No available tools."});
                 break;
             case Picker::ExtensionFile: break;
@@ -1162,50 +1172,93 @@ void verify_settings(Workbench& workbench, const std::filesystem::path& packages
     std::cout << "Independent Notes shared settings and shortcuts passed search, layers, reset, recording, conflicts, modal focus and restore\n";
 }
 
-void verify_toolbar_overflow(Workbench& workbench) {
+// The editor's actions end its tab strip, as VS Code's editor title actions do: 22 px icon buttons 4 px apart that stay
+// while narrowing drops tabs into the strip's overflow.
+void verify_editor_actions(Workbench& workbench) {
     Notes notes;
     notes.notes.front().title = "A";
-    // Narrow leaves less than the title's share plus one --size-control command.
-    const Frame wide{800, 600, 2}, narrow{84, 600, 2};
-    const auto present = [&](Frame frame) {
-        notes.present(workbench, frame);
-        const auto tabs = workbench.view_header_bounds(editor_headers[0]);
-        workbench.place_toolbar(0, tabs.y + tabs.height, static_cast<float>(frame.width),
-            "Camera checklist", "More tools");
+    notes.notes.push_back({"draft-2", "Lens", {}});
+    notes.notes.push_back({"draft-3", "Tripod", {}});
+    for (const auto* id : {"draft-2", "draft-3", "draft-1"}) notes.editors.open(id);
+    const Frame wide{1200, 600, 2}, narrow{400, 600, 2};
+    const auto add = editor_action("notes.new");
+    const auto overflow = draft_control(0, {}, Action::Overflow);
+    const auto inside = [](const Rect& box, const Rect& strip) {
+        return box.width > 0 && box.x >= strip.x && box.x + box.width <= strip.x + strip.width + .5f &&
+            box.y >= strip.y && box.y + box.height <= strip.y + strip.height + .5f;
     };
-    present(wide);
+    const auto press = [&](const Rect& box) {
+        Input pointer{box.x + box.width / 2, box.y + box.height / 2};
+        pointer.down = true;
+        workbench.input(pointer);
+        pointer.down = false;
+        pointer.up = true;
+        workbench.input(pointer);
+        notes.dispatch(workbench);
+    };
+    notes.present(workbench, wide);
     const auto strip = workbench.view_header_bounds(editor_headers[0]);
+    const auto button = workbench.bounds(add);
+    check(inside(button, strip), "New note lies outside the tab strip");
+    const auto last_close = workbench.bounds(draft_control(0, "draft-3", Action::EditorClose));
+    check(strip.height == 35 * wide.scale && button.width == 22 * wide.scale && button.height == 22 * wide.scale &&
+        button.x >= last_close.x + last_close.width &&
+        std::abs(strip.x + strip.width - button.x - button.width - 8 * wide.scale) <= .5f,
+        "New note is not a 22 px button 8 px from the end of the 35 px strip, after its tabs");
     const auto first_tab = workbench.bounds(draft_control(0, "draft-1", Action::View));
     const auto first_close = workbench.bounds(draft_control(0, "draft-1", Action::EditorClose));
-    check(strip.height == 35 * wide.scale, "The editor tab strip is not 35 high");
     check(first_tab.width > 0 && first_close.x + first_close.width - first_tab.x == 120 * wide.scale &&
         first_close.width == 28 * wide.scale, "A short editor tab is not 120 wide with a 28 wide close slot");
-    const auto full = workbench.bounds("notes.new");
-    check(full.width > 0 && workbench.bounds(toolbar_title_id).width > 0 && workbench.toolbar_overflow().empty(),
-        "A wide editor hid its title or toolbar command");
-    check(workbench.focus_control("notes.new"), "The toolbar could not focus a visible command");
-    present(narrow);
-    const auto more = workbench.bounds(toolbar_overflow_id);
-    check(more.width > 0 && more.x + more.width <= narrow.width + 1 && more.height <= full.height + 1 &&
-        workbench.bounds("notes.new").width == 0 &&
-        workbench.focused_control() == toolbar_overflow_id,
-        "A narrow editor clipped its toolbar or lost focus instead of opening the overflow route");
+    check(std::abs(workbench.collection_bounds(editor_mount).y - strip.y - strip.height) <= .5f,
+        "The editor body does not start directly below the tab strip");
+    const auto drafts = notes.notes.size();
+    press(button);
+    check(notes.notes.size() == drafts + 1, "Clicking New note in the tab strip did not create a draft");
+    notes.present(workbench, wide);
+    check(workbench.focus_control(add), "The tab strip could not focus New note");
     Input enter;
     enter.enter = true;
     workbench.input(enter);
     notes.dispatch(workbench);
+    check(notes.notes.size() == drafts + 2, "Enter on New note in the tab strip did not create a draft");
+
+    notes.present(workbench, narrow);
+    const auto narrow_strip = workbench.view_header_bounds(editor_headers[0]);
+    const auto narrow_button = workbench.bounds(add), more = workbench.bounds(overflow);
+    check(inside(narrow_button, narrow_strip) && narrow_button.width == 22 * narrow.scale &&
+        workbench.focused_control() == add, "Narrowing the editor hid New note or moved its focus");
+    check(workbench.bounds(draft_control(0, "draft-1")).width > 0 &&
+        workbench.bounds(draft_control(0, "draft-3")).width == 0 && inside(more, narrow_strip) &&
+        more.x + more.width <= narrow_button.x + .5f,
+        "Narrowing the editor did not drop its tabs into the overflow before the actions");
+    check(workbench.focus_control(overflow), "The tab overflow is not reachable by keyboard");
+    workbench.input(enter);
+    notes.dispatch(workbench);
     notes.place_picker(workbench, narrow);
-    check(workbench.quick_pick_open() && workbench.quick_pick_bounds("notes.new").height > 0,
-        "The overflow keyboard route lost the hidden command ID");
+    check(workbench.quick_pick_open() &&
+        workbench.quick_pick_bounds(view_header_id(Action::View, "draft-3")).height > 0 &&
+        workbench.quick_pick_bounds(view_header_id(Action::View, "draft-1")).height == 0,
+        "The tab overflow does not list the tabs that do not fit");
     workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
     notes.dispatch(workbench);
-    check(workbench.focused_control() == toolbar_overflow_id && workbench.reload() &&
-        workbench.focused_control() == toolbar_overflow_id,
-        "Closing or reloading the overflow lost toolbar focus");
-    present(wide);
-    check(workbench.bounds(toolbar_overflow_id).width == 0 && workbench.bounds("notes.new").width > 0,
-        "Expanding the editor did not restore its toolbar");
-    std::cout << "Independent Notes single-row toolbar/title and keyboard overflow passed at 200%\n";
+    check(workbench.focused_control() == overflow && workbench.reload() && workbench.focused_control() == overflow,
+        "Closing the tab overflow or reloading lost its focus");
+    notes.present(workbench, wide);
+    check(workbench.bounds(overflow).width == 0 && workbench.bounds(draft_control(0, "draft-3")).width > 0 &&
+        workbench.bounds(add).width > 0, "Widening the editor did not restore its tabs");
+
+    // Each group's actions act on that group, as VS Code's do: New note in the unfocused group focuses it first.
+    check(notes.editors.split_with_tab("draft-3", 0, SplitDirection::Right) && notes.editors.focus(0),
+        "Could not split the drafts into two groups");
+    notes.present(workbench, wide);
+    const auto second = workbench.bounds(editor_action("notes.new", 1));
+    check(second.width > 0, "The second group's strip has no New note");
+    const auto before_split_note = notes.notes.size();
+    press(second);
+    check(notes.editors.focused() == 1 && notes.notes.size() == before_split_note + 1,
+        "New note in the second group did not act on that group");
+    workbench.clear_focus();
+    std::cout << "Independent Notes editor actions ended the tab strip and outlasted its tabs at 200%\n";
 }
 
 void verify_menu_bar(Workbench& workbench) {
@@ -1390,7 +1443,7 @@ void verify_view_menu(Workbench& workbench) {
     tabs.emplace_back(Action::Overflow, std::string_view{}, "More views", 1).glyph = u8"\u2026";
     const auto control = [&](std::size_t at) { return view_mount_control_id(mount, tabs[at].id); };
     const auto place = [&](float width) { workbench.place_view_header(tabs, 790 - width, 492, width, 70, mount, true); };
-    workbench.update(Frame{800, 600, 2}, {{"New note"}});
+    workbench.update(Frame{800, 600, 2}, {});
     place(600);
     const auto selected = workbench.bounds(control(0));
     check(selected.width > 0 && workbench.bounds(control(2)).width == 0 && workbench.focus_control(control(1)),
@@ -1434,7 +1487,7 @@ void verify(Workbench& workbench, Notes& notes) {
     Frame frame{800,600};
     const auto present = [&] { notes.present(workbench, frame); };
     present();
-    check(workbench.focus_control("notes.new"), "The independent toolbar has no keyboard focus");
+    check(workbench.focus_control(editor_action("notes.new")), "New note in the editor strip has no keyboard focus");
     Input activate;
     activate.enter = true;
     workbench.input(activate);
@@ -1630,7 +1683,8 @@ void verify_quick_pick(Workbench& workbench, Notes& notes) {
     Frame frame{800, 600, 2};
     notes.present(workbench, frame);
     const auto open = [&](std::string_view action = "notes.find") {
-        check(workbench.focus_control("notes.new"), "The finder fixture could not focus the originating control");
+        check(workbench.focus_control(editor_action("notes.new")),
+            "The finder fixture could not focus the originating control");
         check(notes.actions.invoke(action), "The draft picker action could not be invoked");
         notes.dispatch(workbench);
         notes.place_picker(workbench, frame);
@@ -1673,7 +1727,8 @@ void verify_quick_pick(Workbench& workbench, Notes& notes) {
     notes.dispatch(workbench);
     check(notes.active_draft() == "test-draft-b" && notes.header.content_view() == "notes.outline",
         "Keyboard acceptance did not open the chosen draft ID");
-    check(workbench.keyboard_active() && workbench.focused_control() == "notes.new", "Accept did not restore Notes focus");
+    check(workbench.keyboard_active() && workbench.focused_control() == editor_action("notes.new"),
+        "Accept did not restore Notes focus");
     notes.present(workbench, frame);
     open();
     workbench.input_quick_pick({{}, U"\u00c9clairage"});
@@ -1708,7 +1763,7 @@ void verify_quick_pick(Workbench& workbench, Notes& notes) {
     open();
     key(QuickPickKey::Dismiss);
     notes.dispatch(workbench);
-    check(workbench.keyboard_active() && workbench.focused_control() == "notes.new" &&
+    check(workbench.keyboard_active() && workbench.focused_control() == editor_action("notes.new") &&
         notes.active_draft() == "test-draft-a", "Escape lost Notes focus or changed the draft");
 
     constexpr auto query = U"R\u00c9SUM\u00c9";
@@ -1724,7 +1779,8 @@ void verify_quick_pick(Workbench& workbench, Notes& notes) {
     key(QuickPickKey::Dismiss);
     notes.dispatch(workbench);
     check(!notes.editors.location("canonical-Z") && !notes.editors.location("canonical-z") &&
-        workbench.focused_control() == "notes.new", "Cancelling a multi-selection changed drafts or focus");
+        workbench.focused_control() == editor_action("notes.new"),
+        "Cancelling a multi-selection changed drafts or focus");
     open("notes.open-several");
     workbench.input_quick_pick({{}, query});
     click("canonical-Z");
@@ -1742,7 +1798,7 @@ void verify_quick_pick(Workbench& workbench, Notes& notes) {
         "The second filter did not hide the checked drafts");
     click({}, QuickPickPart::AcceptSelection);
     check(notes.active_draft() == "canonical-Z" && notes.editors.location("canonical-z") == notes.editors.focused() &&
-        !workbench.quick_pick_open() && workbench.focused_control() == "notes.new",
+        !workbench.quick_pick_open() && workbench.focused_control() == editor_action("notes.new"),
         "Accepting the multi-selection lost order, exact IDs, or originating focus");
     std::cout << "Independent Notes Quick Pick Unicode editing, disabled and empty rows, native draft IDs, keyboard, pointer and focus passed\n";
     std::cout << "Independent Notes multi-select preserved canonically equivalent draft labels and exact IDs across filters and cancellation\n";
@@ -2653,9 +2709,9 @@ void verify_contextual_commands(Workbench& workbench, const std::filesystem::pat
     check(notes.header.content_view() == "notes.outline" && notes.outline_draft == "draft-2",
         "The view action opened the wrong draft");
 
-    check(workbench.toolbar_overflow().empty() && workbench.bounds(toolbar_overflow_id).width > 0,
-        "The editor should expose contributed actions even when its tools fit");
-    enter(toolbar_overflow_id);
+    check(workbench.bounds(editor_action(more_tools)).width > 0,
+        "The editor strip should expose contributed actions through More tools");
+    enter(editor_action(more_tools));
     check(workbench.quick_pick_bounds(outline).width > 0, "The editor action was missing");
     notes.editors.open("draft-3");
     refresh();
@@ -2664,7 +2720,7 @@ void verify_contextual_commands(Workbench& workbench, const std::filesystem::pat
     pick(QuickPickKey::Accept);
     check(workbench.quick_pick_open() && notes.active_draft() == "draft-3", "A stale action invoked on the new draft");
     pick(QuickPickKey::Dismiss);
-    enter(toolbar_overflow_id);
+    enter(editor_action(more_tools));
     pick(QuickPickKey::Accept);
     check(notes.outline_draft == "draft-3", "A freshly opened editor action lost the new draft");
 
@@ -2743,7 +2799,7 @@ void verify_declarative_extensions(Workbench& workbench, const std::filesystem::
 
     check(notes.actions.invoke(reveal), "Return to the contributed stack");
     refresh();
-    enter(toolbar_overflow_id);
+    enter(editor_action(more_tools));
     workbench.input_quick_pick({{}, U"Inspect current document", {}});
     refresh();
     notes.editors.open("draft-3");
@@ -2753,7 +2809,7 @@ void verify_declarative_extensions(Workbench& workbench, const std::filesystem::
     pick(QuickPickKey::Accept);
     check(workbench.quick_pick_open() && notes.layout.selected(primary) == view, "The existing menu used the new draft");
     pick(QuickPickKey::Dismiss);
-    check(workbench.focus_section(Section::Toolbar) &&
+    check(workbench.focus_control(editor_action("notes.new")) &&
         notes.dispatch_shortcut(workbench, shortcut_key(GLFW_KEY_F12, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT)),
         "The default shortcut did not use the focused editor binding");
     refresh();
@@ -3063,7 +3119,10 @@ void verify_widget_management(Workbench& workbench) {
         reopened.layout.activity_bar_position() == ActivityBarPosition::Top &&
         reopened.layout.sidebar_position() == SideBarPosition::Right, "v4 layout did not restore");
 
-    // 4. Split-edge editor tab drag + editor sash resize + cross-group drag
+    // 4. Split-edge editor tab drag + editor sash resize + cross-group drag. A narrower Panel leaves the editor room
+    // for a tab beside its actions, which keep their place while tabs move into the overflow.
+    const auto panel_fraction = std::exchange(notes.layout.extent(panel).fraction, .15f);
+    present();
     const auto tab_c = workbench.bounds(draft_control(0, "split-c"));
     const auto ed = notes.last_geometry.editor;
     workbench.input({tab_c.x + tab_c.width * 0.5f, tab_c.y + tab_c.height * 0.5f, 0, true}, &notes.layout);
@@ -3088,6 +3147,8 @@ void verify_widget_management(Workbench& workbench) {
     present();
     check(notes.editors.location("split-b") == 1 && notes.editors.group(1).tabs == std::vector<std::string>{"split-b", "split-c"},
         "Cross-group tab drag did not move split-b into group 1");
+    notes.layout.extent(panel).fraction = panel_fraction;
+    present();
 
     // 5. Breadcrumbs & OverlayWidget interactions + ContextKey when-clause gating
     const auto bc_box = workbench.bounds("breadcrumb:" + editor_body_mount(0) + ":workspace");
@@ -3124,7 +3185,6 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
     // RmlUi messages that the check's workbench logs outside document loading. The check expects none.
     std::vector<std::string> logged;
     Options options;
-    options.controls = {{"notes.new", Section::Toolbar, 0, "+"}};
     options.title_bar = TitleBar::Custom;
     options.fonts = {{font.data(), font.size(), "Notes Sans"}};
     if (verify_only) options.log = [&logged](std::string_view message) { logged.emplace_back(message); };
@@ -3134,7 +3194,7 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
         verify(workbench, notes); verify_collection(workbench, notes); verify_quick_pick(workbench, notes);
         verify_command_center(workbench);
         verify_menu_bar(workbench);
-        verify_toolbar_overflow(workbench);
+        verify_editor_actions(workbench);
         verify_view_menu(workbench);
         if (!extension_dir.empty()) {
             verify_extensions(workbench, extension_dir);
