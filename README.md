@@ -69,9 +69,13 @@ the model and manifest loader, or `jobs` for the background job system
 (`find_package(rmlui_visual 0.1 CONFIG REQUIRED COMPONENTS model jobs)`).
 These components load without finding OpenGL. The `operators` target
 (document, undoable operators and undo stack) is built in tree and is not
-part of the installed package yet. Use `RMLUI_VISUAL_BUILD_WORKBENCH=OFF` to
-build an installation containing only the headless `model` and `jobs`
-components.
+part of the installed package yet. Neither are the `project`, `module`,
+`scene`, `inspector` and `viewport` targets, which
+`RMLUI_VISUAL_BUILD_MODULES` builds (see
+[Dawn renderer and modules](#dawn-renderer-and-modules)). Use
+`RMLUI_VISUAL_BUILD_WORKBENCH=OFF` to build an installation containing only
+the headless `model` and `jobs` components. It configures without fetching
+anything.
 
 Build the installed Notes example as a separate project and run its
 desktop check. The check uses the installed font and manifests, including
@@ -315,6 +319,36 @@ The Quick Pick, menus, tooltips and notifications cast VS Code's shadows on
 OpenGL. A backend whose `RenderBackend::supports_layers()` returns false, as
 `DawnBackend`'s does, draws them without shadows. Return false from a custom
 backend that does not implement RmlUi layers and filters.
+
+A host may wait for events instead of drawing continuously. It then draws a
+frame when input arrives, when something its parts show changed, and when
+RmlUi needs an update. `Workbench::next_update_delay()` returns the seconds
+until the workbench's context needs one, for a caret blink or a transition,
+and infinity when it needs none. Read it after the frame's updates, because
+it counts from the last one, and wait for the smaller of it and the content
+context's `Rml::Context::GetNextUpdateDelay()`, which it does not include. An
+open Quick Pick counts, so keep placing it each frame while it is open, or
+its caret stops blinking. Draw another frame for these changes too:
+- `WorkbenchController::present()` syncs the context keys, so a control's
+  enablement can change after `update()` received its state. Compare the
+  states after `present()`.
+- A Quick Pick that opens or closes during dispatch changes the context keys
+  and the workbench's focus, which the next frame's placements show.
+- While `WorkbenchController::editor_menu_open()` is true, the next
+  `dispatch()` after a frame that did not call `place_editors()` closes the
+  menu.
+
+`render()` and `render_quick_pick()` update their contexts before drawing, so
+a restyle made after the placements shows in the same frame.
+
+Pass `JobSystem::set_wake()` a callback that wakes the loop, such as one that
+calls `glfwPostEmptyEvent()`. It runs on a worker thread each time a
+completion becomes ready for `drain()`. Set it before the first submit. It
+must be thread-safe and quick, must not block, wait on jobs or throw, and
+everything it captures must outlive the `JobSystem`. A job that finishes after
+the destructor has begun does not call it, and the destructor returns only
+after every call in progress has returned. A job's result is built in place,
+so a result type that moves but cannot be assigned, such as `Document`, works.
 
 For a custom layout and stylesheet, pass an RML and RCSS file in `DocumentFiles`.
 To follow Windows contrast themes, sample `system_contrast_colors()` on the
@@ -626,9 +660,10 @@ SDK, so a subdirectory build stays on OpenGL.
 - `RMLUI_VISUAL_BUILD_DAWN` builds `rmlui_visual::gpu_dawn`. Pass
   `VispyNativeSDK_DIR` with the absolute path of the SDK's
   `lib/cmake/VispyNativeSDK` directory.
-- `RMLUI_VISUAL_BUILD_MODULES` builds the `module` contract, a static
-  library that also holds the parameter prompt, and the `scene` and
-  `inspector` modules, and the `viewport` module when Dawn is on.
+- `RMLUI_VISUAL_BUILD_MODULES` builds the `project` file format, the
+  `module` contract, a static library that also holds the parameter prompt,
+  and the `scene` and `inspector` modules, and the `viewport` module when
+  Dawn is on.
 - `RMLUI_VISUAL_BUILD_STUDIO` builds the `rmlui_visual_studio` reference app.
   It needs both other options.
 
@@ -703,6 +738,158 @@ loses its shadow, and it also loses its own background and border, which
 RmlUi draws into the shadow's layer. The workbench's own stylesheets use none
 of these.
 
+### Documents and operators
+
+The `operators` target holds the data that modules edit. It builds in every
+configuration and is headless.
+
+A `Document` from `rmlui_visual/document.hpp` holds objects. Each has an ID, a
+type, typed properties, an optional parent and ordered children. `objects()`
+lists every ID in pre-order, roots first in their order, and `parent()`,
+`children()`, `roots()` and `is_ancestor()` read the hierarchy. A property
+value is a `DocumentValue`: `bool`, `std::int64_t`, `double`, `std::string`,
+`Vec3`, `Transform` or `DocumentColor`. `DocumentColor` is straight-alpha RGBA
+with channels nominally from 0 to 1, and a value outside that range is kept as
+it is. `parse_color()` reads `#RRGGBB` or `#RRGGBBAA`, and `format_color()`
+writes upper-case `#RRGGBBAA`, clamping each channel.
+
+A `Change` lists edits: `create()`, `create_child()`, `remove()`, `set()`,
+`unset()` and `move()`. `remove()` takes the object's descendants with it. A
+`move()` position is the object's final index among its new siblings, counted
+with the object taken out. `Document::apply()` validates every edit before
+changing anything, so a refused change throws `std::invalid_argument` and
+leaves the document untouched, and it returns the `Change` that reverses it.
+One undo of a removal restores the subtree with its properties and sibling
+positions. `apply()` refuses an edit that would place an object deeper than
+`document_max_depth`, 256 levels with a root at depth 1, so every document can
+be saved. Its cost follows what the change touches, not the document's size.
+
+`subscribe()` registers a listener, which a module holding the read-only
+document may do. It receives a `DocumentChange`: `changes` lists each touched
+object once, in first-touch order, with the properties set or unset on it and
+whether it was `created`, `removed` or `moved`, and `revision` is the
+document's revision after the change. A set to the stored value and an unset
+of an absent property touch nothing. `revision()` increases on every apply
+that touched something. A listener must not call `apply()` or `replace()` on
+the document that notifies it; both throw `std::logic_error` then. Every
+listener runs even when one throws, and the first exception then reaches the
+caller, whose change has already been made.
+
+`Document::replace()` is the one change that bypasses operators, for New and
+Open. It takes another document's objects, keeps this document's listeners,
+raises the revision past both documents' revisions, and notifies with
+`DocumentChange::replaced` set and empty object lists. A document can be
+copied, which copies its objects and revision but not its listeners, and
+moved, but it has no assignment, so `replace()` is the one way to swap an
+observed document's content. Do not move from a document that has listeners;
+`listener_count()` tells whether it has any.
+
+`UndoStack` subscribes to its document. Construct it right after the
+document, so it is notified before other listeners. A `replace()` drops every
+step and any open group, and the replaced content becomes the saved state.
+`state()` identifies the document state at the cursor, and a commit that
+changes the document, one that merges into a step included, gives a new
+state. Take `state()` when a save copies the document and pass it to
+`mark_saved()` when the save completes, so edits made while it ran stay
+unsaved. `modified()` is true while the state differs from the saved one. When
+a listener throws during a commit, undo or redo, the change stays in the
+document, the stack drops every step, the document stays modified until the
+next save, and the exception reaches the caller.
+
+Every document edit goes through an operator in `OperatorRegistry`, and every
+operator is also an action, so the palette, menus and shortcuts reach it. Add
+an operator with an `OperatorDefinition`: its `ActionDefinition`, a
+one-sentence description and its `OperatorParameter`s. A parameter has a name,
+a one-sentence description, a `ParameterType` (`Bool`, `Integer`, `Real`,
+`String`, `Vec3`, `Transform` or `Color`, one per `DocumentValue`
+alternative), whether it is required, an optional initial value for an
+optional parameter, and, for a String, the choices it allows. `add()` throws
+`std::invalid_argument` for a bad declaration. `describe()` returns an
+operator's `OperatorDescription` and `list()` returns them all, sorted by ID.
+
+`run()` returns an `OperatorResult`, which converts to `bool` like
+`PropertyValidation`. It holds `done`, a full-sentence `reason` when the run
+was refused, the `created` IDs in edit order, and `error`, which
+`run_guarded()` fills. `run()` fills omitted parameters with their initial
+values, then refuses an unknown operator, parameters that break the
+declaration and a disabled poll, with the reason. A change that alters
+nothing succeeds without an undo step. An exception from the operator reaches
+the caller and leaves the document and the undo stack unchanged. `poll()`
+answers as `run()` would without running. An `OperatorGroup` makes the runs
+made during its lifetime one undo step, and ends the group even when a run
+throws. `begin_group()` and `end_group()` forward to the `UndoStack` for a
+module that holds only the registry.
+
+### Project files
+
+The `project` target reads and writes a `Document` as versioned JSON. It
+builds with `RMLUI_VISUAL_BUILD_MODULES` and uses the JSON library privately,
+so the headless build still fetches nothing.
+
+`write_project()` returns the document as project JSON, and the same document
+always gives the same bytes. `read_project()` builds a new document from it.
+`save_project()` writes a temporary file beside the path, named after the
+path with the process ID, a serial number and `.tmp`, flushes it to the disk
+and moves it over the path, so the path holds the old file or all of the new
+one. A failed save removes the temporary file. `load_project()` reads a file
+and calls `read_project()`. Use `project_extension`, `.rvis-project`, for the
+file name.
+
+A file is one JSON object with `format` (`rmlui-visual-project`), `version`
+and `objects`. Each object has `id`, `type`, `properties` and `children`, and
+array order is sibling order. Properties are sorted by name. Each value is an
+object with one key, its tag: `bool`, `int`, `double`, `string`, `vec3`
+(`[x, y, z]`), `transform` (`translation`, `rotation_degrees` and `scale`) or
+`color`. A color is four exact doubles, `[r, g, b, a]`, so it reads back
+unchanged, a channel outside 0 to 1 included.
+
+```json
+{
+  "format": "rmlui-visual-project",
+  "version": 1,
+  "objects": [
+    {
+      "id": "cube-1",
+      "type": "cube",
+      "properties": {
+        "color": {"color": [0.78, 0.78, 0.78, 1]},
+        "name": {"string": "Cube 1"}
+      },
+      "children": []
+    }
+  ]
+}
+```
+
+Reading is strict, so a load and a save never lose data. An unknown key or
+tag, a wrong JSON type, a duplicate key or a duplicate object ID fails the
+whole read, and nothing is built. Every failure throws `std::runtime_error`
+with a short message:
+- `Damaged project file at byte <offset>`, or `Damaged project file` and
+  `Damaged project file: number out of range`, for text that is not valid
+  JSON;
+- `Not a project file`, for another JSON document;
+- `Unsupported project version: <version>`, for a missing version or one below
+  1;
+- `The project needs a newer version: <version>`, for a file a later release
+  wrote;
+- `Unknown project key: <key>`, `Duplicate project key: <key>`,
+  `Unknown value tag: <tag>`, `Invalid value for property: <id>.<name>` and
+  `Invalid project object: <id>`, for content that breaks the format, and
+  `Duplicate object ID: <id>`;
+- `Project hierarchy too deep: <id>`, beyond `project_max_depth`, which equals
+  `document_max_depth`;
+- `Cannot save a non-finite number: <id>.<name>` and
+  `Cannot save text that is not UTF-8: <where>`, from a save, because JSON
+  cannot hold them;
+- `Cannot write the project file: <path> (<reason>)` and
+  `Cannot read the project file: <path>`, for I/O failures.
+
+`project_version` is the version this build writes, now 1. Each later format
+change raises it and adds a step that rewrites the previous version's JSON
+before it is read, so every older file still loads. Version 1 is the first, so
+there is no step yet.
+
 ### Modules
 
 A `Module` from `rmlui_visual/module.hpp` is a feature that the application
@@ -715,7 +902,12 @@ destroying it.
 outlives every attached module:
 - the `OperatorRegistry`, through which every document edit runs;
 - the `Document`, which modules read but change only through operators;
-- the shared `Selection`, which is view state and never enters the document;
+- the shared `Selection`, which is view state and never enters the document.
+  It holds `objects`, each ID once in the order chosen, and the `primary`,
+  the last one chosen. `select()` chooses one object, `toggle()` adds or
+  removes one, `add()` adds one or moves it to the end, and each makes the
+  added ID the primary. `prune()` drops IDs the document no longer holds and
+  passes a removed primary to the last remaining ID;
 - the `WorkbenchController` and `ViewLayout` for registering views;
 - the positioned element of the host's content document that module panes
   mount under, and the `Frame` being presented, which the host updates before
@@ -759,33 +951,69 @@ operator or a document listener into a refusal with the exception's message,
 so it never reaches the frame loop. Show a refusal's reason to the user, as
 the studio does in its status bar.
 
+`ParameterPrompt::ask()` asks the host's own `PromptQuestion`s in the same
+way, without an operator: a file path, or a choice such as Save, Don't Save
+or Cancel. Each question is a required String, Integer, Real or Color
+parameter, the text its query starts with, and an optional check that returns
+a full sentence refusing a typed value. The answers go to the accept callback
+after the last one, and the cancel callback runs instead when the questions
+end without them, as on Escape, `cancel()`, a later `begin()` or `ask()`, or a
+`Document::replace()`. The prompt has ended before either callback runs, so
+accept may start another prompt or replace the document. Use it for commands
+that are not document changes, so they stay plain actions and out of
+`OperatorRegistry::list()`.
+
+`run_guarded()` runs a callable that returns an `OperatorResult` and turns an
+exception into a refusal. Its `reason` is the exception's message as a
+sentence, or "The command failed." without one, and its `error` keeps the
+message for the host's log. When the document changed before the exception,
+the reason says that the change was made, and that the undo history was
+cleared when the `UndoStack` was cleared meanwhile. A module keeps the runs
+that its own input refused or that failed in a `RefusalQueue`, which hands
+them out one per `take()` in the order they happened, so a second refusal
+before the host takes the first still reaches the host.
+
 A module contributes nothing that needs a missing field. These modules use
 the contract:
 - `SceneModule` registers the undoable object operators `object.add`,
   `object.delete`, `object.set_transform`, `object.rename`,
-  `object.set_parent` and `object.clear_parent`, each with a declared
-  parameter schema that `OperatorRegistry::describe()` returns. Transforms
-  are relative to the parent, and a move keeps the transform, so the object
-  moves with its new parent. `object_world_matrix()` and
-  `parent_world_matrix()` compose them into world matrices. Run without
-  parameters, Delete Object removes the selected objects in one undo step,
-  Set Parent moves the other selected objects under the primary, so select
-  the children first and the parent last, and Clear Parent moves the
-  selected objects to the roots. An object whose ancestor is acted on too is
-  carried by that ancestor and left alone. An item outside the selection,
-  such as the row a context menu opened on, acts alone. A run that names a
-  missing object or parent is refused with "The object does not exist." or
-  "The parent does not exist.", and a Set Parent that would change nothing
-  is disabled. A transform or color that holds NaN or an infinity is refused
-  with "A transform must hold finite numbers." or "A color must hold finite
-  numbers.", because a project file cannot hold it. Transform commits from
-  one drag merge into one undo step. A transform or name equal to the stored
-  one adds no undo step. With the
-  action registry it adds Select All (`selection.all`) and Clear Selection
+  `object.set_parent`, `object.clear_parent` and `object.set_color`, each
+  with a declared parameter schema that `OperatorRegistry::describe()`
+  returns. `object.add` creates `cube-N` with the smallest unused N from 1,
+  named "Cube N", with an identity transform and `default_object_color`, and
+  a "name" parameter overrides the name. An operator finds its object in the
+  "object" parameter. Without one, Set Transform and Rename use
+  `ActionContext::item`, and Delete, Clear Parent and Set Color use the
+  selection, unless the item is outside the selection, such as the row a
+  context menu opened on, which then acts alone. Set Parent moves "object"
+  under "parent", or, without parameters, moves the other selected objects
+  under the primary in document order, so select the children first and the
+  parent last. Clear Parent moves its targets to the end of the roots. Delete
+  removes its targets with their descendants in one undo step, and Set Color
+  colors them in one undo step. Transforms are relative to the parent, and a
+  move keeps the transform, so the object moves with its new parent.
+  `transform_matrix()`, `matrix_product()`, `object_world_matrix()` and
+  `parent_world_matrix()` compose them into column-major `Matrix4` world
+  matrices. An object whose ancestor is acted on too is carried by that
+  ancestor and left alone by Delete, Set Parent, Clear Parent and the
+  viewport's Ctrl+drag. Set Color colors it anyway, because a child does not
+  inherit its parent's color. A run that names a missing object or parent is
+  refused with "The object does not exist." or "The parent does not exist.".
+  Set Parent is disabled with a reason when it would make a cycle, change
+  nothing, or place an object or one of its descendants deeper than
+  `document_max_depth`: "The hierarchy cannot be deeper than 256 levels." A
+  transform or color that holds NaN or an infinity is refused with "A
+  transform must hold finite numbers." or "A color must hold finite
+  numbers.", because a project file cannot hold it. Transform commits that
+  share a "gesture" parameter merge into one undo step. A transform, name or
+  color equal to the stored one adds no undo step. The selection drops the
+  objects that stop existing. Rename Object and Set Color are on the palette,
+  where a host's prompt asks for the name or the color. With the action
+  registry the module adds Select All (`selection.all`) and Clear Selection
   (`selection.clear`) to the palette, and with the context keys its tick
   publishes the selection's size as `scene.selectionCount`, which then
-  enables Clear Selection. Its titles, categories and disabled reasons go
-  through the `Translate` callback.
+  enables Clear Selection, and its `detach()` removes that key. Its titles,
+  categories and disabled reasons go through the `Translate` callback.
 - `InspectorModule` adds the Outliner to the primary side bar and Properties
   to the secondary side bar. The Outliner is a tree of the document's
   hierarchy, projected by a `CollectionTree`, whose rows start expanded. A
@@ -799,9 +1027,22 @@ the contract:
   show it in the same frame. The inspector's tick asks for another frame
   after a row collapses or expands. Properties needs the content element. A
   field commits on Enter or when it loses focus, and only after the user
-  edits it. A focused field without an edit follows undo and redo. A
-  selection made elsewhere, such as a click in the viewport, moves the anchor
-  to the selection's primary. `commit_property()` returns an
+  edits it. A focused field without an edit follows undo and redo.
+  `property_fields()` builds the form for the selection: the name, then
+  location, rotation and scale as vector fields with X, Y and Z, then the
+  color. It shows the primary's values, relative to its parent. A value that
+  differs across the selected objects shows an empty field with the
+  placeholder "Mixed", where colors compare as their `#RRGGBBAA` text. With
+  several objects selected, the name is disabled with the placeholder
+  "Multiple objects". A commit sets the field, or the vector component, on
+  every selected object that still exists, keeps each object's other
+  components, and makes one undo step. An operator that refuses any of them
+  refuses the whole commit, and nothing changes. A draft is never committed
+  to other objects than the ones its form showed: it is dropped when the
+  selection changes while the field keeps focus, as on an Outliner click, or
+  when a `Document::replace()` brings in another document. A selection made
+  elsewhere, such as a click in the viewport, moves the anchor to the
+  selection's primary. `commit_property()` returns an
   `OperatorResult` whose reason says in a full sentence why a commit was
   refused, such as "Enter a finite number." or the operator's reason.
   `InspectorModule::take_refusal()` gives the refusals of Properties commits
@@ -809,34 +1050,51 @@ the contract:
   Show each reason and log each error. A commit that applies drops the
   earlier refusals without an error. `ViewportModule::take_refusal()` gives
   the refusals of Ctrl+drag commits and failed copies the same way.
-- `ViewportModule` shows the document's cubes in a `ViewportView`, drawn on
-  the shared device by a `TestSceneRenderer` at their world matrices. It
-  needs the device, the backend and the content element. Tick the module,
-  then place its `view()` in the editor area every frame. `place()` renders
-  only when the view never rendered, its size or camera changed, or it was
-  invalidated, and otherwise the frame shows the last texture. The module
-  invalidates the view when the document's revision, the selection or the
-  clear color changes, and its tick returns `needs_render()`, which the
-  `place()` that follows answers. A click selects the cube under the
-  pointer, Ctrl+click toggles it and Shift+click adds it, and a click on
-  empty space clears the selection. A pointer that moves less than 3 dp
-  between press and release still clicks, and a drag starts from the press
-  once the pointer moves farther. `B` arms a box for the next drag, which
-  shows a `div.viewport-marquee` child and selects the cubes whose origins
-  it covers, or adds them with Shift. Escape disarms it or cancels the box
-  being dragged. While a box is armed or dragged, the view element has the
-  class `box-select` and the cursor `cross`. Style the marquee in the content
-  document's sheet. Dragging orbits the camera, Shift+drag
-  pans and the wheel zooms. Once a click has given the view keyboard focus,
-  the arrow keys orbit and the keys `+` and `-` zoom. Ctrl+drag moves the
-  selected objects with the pointer as one undo step, whatever their depth
+- `ViewportModule` shows the document's cubes in `ViewportView`s, drawn on
+  the shared device by one `TestSceneRenderer` at their world matrices, in
+  each object's color or `default_object_color`, and in the selection tint
+  when selected. It needs the device, the backend and the content element.
+  `attach()` registers `viewport_view` (`"viewport"`, titled "Viewport") as
+  an editor-area view (see [Editor-area views](#editor-area-views)), so
+  `WorkbenchController::place_editors()` places it in an editor group below
+  its tab strip and hides it when its tab stops showing. Split Right and
+  Split Down on its lone tab copy it as `viewport.N`, with the smallest free
+  N from 2. A copy has its own camera, which starts as the source's, and
+  shares the document, the selection and the renderer. Closing a copy's tab
+  destroys it. `view()` returns the first view and `views()` all of them. A
+  tab click or a split focuses the view, so its keys reach it.
+  Tick the module before placing the editors in the same frame, so the views
+  render what changed. `place()` renders only when the view never rendered,
+  its size or camera changed, or it was invalidated, and otherwise the frame
+  shows the last texture. The module invalidates the views when the
+  document's revision, the selection or the clear color changes, and its
+  tick returns whether a view that shows needs a render, which the
+  `place()` that follows answers. A view that does not show asks for
+  nothing, and renders what it missed when it shows again.
+  A click selects the cube that the frame shows under the pointer,
+  Ctrl+click toggles it and Shift+click adds it, and a click on empty space
+  without a modifier clears the selection. `TestSceneRenderer::pick()` casts
+  a ray against each cube as an oriented box, so a cube whose world matrix
+  is singular cannot be picked. A pointer that moves less than 3 dp between
+  press and release still clicks, and a drag starts from the press once the
+  pointer moves farther. `B` arms a box for the next drag, which shows a
+  `div.viewport-marquee` child and selects the cubes whose origins it covers
+  (`pick_rect()`), or adds them with Shift. Escape disarms it or cancels the
+  box being dragged, and an armed box disarms when the view loses focus.
+  While a box is armed or dragged, the view element has the class
+  `box-select` and the cursor `cross`. Style the marquee in the content
+  document's sheet. Dragging
+  orbits the camera, Shift+drag pans and the wheel zooms. Once a click has
+  given the view keyboard focus, the arrow keys orbit and the keys `+` and
+  `-` zoom. Ctrl+drag moves the selected objects with the pointer as one
+  undo step, on the view plane through the primary, whatever their depth
   and their parents' rotation and scale. It skips an object whose ancestor
   is also selected, which moves with it, and one whose parent is scaled to
   nothing. A `Document::replace()` during the drag ends it. Camera input is
-  view state and is never undoable. The view clears to
-  (31, 31, 31) unless the host passes another opaque color to
-  `set_clear_color()`. The studio passes `theme_color("editor.background")`
-  and passes it again after a theme change.
+  view state and is never undoable. The views clear to (31, 31, 31) unless
+  the host passes another opaque color to `set_clear_color()`. The studio
+  passes `theme_color("editor.background")` and passes it again after a
+  theme change.
 
 Module panes live in the host's content document. Put
 `Workbench::theme_stylesheet()` first in that document, so the panes use the
@@ -848,19 +1106,32 @@ framebuffer size with a dp ratio of the frame's scale times its framebuffer
 scale, and call `refresh_design_metrics()` on the document body when that
 ratio changes.
 
-The panes bring markup but no stylesheet. Style the Properties form with
-rules for `.property`, `.property label` and `.property input`, and its empty
-message with `.properties-empty`. The studio's sheet in
-`apps/studio/src/studio_stylesheet.hpp` styles them with tokens only: a pane
-paints `sideBar.background`, a field `input.background` with an
-`input.border` that turns `focusBorder` under focus. The viewport's marquee
-has a `focusBorder` outline over `editor.inactiveSelectionBackground`, which
-VS Code requires to be translucent.
+The panes bring markup but no stylesheet. Properties uses
+`property_panel_markup()` from `rmlui_visual/property_panel.hpp`, which writes
+native RmlUi controls with stable IDs, and `validate_property()`, which checks
+a draft on commit. Its values stay workbench-neutral `PropertyValue`s. A
+`PropertyKind::Vector` field has one numeric input per `PropertyComponent`,
+whose control ID is `<field id>-<suffix>` and whose draft validates as a Real
+against the field's range. A `PropertyKind::Color` field accepts `#RRGGBB` or
+`#RRGGBBAA` in either case, and its value is the upper-case `#RRGGBBAA`
+string. Each field is a `div.property`. A vector field adds the class
+`property-vector` and a color field `property-color`, and their inputs sit in
+a `div.property-controls` row. A color field's row starts with a
+`span.property-swatch` filled with the draft's color, and the swatch has no
+size of its own, so give it a width and a height in the host's sheet. Style
+the form with rules for `.property`, `.property label`, `.property input` and
+those classes, and its empty message with `.properties-empty`. The studio's
+sheet in `apps/studio/src/studio_stylesheet.hpp` styles them with tokens only:
+a pane paints `sideBar.background`, a field `input.background` with an
+`input.border` that turns `focusBorder` under focus, and the swatch is
+`--size-icon-s` square. The viewport's marquee has a `focusBorder` outline
+over `editor.inactiveSelectionBackground`, which VS Code requires to be
+translucent.
 
 ### Studio
 
-`apps/studio` assembles all of this into one window: the viewport in the
-editor area, the Outliner and Properties in the side bars, Add Cube, Undo and
+`apps/studio` assembles all of this into one window: the viewport as an
+editor tab, the Outliner and Properties in the side bars, Add Cube, Undo and
 Redo in the toolbar, and the last operator in the status bar. Selecting that
 status item undoes it. The window uses `TitleBar::Custom`. Its title bar holds
 the File, Edit and View menus, which list the actions on `menubar.file`,
@@ -868,42 +1139,77 @@ the File, Edit and View menus, which list the actions on `menubar.file`,
 that toggle the side bars. The command center, the View menu and
 Ctrl+Shift+P open the Command Palette. Ctrl+Z undoes and Ctrl+Shift+Z redoes.
 `OperatorRegistry` places Undo and Redo on `menubar.edit` as well as on
-`palette`. Rename Object and Set Color from the palette ask for the name or
+`palette`. The viewport's tab splits from its context menu or when it is
+dragged to its group's edge. The Viewport action in the View menu and the
+palette opens the viewport's tab again after it was closed, or selects and
+focuses it. Rename Object and Set Color from the palette ask for the name or
 the color in the Quick Pick. A refused palette or menu run, prompt or
 Properties commit shows its reason as an alert in the status bar until a
-click dismisses it or the undo state changes.
+click dismisses it, a run applies or the undo state changes.
+
+The File menu and the palette hold New (Ctrl+N), Open (Ctrl+O), Save (Ctrl+S)
+and Save As (Ctrl+Shift+S), and the File menu holds Exit. They are plain
+actions, not operators, so they never appear in `OperatorRegistry::list()`,
+and their questions go through `ParameterPrompt::ask()`. Open and Save As ask
+for a path in the Quick Pick. A relative path resolves against the working
+directory when it is answered. Save As adds `.rvis-project` to a path without
+it and asks Replace or Cancel before it replaces another existing file. Save
+of an untitled document asks for a path as Save As does. Save commits a
+focused Properties field's draft first. New, Open, Exit and closing the window
+commit it too, then ask Save, Don't Save or Cancel while the document has
+unsaved changes, and Save continues with the command once the save succeeded.
+A refused draft stops the command and shows its reason. Saves and loads run on
+the `JobSystem`, one at a time. While one runs, the file commands are disabled
+with "A file operation is in progress.", the status bar shows "Saving…" or
+"Opening…", and a close request waits for it. A save writes a copy of the
+document taken when it starts and marks only that state saved. A load whose
+document changed while it loaded is refused with "Could not open <file>
+because the document changed while it was loading." A failed save or load
+shows its reason as the alert and changes nothing. The command center and the
+window title show the file's name without its extension, or "Untitled", after
+"● " while the document has unsaved changes.
 
 The studio draws frames only when something changed. After each frame,
 `next_step()` tells the loop to close, poll, wait for events or wait with a
 timeout. `frame_needed()` says whether to draw the next frame at once: a
 module's tick asked for one, a job completion is ready, a window event
 arrived, or the document, undo state, selection, alert, layout, context keys,
-open Quick Pick, theme or a pending focus request changed since the frame
-placed its side bars and status bar. Otherwise the loop waits for events for
-`idle_timeout()` seconds, the time until the workbench's or the content's
-RmlUi context needs an update, which is infinite when nothing animates. A text
-caret keeps blinking and transitions finish. `loop_wait()` turns a NaN or
-negative delay into one immediate frame and then a wait for input, so it never
-spins. Input wakes the loop by itself. The `JobSystem` wake callback and the
-window's refresh, size, framebuffer size, content scale, focus and close
-callbacks post an empty event.
+toolbar states, open Quick Pick, theme, document title, file job or a pending
+focus request changed since the frame placed its side bars and status bar.
+Otherwise the loop waits for events for `idle_timeout()` seconds, the time
+until the workbench's or the content's RmlUi context needs an update, which is
+infinite when nothing animates. A text caret keeps blinking and transitions
+finish. `loop_wait()` turns a NaN or negative delay into one immediate frame
+and then a wait for input, so it never spins. Input wakes the loop by itself.
+The `JobSystem` wake callback and the window's refresh, size, framebuffer
+size, content scale, focus and close callbacks post an empty event. A frame
+places the editor groups after dispatching its input and ticking the modules,
+so a viewport renders what that frame changed. While the editor tab's menu
+holds the Quick Pick, the studio neither places the Quick Pick nor takes its
+result.
 
 ```sh
 build-dawn/Release/rmlui_visual_studio examples/notes/resources/IBMPlexSans-Regular.ttf
 ```
 
 Add `--check` after the font to run its scenario in a hidden window with
-offscreen frames. CTest runs it as `studio`. It adds, selects, drags, renames
-and deletes a cube through the studio's controls, reads back viewport and
-frame pixels, and checks each undo step. It selects cubes with clicks and a
-box in the viewport and checks that frames without input do not render the
-viewport again. It checks that frames without input leave nothing to draw,
-and that an edit, a job completion, a window event, a module's request, an
-alert and a theme change each ask for a frame. It then opens the menus, collapses
-the menu bar in a narrow frame and switches to the light theme, and reads its
-expected colors from `theme_color()`. Last, it renames and colors a cube
-through the palette's prompts, cancels a prompt with Escape, and checks the
-alerts of a refused run, a throwing operator and a rejected draft.
+offscreen frames. CTest runs it as `studio`. It first checks that frames
+without input leave nothing to draw, and that an edit, a job completion, a
+window event, a module's request, an alert and a theme change each ask for a
+frame. It adds, selects, drags, renames and deletes a cube through the
+studio's controls, reads back viewport and frame pixels, and checks each undo
+step. It edits several cubes at once in Properties, colors them, selects cubes
+with clicks and a box in the viewport, and checks that frames without input do
+not render the viewport again. It then opens the menus, collapses the menu bar
+in a narrow frame and switches to the light theme, and reads its expected
+colors from `theme_color()`. It splits the viewport's tab and closes the copy,
+parents a cube and collapses it in the Outliner, and replaces the document
+with a draft pending. It renames and colors a cube through the palette's
+prompts, cancels a prompt with Escape, and checks the alerts of a refused run,
+a throwing operator and a rejected draft. Last, it runs New, Open, Save, Save
+As and Exit with their questions on files in a temporary directory, including
+a newer and a damaged file, a failed save, a draft committed before the
+command, and loads that land while the user works.
 
 ## View and command contributions
 
@@ -1082,6 +1388,47 @@ with the triggering control's rectangle and the available viewport. It
 returns the positioned hit area and presents the supplied order. Arrow keys
 skip disabled rows. Hosts can route the result through the same action as a
 direct tab or header button.
+
+### Editor-area views
+
+`WorkbenchController` can present views as editor tabs. Register a
+`ViewPaneDescriptor` whose `default_area` is `ViewArea::Editor`. Such a view
+stays out of `ViewLayout`: it has no container and no activity bar entry, and
+it ignores `when`, `collection`, `container` and `move_targets`. Its tab lives
+in an `EditorGroups<std::string>` that the controller owns, which `editors()`
+returns, and a view with `open_by_default` opens in the focused group. The
+tabs are not persisted and are not part of `ViewLayout::serialize()`.
+
+Call `place_editors(workbench, area)` each frame after `present()`, with the
+editor area in logical coordinates. It draws a tab strip per group and sashes
+between groups, and places each selected view's body through `on_layout`. It
+uses the scale, blocked state and translate that `present()` received, and
+that translate must stay valid through `dispatch()`. Call it before or after
+`dispatch()`. Called after, `dispatch()` acts on the groups that the previous
+frame placed, which are the ones the user saw, and each view's `on_layout`
+sees the frame's gestures in the same frame. A host that draws its own editors
+never calls it, and `dispatch()` then leaves the editor tab gestures to the
+host. On a frame that calls it, or that follows one that did, `dispatch()`
+drains every editor tab gesture, so a host that calls it draws no editor tab
+strips of its own.
+
+`open_editor()` opens a view's tab in the focused group or selects it where it
+is open, `close_editor()` closes it and runs `on_close`, and `split_editor()`
+splits its group. A tab click or a split focuses the view through `on_focus`.
+When `on_focus` returns true, the view took keyboard focus in the host's
+content, and the controller clears the workbench's focus. A tab's context menu
+offers the actions of `editor_tab_menu()` in the Quick Pick. A view whose tab
+is alone in its group splits through its `duplicate` callback, which registers
+a copy of the view and returns its ID, or nothing when it cannot. The menu then
+offers Split Right and Split Down, and dragging the lone tab to its own group's
+edge splits it too. `on_close` runs after a tab closed, and a copy unregisters
+itself there. `unregister_view()` closes a view's tab without running
+`on_close`.
+
+While `editor_menu_open()` is true, the tab menu holds the Quick Pick, so
+neither place the Quick Pick nor take its result. The controller keeps a
+pointer to the workbench while the menu is open, so destroy the controller, or
+stop calling `editor_menu_open()`, before the workbench goes.
 
 ## Windows accessibility
 

@@ -169,6 +169,41 @@ values, as `PropertyValue` does.
 several at once, prompts for a parameter from the palette, saves and reopens a scene with
 its hierarchy, shows the viewport as a splittable editor tab, and idles without redrawing.
 
+**As built.** F0 is done. It differs from the text above in these points, and the README
+describes what was built:
+
+- The document color type is `DocumentColor`, because the workbench already exports a
+  `Color`. Project files store a color as four exact doubles, so it reads back unchanged.
+- `Document::apply` refuses a hierarchy deeper than `document_max_depth` (256), so every
+  document can be saved. `Document` has a move constructor and no assignment, which keeps
+  `replace()` the one way to swap an observed document's content.
+- `UndoStack` clears itself on a replace by observing the document, which does not know its
+  stack.
+- The migration rule exists with an empty table, because version 1 has no older version.
+- `Selection` is an ordered list of unique IDs with a primary, the last one chosen. The
+  scene's operators act on the selection when no "object" parameter is given, because the
+  document has no list value.
+- `module` is a static library, because the parameter prompt needs sources. `module.hpp`
+  declares the namespace-level `Translate`. `ModuleContext` gained `actions`, `keys` and
+  `translate`. `jobs` and `settings` wait for F1, because the save and load jobs belong to
+  the studio, not to a module.
+- `ParameterPrompt::ask()` asks the host's own questions without an operator. The file
+  commands and their questions are plain actions, so nothing that is not an undoable
+  document change appears in `OperatorRegistry::list()`. `run_guarded()` turns an
+  exception into a refusal at the host's boundary, while `run()` still catches nothing.
+- Editor-area views split through a `duplicate` callback, because one view ID holds one tab
+  and a lone tab cannot split. `on_close` lets a copy unregister itself. The controller
+  takes editor tab gestures only from hosts that call `place_editors()`. Editor-area tabs
+  are not persisted.
+- The studio shows unsaved changes as "● " before the document name in the command center
+  and the window title, because the title bar has no title text. Open and Save As ask for
+  a path in the Quick Pick, because the library has no file dialog. Exit and closing the
+  window ask about unsaved changes, as New and Open do.
+- Idling waits on RmlUi's next update delay, so a caret still blinks and transitions
+  finish.
+- `ViewportView` reports clicks, with a 3 dp slop before a drag engages, and box
+  selections. Move and hover wait for F3, their first consumer.
+
 ### F1. Timeline and animation
 
 **Shared base, first.**

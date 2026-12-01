@@ -1,11 +1,13 @@
 # Feature coverage and roadmap
 
-Reviewed on 2026-11-30 against `main`. This page traces every requirement set
-for the project to its current state and orders the remaining work. It
-complements the approved
+Reviewed on 2026-12-01, after the creative tools foundation (F0). This page
+traces every requirement set for the project to its current state and orders
+the remaining work. It complements the approved
 [platform architecture design](superpowers/specs/2026-11-29-platform-architecture-design.md),
 the completed [foundation plan](superpowers/plans/2026-11-29-platform-foundation.md)
-and its [deferred follow-ups](superpowers/plans/2026-11-29-platform-foundation-followups.md).
+and its [deferred follow-ups](superpowers/plans/2026-11-29-platform-foundation-followups.md),
+and the [creative tools design](superpowers/specs/2026-12-01-creative-tools-design.md)
+with its completed [F0 plan](superpowers/plans/2026-12-01-creative-tools-f0.md).
 
 Status values: **Done** (implemented and tested), **Partial** (usable
 foundations, named gaps), **Planned** (designed, not built), **Not started**
@@ -15,18 +17,18 @@ foundations, named gaps), **Planned** (designed, not built), **Not started**
 
 | # | Requirement | Status | Evidence on `main` | What is missing |
 |---|---|---|---|---|
-| R1 | Stay a library that applications build on, not the application itself | Done | Five `core/` targets; installed components `model`, `extensions`, `jobs`, `workbench`; README "Embed in an application" | Install `operators` once its API settles |
+| R1 | Stay a library that applications build on, not the application itself | Done | Eight `core/` targets; installed components `model`, `extensions`, `jobs`, `workbench`; README "Embed in an application" | Install `operators`, `project` and `module` once their APIs settle |
 | R2 | A workbench as clean as VS Code | Partial | Activity bar, sidebars, Panel, editor groups, Quick Pick, command center, status bar, settings and keybinding editors (see inventory below), drawn with VS Code 1.148.0's color themes, part sizes, title bar, menu bar and icon placement; Material Symbols icons; README "Theming and VS Code parity" | A recorded side-by-side comparison with VS Code (the hand checks of the parity plan's Task D8) |
 | R3 | Principled layout, spacing, sizing and color | Done | Metric tokens in `core/workbench/src/design_tokens.cpp` with VS Code's values (22dp rows and controls, 35dp part titles, 48dp activity bar, 16/24dp icons); every color read from a `--vscode-<id>` variable of VS Code's color registry; CTest `design_tokens_literals` rejects literals and role tokens; `design_metric()` for C++ geometry; theme switches checked in the example and the studio | — |
-| R4 | Project organized and abstracted ahead of time, with enforced boundaries | Done | `core/{model,operators,jobs,extensions,workbench,gpu_dawn,module}`, `modules/{scene,inspector,viewport}` and `apps/studio`, each with private `src/`; the `boundaries` CTest rejects undeclared includes and unmapped directories in `core/` and `modules/`, RmlUi, GLFW and Dawn includes where they do not belong, and quoted includes that leave an app's `src/` | — |
+| R4 | Project organized and abstracted ahead of time, with enforced boundaries | Done | `core/{model,operators,jobs,project,extensions,workbench,gpu_dawn,module}`, `modules/{scene,inspector,viewport}` and `apps/studio`, each with private `src/`; the `boundaries` CTest rejects undeclared includes and unmapped directories in `core/` and `modules/`, RmlUi, GLFW and Dawn includes where they do not belong, and quoted includes that leave an app's `src/` | — |
 | R5 | A written code style standard | Done | `CLAUDE.md` "Code style" and "Design tokens" | — |
-| R6 | Blender-level power without Blender's confusion | Partial | `core/operators`: addressable `Document`, undoable operators with grouping and drag merging, operators registered in `ActionRegistry` so palette, menus and shortcuts share them (17 test cases); the studio runs the `scene` operators from the Outliner, Properties, viewport Ctrl+drag, toolbar, Command Palette, status bar and Ctrl+Z / Ctrl+Shift+Z | No "adjust last operation" panel; no written UX rules for discoverability and consistency |
-| R7 | Background work that never blocks the UI | Done | `core/jobs`: worker pool, progress, cancellation, completions only in `drain()` (8 test cases); Notes Outline Checks use it | — |
-| R8 | Modular UI components like DaVinci Resolve and ComfyUI | Partial | View containers, drag placement, stacked views, portable layouts, extension packages v1–v7 with native providers; the `Module` contract with the linked `scene`, `inspector` and `viewport` modules | Workspace pages; node graph editor |
-| R9 | Built-in video editing | Not started | Primitives only: `TextureViewport`, `TimelineAxis`, `TimelineScrubber` in `media_widgets.hpp` | Media decoding, playback, timeline model and operators, timeline view, export |
-| R10 | 3D rendering with `vispy_vulkan` (Dawn), used from C++ | Partial | `ViewportRenderer` seam; `TestSceneRenderer` draws the document's cubes on the shared Dawn device into a `ViewportView` that the workbench composites without a copy | Four changes in `vispy_vulkan` and a renderer on its scene layer (see roadmap phase 2) |
+| R6 | Blender-level power without Blender's confusion | Partial | `core/operators`: a hierarchical `Document` with cascade removal, change detail, revision and colors; undoable operators with grouping, drag merging and a saved marker; declared parameter schemas that `describe()` and `list()` return, and `OperatorResult` with refusal reasons (28 `document` and 43 `operators` test cases); operators registered in `ActionRegistry` so palette, menus and shortcuts share them, and the palette prompts for missing string, number, choice and color parameters. The studio runs the seven `scene` operators from the Outliner, Properties, viewport Ctrl+drag, toolbar, Command Palette, status bar and Ctrl+Z / Ctrl+Shift+Z, edits several selected objects at once in Properties ("Mixed" values, one undo step), and shows every refusal as a status bar alert | No "adjust last operation" panel; no written UX rules for discoverability and consistency |
+| R7 | Background work that never blocks the UI | Done | `core/jobs`: worker pool, progress, cancellation, completions only in `drain()`, a wake callback for hosts that wait for events (12 test cases); Notes Outline Checks and the studio's saves and loads use it | — |
+| R8 | Modular UI components like DaVinci Resolve and ComfyUI | Partial | View containers, drag placement, stacked views, portable layouts, extension packages v1–v7 with native providers; the `Module` contract with services, a per-frame tick and the linked `scene`, `inspector` and `viewport` modules; editor-area views that the controller presents as splittable tabs | Workspace pages (phase F1); node graph editor (phase F2) |
+| R9 | Built-in video editing | Not started | Primitives only: `TextureViewport`, `TimelineAxis`, `TimelineScrubber` in `media_widgets.hpp` | Media decoding, playback, timeline model and operators, timeline view, export (phases F1 and F4) |
+| R10 | 3D rendering with `vispy_vulkan` (Dawn), used from C++ | Partial | `ViewportRenderer` seam with CPU picking; `TestSceneRenderer` draws the document's cubes, with their hierarchy and colors, on the shared Dawn device into `ViewportView`s that the workbench composites without a copy, renders only when something changed, and selects by click and box | Four changes in `vispy_vulkan` and a renderer on its scene layer (roadmap P2, creative tools phase F3) |
 | R11 | One application-owned GPU device, with OpenGL kept for existing hosts | Done | `RenderBackend` seam; the two-argument constructor keeps OpenGL with identical output; opt-in `core/gpu_dawn` (`GpuDevice`, `DawnBackend`); the studio draws the workbench and its viewport on one device | Follow-ups: RmlUi layers, filters and shaders on Dawn; Dawn off Windows |
-| R12 | A chat agent like Copilot in VS Code | Not started | Prerequisites exist: operators (undoable agent actions) and jobs (streaming) | Design, chat panel, provider abstraction, agent tools |
+| R12 | A chat agent like Copilot in VS Code | Not started | Designed as phase F5 of the creative tools design. Prerequisites exist: operators with declared schemas and a listing (undoable agent tools), `OperatorResult` reasons, and jobs (streaming) | Chat panel, provider abstraction, tool generation from schemas, job chunk delivery |
 | R13 | C++ core with optional embedded Python | Partial | The core is C++17 and has no Python dependency | Optional scripting module |
 | R14 | Existing downstream host keeps configuring and building; coordinated changes, no shims | Partial | Library side done: same target names and include paths; README notes the per-target build-tree includes | The host's matching change is on a local branch and still needs a GUI and tests build |
 | R15 | Public, AGPL-3.0-only, under the OpsiClear organisation | Partial | Repository published; history rewritten locally to drop AI co-author trailers and downstream host names | Force-push the rewritten `main`; delete the local backup branches |
@@ -39,7 +41,7 @@ What a host gets today, compared with VS Code. The README documents each item.
 |---|---|---|
 | Layout | Activity bar (side, top, hidden), primary and secondary sidebars, Panel with four alignments, editor area, sashes, grid splits, portable layout snapshots | No OS-level floating windows: one GLFW window and one RmlUi runtime (`ViewArea::Floating` exists only in the model) |
 | Views | Containers, tabbed or stacked views, drag and keyboard placement, move targets, compact headers with overflow menus | — |
-| Editors | `EditorGroups<Id>` with N-way splits, pin, reorder, cross-group drag, close and dirty markers | No text or code editor component |
+| Editors | `EditorGroups<Id>` with N-way splits, pin, reorder, cross-group drag, close and dirty markers, for hosts that draw their own editors; `WorkbenchController` editor-area views with tab strips, sashes, a tab menu and split copies through `duplicate`, placed by `place_editors()` | No text or code editor component; editor-area tabs are not persisted |
 | Commands | `ActionRegistry` with `when` and `enablement` clauses, context keys, captured action targets, palette and menu placement | — |
 | Quick Pick | Command Palette, Quick Open, menus, multi-select, Unicode case folding, IME caret | — |
 | Title bar | VS Code's custom title bar on Windows (`TitleBar::Custom`): app icon, menu bar with keyboard and Alt handling and a collapsed form, command center pill with compact captions, layout controls, window controls with snap layouts; the same bar inside the client area elsewhere | Custom caption only on Windows; no menu mnemonics or submenus |
@@ -53,7 +55,7 @@ What a host gets today, compared with VS Code. The README documents each item.
 | Accessibility | Windows UI Automation for buttons, tabs, collections and Quick Pick | No macOS or Linux accessibility |
 | Localization | Host `Translate` callbacks; localized labels throughout | No bundled translations |
 | Platforms | OpenGL 3.3 path documented for Windows, Linux and macOS (4.1 core); opt-in Dawn path on Windows | Dawn off Windows (its SDK export is Windows/MSVC x64 only) |
-| Quality gates | 16 CTest tests (token literals, eight boundary checks, operators, jobs, color_theme, theme_loader, icons, extensions_manifest, title_bar) plus example and Notes `--check` and the installed-SDK build; the Dawn build adds `gpu_dawn`, `module`, `scene`, `inspector`, `viewport` and `studio` | No CI; Windows is the only platform exercised recently |
+| Quality gates | 19 CTest tests (token literals, eight boundary checks, operators, document, jobs, title_bar, icons, color_theme, theme_loader, extensions_manifest, property_panel, editor_views) plus example and Notes `--check` and the installed-SDK build; the Dawn build adds `gpu_dawn`, `module`, `scene`, `inspector`, `project`, `viewport` and `studio`, 26 in all | No CI; Windows is the only platform exercised recently |
 
 ## Architecture spec coverage
 
@@ -65,9 +67,30 @@ What a host gets today, compared with VS Code. The README documents each item.
 | Goal 4: enforced module boundaries | Done | `core/`, `modules/` and `apps/` |
 | Goal 5: vertical slice (`viewport`, `inspector`, `studio`) | Done | `modules/{scene,inspector,viewport}`, `apps/studio` |
 | `Module` contract, derived from two real consumers | Done | `core/module`; `scene`, `inspector` and `viewport` use it |
-| Headless tests and boundary test | Done | 16 CTest tests; the Dawn build adds the headless `module`, `scene` and `inspector` |
+| Headless tests and boundary test | Done | 19 CTest tests; the Dawn build adds the headless `module`, `scene`, `inspector` and `project` |
 | Studio `--check` with pixel readback (skips without Vulkan) | Done | CTest `studio`; exits 77 without Vulkan |
 | `vispy_vulkan` changes (linkable runtime, external device, render to texture, C++ scene layer) | Not started | Phase 2, in that repository |
+
+## Creative tools F0 coverage
+
+What the foundation phase of the
+[creative tools design](superpowers/specs/2026-12-01-creative-tools-design.md)
+delivered. The README documents each item.
+
+| F0 item | Status | Evidence | Left for later |
+|---|---|---|---|
+| Document hierarchy: parent and ordered children, cascade removal in one undo step | Done | `Change::create_child`, `remove`, `move`; `Document::parent`, `children`, `roots`, `is_ancestor`; depth cap `document_max_depth`; Outliner tree; Set Parent and Clear Parent | — |
+| `apply` cost, per-object change detail, revision, saved marker | Done | `DocumentChange::changes`, `Document::revision()`, `UndoStack::state()`, `mark_saved()`, `modified()`; cost cases in the `document` test (`many_small_applies_stay_fast`, `one_large_apply_reports_in_linear_time`) | — |
+| Color value and an object color | Done | `DocumentColor`, `parse_color()`, `format_color()`; `object.set_color`, `default_object_color`; the viewport draws each color | Alpha is stored but the test renderer draws cubes opaque |
+| `Document::replace` | Done | Clears undo, raises the revision, notifies with `replaced`; drafts, prompts and drags end on a replace | — |
+| Project files | Done | `core/project`: strict versioned JSON, newer versions refused, migration rule with an empty table at version 1, atomic save; studio New, Open, Save, Save As, Exit with the unsaved question and the "● " marker | A native file dialog (paths come from a Quick Pick prompt); a version 2 and its first migration step |
+| Selection as an ordered set with a primary | Done | `Selection`; Outliner Ctrl, Shift and anchor; Properties multi-edit; viewport tint, click and box selection | — |
+| Operator schemas, listing, `OperatorResult`, groups | Done | `OperatorDefinition`, `describe()`, `list()`, `poll()`, `OperatorResult` (`done`, `reason`, `created`, `error`), `OperatorGroup` | Numeric ranges and a "defaults to the context item" flag in schemas |
+| Palette parameter prompts | Done | `ParameterPrompt` for string, number, choice and color parameters; `ask()` for host questions; refusals as a status bar alert | — |
+| Module services and tick | Done in part | `ModuleContext::actions`, `keys`, `translate`; `Module::tick()`; `JobSystem::set_wake()`; the studio waits for events | `ModuleContext::jobs` and `settings`, which have no module consumer yet (F1) |
+| Editor-area views | Done | `WorkbenchController::place_editors()`, `duplicate`, `on_close`, `open_editor()`, `close_editor()`, `split_editor()`; the viewport is a splittable editor tab with a Viewport action to reopen it | Persisting editor-area tabs, with the workspace pages of F1 |
+| Viewport input and render on change | Done in part | Click with a 3 dp slop, Ctrl and Shift modifiers, `B` box selection, CPU picking, `invalidate()` and `needs_render()` | Move and hover events, which wait for a consumer (F3) |
+| Vector and color property fields | Done | `PropertyKind::Vector` and `Color`, `PropertyComponent`, the `.property-*` classes | — |
 
 ## Roadmap
 
@@ -83,6 +106,22 @@ P0 housekeeping ─► P1 GPU slice ─┬─► P2 vispy_vulkan in C++ ─► P
 P7 cross-cutting work runs alongside every phase
 ```
 
+### Creative tools phases
+
+The [creative tools design](superpowers/specs/2026-12-01-creative-tools-design.md)
+refines P2 to P5 into phases F0 to F5 on one document and shared operators:
+F3 is P2's renderer, F1 and F2 carry P3's workspace pages and node graph, F4
+is P4 and F5 is P5. Each phase gets its own plan.
+
+| Phase | Status | Delivers | Waits for |
+|---|---|---|---|
+| F0 foundation | Done | Document hierarchy, change detail, revision, colors and `replace()`; versioned project files; multi-selection; operator schemas, `OperatorResult` and groups; palette prompts; module services and tick; editor-area views; viewport click and box selection with render on change; vector and color fields; studio New, Open, Save, Save As and Exit, a splittable viewport tab and on-demand redraw (see "Creative tools F0 coverage") | — |
+| F1 timeline and animation | Planned | `Ref` and `Time` values, the evaluated view, the canvas, keys and clips with their operators, transport actions, a timeline view, workspace pages (layout version 5) and persisted editor-area tabs; `ModuleContext::jobs` and `settings` with their first consumers | A canvas text spike, then its plan |
+| F2 node graph | Planned | Node types, typed ports, incremental evaluation on `jobs`, a canvas node editor | F1's shared base |
+| F3 real 3D renderer | Blocked | `viewport_vispy` on the shared device, mesh and volume from C++, move and hover viewport events | The renderer repository's owner agreeing to its five changes |
+| F4 video editing | Planned | Media assets, a decoder interface, job chunks and priorities, a viewer, playback, export | F1 |
+| F5 assistant | Planned | Tools generated from operator schemas, a `destructive` flag, turn undo groups, providers, a chat panel; job chunks if F4 has not added them | F0 only |
+
 ### P0 — Housekeeping (now)
 
 - Force-push the rewritten `main`, then delete `backup/pre-trailer-rewrite` and
@@ -95,7 +134,7 @@ P7 cross-cutting work runs alongside every phase
   plus the GL examples where a GPU or software renderer is available.
 - Triage the 23 deferred follow-ups.
 
-### P1 — GPU slice (spec goals 1 and 5)
+### P1 — GPU slice (spec goals 1 and 5, done)
 
 - **Deliverables:**
   - `RenderBackend` seam with the OpenGL backend unchanged.
@@ -200,9 +239,11 @@ P7 cross-cutting work runs alongside every phase
 
 | Phase | Decision |
 |---|---|
-| P2 | Whether Windows-only Dawn is acceptable for the first release |
-| P3 | Node graph scope: a general dataflow engine, or specific pipelines first |
-| P4 | Decoder dependency and codecs; target containers and frame rates |
-| P5 | Model providers (cloud, local or both); which operators the agent may run without confirmation |
+| P2 / F3 | Whether Windows-only Dawn is acceptable for the first release; the device feature list and the renderer scene layer's API |
+| P3 / F2 | Proposed by the creative tools design: a general typed dataflow core with a small first node set. Open: the port type system, the cache key and eviction, and the node menu |
+| P4 / F4 | Decoder dependency and codecs (the design proposes FFmpeg as shared libraries behind an opt-in option, with Media Foundation as the alternative); target containers and frame rates; the cache format |
+| P5 / F5 | Model providers (cloud, local or both); which operators the agent may run without confirmation; the context budget, the markdown subset and the confirmation UI |
 | P6 | Python version, and whether the interpreter is bundled or found on the system |
 | P7 | Decided: Material Symbols Outlined (Apache-2.0), as a static subset |
+| F1 | The canvas API (after the text spike), snapping, the curve editor and the page switcher |
+| After F0 | A native file dialog in place of the Quick Pick path prompt; numeric ranges and a "defaults to the context item" flag in operator schemas; whether the test renderer draws a color's alpha |
