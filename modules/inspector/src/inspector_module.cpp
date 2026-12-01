@@ -27,6 +27,15 @@ bool shows_rows(const DocumentChange& change) {
     return false;
 }
 
+// The scene prunes the shared selection on the same condition. Pruning the copy on any other change would drop an ID
+// the document never held from it alone, and the selection would then look changed elsewhere and move the anchor.
+bool removes_objects(const DocumentChange& change) {
+    if (change.replaced) return true;
+    for (const auto& object : change.changes)
+        if (object.removed) return true;
+    return false;
+}
+
 }
 
 void select_outliner_row(Selection& selection, std::string& anchor, const CollectionSnapshot& outliner,
@@ -81,7 +90,7 @@ void InspectorModule::attach(ModuleContext& context) {
             outliner_.reset();
         }
         if (!document.contains(anchor_)) anchor_.clear();
-        outliner_selection_.prune(document);
+        if (removes_objects(change)) outliner_selection_.prune(document);
         if (!pane_) return;
         if (change.replaced) pane_->drop_drafts();
         else pane_->mark_dirty();

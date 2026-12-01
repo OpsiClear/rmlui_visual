@@ -49,6 +49,15 @@ std::string trimmed(std::string_view text) {
     return std::string(text.substr(first, text.find_last_not_of(space) - first + 1));
 }
 
+// Only a change that removed an object can leave the selection holding one the document lacks. The inspector prunes
+// its copy of the selection on the same condition, so an ID the document never held stays in both or neither.
+bool removes_objects(const DocumentChange& change) {
+    if (change.replaced) return true;
+    for (const auto& object : change.changes)
+        if (object.removed) return true;
+    return false;
+}
+
 ActionStatus disabled(std::string reason) {
     ActionStatus status;
     status.enabled = false;
@@ -414,8 +423,8 @@ void SceneModule::attach(ModuleContext& context) {
             actions->add(std::move(clear), [&context] { context.selection.clear(); });
             added_actions.push_back(clear_selection_action);
         }
-        subscription_ = context.document.subscribe([&context](const DocumentChange&) {
-            context.selection.prune(context.document);
+        subscription_ = context.document.subscribe([&context](const DocumentChange& change) {
+            if (removes_objects(change)) context.selection.prune(context.document);
         });
     } catch (...) {
         for (const auto& id : added_operators) operators.remove(id);

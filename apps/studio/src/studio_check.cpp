@@ -139,8 +139,8 @@ bool near(const Pixel& pixel, const Pixel& expected, int tolerance) {
     return true;
 }
 
-// The view's opaque clear color, the theme's editor.background, with Task 8's thresholds: within 1 is background, and
-// a difference of more than 8 in some channel shows an object.
+// The view's opaque clear color, the theme's editor.background, with the pixel thresholds: within 1 is background,
+// and a difference of more than 8 in some channel shows an object.
 Pixel clear_color(const Studio& studio) {
     const auto color = studio.workbench.theme_color("editor.background");
     check(color.has_value(), "The theme has no editor.background");
@@ -599,6 +599,43 @@ void check_anchor_after_delete(Studio& studio) {
     click_row(studio, outliner_bounds(studio, "cube-4"), false, true);
     check(studio.selection.objects() == Objects{"cube-2", "cube-4"} && studio.selection.primary() == "cube-4",
         "Pruned anchor: a Shift+click after a delete did not range from the anchor cube-2");
+}
+
+// Foreign ID. A host may select an ID the document never held. Only a change that removes an object prunes the
+// selection and the Outliner's copy of it, so the two stay equal across a transform change and across a removal of
+// another object, and a Shift+click still ranges from the anchor rather than from the primary.
+void check_anchor_with_a_foreign_id(Studio& studio) {
+    using Objects = std::vector<std::string>;
+    add_four_cubes(studio, "Foreign ID: the document did not hold cube-1 to cube-4");
+    // The anchor goes to cube-2, which the last Ctrl+click deselects, so the primary is cube-1.
+    const auto anchor_on_cube_2 = [&](const char* failure) {
+        studio.selection.replace({"ghost"});
+        draw(studio);
+        click_row(studio, outliner_bounds(studio, "cube-1"), true);
+        click_row(studio, outliner_bounds(studio, "cube-2"), true);
+        click_row(studio, outliner_bounds(studio, "cube-2"), true);
+        check(studio.selection.objects() == Objects{"ghost", "cube-1"} && studio.selection.primary() == "cube-1",
+            failure);
+    };
+    anchor_on_cube_2("Foreign ID: the Ctrl+clicks did not leave ghost and cube-1 selected");
+    Transform moved;
+    moved.translation.x = 3;
+    check(bool(studio.operators.run(set_transform_operator,
+            {{"object", std::string("cube-3")}, {"transform", moved}})) &&
+        studio.selection.objects() == Objects{"ghost", "cube-1"},
+        "Foreign ID: the transform change did not run or pruned the selection");
+    draw(studio);
+    click_row(studio, outliner_bounds(studio, "cube-4"), false, true);
+    check(studio.selection.objects() == Objects{"cube-2", "cube-3", "cube-4"},
+        "Foreign ID: a Shift+click after a transform change did not range from the anchor cube-2");
+    anchor_on_cube_2("Foreign ID: the Ctrl+clicks did not leave ghost and cube-1 selected again");
+    check(bool(studio.operators.run(delete_object_operator, {{"object", std::string("cube-4")}})) &&
+        studio.selection.objects() == Objects{"cube-1"},
+        "Foreign ID: the removal of cube-4 did not run or did not prune the ghost");
+    draw(studio);
+    click_row(studio, outliner_bounds(studio, "cube-3"), false, true);
+    check(studio.selection.objects() == Objects{"cube-2", "cube-3"},
+        "Foreign ID: a Shift+click after a removal did not range from the anchor cube-2");
 }
 
 // Unchanged selection. A selection changed and changed back between frames selects what the form shows, so a focused
@@ -2933,6 +2970,7 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     check_editor_tab(studio, window);
     check_anchor_after_undo(studio);
     check_anchor_after_delete(studio);
+    check_anchor_with_a_foreign_id(studio);
     check_unchanged_selection_keeps_the_draft(studio);
     check_hierarchy(studio);
     check_replace(studio);
