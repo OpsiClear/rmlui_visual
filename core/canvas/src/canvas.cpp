@@ -15,9 +15,10 @@ namespace {
 
 bool valid_scale(double scale) { return scale >= canvas_min_scale && scale <= canvas_max_scale; }
 
-// The new origin keeps the content at the view coordinate in place.
+// The new origin keeps the content at the view coordinate in place. A product that underflows to 0 or overflows to
+// infinity clamps like any other.
 void zoom_axis(double& origin, double& scale, double view, double factor) {
-    if (!(factor > 0)) return;
+    if (!std::isfinite(view) || !std::isfinite(factor) || !(factor > 0)) return;
     const auto anchor = view / scale + origin;
     scale = std::clamp(scale * factor, canvas_min_scale, canvas_max_scale);
     origin = anchor - view / scale;
@@ -46,6 +47,7 @@ void Canvas::Impl::render() { stats = {}; }
 
 Canvas::Canvas(Rml::Element& parent, std::string id) : impl_(std::make_unique<Impl>()) {
     if (id.empty()) throw std::invalid_argument("Empty canvas ID");
+    if (!parent.GetOwnerDocument()) throw std::invalid_argument("Canvas parent outside a document: " + id);
     impl_->id = std::move(id);
     auto* element = static_cast<CanvasElement*>(parent.AppendChild(create_canvas_element(parent)));
     element->set_owner(impl_.get());
@@ -59,9 +61,12 @@ Canvas::~Canvas() {
     if (auto* parent = element->GetParentNode()) parent->RemoveChild(element);
 }
 
-Rml::Element& Canvas::element() const { return *impl_->element; }
+bool Canvas::attached() const { return impl_->element != nullptr; }
+
+Rml::Element* Canvas::element() const { return impl_->element; }
 
 CanvasPoint Canvas::view_size() const {
+    if (!impl_->element) return {};
     auto& element = *impl_->element;
     const auto size = element.GetBox().GetSize(Rml::BoxArea::Content);
     const auto* context = element.GetContext();

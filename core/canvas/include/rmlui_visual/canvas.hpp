@@ -24,10 +24,13 @@ struct CanvasView {
 
     CanvasPoint to_view(CanvasPoint content) const;
     CanvasPoint to_content(CanvasPoint view) const;
-    // Multiplies the scale, clamped to the limits, keeping the content under the view coordinate in place. A factor
-    // that is not positive changes nothing.
+    // Multiplies the scale, clamped to the limits, keeping the content under the view coordinate in place. A product
+    // that underflows to 0 clamps to the minimum and one that overflows clamps to the maximum. A factor that is not
+    // positive and finite, or a view coordinate that is not finite, changes nothing.
     void zoom_x_at(double view_x, double factor);
     void zoom_y_at(double view_y, double factor);
+    // Moves the content by a view distance: a positive view_dx moves it right and a positive view_dy down, as a drag
+    // does.
     void pan(double view_dx, double view_dy);
 };
 
@@ -49,7 +52,11 @@ public:
     Canvas(const Canvas&) = delete;
     Canvas& operator=(const Canvas&) = delete;
 
-    Rml::Element& element() const;
+    // A canvas is detached once RmlUi destroyed its element, with the parent, the document or the context. A detached
+    // canvas stays safe to use and to destroy: element() is null, view_size() is empty, the view keeps working on the
+    // stored state, and nothing draws.
+    bool attached() const;
+    Rml::Element* element() const;
     // The content box in dp, as of the last layout.
     CanvasPoint view_size() const;
     // Throws std::invalid_argument for a non-finite origin or a scale outside the limits.

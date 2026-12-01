@@ -1,11 +1,7 @@
 #include "canvas_element.hpp"
 
-#include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/ElementInstancer.h>
 #include <RmlUi/Core/ElementUtilities.h>
-#include <RmlUi/Core/Factory.h>
-
-#include <stdexcept>
 
 namespace rmlui_visual {
 
@@ -29,13 +25,12 @@ void CanvasElement::OnRender() {
 }
 
 Rml::ElementPtr create_canvas_element(Rml::Element& parent) {
+    // The instancer is not registered with RmlUi's factory, so markup cannot make a canvas element without a Canvas,
+    // and it outlives every RmlUi restart.
     static Rml::ElementInstancerGeneric<CanvasElement> instancer;
-    // RmlUi forgets its instancers when it shuts down, and each workbench restarts it.
-    if (Rml::Factory::GetElementInstancer(canvas_tag) != &instancer)
-        Rml::Factory::RegisterElementInstancer(canvas_tag, &instancer);
-    auto* document = parent.GetOwnerDocument();
-    if (!document) throw std::invalid_argument("The canvas parent is not in a document");
-    return document->CreateElement(canvas_tag);
+    auto element = instancer.InstanceElement(&parent, "rvis-canvas", {});
+    element->SetInstancer(&instancer);
+    return element;
 }
 
 }

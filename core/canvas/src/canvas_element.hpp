@@ -27,9 +27,7 @@ public:
     void set_owner(Canvas::Impl* owner);
 };
 
-inline constexpr const char* canvas_tag = "rvis-canvas";
-
-// Registers the element's instancer with the running RmlUi (again after a restart) and creates an element.
+// Creates an <rvis-canvas> element for parent.
 Rml::ElementPtr create_canvas_element(Rml::Element& parent);
 
 // The canvas's state, shared by Canvas and its element.

@@ -52,6 +52,7 @@ class CanvasHarness {
     void tear_down() {
         if (context_) Rml::RemoveContext(content_name);
         context_ = nullptr;
+        document_ = nullptr;
         workbench_.reset();
         if (window_) glfwDestroyWindow(window_);
         window_ = nullptr;
@@ -99,6 +100,10 @@ public:
     ~CanvasHarness() { tear_down(); }
     CanvasHarness(const CanvasHarness&) = delete;
     CanvasHarness& operator=(const CanvasHarness&) = delete;
+
+    // Removes the content context, destroys the workbench, which shuts RmlUi down, and closes the window, so a test
+    // can read the log after teardown. Call nothing else afterwards.
+    void close() { tear_down(); }
 
     rmlui_visual::Workbench& workbench() { return *workbench_; }
     Rml::Context& context() { return *context_; }
