@@ -4,7 +4,9 @@
 
 #include "check.hpp"
 
+#include <string>
 #include <type_traits>
+#include <vector>
 
 using namespace rmlui_visual;
 
@@ -61,5 +63,40 @@ int main() {
             static_assert(!std::is_same_v<DocumentValue, PropertyValue>);
         }},
         {"modules_attach_detach_and_attach_again", attach_detach_and_attach_again},
+        {"prune_passes_the_primary_on", [] {
+            Document document;
+            Change change;
+            change.create("a", "cube").create("b", "cube").create("c", "cube");
+            document.apply(change);
+            Selection selection;
+            selection.select("a");
+            selection.add("b");
+            selection.add("c");
+            Change remove;
+            remove.remove("c");
+            document.apply(remove);
+            check(selection.prune(document) && selection.primary == "b" &&
+                selection.objects == std::vector<std::string>{"a", "b"}, "primary not passed on");
+            check(!selection.prune(document), "a second prune changed the selection");
+        }},
+        {"toggle_and_select", [] {
+            Selection selection;
+            selection.select("a");
+            selection.toggle("b");
+            check(selection.objects == std::vector<std::string>{"a", "b"} && selection.primary == "b" &&
+                selection.contains("a") && selection.contains("b"), "toggle did not add b as the primary");
+            selection.toggle("b");
+            check(selection.objects == std::vector<std::string>{"a"} && selection.primary == "a" &&
+                !selection.contains("b"), "toggle did not remove b and pass the primary to a");
+            selection.select("");
+            check(selection.empty() && selection.primary.empty(), "select of an empty ID did not clear");
+            Selection other;
+            other.add("a");
+            other.select("b");
+            check(other.objects == std::vector<std::string>{"b"} && other.primary == "b" && other != selection,
+                "select did not replace the selection");
+            other.clear();
+            check(other == selection, "clear did not empty the selection");
+        }},
     });
 }

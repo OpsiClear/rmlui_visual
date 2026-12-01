@@ -149,11 +149,39 @@ void deleting_the_selection_clears_it() {
     Fixture f;
     f.operators.run(add_object_operator);
     f.operators.run(add_object_operator);
-    f.selection.object = "cube-1";
+    f.selection.select("cube-1");
     f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}});
-    check(f.selection.object == "cube-1", "unrelated delete cleared the selection");
+    check(f.selection.objects == Objects({"cube-1"}) && f.selection.primary == "cube-1",
+        "unrelated delete cleared the selection");
     f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}});
-    check(f.selection.object.empty(), "selection was not cleared");
+    check(f.selection.empty() && f.selection.primary.empty(), "selection was not cleared");
+}
+
+void deleting_a_selected_object_prunes_it() {
+    Fixture f;
+    f.operators.run(add_object_operator);
+    f.operators.run(add_object_operator);
+    f.selection.select("cube-2");
+    f.selection.add("cube-1");
+    f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}});
+    check(f.selection.objects == Objects({"cube-2"}) && f.selection.primary == "cube-2",
+        "the selection is not cube-2 alone with cube-2 as its primary");
+}
+
+void one_drag_moves_every_selected_object_in_one_step() {
+    Fixture f;
+    f.operators.run(add_object_operator);
+    f.operators.run(add_object_operator);
+    f.undo.clear();
+    f.move("cube-1", 1, 1);
+    f.move("cube-2", 1, 1);
+    f.move("cube-1", 2, 1);
+    f.move("cube-2", 2, 1);
+    check(f.transform("cube-1").translation.x == 2 && f.transform("cube-2").translation.x == 2,
+        "the drag did not move both objects");
+    check(f.undo.undo() && f.transform("cube-1") == Transform{} && f.transform("cube-2") == Transform{},
+        "one undo did not restore both objects");
+    check(!f.undo.can_undo(), "the drag was more than one undo step");
 }
 
 void detach_removes_the_operators() {
@@ -179,6 +207,8 @@ int main() {
         {"rename_trims_and_ignores_empty_names", rename_trims_and_ignores_empty_names},
         {"an_unchanged_name_keeps_the_redo_step", an_unchanged_name_keeps_the_redo_step},
         {"deleting_the_selection_clears_it", deleting_the_selection_clears_it},
+        {"deleting_a_selected_object_prunes_it", deleting_a_selected_object_prunes_it},
+        {"one_drag_moves_every_selected_object_in_one_step", one_drag_moves_every_selected_object_in_one_step},
         {"detach_removes_the_operators", detach_removes_the_operators},
     });
 }

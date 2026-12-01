@@ -12,9 +12,9 @@ namespace Rml { class ElementFormControl; }
 
 namespace rmlui_visual {
 
-// The Properties form for the selected object, mounted under the host's content element. A field commits on Enter
-// or when it loses focus, and only when its text differs from what the pane last showed in it. Fields follow the
-// document, except a focused field while it holds an edit.
+// The Properties form for the selection's primary object, mounted under the host's content element. A field commits
+// on Enter or when it loses focus, and only when its text differs from what the pane last showed in it. Fields
+// follow the document, except a focused field while it holds an edit.
 class InspectorModule::PropertiesPane final : private Rml::EventListener {
     ModuleContext& context_;
     RmlPanes panes_;

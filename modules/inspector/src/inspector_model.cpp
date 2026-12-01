@@ -44,6 +44,7 @@ CollectionSnapshot outliner_snapshot(const Document& document) {
     CollectionSnapshot snapshot;
     snapshot.id = outliner_view;
     snapshot.label = "Outliner";
+    snapshot.multiple = true;
     for (const auto& object : document.objects()) {
         CollectionRow row;
         row.id = object;

@@ -21,6 +21,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace rmlui_visual {
@@ -188,7 +189,7 @@ void open_menu(Studio& studio, const MenuBarRequest& request) {
     studio.menu.reset();
     if (request.surface != menu_bar_surface) {
         ActionContext target;
-        target.item = studio.selection.object;
+        target.item = studio.selection.primary;
         studio.offered = studio.actions.capture_actions(request.surface, target);
     }
     if (studio.workbench.open_menu_bar_menu(request, {"Menu", "No commands."})) studio.menu = request;
@@ -291,7 +292,8 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     title_height = workbench.place_title_bar(title_bar());
     const auto geometry = controller.present(workbench, frame, {title_height, 0, status_bar_height * frame.scale},
         {}, true, true);
-    workbench.select_collection_row(selection.object, outliner_view);
+    workbench.select_collection_rows(selection.primary,
+        [this](std::string_view id) { return selection.contains(id); }, outliner_view);
 
     const auto& editor = geometry.editor;
     const auto toolbar = workbench.place_toolbar(editor.x, editor.y, editor.width);
@@ -333,7 +335,7 @@ bool Studio::shortcut(int key, int action, int mods) {
 
 void Studio::open_palette() {
     ActionContext target;
-    target.item = selection.object;
+    target.item = selection.primary;
     menu.reset();
     offered = actions.capture_actions(palette_surface, target);
     workbench.open_quick_pick({"Search commands", "No matching commands."});

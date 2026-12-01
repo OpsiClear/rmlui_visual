@@ -43,13 +43,13 @@ void InspectorModule::PropertiesPane::place(const Rect& box) {
     if (!element_) return;
     panes_.place(pane_id, box, context_.frame ? context_.frame->framebuffer_scale : 1.f);
     panes_.set_visible(pane_id, true);
-    if (!built_ || rendered_object_ != context_.selection.object) rebuild();
+    if (!built_ || rendered_object_ != context_.selection.primary) rebuild();
     else if (dirty_) refresh_values();
     dirty_ = false;
 }
 
 void InspectorModule::PropertiesPane::rebuild() {
-    const auto& object = context_.selection.object;
+    const auto& object = context_.selection.primary;
     const auto fields = property_fields(context_.document, object);
     updating_ = true;
     element_->SetInnerRML(fields.empty() ? std::string(empty_markup) : property_panel_markup(fields));

@@ -315,14 +315,33 @@ int main() {
             Target target;
             ViewportCamera camera;
             const auto centre = project(camera, {0, 0, 0});
-            f.selection.object = "cube-1";
+            f.selection.select("cube-1");
             renderer.render(target.texture, camera, target_width, target_height);
             const auto tinted = target.at(centre);
             check(tinted[2] > tinted[0] + 30, "The selected cube is not tinted");
-            f.selection.object.clear();
+            f.selection.clear();
             renderer.render(target.texture, camera, target_width, target_height);
             const auto plain = target.at(centre);
             check(plain[0] == plain[1] && plain[1] == plain[2], "The unselected cube is not grey");
+            check_no_device_errors();
+        }},
+        {"two_selected_objects_are_both_tinted", [] {
+            Fixture f;
+            check(f.operators.run(add_object_operator) && f.move("cube-2", {2, 0, 0}), "cube-2 was not added");
+            TestSceneRenderer renderer(gpu(), f.document, f.selection);
+            Target target;
+            ViewportCamera camera;
+            const auto first = project(camera, {0, 0, 0}), second = project(camera, {2, 0, 0});
+            const auto tinted = [](const Pixel& pixel) { return pixel[2] > pixel[0] + 30; };
+            const auto grey = [](const Pixel& pixel) { return pixel[0] == pixel[1] && pixel[1] == pixel[2]; };
+            f.selection.select("cube-1");
+            f.selection.add("cube-2");
+            renderer.render(target.texture, camera, target_width, target_height);
+            check(tinted(target.at(first)) && tinted(target.at(second)), "The two selected cubes are not both tinted");
+            f.selection.select("cube-2");
+            renderer.render(target.texture, camera, target_width, target_height);
+            check(grey(target.at(first)) && tinted(target.at(second)),
+                "Only the selected one of two cubes should be tinted");
             check_no_device_errors();
         }},
         {"module_without_gpu_contributes_nothing", [] {
@@ -360,7 +379,7 @@ int main() {
 
             // Ctrl+drag moves the selected cube with the pointer, one undo step per drag.
             auto& element = *view->element();
-            f.selection.object = "cube-1";
+            f.selection.select("cube-1");
             f.undo.clear();
             const Position dropped{centre[0] + 40, centre[1] - 30};
             drag(element, centre, dropped, "ctrl_key");
@@ -373,9 +392,24 @@ int main() {
             check(f.undo.undo() && f.transform("cube-1") == moved, "The second drag merged with the first");
             check(f.undo.undo() && f.transform("cube-1") == Transform{} && !f.undo.can_undo(),
                 "The first drag was not one undo step");
-            f.selection.object.clear();
+            f.selection.clear();
             drag(element, centre, dropped, "ctrl_key");
             check(f.transform("cube-1") == Transform{} && !f.undo.can_undo(), "Ctrl+drag without a selection ran");
+
+            // With two objects selected, one Ctrl+drag moves both by the same offset as one undo step.
+            check(f.operators.run(add_object_operator) && f.move("cube-2", {2, 0, 0}), "cube-2 was not added");
+            f.undo.clear();
+            f.selection.select("cube-2");
+            f.selection.add("cube-1");
+            drag(element, centre, dropped, "ctrl_key");
+            const auto offset = f.transform("cube-1").translation, second = f.transform("cube-2").translation;
+            check(offset == moved.translation && second.x == 2 + offset.x && second.y == offset.y &&
+                second.z == offset.z, "Ctrl+drag did not move both selected cubes by the same offset");
+            check(f.undo.undo() && f.transform("cube-1") == Transform{} && f.transform("cube-2").translation.x == 2 &&
+                !f.undo.can_undo(), "Ctrl+drag of two cubes was not one undo step");
+            check(f.operators.run(delete_object_operator, {{"object", std::string("cube-2")}}),
+                "cube-2 was not deleted");
+            f.undo.clear();
 
             // Camera input is view state: it changes the camera and never the document.
             auto& camera = view->camera();

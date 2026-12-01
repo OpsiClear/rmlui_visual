@@ -52,9 +52,12 @@ void draw(Studio& studio, int width = check_width, int height = check_height, in
         "The studio drew no frame");
 }
 
-// A primary-button click through the workbench: down on one frame and up on the next.
-void click(Studio& studio, float x, float y) {
+// A primary-button click through the workbench: down on one frame and up on the next, with Ctrl or Shift held when
+// asked.
+void click(Studio& studio, float x, float y, bool ctrl = false, bool shift = false) {
     Input pointer{x, y};
+    pointer.ctrl = ctrl;
+    pointer.shift = shift;
     pointer.down = true;
     studio.workbench.input(pointer, &studio.layout);
     draw(studio);
@@ -64,8 +67,8 @@ void click(Studio& studio, float x, float y) {
     draw(studio);
 }
 
-void click(Studio& studio, const Rect& bounds) {
-    click(studio, bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+void click(Studio& studio, const Rect& bounds, bool ctrl = false, bool shift = false) {
+    click(studio, bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, ctrl, shift);
 }
 
 Pixel read(Studio& studio, WGPUTexture texture, const Position& at) {
@@ -93,6 +96,9 @@ bool shows_object(const Studio& studio, const Pixel& pixel) {
     clear[3] = pixel[3];
     return !near(pixel, clear, 8);
 }
+
+// A selected cube's tint, which is bluer than the grey of an unselected one.
+bool tinted(const Pixel& pixel) { return pixel[2] > pixel[0] + 30; }
 
 // The texel of the view's texture, counted from its top-left corner, where a world point projects.
 Position project(ViewportView& view, const Vec3& point) {
@@ -241,6 +247,18 @@ Rml::ElementDocument& workbench_document() {
     return *context->GetDocument(0);
 }
 
+// The accessible labels of the Outliner rows that show as selected, in row order.
+std::vector<std::string> selected_rows() {
+    auto* root = workbench_document().GetElementById("rmlui-collection-" + std::string(outliner_view));
+    check(root, "The Outliner's collection element is missing");
+    Rml::ElementList rows;
+    root->GetElementsByClassName(rows, "collection-row");
+    std::vector<std::string> labels;
+    for (auto* row : rows)
+        if (row->IsClassSet("selected")) labels.push_back(row->GetAttribute<Rml::String>("aria-label", ""));
+    return labels;
+}
+
 // Whether a button shows one icon from a $(name) glyph instead of text.
 bool shows_icon(const std::string& id) {
     auto* button = workbench_document().GetElementById(id);
@@ -250,7 +268,7 @@ bool shows_icon(const std::string& id) {
     return icons.size() == 1 && button->GetInnerRML().find('$') == std::string::npos;
 }
 
-// 9. Title bar. The custom title bar is --size-header tall and paints titleBar.activeBackground. It holds the app
+// 10. Title bar. The custom title bar is --size-header tall and paints titleBar.activeBackground. It holds the app
 // icon, the menu bar, the command center and the side bar toggles, and the workbench's parts start below it. The
 // toolbar and title bar buttons show icons.
 void check_title_bar(Studio& studio) {
@@ -282,7 +300,7 @@ void check_title_bar(Studio& studio) {
         theme_color(studio, "editor.background"))), "Title bar: the bar does not paint titleBar.activeBackground");
 }
 
-// 10. Menus. A title opens its menu, which lists the actions on its menubar.* surface. Right moves to the next menu,
+// 11. Menus. A title opens its menu, which lists the actions on its menubar.* surface. Right moves to the next menu,
 // a chosen row runs its action, and a narrow bar collapses its titles into one menu that opens the chosen menu.
 void check_menus(Studio& studio, GLFWwindow* window) {
     auto& workbench = studio.workbench;
@@ -387,7 +405,7 @@ Pixel pane_pixel(Studio& studio, Rml::Element& inside) {
     return frame_pixel(studio, {static_cast<int>(offset.x + 4), static_cast<int>(offset.y + size.y - 4)});
 }
 
-// 11. Theme. The content document follows the workbench's theme: the Properties pane paints sideBar.background and
+// 12. Theme. The content document follows the workbench's theme: the Properties pane paints sideBar.background and
 // its fields input.background, and both change with the theme.
 void check_theme(Studio& studio) {
     auto& workbench = studio.workbench;
@@ -443,7 +461,8 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     const auto outliner = workbench.collection_bounds(outliner_view);
     check(outliner.width > 0 && outliner.height > 0, "Add and select: the Outliner is not placed");
     click(studio, outliner.x + 20, outliner.y + 12);
-    check(studio.selection.object == "cube-1", "Add and select: clicking the first Outliner row did not select cube-1");
+    check(studio.selection.objects == std::vector<std::string>{"cube-1"} && studio.selection.primary == "cube-1",
+        "Add and select: clicking the first Outliner row did not select cube-1");
     draw(studio);
     check(visible_field(studio, "inspector-name", "Cube 1"),
         "Add and select: the Properties pane did not rebuild for cube-1");
@@ -595,7 +614,7 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     workbench.input_quick_pick({{}, U"Delete"});
     workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
     draw(studio);
-    check(!document.contains("cube-1") && studio.selection.object.empty() && !workbench.quick_pick_open(),
+    check(!document.contains("cube-1") && studio.selection.empty() && !workbench.quick_pick_open(),
         "Delete: Delete Object from the palette did not delete cube-1 and clear the selection");
     draw(studio);
     check(shows_empty_message(studio), "Delete: the Properties pane does not show its empty message");
@@ -605,7 +624,7 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     draw(studio);
     check(shows_object(studio, read(studio, view->texture(), last)), "Delete: the restored cube-1 is not drawn");
     // Selection is view state, so undo does not restore it, and the Outliner follows the empty selection.
-    check(studio.selection.object.empty() && workbench.collection_selection(outliner_view).empty(),
+    check(studio.selection.empty() && workbench.collection_selection(outliner_view).empty(),
         "Delete: the Outliner highlights a row without a selection");
 
     // Detaching the inspector removes its views and its pane, and attaching it again restores them.
@@ -619,11 +638,49 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     check(studio.layout.has_view(properties_view) && shows_empty_message(studio),
         "Detach: attaching the inspector again did not restore its pane");
 
+    // 9. Multi-select. A Ctrl+click on the second Outliner row adds cube-2 to the selection, both rows show as
+    // selected and both cubes show the selected tint. A plain click on the first row selects only cube-1 again.
+    check(actions.invoke(add_object_operator) && document.contains("cube-2"),
+        "Multi-select: object.add did not create cube-2");
+    Transform beside;
+    beside.translation = {twice.translation.x + 2, twice.translation.y, twice.translation.z};
+    check(studio.operators.run(set_transform_operator, {{"object", std::string("cube-2")}, {"transform", beside}}),
+        "Multi-select: cube-2 did not move beside cube-1");
+    draw(studio);
+    const auto first_row = workbench.bounds(collection_control_id(outliner_view, "cube-1", outliner_view));
+    const auto second_row = workbench.bounds(collection_control_id(outliner_view, "cube-2", outliner_view));
+    check(first_row.height > 0 && second_row.height > 0, "Multi-select: the Outliner does not show both rows");
+    click(studio, first_row);
+    click(studio, second_row, true);
+    check(studio.selection.objects == std::vector<std::string>{"cube-1", "cube-2"} &&
+        studio.selection.primary == "cube-2", "Multi-select: a Ctrl+click on the second row did not add cube-2");
+    draw(studio);
+    check(selected_rows() == std::vector<std::string>{"Box, cube", "Cube 2, cube"},
+        "Multi-select: the Outliner does not show both rows as selected");
+    const auto first_cube = project(*view, twice.translation), second_cube = project(*view, beside.translation);
+    check(inside(*view, first_cube) && inside(*view, second_cube), "Multi-select: a cube is outside the view");
+    check(tinted(read(studio, view->texture(), first_cube)) && tinted(read(studio, view->texture(), second_cube)),
+        "Multi-select: the two selected cubes do not both show the selected tint");
+    click(studio, first_row);
+    check(studio.selection.objects == std::vector<std::string>{"cube-1"} && studio.selection.primary == "cube-1",
+        "Multi-select: a plain click on the first row did not select cube-1 alone");
+    draw(studio);
+    check(selected_rows() == std::vector<std::string>{"Box, cube"} &&
+        tinted(read(studio, view->texture(), first_cube)) && !tinted(read(studio, view->texture(), second_cube)),
+        "Multi-select: the Outliner or the viewport still shows cube-2 as selected");
+    // Shift selects the rows from the primary to the clicked one, which becomes the primary.
+    click(studio, second_row, false, true);
+    check(studio.selection.objects == std::vector<std::string>{"cube-1", "cube-2"} &&
+        studio.selection.primary == "cube-2", "Multi-select: a Shift+click on the second row did not select both");
+    click(studio, first_row);
+    check(studio.selection.objects == std::vector<std::string>{"cube-1"},
+        "Multi-select: a plain click after a Shift+click did not select cube-1 alone");
+
     check_title_bar(studio);
     check_menus(studio, window);
     check_theme(studio);
 
-    // 12. Errors.
+    // 13. Errors.
     const auto errors = studio.gpu.take_errors();
     if (!errors.empty()) throw std::runtime_error("Errors: the device reported " + errors.front());
 }

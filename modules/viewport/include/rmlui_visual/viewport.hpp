@@ -12,6 +12,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Rml { class Element; }
 
@@ -83,18 +85,17 @@ public:
 // The TestSceneRenderer's default clear color, (31, 31, 31), as opaque straight-alpha RGBA with channels from 0 to 1.
 inline constexpr std::array<double, 4> test_scene_clear_color{31.0 / 255, 31.0 / 255, 31.0 / 255, 1};
 
-// Shows the document in a ViewportView drawn by a TestSceneRenderer. Ctrl+drag moves the selected object
+// Shows the document in a ViewportView drawn by a TestSceneRenderer. Ctrl+drag moves every selected object
 // through object.set_transform, one undo step per drag. It needs ModuleContext::gpu, ::renderer and
 // ::content; without them it contributes nothing. The host places view() in its editor area.
 class ViewportModule final : public Module {
     ModuleContext* context_ = nullptr;
     std::unique_ptr<TestSceneRenderer> renderer_;
     std::unique_ptr<ViewportView> view_;
-    // The view's gesture in progress, and the object it moves with that object's transform when it began. Each
+    // The view's gesture in progress, and the objects it moves with each one's transform when it began. Each
     // gesture gets a serial that stays unique while the module lives, so a drag never merges with an older one.
     std::int64_t view_gesture_ = 0, gesture_ = 0, next_gesture_ = 1;
-    std::string object_;
-    std::optional<Transform> start_;
+    std::vector<std::pair<std::string, Transform>> starts_;
     std::array<double, 4> clear_color_ = test_scene_clear_color;
 
     void drag_object(const Vec3& offset, std::int64_t gesture, bool finished);

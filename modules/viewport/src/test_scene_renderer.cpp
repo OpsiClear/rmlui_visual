@@ -323,7 +323,7 @@ struct TestSceneRenderer::Impl {
             const auto* value = document.get(id, object_transform_property);
             const auto* transform = value ? std::get_if<Transform>(value) : nullptr;
             const auto cube = cube_draw(view_projection, transform ? *transform : Transform{},
-                id == selection.object ? selected_color : base_color);
+                selection.contains(id) ? selected_color : base_color);
             uniforms.push_back(cube.uniforms);
             mirrored.push_back(cube.mirrored);
         }

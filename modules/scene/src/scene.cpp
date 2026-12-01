@@ -90,12 +90,13 @@ Change set_transform(const Document& document, const OperatorParams& params, con
     return change;
 }
 
-std::string set_transform_merge_key(const OperatorParams& params, const ActionContext& context) {
+std::string set_transform_merge_key(const OperatorParams& params, const ActionContext&) {
     const auto found = params.find("gesture");
     if (found == params.end()) return {};
     const auto* gesture = std::get_if<std::int64_t>(&found->second);
     if (!gesture) return {};
-    return std::string(set_transform_operator) + ":" + target_of(params, context) + ":" + std::to_string(*gesture);
+    // The key leaves out the object, so a drag that moves every selected object is one undo step.
+    return std::string(set_transform_operator) + ":" + std::to_string(*gesture);
 }
 
 Change rename_object(const Document& document, const OperatorParams& params, const ActionContext& context) {
@@ -126,8 +127,7 @@ void SceneModule::attach(ModuleContext& context) {
         set_transform_merge_key);
     operators.add({rename_object_operator, "Rename Object", category}, rename_object, object_status);
     subscription_ = context.document.subscribe([&context](const DocumentChange&) {
-        if (!context.selection.object.empty() && !context.document.contains(context.selection.object))
-            context.selection.object.clear();
+        context.selection.prune(context.document);
     });
     context_ = &context;
 }
