@@ -1,4 +1,6 @@
 #include <rmlui_visual/collection.hpp>
+#include <rmlui_visual/color_theme.hpp>
+#include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/gpu_device.hpp>
 #include <rmlui_visual/inspector.hpp>
 #include <rmlui_visual/quick_pick.hpp>
@@ -10,6 +12,7 @@
 #include "studio.hpp"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
@@ -200,6 +203,208 @@ bool palette_lists(const std::vector<ActionPresentation>& actions, std::string_v
 constexpr std::array<const char*, 4> palette_actions{"edit.undo", "edit.redo", add_object_operator,
     delete_object_operator};
 
+// The active theme's color for a registered ID.
+ThemeColor theme_color(const Studio& studio, const char* id) {
+    const auto color = studio.workbench.theme_color(id);
+    if (!color) throw std::runtime_error(std::string("The theme has no color for ") + id);
+    return *color;
+}
+
+// The opaque color that a theme color shows over an opaque one, with straight alpha blending.
+ThemeColor over(const ThemeColor& top, const ThemeColor& beneath) {
+    const auto blend = [&](double above, double below) { return below + (above - below) * top.a; };
+    return {blend(top.r, beneath.r), blend(top.g, beneath.g), blend(top.b, beneath.b), 1};
+}
+
+bool shows(const Pixel& pixel, const ThemeColor& color) {
+    return near(pixel, {static_cast<int>(std::lround(color.r)), static_cast<int>(std::lround(color.g)),
+        static_cast<int>(std::lround(color.b)), 255}, 2);
+}
+
+Position centre_of(const Rect& bounds) {
+    return {static_cast<int>(bounds.x + bounds.width / 2), static_cast<int>(bounds.y + bounds.height / 2)};
+}
+
+Rml::ElementDocument& workbench_document() {
+    auto* context = Rml::GetContext("rmlui-visual-workbench");
+    check(context && context->GetDocument(0), "The workbench document is missing");
+    return *context->GetDocument(0);
+}
+
+// Whether a button shows one icon from a $(name) glyph instead of text.
+bool shows_icon(const std::string& id) {
+    auto* button = workbench_document().GetElementById(id);
+    if (!button) return false;
+    Rml::ElementList icons;
+    button->GetElementsByClassName(icons, "icon");
+    return icons.size() == 1 && button->GetInnerRML().find('$') == std::string::npos;
+}
+
+// 9. Title bar. The custom title bar is --size-header tall and paints titleBar.activeBackground. It holds the app
+// icon, the menu bar, the command center and the side bar toggles, and the workbench's parts start below it. The
+// toolbar and title bar buttons show icons.
+void check_title_bar(Studio& studio) {
+    auto& workbench = studio.workbench;
+    draw(studio);
+    const auto scale = studio.frame.scale;
+    const auto header = design_metric(content_document(studio), "--size-header") * scale;
+    check(std::abs(studio.title_height - header) <= .5f, "Title bar: the bar is not --size-header tall");
+    const auto center = workbench.view_header_bounds(command_center_mount);
+    check(center.width > 0 && center.y >= 0 && center.y + center.height <= studio.title_height + .5f,
+        "Title bar: the command center is not in the title bar");
+    check(studio.view_bounds.y >= studio.title_height, "Title bar: the editor area starts inside the title bar");
+    const auto view = workbench.bounds(menu_bar_title("view"));
+    check(workbench.bounds(menu_bar_title("file")).width > 0 && workbench.bounds(menu_bar_title("edit")).width > 0 &&
+        view.width > 0 && view.x + view.width < center.x - 4,
+        "Title bar: the menu bar does not show File, Edit and View before the command center");
+    for (const char* toggle : {"studio.toggle-primary-side-bar", "studio.toggle-secondary-side-bar"}) {
+        check(workbench.bounds(title_bar_control(toggle)).width > 0 && workbench.bounds(toggle).width == 0,
+            "Title bar: a side bar toggle is not a title bar layout control only");
+        check(shows_icon(title_bar_control(toggle)), "Title bar: a side bar toggle does not show its icon");
+    }
+#ifdef _WIN32
+    check(workbench.bounds(window_close_id).width > 0, "Title bar: the custom title bar has no window controls");
+#endif
+    for (const char* tool : {add_object_operator, "edit.undo", "edit.redo"})
+        check(shows_icon(tool), "Title bar: a toolbar button does not show its icon");
+    const Position gap{static_cast<int>((view.x + view.width + center.x) / 2), static_cast<int>(header / 2)};
+    check(shows(frame_pixel(studio, gap), over(theme_color(studio, "titleBar.activeBackground"),
+        theme_color(studio, "editor.background"))), "Title bar: the bar does not paint titleBar.activeBackground");
+}
+
+// 10. Menus. A title opens its menu, which lists the actions on its menubar.* surface. Right moves to the next menu,
+// a chosen row runs its action, and a narrow bar collapses its titles into one menu that opens the chosen menu.
+void check_menus(Studio& studio, GLFWwindow* window) {
+    auto& workbench = studio.workbench;
+    const auto& undo = studio.undo;
+    const auto pick = [&](const char* id) {
+        const auto row = workbench.quick_pick_bounds(id);
+        check(row.height > 0, "Menus: the open menu does not show a row it should");
+        const auto at = centre_of(row);
+        const float x = static_cast<float>(at[0]), y = static_cast<float>(at[1]);
+        workbench.input_quick_pick({{x, y, 0, true}});
+        workbench.input_quick_pick({{x, y, 0, false, true}});
+        draw(studio);
+    };
+
+    const auto file = workbench.bounds(menu_bar_title("file"));
+    click(studio, file);
+    check(workbench.quick_pick_open() && studio.menu && studio.menu->menu == "file" &&
+        workbench.quick_pick_bounds("studio.exit").height > 0 && workbench.quick_pick_bounds("edit.undo").height == 0,
+        "Menus: clicking File did not open the File menu with Exit");
+    QuickPickInput right;
+    right.pointer = {file.x + file.width / 2, file.y + file.height / 2};
+    right.keys = {QuickPickKey::Right};
+    workbench.input_quick_pick(right);
+    draw(studio);
+    check(studio.menu && studio.menu->menu == "edit" && workbench.quick_pick_bounds("edit.undo").height > 0 &&
+        workbench.quick_pick_bounds("edit.redo").height > 0 && workbench.quick_pick_bounds("studio.exit").height == 0,
+        "Menus: Right in the File menu did not open the Edit menu with Undo and Redo");
+    const std::string undone(undo.undo_label());
+    check(!undone.empty(), "Menus: there is no step for the Edit menu to undo");
+    pick("edit.undo");
+    check(!workbench.quick_pick_open() && !studio.menu && undo.redo_label() == undone,
+        "Menus: Undo in the Edit menu did not undo the last step");
+    check(studio.actions.invoke("edit.redo") && undo.undo_label() == undone, "Menus: redo after the menu's undo failed");
+
+    // The View menu's side bar toggles are checked while their side bars show, and the title bar's layout control
+    // toggles the same side bar.
+    click(studio, workbench.bounds(menu_bar_title("view")));
+    const auto toggle = studio.actions.describe("studio.toggle-primary-side-bar");
+    check(studio.menu && studio.menu->menu == "view" && workbench.quick_pick_bounds("studio.commands").height > 0 &&
+        toggle && toggle->status.checked, "Menus: the View menu does not list its actions with the side bar checked");
+    pick("studio.toggle-primary-side-bar");
+    draw(studio);
+    check(studio.layout.collapsed(ViewArea::PrimarySideBar) &&
+        workbench.collection_bounds(outliner_view).width == 0,
+        "Menus: Toggle Primary Side Bar in the View menu did not hide the Outliner");
+    click(studio, workbench.bounds(title_bar_control("studio.toggle-primary-side-bar")));
+    draw(studio);
+    check(!studio.layout.collapsed(ViewArea::PrimarySideBar) && workbench.collection_bounds(outliner_view).width > 0,
+        "Menus: the title bar's side bar toggle did not show the Outliner again");
+
+    // The View menu opens the Command Palette in its place.
+    click(studio, workbench.bounds(menu_bar_title("view")));
+    pick("studio.commands");
+    check(workbench.quick_pick_open() && !studio.menu && workbench.quick_pick_bounds("edit.undo").height > 0,
+        "Menus: Command Palette in the View menu did not open the Command Palette");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio);
+    check(!workbench.quick_pick_open(), "Menus: Escape did not close the Command Palette");
+
+    // Exit only asks the window to close.
+    click(studio, workbench.bounds(menu_bar_title("file")));
+    pick("studio.exit");
+    check(glfwWindowShouldClose(window), "Menus: Exit did not ask the window to close");
+    glfwSetWindowShouldClose(window, GLFW_FALSE);
+
+    // A narrow bar collapses the titles into one menu, which opens the chosen menu in its place.
+    constexpr int narrow = 400;
+    draw(studio, narrow, check_height);
+    const auto collapsed = workbench.bounds(application_menu_id);
+    check(collapsed.width > 0 && workbench.bounds(menu_bar_title("file")).width == 0,
+        "Menus: a narrow title bar did not collapse its menu titles");
+    Input pointer{collapsed.x + collapsed.width / 2, collapsed.y + collapsed.height / 2};
+    pointer.down = true;
+    workbench.input(pointer, &studio.layout);
+    draw(studio, narrow, check_height);
+    pointer.down = false;
+    pointer.up = true;
+    workbench.input(pointer, &studio.layout);
+    draw(studio, narrow, check_height);
+    check(studio.menu && studio.menu->surface == menu_bar_surface && workbench.quick_pick_bounds("edit").height > 0,
+        "Menus: the collapsed menu does not list the menus");
+    const auto edit = centre_of(workbench.quick_pick_bounds("edit"));
+    const float x = static_cast<float>(edit[0]), y = static_cast<float>(edit[1]);
+    workbench.input_quick_pick({{x, y, 0, true}});
+    workbench.input_quick_pick({{x, y, 0, false, true}});
+    draw(studio, narrow, check_height);
+    check(studio.menu && studio.menu->menu == "edit" && workbench.quick_pick_bounds("edit.undo").height > 0,
+        "Menus: choosing Edit in the collapsed menu did not open the Edit menu");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio);
+    check(!workbench.quick_pick_open() && !studio.menu, "Menus: Escape did not close the Edit menu");
+}
+
+// The opaque color of a content pane's pixel well inside the pane that holds an element, away from its text.
+Pixel pane_pixel(Studio& studio, Rml::Element& inside) {
+    auto* pane = &inside;
+    while (pane->GetParentNode() && pane->GetParentNode() != studio.context.content) pane = pane->GetParentNode();
+    const auto offset = pane->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const auto size = pane->GetBox().GetSize(Rml::BoxArea::Border);
+    check(size.x > 8 && size.y > 8, "Theme: the Properties pane is not placed");
+    return frame_pixel(studio, {static_cast<int>(offset.x + 4), static_cast<int>(offset.y + size.y - 4)});
+}
+
+// 11. Theme. The content document follows the workbench's theme: the Properties pane paints sideBar.background and
+// its fields input.background, and both change with the theme.
+void check_theme(Studio& studio) {
+    auto& workbench = studio.workbench;
+    const auto outliner = workbench.collection_bounds(outliner_view);
+    click(studio, outliner.x + 20, outliner.y + 12);
+    draw(studio);
+    check(visible_field(studio, "inspector-name", "Box"), "Theme: selecting cube-1 did not show its fields");
+    const auto expect = [&](const char* when) {
+        const auto pane = over(theme_color(studio, "sideBar.background"), theme_color(studio, "editor.background"));
+        auto* name = field(studio, "inspector-name");
+        check(name != nullptr, "Theme: the Properties pane has no name field");
+        check(shows(pane_pixel(studio, *name), pane), when);
+        const auto offset = name->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const auto height = name->GetBox().GetSize(Rml::BoxArea::Border).y;
+        const Position inside{static_cast<int>(offset.x + 2), static_cast<int>(offset.y + height / 2)};
+        check(shows(frame_pixel(studio, inside), over(theme_color(studio, "input.background"), pane)), when);
+    };
+    expect("Theme: the Properties pane or its field does not paint the dark theme's colors");
+    const auto dark = theme_color(studio, "sideBar.background");
+    studio.frame.light = true;
+    draw(studio);
+    check(theme_color(studio, "sideBar.background") != dark, "Theme: the light theme has the dark side bar color");
+    expect("Theme: the Properties pane or its field did not follow the light theme");
+    studio.frame.light = false;
+    draw(studio);
+    expect("Theme: the Properties pane or its field did not return to the dark theme");
+}
+
 void run_steps(Studio& studio, GLFWwindow* window) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
@@ -260,13 +465,13 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     // The second drag brings the cube back, so it stays in view at every frame size below.
     ctrl_drag(surface, composited(studio, project(*view, moved.translation)), -120);
     const auto twice = transform_of(studio, "cube-1");
-    // The toolbar's U and R buttons run edit.undo and edit.redo. A button takes its state from the frame's update.
+    // The toolbar's Undo and Redo buttons run edit.undo and edit.redo. A button takes its state from the frame's update.
     click(studio, workbench.bounds("edit.undo"));
     check(twice != moved && transform_of(studio, "cube-1") == moved,
-        "Drag: a second Ctrl+drag did not add a second undo step, or the toolbar's U did not undo it");
+        "Drag: a second Ctrl+drag did not add a second undo step, or the toolbar's Undo did not undo it");
     draw(studio);
     click(studio, workbench.bounds("edit.redo"));
-    check(transform_of(studio, "cube-1") == twice, "Drag: the toolbar's R did not redo the second Ctrl+drag");
+    check(transform_of(studio, "cube-1") == twice, "Drag: the toolbar's Redo did not redo the second Ctrl+drag");
 
     // 5. Rename through Properties. Enter commits the name, and the Outliner draws its row again.
     workbench.input({-1, -1}, &studio.layout);
@@ -399,7 +604,11 @@ void run_steps(Studio& studio, GLFWwindow* window) {
     check(studio.layout.has_view(properties_view) && shows_empty_message(studio),
         "Detach: attaching the inspector again did not restore its pane");
 
-    // 9. Errors.
+    check_title_bar(studio);
+    check_menus(studio, window);
+    check_theme(studio);
+
+    // 12. Errors.
     const auto errors = studio.gpu.take_errors();
     if (!errors.empty()) throw std::runtime_error("Errors: the device reported " + errors.front());
 }

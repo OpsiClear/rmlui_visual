@@ -29,7 +29,7 @@ constexpr std::size_t initial_uniform_slots = 64;
 constexpr double pi = 3.14159265358979323846;
 // Below this determinant the model's upper 3x3 counts as singular.
 constexpr double singular_determinant = 1e-12;
-// The clear color matches the dark --color-bg, (31, 31, 31).
+// The fixture's own opaque clear color, (31, 31, 31), which tests compare pixels against.
 constexpr double background = 31.0 / 255;
 constexpr std::array<float, 4> base_color{0.78f, 0.78f, 0.78f, 1};
 constexpr std::array<float, 4> selected_color{0x72 / 255.f, 0xa4 / 255.f, 0xdc / 255.f, 1};

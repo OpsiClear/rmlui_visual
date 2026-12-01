@@ -12,6 +12,8 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Factory.h>
+#include <RmlUi/Core/StyleSheetContainer.h>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
@@ -29,19 +31,31 @@ constexpr auto font_family = "Studio Sans";
 constexpr auto undo_action = "edit.undo";
 constexpr auto redo_action = "edit.redo";
 constexpr auto palette_surface = "palette";
+constexpr auto exit_action = "studio.exit";
+constexpr auto commands_action = "studio.commands";
+constexpr auto primary_side_bar_action = "studio.toggle-primary-side-bar";
+constexpr auto secondary_side_bar_action = "studio.toggle-secondary-side-bar";
 constexpr auto last_operator_item = "studio.last-operator";
-constexpr float command_bar_height = 28;  // dp
-constexpr float status_bar_height = 22;   // dp
-constexpr float palette_width = 400;      // dp
-constexpr float palette_margin = 12;      // dp beside a narrow palette and below the command center
-constexpr float palette_height = .65f;    // of the frame
+constexpr float status_bar_height = 22;  // dp
+constexpr float palette_margin = 12;     // dp beside the palette
+constexpr float palette_top = 6;         // dp, over the command center
+constexpr float menu_margin = 8;         // dp between a menu and the frame's edges
+constexpr float palette_height = .65f;   // of the frame
 
 struct ToolbarControl {
     const char* id;
     const char* glyph;
+    // A layout control shows in the title bar only.
+    bool layout = false;
 };
 
-constexpr ToolbarControl toolbar_controls[] = {{add_object_operator, "+"}, {undo_action, "U"}, {redo_action, "R"}};
+constexpr ToolbarControl toolbar_controls[] = {{add_object_operator, "$(add)"}, {undo_action, "$(undo)"},
+    {redo_action, "$(redo)"}, {primary_side_bar_action, "$(dock_to_left)", true},
+    {secondary_side_bar_action, "$(dock_to_right)", true}};
+
+std::vector<MenuBarMenu> menu_bar() {
+    return {{"file", "File", "menubar.file"}, {"edit", "Edit", "menubar.edit"}, {"view", "View", "menubar.view"}};
+}
 
 Options workbench_options(const std::vector<unsigned char>& font, std::function<void(std::string_view)> log) {
     Options options;
@@ -49,6 +63,7 @@ Options workbench_options(const std::vector<unsigned char>& font, std::function<
         options.controls.push_back({control.id, Section::Toolbar, 0, control.glyph});
     options.fonts = {{font.data(), font.size(), font_family}};
     options.log = std::move(log);
+    options.title_bar = TitleBar::Custom;
     return options;
 }
 
@@ -58,10 +73,21 @@ std::unique_ptr<RenderBackend> dawn_backend(GpuDevice& gpu, DawnBackend*& raw) {
     return backend;
 }
 
-std::string content_markup() {
-    return "<rml><head><style>" + design_tokens_stylesheet() + studio_stylesheet + "</style></head>"
+std::string content_markup(const std::string& theme_sheet) {
+    return "<rml><head><style>" + theme_sheet + studio_stylesheet + "</style></head>"
         "<body id=\"studio\" style=\"font-family: " + std::string(font_family) + "\"><div id=\"studio-panes\"/>"
         "</body></rml>";
+}
+
+// The content document's sheet starts with the workbench's theme sheet, which changes with the theme, the
+// customizations and the frame's light and contrast settings.
+void follow_theme(Studio& studio) {
+    const auto& sheet = studio.workbench.theme_stylesheet();
+    if (sheet == studio.theme_sheet) return;
+    auto styles = Rml::Factory::InstanceStyleSheetString(sheet + studio_stylesheet);
+    if (!styles) throw std::runtime_error("The studio content style sheet did not load");
+    studio.context.content->GetOwnerDocument()->SetStyleSheetContainer(std::move(styles));
+    studio.theme_sheet = sheet;
 }
 
 // The input router goes first, then the modules in reverse order of attachment, then the content context. Detaching a
@@ -76,6 +102,27 @@ void shut_down(Studio& studio) {
     studio.content = nullptr;
 }
 
+// The studio's own actions: Exit in the File menu, and the Command Palette and the side bar toggles in the View
+// menu. The title bar also shows the toggles as layout controls.
+void add_studio_actions(Studio& studio) {
+    auto& actions = studio.actions;
+    actions.add({exit_action, "Exit", "File", "", "", {{"menubar.file", 9, 0}}},
+        [&studio] { glfwSetWindowShouldClose(studio.window, GLFW_TRUE); });
+    actions.add({commands_action, "Command Palette...", "View", "Ctrl+Shift+P", "", {{"menubar.view", 0, 0}}},
+        [&studio] { studio.open_palette(); });
+    const auto side_bar = [&](const char* id, const char* title, ViewArea area, int order) {
+        actions.add({id, title, "View", "", "", {{"menubar.view", 1, order}}},
+            [&studio, area] { studio.layout.set_collapsed(area, !studio.layout.collapsed(area)); },
+            [&studio, area] {
+                ActionStatus status;
+                status.checked = !studio.layout.collapsed(area);
+                return status;
+            });
+    };
+    side_bar(primary_side_bar_action, "Toggle Primary Side Bar", ViewArea::PrimarySideBar, 0);
+    side_bar(secondary_side_bar_action, "Toggle Secondary Side Bar", ViewArea::SecondarySideBar, 1);
+}
+
 StatusBarSnapshot status_bar(const UndoStack& undo) {
     StatusItem item;
     item.id = last_operator_item;
@@ -86,52 +133,104 @@ StatusBarSnapshot status_bar(const UndoStack& undo) {
     return {"studio/status", "Status Bar", {std::move(item)}};
 }
 
-void place_palette(Studio& studio) {
+TitleBarContent title_bar() {
+    TitleBarContent title;
+    title.app_icon = "$(deployed_code)";
+    title.labels = {"Search", "Search", "Command Palette", "Commands"};
+    for (const auto& control : toolbar_controls)
+        if (control.layout) title.layout_controls.push_back(control.id);
+    title.menus = menu_bar();
+    return title;
+}
+
+// Places the open Quick Pick: the Command Palette over the command center, or a menu below its title. A menu groups
+// its actions by placement group, which it draws as separators. The collapsed menu bar's menu lists the menus.
+void place_pick(Studio& studio) {
     auto& workbench = studio.workbench;
     if (!workbench.quick_pick_open()) return;
-    const auto presented = studio.actions.present(studio.palette);
-    std::vector<CommandContribution> items;
-    for (const auto& action : presented) {
-        const auto& definition = action.definition;
-        items.push_back({definition.id, definition.title, definition.category, definition.shortcut,
-            action.status.enabled, definition.keywords, action.status.disabled_reason});
-    }
     const auto& frame = studio.frame;
+    const auto presented = studio.actions.present(studio.offered);
+    std::vector<std::string> groups;
+    for (const auto& action : presented) groups.push_back(std::to_string(action.group));
+    std::vector<CommandContribution> items;
+    for (std::size_t i = 0; i < presented.size(); ++i) {
+        const auto& action = presented[i];
+        const auto& definition = action.definition;
+        const std::string_view category = studio.menu ? std::string_view(groups[i]) : definition.category;
+        items.push_back({definition.id, definition.title, category, definition.shortcut, action.status.enabled,
+            definition.keywords, action.status.disabled_reason, {}, 0, action.status.checked});
+    }
+    if (studio.menu) {
+        const auto menus = menu_bar();
+        if (studio.menu->surface == menu_bar_surface)
+            for (const auto& menu : menus) items.push_back({menu.id, menu.title, {}, {}});
+        const auto margin = menu_margin * frame.scale;
+        workbench.place_view_menu(items, studio.menu->anchor, {margin, margin,
+            std::max(1.f, frame.width - 2 * margin), std::max(1.f, frame.height - 2 * margin)});
+        return;
+    }
     const auto margin = palette_margin * frame.scale;
-    const auto width = std::max(1.f, std::min(palette_width * frame.scale, frame.width - 2 * margin));
-    const auto center = workbench.view_header_bounds(command_center_mount);
-    workbench.place_quick_pick(items, {(frame.width - width) / 2, center.y + center.height + margin, width,
+    workbench.place_quick_pick(items, {margin, palette_top * frame.scale, std::max(1.f, frame.width - 2 * margin),
         frame.height * palette_height});
 }
 
-// Runs what the frame's input asked for, after the controller has dispatched the toolbar and the views.
+// Opens a menu bar request's menu with the actions on its surface, captured with the selected object as their item.
+void open_menu(Studio& studio, const MenuBarRequest& request) {
+    studio.offered.clear();
+    studio.menu.reset();
+    if (request.surface != menu_bar_surface) {
+        ActionContext target;
+        target.item = studio.selection.object;
+        studio.offered = studio.actions.capture_actions(request.surface, target);
+    }
+    if (studio.workbench.open_menu_bar_menu(request, {"Menu", "No commands."})) studio.menu = request;
+    else studio.offered.clear();
+}
+
+// Runs what the frame's input asked for, after the controller has dispatched the toolbar, the title bar's layout
+// controls and the views. The menu bar's request is taken before the open Quick Pick's result, so the result closes a
+// menu before the menu that replaces it opens.
 void dispatch(Studio& studio) {
     auto& workbench = studio.workbench;
     for (const auto& event : workbench.take_status_actions())
         if (event.id == last_operator_item && event.target == undo_action) studio.actions.invoke(undo_action);
+    auto request = workbench.take_menu_bar_request();
     if (const auto picked = workbench.take_quick_pick_result()) {
-        const auto& targets = studio.palette;
+        const auto targets = std::exchange(studio.offered, {});
+        const auto menu = std::exchange(studio.menu, std::nullopt);
         const auto target = std::find_if(targets.begin(), targets.end(),
             [&](const ActionTarget& candidate) { return candidate.id() == picked->id; });
-        if (!picked->dismissed() && target != targets.end()) studio.actions.invoke(*target);
-        studio.palette.clear();
+        const auto menus = menu_bar();
+        const auto chosen = std::find_if(menus.begin(), menus.end(),
+            [&](const MenuBarMenu& candidate) { return candidate.id == picked->id; });
+        if (!picked->dismissed() && target != targets.end()) {
+            studio.actions.invoke(*target);
+        } else if (!picked->dismissed() && !request && menu && menu->surface == menu_bar_surface &&
+                chosen != menus.end()) {
+            // The collapsed menu bar opens the chosen menu in its place.
+            request = MenuBarRequest{chosen->id, chosen->surface, menu->anchor, menu->keyboard};
+        }
     }
-    if (!workbench.take_command_center_actions().empty()) {
-        studio.open_palette();
-        place_palette(studio);
+    if (request) open_menu(studio, *request);
+    if (!workbench.take_command_center_actions().empty()) studio.open_palette();
+    if (!workbench.quick_pick_open()) {
+        studio.offered.clear();
+        studio.menu.reset();
     }
 }
 
 }
 
 Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, StudioOptions options)
-    : gpu(GpuDeviceOptions{options.offscreen ? nullptr : window}),
+    : window(window), gpu(GpuDeviceOptions{options.offscreen ? nullptr : window}),
       workbench(window, workbench_options(font, std::move(options.log)), dawn_backend(gpu, backend)) {
     layout.set_activity_bar_position(ActivityBarPosition::Hidden);
+    add_studio_actions(*this);
     content = Rml::CreateContext(content_name, {1, 1});
     if (!content) throw std::runtime_error("The studio content context was not created");
     try {
-        auto* body = content->LoadDocumentFromMemory(content_markup());
+        theme_sheet = workbench.theme_stylesheet();
+        auto* body = content->LoadDocumentFromMemory(content_markup(theme_sheet));
         if (!body) throw std::runtime_error("The studio content document did not load");
         body->Show();
         context.content = body->GetElementById("studio-panes");
@@ -165,20 +264,24 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         refresh_design_metrics(*context.content->GetOwnerDocument());
     }
 
-    // The toolbar buttons show their actions' titles and availability.
+    // The buttons show their actions' titles and availability. Layout controls are hidden in the toolbar.
     std::vector<std::optional<ActionPresentation>> tools;
     for (const auto& control : toolbar_controls) tools.push_back(actions.describe(control.id));
     std::vector<ControlState> states;
-    for (const auto& tool : tools) {
+    for (std::size_t i = 0; i < tools.size(); ++i) {
+        const auto& tool = tools[i];
         ControlState state;
         if (tool) state.label = tool->definition.title;
         state.enabled = tool && tool->status.enabled;
+        state.visible = !toolbar_controls[i].layout;
         states.push_back(state);
     }
     workbench.update(frame, states);
+    follow_theme(*this);
     workbench.take_accessibility_requests();
-    const auto geometry = controller.present(workbench, frame,
-        {command_bar_height * frame.scale, 0, status_bar_height * frame.scale}, {}, true, true);
+    title_height = workbench.place_title_bar(title_bar());
+    const auto geometry = controller.present(workbench, frame, {title_height, 0, status_bar_height * frame.scale},
+        {}, true, true);
     workbench.select_collection_row(selection.object, outliner_view);
 
     const auto& editor = geometry.editor;
@@ -186,12 +289,11 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     view_bounds = {editor.x, editor.y + toolbar, editor.width, std::max(0.f, editor.height - toolbar)};
     if (auto* view = viewport.view()) view->place(view_bounds, frame.framebuffer_scale);
 
-    workbench.place_command_center(geometry.command_bar, {"Search", "Search", "Command Palette", "Commands"});
     workbench.place_status_bar(geometry.status_bar, status_bar(undo));
-    place_palette(*this);
 
     controller.dispatch(workbench);
     dispatch(*this);
+    place_pick(*this);
 
     content->Update();
     workbench.publish_accessibility();
@@ -223,7 +325,8 @@ bool Studio::shortcut(int key, int action, int mods) {
 void Studio::open_palette() {
     ActionContext target;
     target.item = selection.object;
-    palette = actions.capture_actions(palette_surface, target);
+    menu.reset();
+    offered = actions.capture_actions(palette_surface, target);
     workbench.open_quick_pick({"Search commands", "No matching commands."});
 }
 

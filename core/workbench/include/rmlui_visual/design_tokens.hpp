@@ -19,9 +19,6 @@ namespace rmlui_visual {
 // the active theme; put it first in a host content document too, so that module panes there use the same tokens.
 std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeType type, bool layers = true);
 
-// The same sheet for the built-in Dark 2026 theme, without the host's theme or customizations.
-const std::string& design_tokens_stylesheet();
-
 // RmlUi recomputes dp lengths after a density change only for properties
 // written in dp. A value substituted from var() keeps the previous ratio.
 // Call this on the document body after changing the ratio: it dirties each

@@ -243,12 +243,6 @@ std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeTyp
     return css;
 }
 
-const std::string& design_tokens_stylesheet() {
-    static const std::string css = design_tokens_stylesheet(
-        resolve_colors(vscode_color_registry(), builtin_color_theme(BuiltinTheme::Dark2026)), ColorThemeType::Dark);
-    return css;
-}
-
 void refresh_design_metrics(Rml::Element& body) {
     for (const auto& token : metric_tokens) {
         body.SetProperty(token.name, token.value);

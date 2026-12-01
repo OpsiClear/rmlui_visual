@@ -17,6 +17,8 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -36,6 +38,7 @@ struct StudioOptions {
 // The studio's host state. ~Studio() releases the input router, detaches the modules in reverse order and removes the
 // content context. The members then go in reverse order, so the workbench and its backend go before the device.
 struct Studio {
+    GLFWwindow* window;
     GpuDevice gpu;
     // Owned by the workbench.
     DawnBackend* backend = nullptr;
@@ -52,8 +55,14 @@ struct Studio {
     Frame frame;
     // Where the last frame placed the viewport, in logical coordinates.
     Rect view_bounds;
-    // The actions that the open Command Palette offers, captured when it opened.
-    std::vector<ActionTarget> palette;
+    // The title bar's height in the last frame, in logical coordinates.
+    float title_height = 0;
+    // The actions that the open Command Palette or menu offers, captured when it opened.
+    std::vector<ActionTarget> offered;
+    // The request of the menu bar menu that the Quick Pick shows, if it shows one.
+    std::optional<MenuBarRequest> menu;
+    // The theme sheet at the head of the content document, which follows the workbench's theme.
+    std::string theme_sheet;
     ModuleContext context{operators, document, selection, controller, layout, nullptr, &frame, &gpu, backend};
     SceneModule scene;
     InspectorModule inspector;
