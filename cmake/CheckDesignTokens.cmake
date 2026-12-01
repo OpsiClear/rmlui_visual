@@ -16,7 +16,7 @@ set(hex "[0-9a-fA-F]")
 set(patterns
   "#${hex}${hex}${hex}(${hex}(${hex}(${hex}(${hex}(${hex})?)?)?)?)?([^0-9a-zA-Z_-]|$)"
   "rgba?\\("
-  "[0-9.]+dp"
+  "[0-9]dp([^0-9a-zA-Z_]|$)"
   "(^|[\n,{}])[ \t]*\\.light")
 
 foreach(sheet IN LISTS sheets)
@@ -55,16 +55,13 @@ endforeach()
 
 # Sources that build markup with inline styles are scanned whole, so a layout length or a color cannot move from the
 # sheets into a style attribute. A swatch's color is host data, formatted at run time, so it is never a literal here.
-# The canvas sources are scanned whole too: canvas items name theme color IDs, which the canvas reads from the
-# element's --vscode-* variables, so no color value belongs in them.
-set(markup_sources
-  core/canvas/src/canvas.cpp
-  core/canvas/src/canvas_element.cpp
-  core/canvas/src/canvas_mesh.cpp
-  core/canvas/src/canvas_scene.cpp
-  core/canvas/src/canvas_text.cpp
-  core/canvas/src/canvas_theme.cpp
-  core/workbench/src/collection_view.cpp)
+# Every canvas source and public header is scanned whole too: canvas items name theme color IDs, which the canvas
+# reads from the element's --vscode-* variables, so no color value belongs in them.
+file(GLOB canvas_sources RELATIVE "${ROOT}" "${ROOT}/core/canvas/src/*" "${ROOT}/core/canvas/include/rmlui_visual/*")
+if(NOT canvas_sources)
+  message(SEND_ERROR "core/canvas: no sources found")
+endif()
+set(markup_sources ${canvas_sources} core/workbench/src/collection_view.cpp)
 # A dp unit appended to a computed number is a literal length too.
 set(markup_patterns ${patterns} "\"dp[\";]")
 foreach(source IN LISTS markup_sources)

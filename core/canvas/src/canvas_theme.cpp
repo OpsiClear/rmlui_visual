@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <unordered_set>
 #include <utility>
 
 namespace rmlui_visual {
@@ -17,10 +18,11 @@ namespace {
 // RmlUi's default colour is opaque black.
 const Rml::ColourbPremultiplied clear_paint(0, 0);
 
-// The variable's color, or transparent when the element has no such variable or its value is not a color.
-Rml::ColourbPremultiplied read_color(Rml::Element& element, const std::string& variable) {
+// The variable's color, transparent when its value is not a color, or none when the element has no such variable or
+// RmlUi cannot resolve it.
+std::optional<Rml::ColourbPremultiplied> read_color(Rml::Element& element, const std::string& variable) {
     const auto* property = element.GetProperty(variable);
-    if (!property) return clear_paint;
+    if (!property) return {};
     Rml::PropertyDictionary dictionary;
     if (!Rml::StyleSheetSpecification::ParsePropertyDeclaration(dictionary, "color", property->ToString()))
         return clear_paint;
@@ -53,11 +55,14 @@ void CanvasTheme::add(std::string_view id) {
 
 std::vector<std::string> CanvasTheme::ids(const std::vector<CanvasItem>& items) {
     const auto& registry = vscode_color_registry();
+    std::unordered_set<std::string_view> seen;
     std::vector<std::string> out;
     for (const auto& item : items) {
         const auto& style = item.style;
         for (const auto* id : {&style.fill, &style.stroke, &style.selected_fill, &style.selected_stroke}) {
-            if (id->empty() || std::find(out.begin(), out.end(), *id) != out.end()) continue;
+            if (id->empty()) continue;
+            ++canvas_color_id_steps;
+            if (!seen.insert(*id).second) continue;
             if (!registry.contains(*id)) throw std::invalid_argument("Unknown color ID: " + *id);
             out.push_back(*id);
         }
@@ -78,14 +83,17 @@ void CanvasTheme::use(const std::vector<std::string>& added, const std::vector<s
     }
 }
 
-bool CanvasTheme::refresh(Rml::Element& element, std::size_t& resolved) {
+bool CanvasTheme::refresh(Rml::Element& element, std::size_t& resolved, bool styles_changed) {
     bool changed = false;
     for (auto& [id, entry] : entries_) {
-        const auto color = read_color(element, entry.variable);
+        if (entry.missing && !styles_changed) continue;
+        const auto read = read_color(element, entry.variable);
+        const auto color = read ? *read : clear_paint;
         ++resolved;
         if (entry.resolved && !(color == entry.color)) changed = true;
         entry.color = color;
         entry.resolved = true;
+        entry.missing = !read;
     }
     return changed;
 }

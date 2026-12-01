@@ -43,7 +43,10 @@ enum class CanvasShape { Rect, RoundedRect, Polyline, Bezier, Marker, Text };
 // replaced by '-') on every rendered frame, so a theme change, a customization or a host's own value for a variable
 // draws in the frame it takes effect. A change rebuilds every tile; a frame without one rebuilds none. An empty ID, an
 // ID the theme leaves unset, a variable the element does not have and a value that is not a color draw nothing; a
-// color's alpha is kept, premultiplied. The selected colors apply while the item is selected; empty keeps the plain
+// color's alpha is kept, premultiplied. A variable the element does not have, or one RmlUi cannot resolve (such as
+// var() of an undefined variable, which RmlUi logs as an invalid substitution on each read), is read again only after
+// the document's style sheets or the canvas element's own properties change, so it logs once per sheet and draws
+// nothing meanwhile; a fix made with an inline property on an ancestor waits for one of those changes. The selected colors apply while the item is selected; empty keeps the plain
 // ones. When the theme gives contrastBorder a color, as only high contrast themes do, a filled Rect, RoundedRect or
 // Marker draws a 1 dp outline in it inside its edge; a selected one draws contrastActiveBorder instead when that has a
 // color.

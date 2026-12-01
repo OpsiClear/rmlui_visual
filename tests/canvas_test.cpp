@@ -3,6 +3,7 @@
 #include "canvas_harness.hpp"
 #include "canvas_scene.hpp"
 #include "canvas_text.hpp"
+#include "canvas_theme.hpp"
 #include "check.hpp"
 
 #include <algorithm>
@@ -1593,6 +1594,59 @@ void theme_swaps_rebuild_only_for_used_colors() {
     check(h.log.empty(), "RmlUi logged a message");
 }
 
+std::size_t substitution_errors(const CanvasHarness& h) {
+    return static_cast<std::size_t>(std::count_if(h.log.begin(), h.log.end(), [](const std::string& message) {
+        return message.find("Invalid substitution") != std::string::npos;
+    }));
+}
+
+// The theme sheet followed by a host's own rules, as one new style sheet container.
+void use_host_sheet(CanvasHarness& h, const std::string& rules) {
+    auto styles = Rml::Factory::InstanceStyleSheetString(h.workbench().theme_stylesheet() + rules);
+    check(styles != nullptr, "the host sheet did not load");
+    h.body().GetOwnerDocument()->SetStyleSheetContainer(std::move(styles));
+}
+
+// A host variable that cannot be resolved draws transparent and logs RmlUi's substitution error once per sheet, not
+// once per frame; a sheet that fixes it recolors the next frame.
+void broken_variables_log_once_per_sheet() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, layer_of({rect("r", 10, 10, 110, 50, "charts.blue")}));
+    h.frame();
+    const auto background = h.theme_color("editor.background");
+    use_host_sheet(h, "body { --vscode-charts-blue: var(--undefined); }");
+    for (int k = 0; k < 10; ++k) h.frame();
+    check(substitution_errors(h) == 1, "a broken variable logged more than once for one sheet");
+    check(same_rgb(h.pixel(60, 30), background), "a broken variable drew a color");
+    check(canvas.stats().colors_resolved == 2, "the frame read the broken variable again");
+    use_host_sheet(h, "body { --vscode-charts-blue: rgb(10, 200, 30); }");
+    h.frame();
+    check(same_rgb(h.pixel(60, 30), Rgba{10, 200, 30, 255}), "the fixed sheet did not recolor the next frame");
+    use_host_sheet(h, "body { --vscode-charts-blue: var(--undefined); }");
+    for (int k = 0; k < 10; ++k) h.frame();
+    check(substitution_errors(h) == 2, "a second broken sheet did not log once");
+    check(same_rgb(h.pixel(60, 30), background), "a broken variable kept the previous color");
+    check(substitution_errors(h) == h.log.size(), "RmlUi logged another message");
+}
+
+// ids() dedupes in one step per ID it examines, not one per distinct ID already found.
+void color_ids_dedupe_in_linear_steps() {
+    const auto& all = vscode_color_registry().ids();
+    check(all.size() > 100, "the registry is smaller than the fixture assumes");
+    std::vector<CanvasItem> items;
+    for (std::size_t k = 0; k < 2000; ++k) {
+        auto item = rect("r" + std::to_string(k), 0, 0, 1, 1, all[k % 100]);
+        item.style.stroke = all[(k + 1) % 100];
+        items.push_back(std::move(item));
+    }
+    canvas_color_id_steps = 0;
+    const auto ids = CanvasTheme::ids(items);
+    check(ids.size() == 100 && std::is_sorted(ids.begin(), ids.end()), "ids() did not return the distinct IDs sorted");
+    check(canvas_color_id_steps == 4000, "ids() took more than one step per ID");
+}
+
 }
 
 int main() {
@@ -1647,5 +1701,7 @@ int main() {
         {"stale_tiles_ask_for_another_frame", stale_tiles_ask_for_another_frame},
         {"outside_glyphs_refresh_built_tiles", outside_glyphs_refresh_built_tiles},
         {"text_without_a_font_face_draws_nothing", text_without_a_font_face_draws_nothing},
+        {"broken_variables_log_once_per_sheet", broken_variables_log_once_per_sheet},
+        {"color_ids_dedupe_in_linear_steps", color_ids_dedupe_in_linear_steps},
     });
 }

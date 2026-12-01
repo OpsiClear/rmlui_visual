@@ -440,6 +440,8 @@ bool CanvasScene::drop_stale_text() {
 
 void CanvasScene::fonts_changed() { fonts_changed_ = true; }
 
+void CanvasScene::styles_changed() { styles_changed_ = true; }
+
 void CanvasScene::drop_tiles() {
     for (auto& [name, layer] : layers_) layer.tiles.clear();
     manager_ = nullptr;
@@ -545,7 +547,8 @@ void CanvasScene::render(Rml::Element& element, const CanvasView& view, CanvasSt
     }
     // Every color in use is read each frame, from the element as the frame styled it, so a theme sheet swap, a
     // customization or a host's own variable reaches every tile, built or not, before any draws (Decision 7).
-    if (theme_.refresh(element, stats.colors_resolved))
+    const bool styles_changed = std::exchange(styles_changed_, false);
+    if (theme_.refresh(element, stats.colors_resolved, styles_changed))
         for (auto& [name, layer] : layers_) layer.tiles.clear();
     // RmlUi releases its font faces only after dirtying every element's font size, so a font change also covers a
     // face handle that no longer exists.

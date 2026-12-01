@@ -110,6 +110,9 @@ class CanvasScene {
     // Set when the element's font properties changed, which also follows RmlUi releasing its font faces.
     bool fonts_changed_ = false;
     bool font_warned_ = false;
+    // Set when the document's style sheets or the element's properties changed, so variables that read nothing are read
+    // again.
+    bool styles_changed_ = true;
 
     // How far past a tile its item query reaches, in device pixels.
     double grow_px(const SceneLayer& layer) const;
@@ -128,6 +131,8 @@ public:
     void set_selection(std::vector<std::string> ids);
     // The element's font family, size, style or weight changed.
     void fonts_changed();
+    // The document's style sheets or the element's properties changed.
+    void styles_changed();
     // Releases every tile's geometry, which belongs to the element's render manager.
     void drop_tiles();
     // Draws the visible tiles of every layer, building those that are missing.
