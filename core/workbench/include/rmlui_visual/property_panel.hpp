@@ -10,7 +10,7 @@
 
 namespace rmlui_visual {
 
-enum class PropertyKind { Text, Integer, Real, Boolean, Choice };
+enum class PropertyKind { Text, Integer, Real, Boolean, Choice, Vector, Color };
 
 using PropertyValue = std::variant<std::string, std::int64_t, double, bool>;
 struct IntegerPropertyRange { std::int64_t minimum, maximum; };
@@ -18,6 +18,11 @@ using PropertyRange = std::variant<std::monostate, IntegerPropertyRange, Setting
 
 struct PropertyChoice {
     std::string value, label;
+};
+
+// One numeric input of a Vector field. Its control ID is "<field id>-<suffix>".
+struct PropertyComponent {
+    std::string suffix, label, draft, placeholder;
 };
 
 struct PropertyInclusion {
@@ -33,6 +38,8 @@ struct PropertyField {
     std::optional<PropertyInclusion> inclusion;
     std::string placeholder;
     bool enabled = true;
+    // Vector only: one numeric input per component, in order.
+    std::vector<PropertyComponent> components;
 };
 
 struct PropertyValidation {
@@ -48,6 +55,8 @@ std::string property_field_markup(const PropertyField& field);
 
 // Validate on commit so the form can retain partially entered numeric drafts.
 // Callers still control persistence and whether an optional field is included.
+// A Vector field validates one component's draft as a Real against the field's range. A Color field accepts
+// #RRGGBB or #RRGGBBAA in either case, and its value is the upper-case #RRGGBBAA string.
 PropertyValidation validate_property(const PropertyField& field, std::string_view draft);
 
 }

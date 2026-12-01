@@ -2,6 +2,7 @@
 
 #include <rmlui_visual/jobs.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <future>
@@ -10,6 +11,7 @@
 #include <optional>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 using namespace rmlui_visual;
 
@@ -28,6 +30,16 @@ struct Latch {
         std::unique_lock<std::mutex> lock(mutex);
         changed.wait(lock, [&] { return open; });
     }
+};
+
+// Like a Document: it moves into place but cannot be copied or assigned.
+struct MoveOnly {
+    explicit MoveOnly(int number) : number(number) {}
+    MoveOnly(MoveOnly&&) = default;
+    MoveOnly(const MoveOnly&) = delete;
+    MoveOnly& operator=(MoveOnly&&) = delete;
+    MoveOnly& operator=(const MoveOnly&) = delete;
+    int number;
 };
 
 void completion_runs_only_in_drain() {
@@ -170,6 +182,64 @@ void destroying_the_system_releases_waiters() {
     check(!ran && !completed, "a job pending at destruction ran or completed");
 }
 
+void unassignable_result_is_delivered() {
+    JobSystem jobs{1};
+    std::optional<int> got;
+    auto handle = jobs.submit<MoveOnly>([](JobProgress&) { return MoveOnly(11); },
+        [&](JobResult<MoveOnly> result) { if (result.value) got = result.value->number; });
+    handle.wait();
+    check(jobs.drain() == 1, "drain did not deliver the move-only result");
+    check(got && *got == 11, "a move-only, unassignable result did not reach on_complete");
+}
+
+void wake_runs_once_per_ready_completion() {
+    std::atomic<int> wakes{0};
+    JobSystem jobs{2};
+    jobs.set_wake([&] { ++wakes; });
+    std::vector<JobHandle> handles;
+    for (int index = 0; index < 3; ++index)
+        handles.push_back(jobs.submit<int>([index](JobProgress&) { return index; }, [](JobResult<int>) {}));
+    for (const auto& handle : handles) handle.wait();
+    check(wakes == 3, "wake did not run once per ready completion before drain");
+    check(jobs.drain() == 3, "drain did not deliver three completions");
+    check(wakes == 3, "drain called wake");
+}
+
+void wake_follows_the_queued_completion_outside_the_lock() {
+    Latch woken, resume;
+    JobSystem jobs{1};
+    jobs.set_wake([&] { woken.release(); resume.wait(); });
+    auto handle = jobs.submit<int>([](JobProgress&) { return 1; }, [](JobResult<int>) {});
+    woken.wait();
+    // drain() runs on its own thread so a wake called under the system's lock fails the check instead of hanging.
+    auto drained = std::async(std::launch::async, [&] { return jobs.drain(); });
+    const bool returned = drained.wait_for(std::chrono::seconds(10)) == std::future_status::ready;
+    resume.release();
+    const auto count = drained.get();
+    handle.wait();
+    check(returned, "drain() blocked while the wake callback ran, so wake held the system's lock");
+    check(count == 1, "the wake callback ran before its completion was queued");
+}
+
+void no_wake_after_destruction() {
+    Latch started;
+    auto wakes = std::make_shared<std::atomic<int>>(0);
+    bool ran = false;
+    {
+        JobSystem jobs{1};
+        jobs.set_wake([wakes] { ++*wakes; });
+        jobs.submit<int>([&](JobProgress& progress) {
+            started.release();
+            while (!progress.cancelled()) std::this_thread::yield();
+            return 0;
+        }, [](JobResult<int>) {});
+        started.wait();
+        jobs.submit<int>([&](JobProgress&) { ran = true; return 1; }, [](JobResult<int>) {});
+    }
+    check(wakes.use_count() == 1, "the destroyed system still holds its wake callback");
+    check(*wakes == 0 && !ran, "a job cancelled or pending at destruction woke the host");
+}
+
 }
 
 int main() {
@@ -182,5 +252,9 @@ int main() {
         {"completion_can_submit", completion_can_submit},
         {"destructor_cancels_and_joins", destructor_cancels_and_joins},
         {"destroying_the_system_releases_waiters", destroying_the_system_releases_waiters},
+        {"unassignable_result_is_delivered", unassignable_result_is_delivered},
+        {"wake_runs_once_per_ready_completion", wake_runs_once_per_ready_completion},
+        {"wake_follows_the_queued_completion_outside_the_lock", wake_follows_the_queued_completion_outside_the_lock},
+        {"no_wake_after_destruction", no_wake_after_destruction},
     });
 }

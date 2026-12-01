@@ -1,5 +1,7 @@
 #include <rmlui_visual/widget_manager.hpp>
 
+#include <rmlui_visual/editor_tabs.hpp>
+
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
@@ -37,6 +39,25 @@ std::string_view activity_position_str(ActivityBarPosition pos) {
 
 std::string_view sidebar_position_str(SideBarPosition pos) {
     return pos == SideBarPosition::Right ? "right" : "left";
+}
+
+constexpr auto editor_sash_mount = "workbench.editors";
+constexpr auto editor_sash_prefix = std::string_view("editor-grid");
+constexpr float tab_menu_margin = 8;  // dp
+
+std::string editor_mount(std::size_t group) {
+    return "workbench.editors." + std::to_string(group);
+}
+
+std::string editor_tab_control(std::size_t group, std::string_view view) {
+    return view_mount_control_id(editor_mount(group), view_header_id(ViewHeaderAction::View, view));
+}
+
+std::vector<std::string> open_editors(const EditorGroups<std::string>& editors) {
+    std::vector<std::string> out;
+    for (std::size_t group = 0; group < editors.group_count(); ++group)
+        for (const auto& tab : editors.group(group).tabs) out.push_back(tab);
+    return out;
 }
 
 }
@@ -84,6 +105,13 @@ void WorkbenchController::register_view(ViewPaneDescriptor view) {
         when_clause = WhenClause::parse(view.when);
         if (!when_clause) throw std::invalid_argument("Invalid view when clause: " + view.id);
     }
+    if (view.default_area == ViewArea::Editor) {
+        const std::string id = view.id;
+        const bool open = view.open_by_default;
+        views_.insert_or_assign(id, RegisteredView{std::move(view), std::move(when_clause), false});
+        if (open && !editors_.location(id)) editors_.open(id);
+        return;
+    }
     std::string target_container = view.container.empty() ? view.id : view.container;
     if (!view.container.empty() && !layout_.container_area(target_container)) {
         layout_.add_container(target_container, view.default_area, view.title);
@@ -107,9 +135,11 @@ void WorkbenchController::register_view(ViewPaneDescriptor view) {
 bool WorkbenchController::unregister_view(std::string_view id) {
     const auto it = views_.find(id);
     if (it == views_.end()) return false;
-    if (it->second.last_visible && it->second.descriptor.on_visibility_changed)
-        it->second.descriptor.on_visibility_changed(false);
+    // The entry leaves the map before its callbacks run, so they may register or unregister views.
+    const auto entry = std::move(it->second);
     views_.erase(it);
+    editors_.close(entry.descriptor.id);
+    if (entry.last_visible && entry.descriptor.on_visibility_changed) entry.descriptor.on_visibility_changed(false);
     return true;
 }
 
@@ -271,6 +301,7 @@ void WorkbenchController::sync_context_keys(const Workbench* workbench, std::str
 
 void WorkbenchController::notify_visibility() {
     for (auto& [id, entry] : views_) {
+        if (entry.descriptor.default_area == ViewArea::Editor) continue;
         if (!layout_.has_view(id)) {
             if (entry.last_visible) {
                 entry.last_visible = false;
@@ -296,6 +327,8 @@ WorkbenchLayout WorkbenchController::present(Workbench& workbench, const Frame& 
         const ViewHeader::Translate& translate, bool show_sidebars, bool finish_collections) {
     blocked_ = frame.blocked;
     last_scale_ = frame.scale;
+    translate_ = translate;
+    viewport_ = {0, 0, static_cast<float>(frame.width), static_cast<float>(frame.height)};
     sync_context_keys(&workbench, focused_view(workbench),
         last_editor_group_count_, last_editor_has_document_, frame.blocked);
 
@@ -410,7 +443,11 @@ bool WorkbenchController::input(Workbench& workbench, const Input& input, int st
 
 void WorkbenchController::dispatch(Workbench& workbench) {
     for (const auto& delta : workbench.take_sash_deltas()) {
-        if (delta.reset) {
+        if (delta.id.rfind(editor_sash_prefix, 0) == 0) {
+            if (!editors_placed_) continue;
+            if (delta.reset) editors_.reset_sash(delta.id);
+            else editors_.resize_sash(delta.id, delta.delta, editor_area_, last_scale_);
+        } else if (delta.reset) {
             if (delta.id == "sash.primary") layout_.extent(ViewArea::PrimarySideBar).fraction = .25f;
             else if (delta.id == "sash.secondary") layout_.extent(ViewArea::SecondarySideBar).fraction = .25f;
             else if (delta.id == "sash.panel") layout_.extent(ViewArea::Panel).fraction = .3f;
@@ -424,6 +461,7 @@ void WorkbenchController::dispatch(Workbench& workbench) {
             if (!view.empty()) pending_focus_view_ = view;
         }
     }
+    dispatch_editors(workbench);
     dispatch_stacks(workbench);
     if (const auto move = workbench.take_view_placement(); move && layout_.place_view(*move)) {
         pending_focus_view_ = move->view;
@@ -455,12 +493,14 @@ void WorkbenchController::dispatch(Workbench& workbench) {
 }
 
 void WorkbenchController::flush_pending_focus(Workbench& workbench) {
-    if (pending_focus_view_.empty() || workbench.quick_pick_open()) return;
+    // An editor view's tab may not exist until place_editors() runs, which then takes the focus request.
+    if (pending_focus_view_.empty() || workbench.quick_pick_open() || editor_view(pending_focus_view_)) return;
     const auto view = std::exchange(pending_focus_view_, {});
     if (focus_stack_view(workbench, view)) return;
     const auto it = views_.find(view);
     if (it != views_.end() && it->second.descriptor.on_focus && it->second.descriptor.on_focus()) return;
     if (workbench.focus_view_tab(view)) return;
+    if (!layout_.has_view(view)) return;
     // A lone view has no tab of its own, so its region's header takes the focus.
     switch (layout_.area(view)) {
     case ViewArea::PrimarySideBar: workbench.focus_view_header(primary_mount_); break;
@@ -538,6 +578,249 @@ bool WorkbenchController::cycle_focus(Workbench& workbench, int step,
         if (focus_stack_view(workbench, view)) return true;
         return workbench.focus_view_header(mount) || workbench.focus_collection(view);
     });
+}
+
+bool WorkbenchController::editor_view(std::string_view id) const {
+    const auto it = views_.find(id);
+    return it != views_.end() && it->second.descriptor.default_area == ViewArea::Editor;
+}
+
+// Tells the views of the tabs that closed since before. A callback may unregister its view, so each one looks the
+// view up again.
+void WorkbenchController::closed_editors(const std::vector<std::string>& before) {
+    for (const auto& id : before) {
+        if (editors_.location(id)) continue;
+        auto it = views_.find(id);
+        if (it == views_.end()) continue;
+        if (std::exchange(it->second.last_visible, false) && it->second.descriptor.on_visibility_changed) {
+            const auto changed = it->second.descriptor.on_visibility_changed;
+            changed(false);
+            it = views_.find(id);
+            if (it == views_.end()) continue;
+        }
+        if (const auto on_close = it->second.descriptor.on_close) on_close();
+    }
+}
+
+bool WorkbenchController::open_editor(std::string_view view) {
+    return editor_view(view) && editors_.open(std::string(view));
+}
+
+bool WorkbenchController::close_editor(std::string_view view) {
+    const std::string id(view);
+    if (!editors_.close(id)) return false;
+    closed_editors({id});
+    return true;
+}
+
+bool WorkbenchController::split_editor(std::string_view view, SplitDirection direction) {
+    const std::string id(view);
+    const auto source = editors_.location(id);
+    if (!source) return false;
+    if (editors_.group(*source).tabs.size() > 1) return editors_.split_with_tab(id, *source, direction);
+    // EditorGroups holds a view once and cannot split a lone tab, so the view's copy moves out instead.
+    const auto it = views_.find(id);
+    if (it == views_.end() || !it->second.descriptor.duplicate) return false;
+    const auto duplicate = it->second.descriptor.duplicate;
+    editors_.focus(*source);
+    const auto copy = duplicate();
+    if (!copy || *copy == id || !editor_view(*copy) || editors_.location(id) != source) return false;
+    if (const auto at = editors_.location(*copy); !at) {
+        editors_.focus(*source);
+        editors_.open(*copy);
+    } else if (*at != *source) {
+        editors_.move_tab(*copy, *source);
+    }
+    if (editors_.split_with_tab(*copy, *source, direction)) return true;
+    close_editor(*copy);
+    return false;
+}
+
+void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) {
+    editors_placed_ = true;
+    editor_area_ = area;
+    const auto text = [this](std::string_view label) { return translate_ ? translate_(label) : std::string(label); };
+    const auto more = text("More Editors"), close = text("Close");
+    std::vector<SashDescriptor> sashes;
+    editor_groups_ = editors_.layout_groups(area, last_scale_, &sashes);
+    std::vector<EditorDropZone> drops;
+    std::vector<std::pair<std::string, Rect>> bodies;
+    std::set<std::size_t> placed;
+    for (const auto& [group, box] : editor_groups_) {
+        placed.insert(group);
+        editor_mounts_ = std::max(editor_mounts_, group + 1);
+        const auto mount = editor_mount(group);
+        drops.push_back({mount, box, true});
+        const auto& tabs = editors_.group(group);
+        std::vector<EditorTab> strip;
+        for (const auto& id : tabs.tabs) {
+            const auto it = views_.find(id);
+            if (it != views_.end())
+                strip.push_back({id, it->second.descriptor.title, id == tabs.selected, editors_.pinned(id), true});
+        }
+        float height = 0;
+        if (strip.empty() || box.width <= 0 || box.height <= 0) workbench.hide_view_header(mount);
+        else height = workbench.place_view_header(editor_tab_header(strip, more, close, blocked_),
+            box.x, box.y, box.width, 0, mount, true);
+        const auto body = workbench_view_body(box, height);
+        if (!tabs.selected.empty() && body.width > 0 && body.height > 0) bodies.emplace_back(tabs.selected, body);
+    }
+    for (std::size_t group = 0; group < editor_mounts_; ++group)
+        if (!placed.count(group)) workbench.hide_view_header(editor_mount(group));
+    workbench.set_editor_drop_zones(std::move(drops));
+    workbench.place_sashes(editor_sash_mount, sashes);
+    place_tab_menu(workbench);
+    flush_editor_focus(workbench);
+
+    for (const auto& [view, body] : bodies) {
+        const auto it = views_.find(view);
+        if (it == views_.end() || !it->second.descriptor.on_layout) continue;
+        const auto on_layout = it->second.descriptor.on_layout;
+        on_layout(body);
+    }
+    std::vector<std::pair<std::string, bool>> changes;
+    for (auto& [id, entry] : views_) {
+        if (entry.descriptor.default_area != ViewArea::Editor) continue;
+        const bool visible = std::any_of(bodies.begin(), bodies.end(),
+            [&](const auto& shown) { return shown.first == id; });
+        if (visible != entry.last_visible) {
+            entry.last_visible = visible;
+            changes.emplace_back(id, visible);
+        }
+    }
+    for (const auto& [id, visible] : changes) {
+        const auto it = views_.find(id);
+        if (it == views_.end() || !it->second.descriptor.on_visibility_changed) continue;
+        const auto changed = it->second.descriptor.on_visibility_changed;
+        changed(visible);
+    }
+}
+
+void WorkbenchController::flush_editor_focus(Workbench& workbench) {
+    if (!editor_view(pending_focus_view_) || workbench.quick_pick_open()) return;
+    const auto view = std::exchange(pending_focus_view_, {});
+    const auto it = views_.find(view);
+    if (it != views_.end() && it->second.descriptor.on_focus) {
+        const auto on_focus = it->second.descriptor.on_focus;
+        if (on_focus()) return;
+    }
+    if (const auto group = editors_.location(view)) workbench.focus_control(editor_tab_control(*group, view));
+}
+
+bool WorkbenchController::editor_menu_open() const {
+    return tab_menu_ && tab_menu_->workbench->quick_pick_open() &&
+        tab_menu_->workbench->quick_pick_session() == tab_menu_->session;
+}
+
+// Places the open tab menu under its tab. A lone tab whose view can be copied offers the splits that
+// editor_tab_menu() leaves out. A menu whose Quick Pick closed or another picker replaced is forgotten untouched.
+void WorkbenchController::place_tab_menu(Workbench& workbench) {
+    if (!tab_menu_) return;
+    if (!editor_menu_open()) {
+        tab_menu_.reset();
+        return;
+    }
+    const auto group = tab_menu_->group;
+    const auto tab = tab_menu_->tab;
+    if (editors_.location(tab) != group) {
+        workbench.close_quick_pick();
+        tab_menu_.reset();
+        return;
+    }
+    auto rows = editor_tab_menu(editors_, tab);
+    const auto it = views_.find(tab);
+    const bool splits = std::any_of(rows.begin(), rows.end(), [](const auto& row) { return row.id == "split-right"; });
+    if (!splits && it != views_.end() && it->second.descriptor.duplicate) {
+        const auto focus = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row.id == "focus"; });
+        const auto at = rows.insert(focus, CommandContribution{"split-right", "Split Right", {}, {}, true, {}, {}, {}});
+        rows.insert(std::next(at), CommandContribution{"split-down", "Split Down", {}, {}, true, {}, {}, {}});
+    }
+    std::vector<std::string> titles;
+    titles.reserve(rows.size());
+    for (auto& row : rows) {
+        titles.push_back(translate_ ? translate_(row.title) : std::string(row.title));
+        row.title = titles.back();
+    }
+    const auto margin = tab_menu_margin * last_scale_;
+    workbench.place_view_menu(rows, workbench.bounds(editor_tab_control(group, tab)),
+        {viewport_.x + margin, viewport_.y + margin, std::max(1.f, viewport_.width - 2 * margin),
+            std::max(1.f, viewport_.height - 2 * margin)});
+}
+
+// Runs only on frames where place_editors() ran, so a host that draws its own editors keeps their tab strips'
+// commands and gestures.
+void WorkbenchController::dispatch_editors(Workbench& workbench) {
+    if (!std::exchange(editors_placed_, false)) {
+        if (editor_menu_open()) workbench.close_quick_pick();
+        tab_menu_.reset();
+        return;
+    }
+    if (tab_menu_ && !editor_menu_open()) tab_menu_.reset();
+    if (tab_menu_) {
+        if (const auto picked = workbench.take_quick_pick_result()) {
+            const auto menu = *std::exchange(tab_menu_, std::nullopt);
+            if (!picked->dismissed() && editors_.location(menu.tab) == menu.group) {
+                if (picked->id == "split-right") split_editor(menu.tab, SplitDirection::Right);
+                else if (picked->id == "split-down") split_editor(menu.tab, SplitDirection::Down);
+                else {
+                    const auto before = open_editors(editors_);
+                    if (apply_editor_tab_action(editors_, menu.tab, menu.group, picked->id)) closed_editors(before);
+                }
+            }
+            if (const auto& active = editors_.active(); !active.empty()) pending_focus_view_ = active;
+        }
+    }
+    const auto overflow = view_header_id(ViewHeaderAction::Overflow, {});
+    for (std::size_t group = 0; group < editor_mounts_; ++group) {
+        const auto mount = editor_mount(group);
+        for (const auto& command : workbench.take_view_commands(mount)) {
+            if (command == overflow) {
+                workbench.open_view_header_overflow(mount);
+                continue;
+            }
+            if (group >= editors_.group_count()) continue;
+            const auto tabs = editors_.group(group).tabs;
+            for (const auto& id : tabs) {
+                if (command == view_header_id(ViewHeaderAction::EditorClose, id)) {
+                    close_editor(id);
+                    break;
+                }
+                if (command == view_header_id(ViewHeaderAction::View, id)) {
+                    editors_.open(id);
+                    pending_focus_view_ = id;
+                    break;
+                }
+            }
+        }
+    }
+    for (const auto& gesture : workbench.take_editor_tab_gestures()) {
+        std::optional<std::size_t> source, target;
+        for (std::size_t group = 0; group < editor_mounts_; ++group) {
+            const auto mount = editor_mount(group);
+            if (mount == gesture.mount) source = group;
+            if (mount == gesture.target_mount) target = group;
+        }
+        if (!source || editors_.location(gesture.tab) != *source) continue;
+        if (gesture.anchor.empty() && gesture.target_mount.empty()) {
+            if (blocked_ || workbench.quick_pick_open()) continue;
+            workbench.focus_control(editor_tab_control(*source, gesture.tab));
+            const auto title = translate_ ? translate_("Tab Actions") : std::string("Tab Actions");
+            const auto empty = translate_ ? translate_("No available tab actions.") :
+                std::string("No available tab actions.");
+            workbench.open_quick_pick({title, empty, QuickPickPresentation::Menu});
+            if (!workbench.quick_pick_open()) continue;
+            tab_menu_ = TabMenu{*source, gesture.tab, workbench.quick_pick_session(), &workbench};
+            place_tab_menu(workbench);
+        } else if (gesture.split_direction && target) {
+            // A lone tab dropped on its own group's edge splits through its copy, as VS Code copies the editor.
+            if (*target == *source) split_editor(gesture.tab, *gesture.split_direction);
+            else editors_.split_with_tab(gesture.tab, *target, *gesture.split_direction);
+        } else if (target && *target != *source) {
+            editors_.move_tab(gesture.tab, *target, gesture.anchor, gesture.after);
+        } else if (!gesture.anchor.empty()) {
+            editors_.reorder(gesture.tab, gesture.anchor, gesture.after);
+        }
+    }
 }
 
 }

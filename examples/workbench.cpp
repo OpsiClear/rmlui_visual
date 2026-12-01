@@ -3390,6 +3390,33 @@ void verify(Workbench& workbench, std::vector<ControlState> states) {
         "High-contrast Quick Pick lost the checked contribution after a Unicode filter");
     frame.contrast.reset();
 
+    // Update delay: a focused text field blinks its caret, and an idle workbench needs no update.
+    const std::vector<CommandContribution> blink_items{{"resume", "Resume", "Docs", ""}};
+    // RmlUi toggles the caret every 0.7 s (CURSOR_BLINK_TIME in WidgetTextInput.cpp).
+    const auto blinks = [&] {
+        const auto delay = workbench.next_update_delay();
+        return 0 < delay && delay <= 0.7;
+    };
+    workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
+    workbench.place_quick_pick(blink_items, {0, 0, 900, 600});
+    check(workbench.quick_pick_caret().has_value(), "The Quick Pick search field is not focused");
+    check(blinks(), "A focused Quick Pick field asks for no caret blink update");
+    // A click in the surface padding moves focus off the field, and the next unchanged placement focuses it again.
+    const auto field = workbench.quick_pick_bounds();
+    const float padding_x = field.x + field.width / 2, padding_y = field.y - 3;
+    workbench.input_quick_pick({{padding_x, padding_y, 0, true}});
+    workbench.input_quick_pick({{padding_x, padding_y, 0, false, true}});
+    check(workbench.quick_pick_open() && std::isinf(workbench.next_update_delay()),
+        "A click in the Quick Pick padding closed it or left its field blinking");
+    workbench.place_quick_pick(blink_items, {0, 0, 900, 600});
+    check(blinks(), "Placing the Quick Pick focused its field without asking for a caret blink update");
+    workbench.close_quick_pick();
+    for (int drawn = 0; drawn < 2; ++drawn) {
+        workbench.update(frame, states);
+        workbench.render(900, 600);
+    }
+    check(std::isinf(workbench.next_update_delay()), "An idle workbench still asks for an update");
+
     states[3].enabled = false;
     workbench.update(frame, states);
     check(!workbench.focus_control("toggle-details"), "Disabled control cannot acquire keyboard focus");
@@ -3506,6 +3533,103 @@ void verify_editor_context(GLFWwindow* window, const std::vector<unsigned char>&
         "Present overwrote the host's editor context");
     check_no_messages();
     std::puts("Workbench present preserved host editor context");
+}
+
+// The controller's tab menu holds the Quick Pick only while its own session is open, and focus follows a split into
+// the group it creates.
+void verify_editor_views(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto options = check_options(font);
+    options.controls.clear();
+    Workbench workbench(window, std::move(options));
+    const Frame frame{900, 600};
+    auto layout = sample_views();
+    ActionRegistry actions;
+    ContextKeyService context;
+    WorkbenchController controller(layout, actions, context);
+    ViewPaneDescriptor viewport;
+    viewport.id = "viewport";
+    viewport.title = "Viewport";
+    viewport.default_area = ViewArea::Editor;
+    viewport.duplicate = [&controller]() -> std::optional<std::string> {
+        ViewPaneDescriptor copy;
+        copy.id = "viewport.2";
+        copy.title = "Viewport";
+        copy.default_area = ViewArea::Editor;
+        copy.on_close = [&controller] { controller.unregister_view("viewport.2"); };
+        controller.register_view(std::move(copy));
+        return std::string("viewport.2");
+    };
+    controller.register_view(std::move(viewport));
+
+    // The host places its own picker only when the controller's menu does not hold the Quick Pick, and takes results
+    // after the controller's dispatch.
+    std::vector<std::string> host_results;
+    const std::vector<CommandContribution> host_items{{"host.item", "Host Item"}};
+    const auto draw = [&](bool editors = true) {
+        workbench.update(frame, {});
+        const auto geometry = controller.present(workbench, frame, {0, 0, 0});
+        if (editors) controller.place_editors(workbench, geometry.editor);
+        controller.dispatch(workbench);
+        if (const auto picked = workbench.take_quick_pick_result()) host_results.push_back(picked->id);
+        if (workbench.quick_pick_open() && !controller.editor_menu_open())
+            workbench.place_quick_pick(host_items, {12, 30, 876, 400});
+        workbench.render(900, 600);
+    };
+    const auto tab = [&](std::string_view view) {
+        const auto group = controller.editors().location(std::string(view));
+        return group ? view_mount_control_id("workbench.editors." + std::to_string(*group),
+            view_header_id(ViewHeaderAction::View, view)) : std::string{};
+    };
+    const auto open_menu = [&] {
+        const auto box = workbench.bounds(tab("viewport"));
+        check(box.width > 0 && box.height > 0, "Editor views: the controller placed no tab for the view");
+        Input click;
+        click.x = box.x + box.width / 2;
+        click.y = box.y + box.height / 2;
+        click.context_click = true;
+        workbench.input(click);
+        draw();
+    };
+    draw();
+    draw();
+
+    open_menu();
+    check(controller.editor_menu_open() && workbench.quick_pick_open() &&
+        workbench.quick_pick_bounds("close").height > 0 && workbench.quick_pick_bounds("split-right").height > 0,
+        "Editor views: a tab's context request did not open its menu with a copy's splits");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw();
+    check(!controller.editor_menu_open() && !workbench.quick_pick_open() && host_results.empty(),
+        "Editor views: dismissing the tab menu left it open or reached the host");
+
+    open_menu();
+    check(controller.editor_menu_open(), "Editor views: the tab menu did not reopen");
+    workbench.open_quick_pick({"Host picker", "No host items."});
+    check(!controller.editor_menu_open(), "Editor views: the tab menu kept a Quick Pick the host replaced");
+    draw(false);
+    check(workbench.quick_pick_open() && workbench.quick_pick_bounds("host.item").height > 0,
+        "Editor views: a frame without place_editors closed or replaced the host's picker");
+    draw();
+    check(workbench.quick_pick_open() && workbench.quick_pick_bounds("host.item").height > 0 &&
+        workbench.quick_pick_bounds("close").height == 0, "Editor views: the controller placed over the host's picker");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+    draw();
+    check(host_results == std::vector<std::string>{"host.item"} && controller.editors().group(0).tabs.size() == 1,
+        "Editor views: the host's picker result did not reach the host");
+
+    host_results.clear();
+    open_menu();
+    const auto split = workbench.quick_pick_bounds("split-right");
+    workbench.input_quick_pick({{split.x + split.width / 2, split.y + split.height / 2, 0, true}});
+    workbench.input_quick_pick({{split.x + split.width / 2, split.y + split.height / 2, 0, false, true}});
+    draw();
+    check(!controller.editor_menu_open() && host_results.empty() && controller.editors().active_groups().size() == 2,
+        "Editor views: the tab menu's Split Right did not split or reached the host");
+    draw();
+    check(!tab("viewport.2").empty() && workbench.focused_control() == tab("viewport.2"),
+        "Editor views: focus did not follow the split into the copy's tab");
+    check_no_messages();
+    std::puts("Editor views passed the tab menu's Quick Pick session, host pickers and split focus");
 }
 
 struct Events {
@@ -3735,6 +3859,7 @@ int main(int argc, char** argv) {
         run(window.get(), font, verify, std::move(theme));
         if (verify) {
             verify_editor_context(window.get(), font);
+            verify_editor_views(window.get(), font);
             verify_token_override(window.get(), font);
             verify_color_themes(window.get(), font);
             check(!theme_folder.empty(), "The check needs a theme extension folder: pass --theme");

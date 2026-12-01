@@ -3182,6 +3182,8 @@ void Workbench::open_quick_pick(QuickPickPrompt prompt) {
 
 bool Workbench::quick_pick_open() const { return impl_->quick_pick && impl_->quick_pick->is_open(); }
 
+std::uint64_t Workbench::quick_pick_session() const { return impl_->picker_session; }
+
 void Workbench::update_quick_pick(QuickPickPrompt prompt, const QuickPickHeader& header,
         std::optional<std::string_view> query) {
     if (quick_pick_open()) impl_->quick_pick->update(prompt, header, query);
@@ -3705,6 +3707,12 @@ const std::string& Workbench::theme_stylesheet() const { return impl_->theme_she
 
 const std::string& Workbench::error() const { return impl_->error; }
 unsigned Workbench::generation() const { return impl_->generation; }
+
+double Workbench::next_update_delay() const {
+    // The Quick Pick has its own context, which holds the search field's caret.
+    const double delay = impl_->context->GetNextUpdateDelay();
+    return quick_pick_open() ? std::min(delay, impl_->quick_pick->next_update_delay()) : delay;
+}
 
 void Workbench::render(int width, int height) {
     auto& p = *impl_;

@@ -20,6 +20,12 @@ body { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0
     border-radius: var(--radius-s); background-color: var(--vscode-input-background);
     color: var(--vscode-input-foreground); cursor: text; tab-index: auto; }
 .property input:focus { border-color: var(--vscode-focusBorder); }
+.property-controls { display: flex; flex-direction: row; align-items: center; }
+.property-controls input { flex: 1; min-width: 0; }
+.property-vector input + input { margin-left: var(--space-1); }
+.property-swatch { display: block; flex: none; box-sizing: border-box; width: var(--size-icon-s);
+    height: var(--size-icon-s); margin-right: var(--space-2); border: var(--border-width) var(--vscode-input-border);
+    border-radius: var(--radius-s); }
 )rcss";
 
 }

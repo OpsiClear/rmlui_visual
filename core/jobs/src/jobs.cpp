@@ -75,6 +75,8 @@ struct JobSystem::Impl {
     std::vector<Job> ready;
     std::vector<std::shared_ptr<detail::JobState>> live;
     std::vector<std::thread> threads;
+    // Shared so a worker can call the callback outside the lock while set_wake() replaces it.
+    std::shared_ptr<const std::function<void()>> on_ready;
     std::uint64_t next_id = 1;
     bool stopping = false;
 
@@ -93,12 +95,16 @@ struct JobSystem::Impl {
                 job.state->running = true;
             }
             job.run();
-            // The completion is queued before finished is set, so wait() then drain() always sees it.
+            // The completion is queued and the host woken before finished is set, so wait() then drain() always
+            // sees it.
+            std::shared_ptr<const std::function<void()>> notify;
             {
                 std::lock_guard<std::mutex> lock(mutex);
                 live.erase(std::remove(live.begin(), live.end(), job.state), live.end());
                 ready.push_back(job);
+                if (!stopping) notify = on_ready;
             }
+            if (notify) (*notify)();
             {
                 std::lock_guard<std::mutex> lock(job.state->mutex);
                 job.state->running = false;
@@ -144,6 +150,12 @@ void JobSystem::enqueue(std::shared_ptr<detail::JobState> state, std::function<v
         impl_->pending.push_back({std::move(state), std::move(run), std::move(complete)});
     }
     impl_->wake.notify_one();
+}
+
+void JobSystem::set_wake(std::function<void()> wake) {
+    auto callback = wake ? std::make_shared<const std::function<void()>>(std::move(wake)) : nullptr;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->on_ready.swap(callback);
 }
 
 std::size_t JobSystem::drain() {

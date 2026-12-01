@@ -73,7 +73,7 @@ public:
             JobProgress progress(*state);
             if (progress.cancelled()) return;
             try {
-                *value = work(progress);
+                value->emplace(work(progress));
             } catch (const std::exception& failure) {
                 *error = failure.what();
             } catch (...) {
@@ -84,7 +84,8 @@ public:
             JobResult<T> result;
             result.cancelled = detail::cancelled(*state);
             result.error = std::move(*error);
-            if (!result.cancelled) result.value = std::move(*value);
+            // Built in place, so a result type that moves but cannot be assigned works.
+            if (!result.cancelled && *value) result.value.emplace(std::move(**value));
             if (on_complete) on_complete(std::move(result));
         };
         enqueue(state, std::move(run), std::move(complete));
@@ -92,6 +93,15 @@ public:
     }
 
     std::size_t drain();   // runs ready completions on the calling thread; returns the count
+
+    // Runs on a worker thread each time a completion becomes ready for drain(). Set it before the first submit.
+    // It must be thread-safe and quick, such as glfwPostEmptyEvent.
+    // It must not block or wait on jobs. It runs with no JobSystem lock held, after the completion is queued and
+    // before the job's wait() returns. Replacing or clearing it while jobs run is safe, but each worker may call a
+    // replaced callback once more. State a callback captures, a replaced one included, must outlive the JobSystem.
+    // A job that finishes after the destructor has begun does not call it, and the destructor returns only after
+    // every call in progress has returned. An exception from it terminates.
+    void set_wake(std::function<void()> wake);
 
 private:
     void enqueue(std::shared_ptr<detail::JobState> state, std::function<void()> run, std::function<void()> complete);

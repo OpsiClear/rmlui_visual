@@ -66,6 +66,7 @@ public:
     void open(QuickPickPrompt prompt, std::uint64_t session, bool keyboard = false);
     void update(QuickPickPrompt, const QuickPickHeader&, std::optional<std::string_view> query);
     bool is_open() const { return open_; }
+    double next_update_delay() const { return context_->GetNextUpdateDelay(); }
     std::string_view query() const { return query_; }
     void close();
     // A theme sheet or type that differs from the document's replaces it in place.
