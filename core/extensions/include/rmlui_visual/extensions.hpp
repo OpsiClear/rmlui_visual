@@ -16,7 +16,7 @@ struct ExtensionInfo {
     std::string id, title, error;
     bool enabled = false;
     ViewArea area = ViewArea::Panel;
-    std::string activity_glyph, activity_icon;
+    std::string activity_glyph;
     std::string version;
     bool present = true;
     bool can_remove = false;
@@ -25,6 +25,8 @@ struct ExtensionInfo {
     std::string rollback_error;
     // Changes when this session replaces the package or its enabled state.
     std::uint64_t revision = 0;
+    // A version 7 manifest's container.activityIcon, a Material Symbols name.
+    std::string activity_icon;
 };
 
 struct ExtensionChange {

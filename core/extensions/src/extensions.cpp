@@ -293,8 +293,10 @@ void parse_package(Package& package, std::string_view manifest) {
             if (group.contains("activityIcon")) {
                 auto icon = text_field(group, "activityIcon", 64);
                 const auto token = parse_icon_label("$(" + icon + ")");
-                if (package.info.area != ViewArea::PrimarySideBar || token.size() != 1 || token.front().icon != icon)
-                    throw std::runtime_error("An extension activity icon needs a known Material Symbols name.");
+                if (token.size() != 1 || token.front().icon != icon)
+                    throw std::runtime_error("Unknown extension activity icon: " + icon);
+                if (package.info.area != ViewArea::PrimarySideBar)
+                    throw std::runtime_error("An extension activity icon needs a primary sidebar");
                 package.info.activity_icon = std::move(icon);
             }
         }

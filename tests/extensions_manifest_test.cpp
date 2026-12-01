@@ -53,14 +53,21 @@ int main() {
         }},
         {"unknown activity icon", [] {
             const auto result = load(manifest(7, ", \"activityIcon\": \"nope\""));
-            check(result.error == "An extension activity icon needs a known Material Symbols name.",
+            check(result.error == "Unknown extension activity icon: nope",
                 ("An unknown activity icon was not rejected: " + result.error).c_str());
             check(result.destinations.empty(), "A rejected manifest contributed an activity destination");
         }},
         {"unregistered host rejects an unknown icon", [] {
             // load() registers nothing: validation never depends on a host call.
-            check(load(manifest(7, ", \"activityIcon\": \"nope\"")).error ==
-                "An extension activity icon needs a known Material Symbols name.", "A bare host accepted an unknown icon");
+            check(load(manifest(7, ", \"activityIcon\": \"nope\"")).error == "Unknown extension activity icon: nope",
+                "A bare host accepted an unknown icon");
+        }},
+        {"activity icon outside the primary sidebar", [] {
+            auto text = manifest(7, ", \"activityIcon\": \"description\"");
+            text.replace(text.find("primarySidebar"), 14, "panel");
+            const auto result = load(text);
+            check(result.error == "An extension activity icon needs a primary sidebar",
+                ("A known icon outside the primary sidebar was misreported: " + result.error).c_str());
         }},
         {"version 6 stays valid", [] {
             const auto result = load(manifest(6, ", \"activityGlyph\": \"D\""));
