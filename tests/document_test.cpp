@@ -15,6 +15,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace rmlui_visual;
@@ -167,10 +168,48 @@ double fastest(const std::function<void()>& setup, const std::function<void()>& 
     return best;
 }
 
-// Every object with its type, parent, children and every property, in pre-order, after the roots.
+std::vector<Referrer> sorted(std::vector<Referrer> referrers) {
+    std::sort(referrers.begin(), referrers.end(), [](const Referrer& left, const Referrer& right) {
+        return std::tie(left.object, left.property) < std::tie(right.object, right.property);
+    });
+    return referrers;
+}
+
+// The referrers of the ID, rebuilt by walking every object and property, sorted.
+std::vector<Referrer> oracle(const Document& document, const std::string& id) {
+    std::vector<Referrer> referrers;
+    for (const auto& object : document.objects())
+        for (const auto& entry : document.properties(object))
+            if (const auto* ref = std::get_if<Ref>(&entry.second); ref && ref->id == id)
+                referrers.push_back({object, entry.first});
+    return sorted(std::move(referrers));
+}
+
+// True when no stored reference dangles and referrers() of every object, every target and each extra ID equals a
+// rebuild from the properties.
+bool index_is_whole(const Document& document, const std::vector<std::string>& extra = {}) {
+    std::map<std::string, std::vector<Referrer>> rebuilt;
+    for (const auto& object : document.preorder())
+        for (const auto& entry : document.properties(object))
+            if (const auto* ref = std::get_if<Ref>(&entry.second)) rebuilt[ref->id].push_back({object, entry.first});
+    for (const auto& entry : rebuilt)
+        if (!document.contains(entry.first)) return false;
+    auto ids = document.objects();
+    ids.insert(ids.end(), extra.begin(), extra.end());
+    for (const auto& id : ids) {
+        const auto found = rebuilt.find(id);
+        const auto expected = found == rebuilt.end() ? std::vector<Referrer>() : sorted(found->second);
+        if (sorted(document.referrers(id)) != expected) return false;
+    }
+    return true;
+}
+
+// Every object with its type, parent, children, every property and its sorted referrers, in pre-order, after the
+// roots.
 struct ExactState {
     std::vector<std::string> roots;
-    std::vector<std::tuple<std::string, std::string, std::string, std::vector<std::string>, Properties>> entries;
+    std::vector<std::tuple<std::string, std::string, std::string, std::vector<std::string>, Properties,
+        std::vector<Referrer>>> entries;
     bool operator==(const ExactState& other) const { return roots == other.roots && entries == other.entries; }
 };
 
@@ -179,7 +218,7 @@ ExactState exact_state(const Document& document) {
     state.roots = document.roots();
     for (const auto& id : document.preorder())
         state.entries.emplace_back(id, std::string(document.type(id)), std::string(document.parent(id)),
-            document.children(id), document.properties(id));
+            document.children(id), document.properties(id), sorted(document.referrers(id)));
     return state;
 }
 
@@ -228,6 +267,45 @@ void agrees_with_one_edit_per_apply(const Document& original, const std::vector<
     check(exact_state(batched) == exact_state(original), "the batched undo is not exact");
     batched.apply(change);
     check(exact_state(batched) == after, "the batched redo is not exact");
+}
+
+// A Ref as the text "@" and its ID, which the document does not check.
+DocumentValue plain_value(const DocumentValue& value) {
+    if (const auto* ref = std::get_if<Ref>(&value)) return std::string("@") + ref->id;
+    return value;
+}
+
+Properties plain_properties(const Properties& properties) {
+    Properties result;
+    for (const auto& entry : properties) result.emplace(entry.first, plain_value(entry.second));
+    return result;
+}
+
+Change plain_change(const Change& change) {
+    Change result;
+    for (const auto& edit : change.edits()) {
+        switch (edit.kind) {
+        case Change::Kind::Create:
+            result.create_child(edit.parent, edit.id, edit.type, plain_properties(edit.properties), edit.position);
+            break;
+        case Change::Kind::Remove: result.remove(edit.id); break;
+        case Change::Kind::Set: result.set(edit.id, edit.property, plain_value(edit.value)); break;
+        case Change::Kind::Unset: result.unset(edit.id, edit.property); break;
+        case Change::Kind::Move: result.move(edit.id, edit.parent, edit.position); break;
+        }
+    }
+    return result;
+}
+
+// The same hierarchy with every Ref stored as text, so it replays changes without reference checks.
+Document plain_copy(const Document& document) {
+    Change make;
+    for (const auto& id : document.preorder())
+        make.create_child(std::string(document.parent(id)), id, std::string(document.type(id)),
+            plain_properties(document.properties(id)));
+    Document copy;
+    copy.apply(make);
+    return copy;
 }
 
 // p { c0 .. c5 } under a, beside b, and the root q.
@@ -861,6 +939,333 @@ int main() {
         {"removing_children_then_their_parent_and_its_ancestor_agrees", [] {
             agrees_with_one_edit_per_apply(family(),
                 {Change().remove("c1"), Change().remove("c4"), Change().remove("p"), Change().remove("a")});
+        }},
+        {"dangling_references_are_refused", [] {
+            Document document;
+            Change make;
+            make.create("cube", "cube").create("chan", "channel", {{"target", Ref{"cube"}}});
+            document.apply(make);
+            Change remove_target, point_away, both;
+            remove_target.remove("cube");
+            point_away.set("chan", "target", Ref{"missing"});
+            both.remove("chan").remove("cube");
+            check(throws(document, remove_target) && document.contains("cube"), "a referenced object was removed");
+            check(throws(document, point_away), "a Ref to a missing object was set");
+            check(document.referrers("cube") == std::vector<Referrer>{{"chan", "target"}}, "index");
+            document.apply(both);
+            check(document.referrers("cube").empty(), "the index kept a removed referrer");
+        }},
+        {"undo_and_redo_keep_references_whole", [] {
+            Document document;
+            UndoStack undo(document);
+            undo.commit("Make", Change().create("cube", "cube"));
+            undo.commit("Channel", Change().create("chan", "channel", {{"target", Ref{"cube"}}}));
+            undo.commit("Delete", Change().remove("chan").remove("cube"));
+            for (int i = 0; i < 3; ++i) {
+                check(undo.undo(), "undo");
+                for (const char* id : {"cube", "chan"})
+                    check(sorted(document.referrers(id)) == oracle(document, id), "the index differs from a rebuild");
+            }
+            check(!document.contains("cube") && document.referrers("cube").empty(), "after three undos");
+            for (int i = 0; i < 3; ++i) check(undo.redo(), "redo");
+            check(!document.contains("cube") && !document.contains("chan"), "after three redos");
+        }},
+        {"replace_and_copies_carry_the_index", [] {
+            Document document, other;
+            other.apply(Change().create("a", "x").create("b", "x", {{"to", Ref{"a"}}}));
+            document.replace(std::move(other));
+            const Document copy(document);
+            check(document.referrers("a") == std::vector<Referrer>{{"b", "to"}} &&
+                copy.referrers("a") == document.referrers("a"), "replace or a copy lost the index");
+        }},
+        {"referrer_lookup_does_not_scan", [] {
+            // n against 8n referrers of one hub: an edit that finds its entry in O(1) costs about the same, one
+            // that scans the hub's referrers about 8 times as much.
+            const auto cost = [](int n) {
+                Document document;
+                Change make;
+                make.create("hub", "x").create("other", "x");
+                for (int i = 0; i < n; ++i) make.create("r" + std::to_string(i), "x", {{"to", Ref{"hub"}}});
+                document.apply(make);
+                return fastest([] {}, [&] {
+                    for (int i = 0; i < 4000; ++i)
+                        document.apply(Change().set("r0", "to", Ref{i % 2 ? "hub" : "other"}));
+                });
+            };
+            check(cost(40000) / cost(5000) < 3, "a reference edit scans the referrers");
+        }},
+        {"references_are_judged_on_the_final_state", [] {
+            // t is the target, r refers to it, u is another object.
+            const auto base = [] {
+                Document document;
+                document.apply(Change().create("t", "x").create("u", "x").create("r", "x", {{"to", Ref{"t"}}}));
+                return document;
+            };
+            const std::vector<std::string> ids{"t", "u", "r", "late", "new", "s", "kid", "missing", ""};
+            const std::vector<Change> valid{
+                Change().create("late", "x", {{"to", Ref{"new"}}}).create("new", "x"),
+                Change().remove("t").create("t", "y"),
+                Change().remove("r").remove("t"),
+                Change().remove("t").remove("r"),
+                Change().set("r", "to", Ref{"u"}).remove("t"),
+                Change().remove("t").set("r", "to", Ref{"u"}),
+                Change().set("r", "to", 1.0).remove("t"),
+                Change().remove("t").unset("r", "to"),
+                Change().remove("r").create("r", "x").remove("t"),
+                Change().set("r", "to", Ref{"missing"}).remove("r"),
+                Change().create("s", "x", {{"me", Ref{"s"}}}),
+                Change().create_child("t", "kid", "x", {{"up", Ref{"t"}}}).remove("r").remove("t"),
+                Change().create("late", "x", {{"to", Ref{"t"}}}).remove("late").create("late", "x").remove("r")
+                    .remove("t"),
+            };
+            for (std::size_t i = 0; i < valid.size(); ++i) {
+                auto document = base();
+                const auto before = exact_state(document);
+                Change inverse;
+                try {
+                    inverse = document.apply(valid[i]);
+                } catch (const std::invalid_argument& error) {
+                    check(false, ("valid change " + std::to_string(i) + " refused: " + error.what()).c_str());
+                }
+                const auto after = exact_state(document);
+                check(index_is_whole(document, ids), ("index after change " + std::to_string(i)).c_str());
+                const auto redo = document.apply(inverse);
+                check(exact_state(document) == before && index_is_whole(document, ids),
+                    ("undo of change " + std::to_string(i)).c_str());
+                document.apply(redo);
+                check(exact_state(document) == after && index_is_whole(document, ids),
+                    ("redo of change " + std::to_string(i)).c_str());
+            }
+            const std::vector<std::pair<Change, std::string>> refused{
+                {Change().remove("t"), "r.to"},
+                {Change().set("r", "to", 1.0).set("r", "to", Ref{"t"}).remove("t"), "r.to"},
+                {Change().remove("r").create("r", "x", {{"to", Ref{"t"}}}).remove("t"), "r.to"},
+                {Change().remove("t").create_child("u", "t", "x").remove("u"), "r.to"},
+                {Change().create("e", "x", {{"to", Ref{""}}}), "e.to"},
+                {Change().set("u", "to", Ref{""}), "u.to"},
+                {Change().set("u", "to", Ref{"gone"}).create("gone", "x").remove("gone"), "u.to"},
+                {Change().create("n", "x", {{"to", Ref{"t"}}}).set("r", "to", Ref{"u"}).remove("t"), "n.to"},
+                {Change().set("u", "to", Ref{"u"}).remove("u").create("u", "x", {{"to", Ref{"w"}}}), "u.to"},
+            };
+            for (std::size_t i = 0; i < refused.size(); ++i) {
+                auto document = base();
+                const auto before = exact_state(document);
+                const auto revision = document.revision();
+                int notified = 0;
+                document.subscribe([&](const DocumentChange&) { ++notified; });
+                check(message_of(document, refused[i].first) == "Dangling reference: " + refused[i].second,
+                    ("refusal " + std::to_string(i)).c_str());
+                check(exact_state(document) == before && document.revision() == revision && notified == 0,
+                    ("refusal " + std::to_string(i) + " touched the document").c_str());
+            }
+        }},
+        {"references_move_with_sets_and_unsets", [] {
+            Document document;
+            document.apply(Change().create("t", "x").create("u", "x")
+                .create("r", "x", {{"a", Ref{"t"}}, {"b", Ref{"t"}}}));
+            check(sorted(document.referrers("t")) == std::vector<Referrer>{{"r", "a"}, {"r", "b"}}, "two properties");
+            const auto unset = document.apply(Change().unset("r", "a"));
+            check(document.referrers("t") == std::vector<Referrer>{{"r", "b"}}, "an unset kept its entry");
+            check(message_of(document, Change().remove("t")) == "Dangling reference: r.b", "the other property");
+            const auto moved = document.apply(Change().set("r", "b", Ref{"u"}));
+            check(document.referrers("t").empty() && document.referrers("u") == std::vector<Referrer>{{"r", "b"}},
+                "a Ref overwritten by a Ref");
+            const auto plain = document.apply(Change().set("r", "b", std::string("u")));
+            check(document.referrers("u").empty() && index_is_whole(document), "a Ref overwritten by text");
+            document.apply(plain);
+            check(document.referrers("u") == std::vector<Referrer>{{"r", "b"}}, "undo of the text");
+            document.apply(moved);
+            check(document.referrers("u").empty() && document.referrers("t") == std::vector<Referrer>{{"r", "b"}},
+                "undo of the new Ref");
+            document.apply(unset);
+            check(sorted(document.referrers("t")) == std::vector<Referrer>{{"r", "a"}, {"r", "b"}} &&
+                index_is_whole(document), "undo of the unset");
+        }},
+        {"moves_and_replaces_keep_the_index", [] {
+            Document source;
+            source.apply(Change().create("a", "x").create("b", "x", {{"to", Ref{"a"}}}));
+            Document moved(std::move(source));
+            check(moved.referrers("a") == std::vector<Referrer>{{"b", "to"}} && source.referrers("a").empty(),
+                "a move lost or left the index");
+            check(message_of(moved, Change().remove("a")) == "Dangling reference: b.to", "the moved index");
+            // A stale entry would make b a referrer of a in the moved-from document and refuse the removal.
+            source.apply(Change().create("a", "x").create("b", "x"));
+            check(!throws(source, Change().remove("a")), "the moved-from document kept its index");
+            Document target;
+            target.apply(Change().create("z", "x", {{"self", Ref{"z"}}}));
+            target.replace(std::move(moved));
+            check(target.referrers("z").empty() && target.referrers("a") == std::vector<Referrer>{{"b", "to"}},
+                "replace kept the old index or lost the new one");
+            check(moved.referrers("a").empty() && moved.size() == 0, "the replaced-from document kept its index");
+            target.replace(std::move(target));
+            check(target.referrers("a") == std::vector<Referrer>{{"b", "to"}} && index_is_whole(target, {"z"}),
+                "a replace with itself lost the index");
+            Document copy(target);
+            copy.apply(Change().remove("b").remove("a"));
+            check(target.referrers("a").size() == 1 && copy.referrers("a").empty() && index_is_whole(copy, {"a"}),
+                "a copy shares the index");
+            check(throws(target, Change().remove("a")), "the original lost its index to the copy");
+        }},
+        {"batched_removal_with_referrers_among_the_siblings", [] {
+            // a { p { c0 .. c5 }, b }, q, where c1 refers to c4, c3 to c5, q to c2 and c0 to itself.
+            auto document = family();
+            document.apply(Change().set("c1", "to", Ref{"c4"}).set("c3", "to", Ref{"c5"}).set("q", "to", Ref{"c2"})
+                .set("c0", "to", Ref{"c0"}));
+            const auto before = exact_state(document);
+            check(message_of(document, Change().remove("c5").remove("c4").remove("c1")) == "Dangling reference: c3.to",
+                "a batched removal left a referrer");
+            check(message_of(document, Change().remove("c1").remove("c2").remove("c4")) == "Dangling reference: q.to",
+                "a batched removal left an outside referrer");
+            check(exact_state(document) == before, "a refused batch touched the document");
+            agrees_with_one_edit_per_apply(document,
+                {Change().remove("c1"), Change().remove("c4"), Change().remove("c3"), Change().remove("c5"),
+                    Change().remove("c0")});
+            agrees_with_one_edit_per_apply(document,
+                {Change().remove("q"), Change().remove("c1"), Change().remove("c3"), Change().remove("p"),
+                    Change().remove("a")});
+            Document batched(document);
+            const auto inverse = batched.apply(Change().remove("c5").remove("c3").remove("c0").remove("c4")
+                .remove("c1"));
+            check(batched.children("p") == std::vector<std::string>{"c2"} &&
+                index_is_whole(batched, {"c0", "c1", "c3", "c4", "c5"}), "the index after a batched removal");
+            batched.apply(inverse);
+            check(exact_state(batched) == before && index_is_whole(batched), "the index after its undo");
+        }},
+        {"references_agree_with_a_rebuild_in_random_changes", [] {
+            // Random changes on random forests with references. A copy that stores each Ref as text replays the
+            // structure without reference checks, so it predicts the outcome: its own refusal, a dangling reference
+            // at the end, or success with the same state. Every accepted change undoes and redoes exactly.
+            std::mt19937 random(1);
+            int accepted = 0, dangling = 0;
+            for (int round = 0; round < 600; ++round) {
+                const int count = 8 + round % 24;
+                const auto existing = [&] { return numbered(int(random() % count)); };
+                const auto fresh = [&] { return "x" + std::to_string(random() % 3); };
+                const auto target = [&]() -> DocumentValue {
+                    const auto pick = random() % 16;
+                    if (pick == 0) return Ref{""};
+                    if (pick < 4) return Ref{fresh()};
+                    return Ref{numbered(int(random() % (count + 1)))};
+                };
+                Document original;
+                Change make;
+                for (int i = 0; i < count; ++i) {
+                    Properties properties;
+                    if (random() % 2) properties.emplace("to", Ref{numbered(int(random() % count))});
+                    if (random() % 4 == 0) properties.emplace("on", Ref{numbered(int(random() % count))});
+                    if (random() % 3 == 0) properties.emplace("size", double(i));
+                    if (i == 0 || random() % 4 == 0) make.create(numbered(i), "group", properties);
+                    else make.create_child(numbered(int(random() % i)), numbered(i), "cube", properties);
+                }
+                original.apply(make);
+                std::vector<std::string> ids{"", "x0", "x1", "x2", numbered(count)};
+                for (int i = 0; i < count; ++i) ids.push_back(numbered(i));
+                check(index_is_whole(original, ids), "the index after a random make");
+
+                Change change;
+                const int edits = 1 + int(random() % 6);
+                for (int e = 0; e < edits; ++e) {
+                    const std::string property = random() % 3 ? "to" : "on";
+                    const auto parent = [&] { return random() % 3 ? std::string() : existing(); };
+                    switch (random() % 7) {
+                    case 0: case 1: change.remove(random() % 6 ? existing() : fresh()); break;
+                    case 2: {
+                        Properties properties;
+                        if (random() % 2) properties.emplace("to", target());
+                        change.create_child(parent(), random() % 6 ? fresh() : existing(), "cube", properties);
+                        break;
+                    }
+                    case 3: change.set(existing(), property, target()); break;
+                    case 4: change.set(existing(), property, 1.0); break;
+                    case 5: change.unset(existing(), property); break;
+                    default: change.move(existing(), parent()); break;
+                    }
+                }
+
+                auto model = plain_copy(original);
+                std::string predicted;
+                try { model.apply(plain_change(change)); } catch (const std::invalid_argument& error) {
+                    predicted = error.what();
+                }
+                std::vector<std::string> dangles;
+                if (predicted.empty())
+                    for (const auto& id : model.preorder())
+                        for (const auto& entry : model.properties(id)) {
+                            const auto* text = std::get_if<std::string>(&entry.second);
+                            if (text && !model.contains(text->substr(1))) dangles.push_back(id + "." + entry.first);
+                        }
+
+                Document document(original);
+                const auto before = exact_state(document);
+                const auto revision = document.revision();
+                std::string message;
+                Change inverse;
+                try { inverse = document.apply(change); } catch (const std::invalid_argument& error) {
+                    message = error.what();
+                }
+                if (!predicted.empty() || !dangles.empty()) {
+                    const std::string prefix = "Dangling reference: ";
+                    if (predicted.empty()) {
+                        check(message.compare(0, prefix.size(), prefix) == 0 && std::find(dangles.begin(),
+                            dangles.end(), message.substr(prefix.size())) != dangles.end(),
+                            ("round " + std::to_string(round) + " named no dangling reference: " + message).c_str());
+                        ++dangling;
+                    } else {
+                        check(message == predicted, ("round " + std::to_string(round) + " refused with " + message +
+                            " instead of " + predicted).c_str());
+                    }
+                    check(exact_state(document) == before && document.revision() == revision,
+                        "a refused change touched the document");
+                    continue;
+                }
+                check(message.empty(), ("round " + std::to_string(round) + " refused: " + message).c_str());
+                ++accepted;
+                const auto after = exact_state(document);
+                check(exact_state(plain_copy(document)) == exact_state(model), "the change left another state");
+                check(index_is_whole(document, ids), "the index after a random change");
+                Change redo;
+                try { redo = document.apply(inverse); } catch (const std::invalid_argument& error) {
+                    check(false, ("round " + std::to_string(round) + " undo refused: " + error.what()).c_str());
+                }
+                check(exact_state(document) == before && index_is_whole(document, ids), "a random undo");
+                try { document.apply(redo); } catch (const std::invalid_argument& error) {
+                    check(false, ("round " + std::to_string(round) + " redo refused: " + error.what()).c_str());
+                }
+                check(exact_state(document) == after && index_is_whole(document, ids), "a random redo");
+            }
+            check(accepted > 100 && dangling > 100, "too few rounds accepted or refused a dangling reference");
+        }},
+        {"removing_a_hub_with_its_referrers_is_linear", [] {
+            // One change removes n referrers of a hub, then the hub: n against 4n, where linear costs about 4 times
+            // as much and a scan of the referrers or of the document per removal about 16.
+            const auto cost = [](int n) {
+                Document prebuilt;
+                Change make, remove;
+                make.create("hub", "x");
+                for (int i = 0; i < n; ++i) make.create("r" + std::to_string(i), "x", {{"to", Ref{"hub"}}});
+                for (int i = 0; i < n; ++i) remove.remove("r" + std::to_string(i));
+                remove.remove("hub");
+                prebuilt.apply(make);
+                std::optional<Document> document;
+                return fastest([&] { document.emplace(prebuilt); }, [&] { document->apply(remove); });
+            };
+            check(cost(80000) / cost(20000) < 8, "removing referrers is quadratic");
+        }},
+        {"removing_a_referenced_object_does_not_scan_the_document", [] {
+            // The same 2 000 removals of a target with its referrer, each undone, among n and 8n other objects.
+            const auto cost = [](int n) {
+                Document document;
+                Change make;
+                make.create("g", "group").create_child("g", "hub", "x")
+                    .create_child("g", "ref", "x", {{"to", Ref{"hub"}}});
+                for (int i = 0; i < n; ++i) make.create(numbered(i), "x", {{"to", Ref{numbered(n - 1 - i)}}});
+                document.apply(make);
+                const auto remove = Change().remove("hub").remove("ref");
+                return fastest([] {}, [&] {
+                    for (int i = 0; i < 2000; ++i) document.apply(document.apply(remove));
+                });
+            };
+            check(cost(40000) / cost(5000) < 3, "removing a referenced object scans the document");
         }},
     });
 }
