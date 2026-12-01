@@ -1,5 +1,5 @@
-# Fails when an embedded stylesheet holds a literal color, a literal dp length or a .light override, or reads a
-# --color-* role token instead of a --vscode-* color.
+# Fails when an embedded stylesheet or a markup source holds a literal color, a literal dp length or a .light
+# override, or reads a --color-* role token instead of a --vscode-* color.
 # Usage: cmake -DROOT=<repo> -P CheckDesignTokens.cmake
 if(NOT ROOT)
   message(FATAL_ERROR "Pass -DROOT=<repository root>")
@@ -49,5 +49,26 @@ foreach(sheet IN LISTS sheets)
   endwhile()
   if(blocks EQUAL 0)
     message(SEND_ERROR "${sheet}: no R\"rcss( block found")
+  endif()
+endforeach()
+
+# Sources that build markup with inline styles are scanned whole, so a layout length or a color cannot move from the
+# sheets into a style attribute. A swatch's color is host data, formatted at run time, so it is never a literal here.
+set(markup_sources
+  core/workbench/src/collection_view.cpp)
+# A dp unit appended to a computed number is a literal length too.
+set(markup_patterns ${patterns} "\"dp[\";]")
+foreach(source IN LISTS markup_sources)
+  file(READ "${ROOT}/${source}" text)
+  foreach(pattern IN LISTS markup_patterns)
+    string(REGEX MATCH "${pattern}" hit "${text}")
+    if(hit)
+      string(STRIP "${hit}" hit)
+      message(SEND_ERROR "${source}: literal in generated markup: ${hit}")
+    endif()
+  endforeach()
+  string(REGEX MATCH "var\\(--color-[0-9a-zA-Z_-]*" hit "${text}")
+  if(hit)
+    message(SEND_ERROR "${source}: role token in generated markup, read a --vscode-* color instead: ${hit}")
   endif()
 endforeach()

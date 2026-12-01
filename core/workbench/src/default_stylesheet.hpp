@@ -125,7 +125,16 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
     padding: 0; border: var(--border-width) transparent; border-right: var(--border-width) var(--vscode-tab-border);
     border-bottom-color: var(--vscode-editorGroupHeader-tabsBorder); border-radius: 0;
     color: transparent; text-align: center; background-color: var(--vscode-tab-inactiveBackground); }
-.workbench-view-header button.view-close.dirty { color: var(--vscode-tab-inactiveForeground); }
+/* A dirty or pinned tab shows its close slot at rest. A pinned tab's slot shows the pin until the pointer is over it or
+   it has keyboard focus, then the close icon, because the slot closes the tab. */
+.workbench-view-header button.view-close.dirty, .workbench-view-header button.view-close.pinned {
+    color: var(--vscode-tab-inactiveForeground); }
+.workbench-view-header button.view-close .pin-slot, .workbench-view-header button.view-close.pinned .close-slot,
+.workbench-view-header button.view-close.pinned:hover .pin-slot,
+.keyboard-navigation .workbench-view-header button.view-close.pinned:focus .pin-slot { display: none; }
+.workbench-view-header button.view-close.pinned .pin-slot,
+.workbench-view-header button.view-close.pinned:hover .close-slot,
+.keyboard-navigation .workbench-view-header button.view-close.pinned:focus .close-slot { display: block; }
 .workbench-view-header button.view-close:hover { background-color: var(--vscode-tab-hoverBackground);
     color: var(--vscode-tab-hoverForeground); }
 .workbench-view-header button.view-close.active-tab { background-color: var(--vscode-tab-activeBackground);
@@ -155,29 +164,33 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
 .workbench-sash { background-color: var(--vscode-sideBar-border); }
 .workbench-sash.hovered, .workbench-sash.active,
 .workbench-view-sash.hovered, .workbench-view-sash.active { background-color: var(--vscode-sash-hoverBorder); }
-/* Compact buttons sit inside a row: one tight line plus their borders. */
-.workbench-breadcrumbs { position: absolute; box-sizing: border-box; display: flex; align-items: center;
-    height: var(--size-row); overflow: hidden; padding: 0 var(--space-2);
+/* Breadcrumbs are one row-high line, as VS Code's are: items shrink, their labels end in an ellipsis, and 16 px
+   chevrons separate them. */
+.workbench-breadcrumbs { position: absolute; box-sizing: border-box; display: flex; flex-wrap: nowrap;
+    align-items: center; height: var(--size-row); overflow: hidden; padding: 0 var(--space-2);
     background-color: var(--vscode-breadcrumb-background);
     border-bottom: var(--border-width) var(--vscode-editorGroupHeader-tabsBorder); pointer-events: auto; }
-.workbench-breadcrumbs button { width: auto; height: auto; line-height: var(--line-tight); margin: 0; padding: 0 var(--space-2);
-    font-size: var(--font-small); color: var(--vscode-breadcrumb-foreground); border: var(--border-width) transparent;
+.workbench-breadcrumbs button { display: block; flex: 0 1 auto; min-width: 0; width: auto; height: var(--line-row);
+    line-height: var(--line-body); margin: 0; padding: 0 var(--space-1); font-size: var(--font-body);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left;
+    color: var(--vscode-breadcrumb-foreground); border: var(--border-width) transparent;
     border-radius: var(--radius); cursor: pointer; pointer-events: auto; tab-index: auto; }
 .workbench-breadcrumbs button:hover { color: var(--vscode-breadcrumb-focusForeground);
     background-color: var(--vscode-toolbar-hoverBackground); }
-.workbench-breadcrumbs .breadcrumb-sep { font-size: var(--font-small); color: var(--vscode-breadcrumb-foreground);
-    padding: 0 var(--space-1); pointer-events: none; }
+.workbench-breadcrumbs .breadcrumb-sep { display: block; flex: 0 0 var(--size-icon-s); height: var(--size-icon-s);
+    color: var(--vscode-breadcrumb-foreground); pointer-events: none; }
+.workbench-breadcrumbs .breadcrumb-sep .icon { display: block; }
 .workbench-overlay { position: absolute; box-sizing: border-box; z-index: 3; padding: var(--space-3) var(--space-4);
     max-width: var(--size-popup-max); background-color: var(--vscode-notifications-background);
     color: var(--vscode-notifications-foreground); border: var(--border-width) var(--vscode-notificationToast-border);
     border-radius: var(--radius); pointer-events: auto; filter: var(--vscode-shadow-lg); }
 .workbench-overlay .overlay-head { display: flex; align-items: center; margin-bottom: var(--space-2); }
 /* The severity icon is a larger glyph in an icon-wide slot, as in VS Code's notifications. */
-.workbench-overlay .overlay-head .icon { flex: 0 0 var(--size-icon-s); width: var(--size-icon-s);
+.workbench-overlay .overlay-head > .icon { flex: 0 0 var(--size-icon-s); width: var(--size-icon-s);
     height: var(--size-row); margin: 0 var(--space-2); font-size: var(--size-icon-toast); line-height: var(--size-row);
     color: var(--vscode-notificationsInfoIcon-foreground); }
-.workbench-overlay.warning .overlay-head .icon { color: var(--vscode-notificationsWarningIcon-foreground); }
-.workbench-overlay.error .overlay-head .icon { color: var(--vscode-notificationsErrorIcon-foreground); }
+.workbench-overlay.warning .overlay-head > .icon { color: var(--vscode-notificationsWarningIcon-foreground); }
+.workbench-overlay.error .overlay-head > .icon { color: var(--vscode-notificationsErrorIcon-foreground); }
 .workbench-overlay .overlay-title { flex: 1 1 auto; font-size: var(--font-body); font-weight: bold; }
 .workbench-overlay .overlay-message { font-size: var(--font-small); line-height: var(--line-tight); margin-bottom: var(--space-3); }
 .workbench-overlay .overlay-actions { display: flex; flex-wrap: wrap; }
@@ -190,8 +203,8 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
 .workbench-overlay button.primary { background-color: var(--vscode-button-background);
     border-color: var(--vscode-button-border); color: var(--vscode-button-foreground); }
 .workbench-overlay button.primary:hover { background-color: var(--vscode-button-hoverBackground); }
-.workbench-overlay button.overlay-close { margin-right: 0; padding: 0 var(--space-2); border-color: transparent;
-    background-color: transparent; color: var(--vscode-icon-foreground); }
+.workbench-overlay button.overlay-close { width: var(--size-row); margin-right: 0; padding: 0;
+    border-color: transparent; background-color: transparent; color: var(--vscode-icon-foreground); }
 .workbench-overlay button.overlay-close:hover { background-color: var(--vscode-toolbar-hoverBackground); }
 .workbench-action-bar { position: absolute; box-sizing: border-box; display: flex; align-items: center; pointer-events: auto; }
 .workbench-action-bar button { width: auto; height: var(--size-row); line-height: var(--line-row); padding: 0 var(--space-2);
@@ -201,11 +214,14 @@ inline constexpr char view_header_stylesheet[] = R"rcss(
 )rcss";
 
 inline constexpr char collection_stylesheet[] = R"rcss(
-.workbench-collection { position: absolute; box-sizing: border-box; overflow-y: auto;
-    border: var(--border-width) var(--vscode-sideBar-border); border-radius: var(--radius-s);
-    color: var(--vscode-foreground); background-color: var(--vscode-editor-background); pointer-events: auto; }
+/* A list has no border. It paints the background of the part it sits in, as VS Code's parts do beneath their lists:
+   the side bar's, the panel's or the editor's. */
+.workbench-collection { position: absolute; box-sizing: border-box; overflow-y: auto; color: var(--vscode-foreground);
+    background-color: var(--vscode-sideBar-background); pointer-events: auto; }
+.workbench-collection.panel { background-color: var(--vscode-panel-background); }
+.workbench-collection.editor { background-color: var(--vscode-editor-background); }
 .workbench-collection .collection-content { display: block; position: relative; pointer-events: none; }
-/* A one-line row is exactly --size-row: one row line plus its borders. */
+/* A row is exactly --size-row: one row line plus its borders. */
 .workbench-collection .collection-row { position: absolute; left: 0; width: 100%; box-sizing: border-box; pointer-events: auto;
     margin: 0; padding: 0 var(--space-3); line-height: var(--line-row); font-size: var(--font-body); text-align: left;
     white-space: nowrap; overflow: hidden; border: var(--border-width) transparent; color: var(--vscode-foreground); }
@@ -223,30 +239,33 @@ inline constexpr char collection_stylesheet[] = R"rcss(
 .workbench-collection.focused .collection-row:focus { border-color: var(--vscode-list-focusOutline); }
 .workbench-collection.focused .collection-row.selected:focus {
     border-color: var(--vscode-list-focusAndSelectionOutline); }
-.workbench-collection .collection-title, .workbench-collection .collection-detail { display: block;
-    overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-.workbench-collection .collection-detail { font-size: var(--font-small); line-height: var(--line-tight);
-    padding-bottom: var(--space-1); opacity: var(--opacity-secondary); }
+/* One line: a tree's indent and twisty, an icon slot, the label with its description, then a badge at the end. */
+.workbench-collection .collection-line { display: flex; align-items: center; width: 100%; height: 100%; }
+.workbench-collection .collection-indent { display: block; flex: 0 0 var(--space-indent); }
+.workbench-collection .collection-disclosure { display: block; flex: 0 0 var(--size-icon-s); height: var(--size-icon-s);
+    cursor: pointer; pointer-events: auto; }
+.workbench-collection .collection-disclosure .icon { display: block; }
+.workbench-collection .collection-icon { display: flex; align-items: center; justify-content: center;
+    flex: 0 0 var(--size-icon-s); height: var(--size-icon-s); margin-right: var(--space-icon); }
+.workbench-collection .collection-swatch { display: block; width: var(--size-swatch); height: var(--size-swatch);
+    border-radius: var(--radius-s); }
+.workbench-collection .collection-label { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; }
+.workbench-collection .collection-title, .workbench-collection .collection-detail { display: block; min-width: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.workbench-collection .collection-title { flex: 0 1 auto; }
+/* The description shrinks first, as VS Code's label description gives way to the name. */
+.workbench-collection .collection-detail { flex: 0 1000 auto; margin-left: var(--space-description);
+    font-size: var(--font-description); opacity: var(--opacity-description); }
+/* A progress row draws only VS Code's progress bit along its bottom: VS Code's progress bar has no track. */
 .workbench-collection .collection-progress { position: absolute; display: block; left: var(--space-3); right: var(--space-3);
-    bottom: var(--space-1); height: var(--border-indicator); pointer-events: none;
-    background-color: var(--vscode-sideBar-border); }
+    bottom: 0; height: var(--border-indicator); pointer-events: none; }
 .workbench-collection .collection-progress span { display: block; height: 100%;
     background-color: var(--vscode-progressBar-background); }
 .workbench-collection .collection-progress .indeterminate { width: 24%; margin-left: 38%; }
-.workbench-collection .collection-tree-line { display: flex; align-items: center; width: 100%; }
-.workbench-collection .collection-line { display: flex; align-items: center; width: 100%; }
-.workbench-collection .collection-line .collection-title { flex: 1; min-width: 0; }
 .workbench-collection .collection-badge { display: block; flex-shrink: 0; margin-left: var(--space-3); padding: 0 var(--space-2);
     min-width: var(--size-badge); box-sizing: border-box; border-radius: var(--radius-badge); font-size: var(--font-caption);
     line-height: var(--line-badge); text-align: center; border: var(--border-width) var(--vscode-contrastBorder);
     background-color: var(--vscode-badge-background); color: var(--vscode-badge-foreground); pointer-events: none; }
-.workbench-collection .collection-disclosure { display: block; flex: 0 0 var(--size-icon-s); text-align: center;
-    margin-right: var(--space-1); cursor: pointer; pointer-events: auto; }
-.workbench-collection .collection-swatch { display: block; flex: 0 0 var(--size-swatch); height: var(--size-swatch);
-    margin-right: var(--space-2); border-radius: var(--radius-s); }
-.workbench-collection .collection-tree-line .collection-title { flex: 1; min-width: 0; }
-.workbench-collection .collection-tree-line .collection-detail { flex: 0 0 28%; min-width: 0;
-    margin-left: var(--space-3); padding-bottom: 0; text-align: right; }
 .workbench-collection .collection-status { padding: var(--space-3); font-size: var(--font-body); line-height: var(--line-body);
     word-break: break-word; border: var(--border-width) transparent; tab-index: auto; }
 .workbench-collection .collection-status.error { color: var(--vscode-errorForeground); }
@@ -257,8 +276,6 @@ inline constexpr char collection_stylesheet[] = R"rcss(
     border-color: var(--vscode-button-border); }
 .workbench-collection .collection-empty-action:hover { background-color: var(--vscode-button-hoverBackground); }
 .keyboard-navigation .workbench-collection .collection-empty-action:focus { border-color: var(--vscode-focusBorder); }
-/* High-contrast themes give the progress fill and the track the same color, so the track goes. */
-body.contrast .workbench-collection .collection-progress { background-color: transparent; }
 )rcss";
 
 inline constexpr char default_stylesheet[] = R"rcss(

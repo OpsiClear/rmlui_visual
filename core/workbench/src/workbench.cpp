@@ -405,9 +405,13 @@ struct HeaderMount {
             if (item.dirty) classes += "dirty ";
             if (!classes.empty()) classes.pop_back();
             std::string label;
-            // A section's icon glyph is its twisty, which precedes the title.
+            // A section's icon glyph is its twisty, which precedes the title. A close slot holds both its pin and its
+            // close icon, so pinning a tab only changes its class.
             if (item.stack_section() && icon)
                 label = glyph_markup(item.glyph) + "<span class=\"section-title\">" + escaped(item.title) + "</span>";
+            else if (!item.editor_close().empty() && icon)
+                label = "<span class=\"pin-slot\">" + glyph_markup("$(push_pin)") +
+                    "</span><span class=\"close-slot\">" + glyph_markup(item.glyph) + "</span>";
             else label = item.glyph.empty() ? escaped(item.title) : glyph_markup(item.glyph);
             if (part_tab(item) && item.editor_tab().empty()) label += "<span class=\"tab-indicator\" />";
             markup += "<button id=\"" + id + "\"" + (classes.empty() ? std::string{} : " class=\"" + classes + "\"") +
@@ -617,13 +621,17 @@ struct BreadcrumbsMount {
         place(root, box, frame.framebuffer_scale);
         if (!visible) root->SetProperty("display", "none");
         activated.reset();
+        // Styled before the next hover pass orders it, as HeaderMount::attach explains.
+        document.UpdateDocument();
     }
 
     void rebuild(std::string_view mount, bool blocked) {
         placed_scale = 0;
         std::string markup;
         for (std::size_t i = 0; i < items.size(); ++i) {
-            if (i > 0) markup += "<span class=\"breadcrumb-sep\" aria-hidden=\"true\">&#8250;</span>";
+            if (i > 0)
+                markup += "<span class=\"breadcrumb-sep\" aria-hidden=\"true\">" + glyph_markup("$(chevron_right)") +
+                    "</span>";
             const auto& item = items[i];
             const auto id = breadcrumb_control_id(mount, item.id);
             markup += "<button id=\"" + escaped(id) + "\" class=\"breadcrumb-item\">" + escaped(item.label) + "</button>";
@@ -664,6 +672,8 @@ struct OverlayMount {
         rebuild(frame.blocked);
         position(frame.scale, frame.framebuffer_scale);
         if (!visible) root->SetProperty("display", "none");
+        // Styled before the next hover pass orders it, as HeaderMount::attach explains.
+        document.UpdateDocument();
     }
 
     void rebuild(bool blocked) {
@@ -676,7 +686,7 @@ struct OverlayMount {
             "<span class=\"overlay-title\">" + escaped(spec.title) + "</span>";
         if (spec.dismissible) {
             markup += "<button id=\"" + escaped(overlay_control_id(spec.id)) +
-                "\" class=\"overlay-close\">&#215;</button>";
+                "\" class=\"overlay-close has-icon\">" + glyph_markup("$(close)") + "</button>";
         }
         markup += "</div>";
         if (!spec.message.empty()) markup += "<div class=\"overlay-message\">" + escaped(spec.message) + "</div>";
@@ -768,6 +778,8 @@ struct ActionBarMount {
         place(root, box, frame.framebuffer_scale);
         if (!visible) root->SetProperty("display", "none");
         commands.clear();
+        // Styled before the next hover pass orders it, as HeaderMount::attach explains.
+        document.UpdateDocument();
     }
 
     void rebuild(std::string_view mount, bool blocked) {
@@ -1755,7 +1767,8 @@ bool Workbench::reload() {
         auto more = candidate->CreateElement("button");
         more->SetId(toolbar_overflow_id);
         more->SetClass("toolbar-more", true);
-        more->SetInnerRML("<span class=\"focus-ring\" />&#8230;");
+        more->SetClass("has-icon", true);
+        more->SetInnerRML("<span class=\"focus-ring\" />" + glyph_markup("$(more_horiz)"));
         more->SetProperty("display", "none");
         auto* toolbar_more = toolbar->AppendChild(std::move(more));
         auto collections = p.collections;
@@ -2674,18 +2687,23 @@ bool Workbench::view_header_focused(std::string_view mount) const {
         belongs_to(p.context->GetFocusElement(), at->second.root);
 }
 
-void Workbench::place_collection(const CollectionSnapshot& snapshot, const Rect& box, std::string_view mount) {
+void Workbench::place_collection(const CollectionSnapshot& snapshot, const Rect& box, std::string_view mount,
+        std::optional<ViewArea> area) {
     auto& p = *impl_;
     auto& view = p.collection_mount(mount);
+    const bool restyled = view.use_area(area);
     view.present(snapshot, box, p.frame, p.keyboard_navigation);
+    if (restyled) p.context->Update();
     p.submit_collection_accessibility(view);
 }
 
 void Workbench::place_collection(std::shared_ptr<const CollectionSnapshot> snapshot, const Rect& box,
-        std::string_view mount) {
+        std::string_view mount, std::optional<ViewArea> area) {
     auto& p = *impl_;
     auto& view = p.collection_mount(mount);
+    const bool restyled = view.use_area(area);
     view.present(std::move(snapshot), box, p.frame, p.keyboard_navigation);
+    if (restyled) p.context->Update();
     p.submit_collection_accessibility(view);
 }
 

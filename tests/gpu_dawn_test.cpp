@@ -572,7 +572,7 @@ int main(int argc, char** argv) {
             check(render.PushLayer() == 0 && recorded.messages.size() == logged, "A second PushLayer warned again");
             check_no_device_errors();
         }},
-        {"collection_renders_inside_its_clip_mask", [] {
+        {"collection_paints_its_part_background", [] {
             DawnWorkbench dawn;
             auto& workbench = *dawn.workbench;
             workbench.update(Frame{900, 600}, std::vector<ControlState>(1));
@@ -585,12 +585,13 @@ int main(int argc, char** argv) {
             check(gpu().begin_frame(900, 600), "No offscreen frame");
             workbench.render(900, 600);
             gpu().end_frame();
-            // .workbench-collection has a border radius and overflow-y: auto, so its rows draw through a clip mask.
-            // The selected row blends the translucent list.activeSelectionBackground over the list's editor.background.
-            const auto list = opaque(active_color(workbench, "editor.background"));
-            check(near(at(320, 52), drawn_over(active_color(workbench, "list.activeSelectionBackground"), list), 2),
-                "The selected row is not list.activeSelectionBackground over editor.background");
-            check(near(at(320, 200), list, 2), "The list background is not editor.background");
+            // .workbench-collection clips its rows with overflow-y: auto and paints sideBar.background, as VS Code's
+            // side bar does beneath its lists. The selected row blends the translucent list.activeSelectionBackground
+            // over it.
+            const auto beneath = opaque(active_color(workbench, "sideBar.background"));
+            check(near(at(320, 52), drawn_over(active_color(workbench, "list.activeSelectionBackground"), beneath), 2),
+                "The selected row is not list.activeSelectionBackground over sideBar.background");
+            check(near(at(320, 200), beneath, 2), "The list background is not sideBar.background");
             check_no_device_errors();
         }},
         {"workbench_log_receives_backend_warnings", [] {

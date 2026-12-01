@@ -5,6 +5,7 @@
 #include <rmlui_visual/context_keys.hpp>
 #include <rmlui_visual/editor_groups.hpp>
 #include <rmlui_visual/grid.hpp>
+#include <rmlui_visual/icon_names.hpp>
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/render_backend.hpp>
 #include <rmlui_visual/split_view.hpp>
@@ -34,6 +35,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -531,7 +533,7 @@ void verify_color_themes(GLFWwindow* window, const std::vector<unsigned char>& f
     workbench.close_quick_pick();
 
     // translucent_colors_blend: Dark 2026's list.hoverBackground is #ffffff14, so a hovered row must blend it over the
-    // list's editor.background instead of drawing it opaque or dropping it.
+    // list's sideBar.background instead of drawing it opaque or dropping it.
     workbench.update(frame, states);
     const CollectionSnapshot list{"blend", "Blend", CollectionState::Ready, {}, {{"a", "Alpha"}, {"b", "Beta"}}};
     workbench.place_collection(list, {300, 200, 300, 200}, "blend");
@@ -543,8 +545,8 @@ void verify_color_themes(GLFWwindow* window, const std::vector<unsigned char>& f
     glClear(GL_COLOR_BUFFER_BIT);
     workbench.render(frame.width, frame.height);
     const auto hover = color("list.hoverBackground");
-    check(hover.a < 1 && close_to(read_pixel(frame, x, y), over(hover, color("editor.background"))),
-        "translucent_colors_blend: a hovered row did not blend list.hoverBackground over editor.background");
+    check(hover.a < 1 && close_to(read_pixel(frame, x, y), over(hover, color("sideBar.background"))),
+        "translucent_colors_blend: a hovered row did not blend list.hoverBackground over sideBar.background");
     workbench.hide_collection("blend");
 
     // A high-contrast host theme without contrast colors sets the classes and defines every variable the sheets read.
@@ -722,7 +724,7 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     const auto row = workbench.bounds(collection_control_id("parts", "a", "parts"));
     expect(row.x + row.width - 12, row.y + row.height * .5f, "list.inactiveSelectionBackground",
         "A selected row of a list without focus does not draw list.inactiveSelectionBackground");
-    expect(550, 430, "editor.background", "A collection does not draw editor.background");
+    expect(550, 430, "sideBar.background", "A collection in a side bar does not draw sideBar.background");
     expect(600, 578.5f, "statusBar.border", "The status bar does not draw statusBar.border along its top");
     expect(600, 590, "statusBar.background", "The status bar does not draw statusBar.background");
 
@@ -1243,7 +1245,7 @@ void verify_contrast_outlines(GLFWwindow* window, const std::vector<unsigned cha
     check(close_to(read_pixel(frame, row.x + row.width * .5f, row.y + .5f), outline),
         "A selected row under a high-contrast theme has no contrastActiveBorder outline");
     check(!workbench.theme_color("list.activeSelectionBackground") &&
-        close_to(read_pixel(frame, row.x + row.width - 12, row.y + row.height * .5f), rgb(color("editor.background"))),
+        close_to(read_pixel(frame, row.x + row.width - 12, row.y + row.height * .5f), rgb(color("sideBar.background"))),
         "A high-contrast selection drew a fill where the theme defines none");
     const auto tab = workbench.bounds(view_mount_control_id("outline-editor",
         view_header_id(ViewHeaderAction::View, "doc-1")));
@@ -1264,7 +1266,7 @@ void verify_contrast_outlines(GLFWwindow* window, const std::vector<unsigned cha
     const auto focused = workbench.bounds(collection_control_id("outline", "b", "outline"));
     const auto focus_edge = read_pixel(frame, focused.x + focused.width * .5f, focused.y + 1.5f);
     check(close_to(focus_edge, rgb(color("list.focusOutline"))) &&
-        close_to(read_pixel(frame, row.x + row.width * .5f, row.y + 1.5f), rgb(color("editor.background"))),
+        close_to(read_pixel(frame, row.x + row.width * .5f, row.y + 1.5f), rgb(color("sideBar.background"))),
         "A focused row under a high-contrast theme looks like a selected one");
     workbench.clear_focus();
     // A pressed status item keeps its hover fill under high contrast, as in VS Code.
@@ -1402,7 +1404,7 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
     distinct["list.focusAndSelectionOutline"] = std::nullopt;
     workbench.set_color_customizations(distinct);
     draw();
-    check(!workbench.theme_color("list.focusBackground") && is(pixel(next_x, next_y), "editor.background"),
+    check(!workbench.theme_color("list.focusBackground") && is(pixel(next_x, next_y), "sideBar.background"),
         "A focused row fills although list.focusBackground is undefined");
     next.collection_navigation = CollectionNavigation::Previous;
     workbench.input(next);
@@ -1515,8 +1517,12 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
     check(toast_root != nullptr, "The states toast is missing");
     Rml::ElementList icons;
     toast_root->GetElementsByClassName(icons, "icon");
+    // The close button's $(close) icon is the other one.
+    const auto severity_icons = std::count_if(icons.begin(), icons.end(), [](Rml::Element* icon) {
+        return icon->GetParentNode()->IsClassSet("overlay-head");
+    });
     const auto& computed = toast_root->GetComputedValues();
-    check(icons.size() == 1 && computed.border_left_width() == computed.border_right_width() &&
+    check(severity_icons == 1 && icons.size() == 2 && computed.border_left_width() == computed.border_right_width() &&
         computed.border_left_color() == computed.border_right_color(),
         "toast_has_severity_icon: a warning toast does not have one icon and no left stripe");
     const auto offset = icons.front()->GetAbsoluteOffset(Rml::BoxArea::Border);
@@ -1612,6 +1618,239 @@ public:
 };
 
 // "$(name)" in a glyph or label renders a Material Symbols icon; other text stays literal.
+// Lists, breadcrumbs and built-in glyphs as VS Code draws them: one-line rows with an inline description, an 8 px
+// indent per level, a 16 px twisty and icon slot, no list border or surface, one-line breadcrumbs that ellipsize, and
+// icons in place of the text glyphs the workbench used to draw.
+void verify_lists_and_breadcrumbs(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto options = check_options(font);
+    const std::vector<ControlState> states(options.controls.size());
+    Workbench workbench(window, std::move(options));
+    const Frame frame{900, 600};
+    workbench.update(frame, states);
+    workbench.place_rail(0, 0, 600);
+    workbench.place_toolbar(240, 0, 660);
+    auto* document = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
+    const auto left = [](Rml::Element* element) { return element->GetAbsoluteLeft(); };
+    const auto right = [](Rml::Element* element) {
+        return element->GetAbsoluteLeft() + element->GetBox().GetSize(Rml::BoxArea::Border).x;
+    };
+    const auto width = [](Rml::Element* element) { return element->GetBox().GetSize(Rml::BoxArea::Border).x; };
+    const auto about = [](float value, float expected) { return std::abs(value - expected) <= .5f; };
+    const auto by_class = [](Rml::Element* root, const char* name) {
+        Rml::ElementList found;
+        if (root) root->GetElementsByClassName(found, name);
+        return found;
+    };
+    const auto first = [&](Rml::Element* root, const char* name, const char* message) {
+        const auto found = by_class(root, name);
+        check(!found.empty(), message);
+        return found.front();
+    };
+    // The UTF-8 text of an icon span for a Material Symbols name.
+    const auto icon_text = [](std::string_view name) {
+        const auto code = static_cast<std::uint32_t>(*icon_codepoint(name));
+        std::string text;
+        if (code < 0x10000) {
+            text += static_cast<char>(0xE0 | (code >> 12));
+        } else {
+            text += static_cast<char>(0xF0 | (code >> 18));
+            text += static_cast<char>(0x80 | ((code >> 12) & 0x3F));
+        }
+        text += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+        text += static_cast<char>(0x80 | (code & 0x3F));
+        return text;
+    };
+    const auto shows_icon = [&](Rml::Element* element, std::string_view name) {
+        const auto icons = by_class(element, "icon");
+        if (icons.size() != 1 || icons.front()->GetNumChildren() != 1) return false;
+        auto* text = rmlui_dynamic_cast<Rml::ElementText*>(icons.front()->GetChild(0));
+        return text && text->GetText() == icon_text(name) && about(width(icons.front()), 16);
+    };
+
+    // A breadcrumb bar is one 22 px line of 13 px text. A long item shrinks, and its label ends in an ellipsis.
+    const std::string long_label = "A breadcrumb label much longer than the room the bar leaves for it";
+    workbench.place_breadcrumbs("crumbs", {300, 100, 260, 22},
+        {{"root", "Notes"}, {"long", long_label}, {"tail", "Heading"}});
+    workbench.render(frame.width, frame.height);
+    auto* item = document->GetElementById(breadcrumb_control_id("crumbs", "long"));
+    check(item != nullptr, "The long breadcrumb item is missing");
+    const auto item_box = workbench.bounds(breadcrumb_control_id("crumbs", "long"));
+    const auto tail_box = workbench.bounds(breadcrumb_control_id("crumbs", "tail"));
+    check(item_box.height > 0 && item_box.y >= 100 && item_box.y + item_box.height <= 122,
+        "A long breadcrumb item does not stay on one line within 22 px");
+    check(tail_box.width > 0 && tail_box.x + tail_box.width <= 560 && tail_box.y + tail_box.height <= 122,
+        "The breadcrumb after a long item left the bar");
+    const auto& computed = item->GetComputedValues();
+    check(computed.text_overflow() == Rml::Style::TextOverflow::Ellipsis &&
+        computed.white_space() == Rml::Style::WhiteSpace::Nowrap &&
+        computed.overflow_x() == Rml::Style::Overflow::Hidden && item->GetScrollWidth() > item->GetClientWidth(),
+        "A long breadcrumb label does not end in an ellipsis");
+    check(about(computed.font_size(), 13), "Breadcrumb text is not 13 px");
+    const auto separators = by_class(document->GetElementById("rmlui-breadcrumbs-crumbs"), "breadcrumb-sep");
+    check(separators.size() == 2 && std::all_of(separators.begin(), separators.end(), [&](Rml::Element* separator) {
+        return shows_icon(separator, "chevron_right");
+    }), "Breadcrumb separators are not 16 px $(chevron_right) icons");
+
+    // A breadcrumb bar attached under the pointer stacks above a part placed before it, so it takes the click.
+    workbench.place_view_header({{ViewHeaderAction::View, "under", "Under", 0, true}}, 300, 400, 260, 0, "under");
+    workbench.input({430, 411});
+    workbench.place_breadcrumbs("over", {300, 400, 260, 22}, {{"top", "Top"}});
+    workbench.take_view_commands("under");
+    const auto top = workbench.bounds(breadcrumb_control_id("over", "top"));
+    const float top_x = top.x + top.width * .5f, top_y = top.y + top.height * .5f;
+    workbench.input({top_x, top_y, 0, true});
+    workbench.input({top_x, top_y, 0, false, true});
+    check(workbench.take_breadcrumb_activation("over") == std::optional<std::string>("top") &&
+        workbench.take_view_commands("under").empty(),
+        "A breadcrumb bar attached under the pointer lost the click to a part beneath it");
+    workbench.input({-1, -1});
+    workbench.hide_breadcrumbs("over");
+    workbench.hide_view_header("under");
+
+    // A row with a description is one 22 px line: the description follows the label after 0.5 em, at 0.9 em and
+    // 70 % opacity.
+    const CollectionSnapshot flat{"flat", "Flat", CollectionState::Ready, {}, {{"a", "Alpha", "A description"},
+        {"b", "Beta"}}};
+    workbench.place_collection(flat, {300, 200, 300, 150}, "flat");
+    workbench.render(frame.width, frame.height);
+    check(workbench.bounds(collection_control_id("flat", "a", "flat")).height == 22 &&
+        workbench.bounds(collection_control_id("flat", "b", "flat")).height == 22,
+        "A collection row with a description is not one 22 px line");
+    auto* flat_root = document->GetElementById("rmlui-collection-flat");
+    auto* flat_row = by_class(flat_root, "collection-row").front();
+    auto* title = first(flat_row, "collection-title", "A collection row has no title");
+    auto* description = first(flat_row, "collection-detail", "A collection row has no description");
+    check(std::abs(description->GetAbsoluteTop() + description->GetBox().GetSize().y * .5f -
+        (title->GetAbsoluteTop() + title->GetBox().GetSize().y * .5f)) <= 1.5f &&
+        std::abs(left(description) - right(title) - 5.85f) <= 1.f,
+        "A row description is not on the label's line 0.5 em after it");
+    check(std::abs(description->GetComputedValues().font_size() - 11.7f) <= .1f &&
+        std::abs(description->GetComputedValues().opacity() - .7f) <= .01f,
+        "A row description is not 0.9 em at 70 % opacity");
+    // A list has no border. It paints the background of the part it sits in, as VS Code's parts do beneath their
+    // lists: the side bar's by default, or the panel's or the editor's when it is placed there.
+    const auto& list_values = flat_root->GetComputedValues();
+    check(list_values.border_top_width() == 0 && list_values.border_left_width() == 0, "A collection draws a border");
+    ColorCustomizations surfaces;
+    surfaces["sideBar.background"] = ThemeColor{20, 120, 40, 1};
+    surfaces["panel.background"] = ThemeColor{120, 30, 60, 1};
+    surfaces["editor.background"] = ThemeColor{40, 60, 140, 1};
+    workbench.set_color_customizations(surfaces);
+    const auto surface = [&](const char* id) { return rgb(*workbench.theme_color(id)); };
+    render_frame(workbench, frame);
+    check(close_to(read_pixel(frame, 450, 330), surface("sideBar.background")),
+        "A collection in a side bar does not paint sideBar.background");
+    workbench.place_collection(flat, {300, 200, 300, 150}, "flat", ViewArea::Panel);
+    render_frame(workbench, frame);
+    check(close_to(read_pixel(frame, 450, 330), surface("panel.background")),
+        "A collection in the panel does not paint panel.background");
+    workbench.place_collection(flat, {300, 200, 300, 150}, "flat", ViewArea::Editor);
+    render_frame(workbench, frame);
+    check(close_to(read_pixel(frame, 450, 330), surface("editor.background")),
+        "A collection in the editor area does not paint editor.background");
+    workbench.place_collection(flat, {300, 200, 300, 150}, "flat", ViewArea::SecondarySideBar);
+    render_frame(workbench, frame);
+    check(close_to(read_pixel(frame, 450, 330), surface("sideBar.background")),
+        "A collection moved to a side bar kept another part's background");
+    workbench.set_color_customizations({});
+    workbench.hide_collection("flat");
+
+    // A tree indents 8 px per level, then shows a 16 px twisty and a 16 px icon slot 6 px before the label.
+    const CollectionSnapshot tree{"tree", "Tree", CollectionState::Ready, {}, {
+        {"p", "Parent", "", "", 0, true}, {"c", "Child", "note", "p", 1, std::nullopt, 0x3366cc},
+        {"q", "Other", "", "", 0, false}}, true};
+    workbench.place_collection(tree, {300, 200, 300, 150}, "tree");
+    workbench.render(frame.width, frame.height);
+    const auto tree_rows = by_class(document->GetElementById("rmlui-collection-tree"), "collection-row");
+    check(tree_rows.size() == 3, "The tree did not mount its three rows");
+    auto* parent_twisty = first(tree_rows[0], "collection-disclosure", "A tree row has no twisty");
+    auto* child_twisty = first(tree_rows[1], "collection-disclosure", "A tree row has no twisty");
+    auto* closed_twisty = first(tree_rows[2], "collection-disclosure", "A tree row has no twisty");
+    check(shows_icon(parent_twisty, "expand_more") && shows_icon(closed_twisty, "chevron_right") &&
+        by_class(child_twisty, "icon").empty() && about(width(child_twisty), 16),
+        "Tree twisties are not 16 px $(expand_more) and $(chevron_right) icons");
+    check(about(left(child_twisty) - left(parent_twisty), 8), "A tree level does not indent 8 px");
+    auto* slot = first(tree_rows[1], "collection-icon", "A row with a color has no icon slot");
+    auto* child_title = first(tree_rows[1], "collection-title", "A tree row has no title");
+    check(about(width(slot), 16) && about(left(slot), right(child_twisty)) && about(left(child_title), right(slot) + 6),
+        "A row's icon slot is not 16 px with a 6 px gap before its label");
+    for (auto* row : tree_rows)
+        check(about(row->GetBox().GetSize(Rml::BoxArea::Border).y, 22), "A tree row is not one 22 px line");
+
+    // No built-in text glyph remains: the close, overflow, separator and twisty glyphs are icons.
+    workbench.place_view_header(editor_tab_header({{"doc-1", "Main", true, true, true},
+        {"doc-2", "Notes", false, false, true, true}, {"doc-3", "Plain", false, false, true}}, "More", "Close", false),
+        240, 40, 600, 60, "glyph-tabs", true);
+    auto* pinned = document->GetElementById(view_mount_control_id("glyph-tabs",
+        view_header_id(ViewHeaderAction::View, "doc-1")));
+    auto* pinned_close = document->GetElementById(view_mount_control_id("glyph-tabs",
+        view_header_id(ViewHeaderAction::EditorClose, "doc-1")));
+    auto* close = document->GetElementById(view_mount_control_id("glyph-tabs",
+        view_header_id(ViewHeaderAction::EditorClose, "doc-3")));
+    // The one icon of a control that shows, by name.
+    const auto visible_icon = [&](Rml::Element* element, std::string_view name) {
+        int shown = 0;
+        bool named = false;
+        for (auto* icon : by_class(element, "icon")) {
+            if (!icon->IsVisible(true)) continue;
+            ++shown;
+            auto* text = rmlui_dynamic_cast<Rml::ElementText*>(icon->GetChild(0));
+            named = text && text->GetText() == icon_text(name) && about(width(icon), 16);
+        }
+        return shown == 1 && named;
+    };
+    workbench.update(frame, states);
+    check(pinned && by_class(pinned, "icon").empty() && pinned->GetInnerRML().find("Main") != std::string::npos,
+        "A pinned editor tab shows an icon in its label");
+    check(pinned_close && visible_icon(pinned_close, "push_pin"),
+        "A pinned editor tab's close slot does not show a $(push_pin) icon");
+    check(close && visible_icon(close, "close"), "An editor tab's close button is not a $(close) icon");
+    // Over the slot, the pin gives way to the close icon, because the slot closes the tab.
+    const auto pinned_box = workbench.bounds(view_mount_control_id("glyph-tabs",
+        view_header_id(ViewHeaderAction::EditorClose, "doc-1")));
+    workbench.input({pinned_box.x + pinned_box.width * .5f, pinned_box.y + pinned_box.height * .5f});
+    workbench.update(frame, states);
+    check(visible_icon(pinned_close, "close"), "A hovered pinned tab's close slot does not show its $(close) icon");
+    workbench.input({-1, -1});
+    workbench.update(frame, states);
+    // Keyboard focus shows the close icon too, since Enter closes the tab.
+    check(visible_icon(pinned_close, "push_pin"),
+        "A pinned tab's close slot kept its $(close) icon after the pointer left");
+    check(workbench.focus_control(view_mount_control_id("glyph-tabs", view_header_id(ViewHeaderAction::EditorClose,
+        "doc-1"))), "The pinned tab's close slot did not take keyboard focus");
+    workbench.update(frame, states);
+    check(visible_icon(pinned_close, "close"),
+        "A keyboard-focused pinned tab's close slot does not show its $(close) icon");
+    workbench.clear_focus();
+    workbench.update(frame, states);
+    OverlayWidgetSpec notice;
+    notice.id = "glyph-notice";
+    notice.title = "Notice";
+    notice.dismissible = true;
+    workbench.place_overlay(notice, {0, 0, 900, 600});
+    check(shows_icon(document->GetElementById(overlay_control_id("glyph-notice")), "close"),
+        "An overlay's close button is not a $(close) icon");
+    workbench.place_breadcrumbs("crumbs", {300, 100, 260, 22}, {{"root", "Notes"}, {"tail", "Heading"}});
+    std::vector<std::string> texts;
+    const std::function<void(Rml::Element*)> collect = [&](Rml::Element* element) {
+        if (auto* text = rmlui_dynamic_cast<Rml::ElementText*>(element)) texts.push_back(text->GetText());
+        for (int i = 0; i < element->GetNumChildren(true); ++i) collect(element->GetChild(i));
+    };
+    collect(document);
+    for (const auto& text : texts) {
+        // Multiplication sign, ellipsis, single angle quote, minus, diamond and check mark.
+        for (const char* glyph : {"\xC3\x97", "\xE2\x80\xA6", "\xE2\x80\xBA", "\xE2\x88\x92", "\xE2\x97\x86",
+                "\xE2\x9C\x93"})
+            check(text.find(glyph) == std::string::npos, "A built-in text glyph remains in the document");
+        const auto start = text.find_first_not_of(" \t\n");
+        const auto trimmed = start == std::string::npos ? std::string{} :
+            text.substr(start, text.find_last_not_of(" \t\n") + 1 - start);
+        check(trimmed != "+", "A built-in + glyph remains in the document");
+    }
+    check_no_messages();
+    std::puts("Lists, breadcrumbs and built-in glyphs drew as VS Code's");
+}
+
 void verify_icons(GLFWwindow* window, const std::vector<unsigned char>& font) {
     const auto document = [] { return Rml::GetContext("rmlui-visual-workbench")->GetDocument(0); };
     const auto icons_in = [](Rml::Element* root) {
@@ -2664,6 +2903,7 @@ int main(int argc, char** argv) {
             verify_contrast_outlines(window.get(), font);
             verify_custom_backend(window.get(), font);
             verify_popup_shadows(window.get(), font);
+            verify_lists_and_breadcrumbs(window.get(), font);
             verify_icons(window.get(), font);
 #ifdef _WIN32
             verify_custom_title_bar(window.get(), font);

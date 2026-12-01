@@ -12,15 +12,16 @@ std::vector<ViewHeaderItem> editor_tab_header(const std::vector<EditorTab>& tabs
         label.editor = true;
         label.pinned = tab.pinned;
         label.dirty = tab.dirty;
-        if (tab.pinned) label.glyph = "\xE2\x97\x86 " + tab.title;
         auto& close_item = items.emplace_back(ViewHeaderAction::EditorClose, tab.id,
             std::string(close) + " " + tab.title, 1, false, !blocked);
+        // A pinned tab's close slot shows its pin, as VS Code's does, until the pointer is over the slot.
+        close_item.pinned = tab.pinned;
         close_item.dirty = tab.dirty;
-        close_item.glyph = tab.dirty ? "\xE2\x97\x8F" : "\xC3\x97";
+        close_item.glyph = tab.dirty ? "\xE2\x97\x8F" : "$(close)";
     }
     if (!tabs.empty())
         items.emplace_back(ViewHeaderAction::Overflow, std::string_view{}, std::string(more),
-            1, false, !blocked).glyph = "\xE2\x80\xA6";
+            1, false, !blocked).glyph = "$(more_horiz)";
     return items;
 }
 

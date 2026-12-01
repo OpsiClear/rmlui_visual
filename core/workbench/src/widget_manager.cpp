@@ -363,21 +363,21 @@ WorkbenchLayout WorkbenchController::present(Workbench& workbench, const Frame& 
     workbench.set_container_drop_zones(std::move(container_drops));
     workbench.place_sashes("workbench-regions", geometry.sashes(layout_, frame.scale));
 
-    auto mount_view = [&](std::string_view view, const Rect& box) {
+    auto mount_view = [&](std::string_view view, const Rect& box, ViewArea area) {
         if (box.width <= 0.f || box.height <= 0.f) return;
         const auto it = views_.find(view);
         if (it != views_.end()) {
             if (it->second.when_clause && !it->second.when_clause->evaluate(context_)) return;
             if (it->second.descriptor.collection) {
                 if (auto snap = it->second.descriptor.collection())
-                    workbench.place_collection(std::move(snap), box, view);
+                    workbench.place_collection(std::move(snap), box, view, area);
             }
             if (it->second.descriptor.on_layout) it->second.descriptor.on_layout(box);
             return;
         }
         if (extensions_) {
             if (auto snap = extensions_->collection_snapshot(view))
-                workbench.place_collection(std::move(snap), box, view);
+                workbench.place_collection(std::move(snap), box, view, area);
         }
     };
 
@@ -388,9 +388,9 @@ WorkbenchLayout WorkbenchController::present(Workbench& workbench, const Frame& 
             presented_stacks.insert(group);
             auto& stack = stack_for(group);
             for (const auto& section : stack.present(workbench, region.box, frame.scale, translate, frame.blocked))
-                mount_view(section.view, section.body);
+                mount_view(section.view, section.body, region.area);
         } else if (const auto view = region.hdr.content_view(); !view.empty()) {
-            mount_view(view, region.box);
+            mount_view(view, region.box, region.area);
         }
     }
 

@@ -22,8 +22,9 @@ class CollectionView {
     Rect box_;
     CollectionViewport viewport_;
     std::optional<float> restore_scroll_;
+    std::optional<ViewArea> area_;
     float row_height_ = 0;
-    bool visible_ = false, blocked_ = false, two_lines_ = false, pointer_down_ = false;
+    bool visible_ = false, blocked_ = false, pointer_down_ = false;
 
     bool ready() const { return snapshot_ && snapshot_->state == CollectionState::Ready; }
     float scroll_rows() const;
@@ -46,6 +47,8 @@ public:
     void attach(Rml::ElementDocument&, std::string_view mount, const Frame&);
     void present(const CollectionSnapshot&, const Rect&, const Frame&, bool keyboard);
     void present(std::shared_ptr<const CollectionSnapshot>, const Rect&, const Frame&, bool keyboard);
+    // Picks the part background the list paints. Returns whether its classes changed.
+    bool use_area(std::optional<ViewArea> area);
     bool position(float ratio);
     bool sync_rows();
     void set_blocked(bool blocked);

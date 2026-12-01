@@ -31,6 +31,9 @@ constexpr Token metric_tokens[] = {
     {"--space-chip-y", "3dp"},
     {"--space-chip-x", "5dp"},
     {"--space-icon", "6dp"},
+    // A tree's indent per level, and the gap before a row's inline description, which is relative to its text.
+    {"--space-indent", "8dp"},
+    {"--space-description", "0.5em"},
     // A part title's label inset past the title row's own padding, and a part tab's inset inside its 1dp border,
     // which puts its text and underline 10dp from its edge.
     {"--space-title", "12dp"},
@@ -93,6 +96,8 @@ constexpr Token metric_tokens[] = {
     {"--font-glyph-l", "28dp"},
     {"--line-tight", "16dp"},
     {"--line-body", "18dp"},
+    // A list row's description, relative to the row's text.
+    {"--font-description", "0.9em"},
 
     // Shape and state.
     {"--border-width", "1dp"},
@@ -109,6 +114,7 @@ constexpr Token metric_tokens[] = {
     {"--radius-badge-s", "6dp"},
     {"--opacity-disabled", "0.45"},
     {"--opacity-secondary", "0.82"},
+    {"--opacity-description", "0.7"},
 };
 
 // VS Code's widget shadows, 0 0 12px at 14% black (lg: menus, hovers and notifications) and 0 0 20px at 15% black
