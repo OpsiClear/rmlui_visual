@@ -6,8 +6,8 @@
 
 namespace rmlui_visual {
 
-// "$(name)" alone becomes an icon span; other text is escaped. An unknown name throws
-// std::invalid_argument("Unknown icon: " + name).
+// "$(name)" alone becomes an icon span, and other text renders as a label, so "\$(name)" shows the literal "$(name)".
+// A glyph shaped as one token whose name is not a known icon throws std::invalid_argument("Unknown icon: " + name).
 std::string glyph_markup(std::string_view glyph);
 // Each "$(name)" with a known name becomes an icon span; unknown names and "\$(" stay literal; the rest is escaped.
 std::string label_markup(std::string_view label);

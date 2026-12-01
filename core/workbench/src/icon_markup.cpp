@@ -18,20 +18,14 @@ std::string icon_span(std::string_view name) {
     return "<span class=\"icon\" aria-hidden=\"true\">&#x" + hex + ";</span>";
 }
 
-// True when the whole text has the shape "$(name)", whether or not the name is known.
-bool token_shaped(std::string_view text) {
-    if (text.size() < 4 || text.substr(0, 2) != "$(" || text.back() != ')') return false;
-    for (const char c : text.substr(2, text.size() - 3))
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false;
-    return true;
-}
-
 }
 
 std::string glyph_markup(std::string_view glyph) {
     if (glyph_is_icon(glyph)) return icon_span(parse_icon_label(glyph).front().icon);
-    if (token_shaped(glyph)) throw std::invalid_argument("Unknown icon: " + std::string(glyph.substr(2, glyph.size() - 3)));
-    return escaped(glyph);
+    // A glyph shaped as one token names an icon, whatever characters the name holds.
+    if (glyph.size() >= 3 && glyph.substr(0, 2) == "$(" && glyph.back() == ')')
+        throw std::invalid_argument("Unknown icon: " + std::string(glyph.substr(2, glyph.size() - 3)));
+    return label_markup(glyph);
 }
 
 bool glyph_is_icon(std::string_view glyph) {

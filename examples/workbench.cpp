@@ -2213,6 +2213,27 @@ void verify_icons(GLFWwindow* window, const std::vector<unsigned char>& font) {
     try { Workbench(window, std::move(options)); }
     catch (const std::invalid_argument& error) { message = error.what(); }
     check(message == "Unknown icon: nope", "An unknown control icon did not throw");
+    // A glyph shaped as one token throws unless it names a known icon, whatever characters the name holds.
+    for (const std::string glyph : {"$(chevron-right)", "$(Search)", "$(chevron right)"}) {
+        auto malformed = sample_options(font);
+        malformed.controls.clear();
+        malformed.controls.push_back({"bad-shape", Section::Toolbar, 0, glyph});
+        message.clear();
+        try { Workbench(window, std::move(malformed)); }
+        catch (const std::invalid_argument& error) { message = error.what(); }
+        check(message == "Unknown icon: " + glyph.substr(2, glyph.size() - 3), "A malformed icon glyph did not throw");
+    }
+    // An escaped token in a glyph shows its literal text without the backslash.
+    {
+        auto literal = sample_options(font);
+        literal.controls.clear();
+        literal.controls.push_back({"escaped-glyph", Section::Toolbar, 0, "\\$(search)"});
+        Workbench workbench(window, std::move(literal));
+        workbench.update(Frame{900, 600}, std::vector<ControlState>(1));
+        auto* button = document()->GetElementById("escaped-glyph");
+        check(button && icons_in(button).empty() && button->GetInnerRML() == "$(search)",
+            "An escaped glyph did not show the literal $(search)");
+    }
     std::puts("Glyphs and labels rendered $(name) icons");
 }
 
