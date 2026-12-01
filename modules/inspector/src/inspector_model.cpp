@@ -101,8 +101,8 @@ bool commit_property(OperatorRegistry& operators, const Document& document, std:
         if (!validation) return false;
         if (field == "inspector-name") {
             if (trimmed(draft).empty()) return false;
-            return operators.run(rename_object_operator,
-                {{"object", std::string(object)}, {"name", std::string(draft)}});
+            return bool(operators.run(rename_object_operator,
+                {{"object", std::string(object)}, {"name", std::string(draft)}}));
         }
         Transform transform;
         if (const auto* stored = document.get(object, object_transform_property))
@@ -113,7 +113,7 @@ bool commit_property(OperatorRegistry& operators, const Document& document, std:
                 component(group_of(transform, group), axis) = std::get<double>(*validation.value);
             }
         }
-        return operators.run(set_transform_operator, {{"object", std::string(object)}, {"transform", transform}});
+        return bool(operators.run(set_transform_operator, {{"object", std::string(object)}, {"transform", transform}}));
     }
     return false;
 }

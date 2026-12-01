@@ -1,9 +1,65 @@
 #include <rmlui_visual/operators.hpp>
 
+#include <algorithm>
+#include <cstdint>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
 namespace rmlui_visual {
+
+namespace {
+
+bool has_type(ParameterType type, const DocumentValue& value) {
+    switch (type) {
+    case ParameterType::Bool: return std::holds_alternative<bool>(value);
+    case ParameterType::Integer: return std::holds_alternative<std::int64_t>(value);
+    case ParameterType::Real: return std::holds_alternative<double>(value);
+    case ParameterType::String: return std::holds_alternative<std::string>(value);
+    case ParameterType::Vec3: return std::holds_alternative<Vec3>(value);
+    case ParameterType::Transform: return std::holds_alternative<Transform>(value);
+    case ParameterType::Color: return std::holds_alternative<DocumentColor>(value);
+    }
+    return false;
+}
+
+// Only called once the value is known to have the parameter's type.
+bool is_choice(const OperatorParameter& parameter, const DocumentValue& value) {
+    if (parameter.choices.empty()) return true;
+    const auto& text = std::get<std::string>(value);
+    return std::find(parameter.choices.begin(), parameter.choices.end(), text) != parameter.choices.end();
+}
+
+const OperatorParameter* find_parameter(const OperatorDescription& description, std::string_view name) {
+    for (const auto& parameter : description.parameters)
+        if (parameter.name == name) return &parameter;
+    return nullptr;
+}
+
+OperatorResult refused(std::string reason) {
+    OperatorResult result;
+    result.reason = std::move(reason);
+    return result;
+}
+
+// Returns why the parameters break the declaration, or nothing when they fit. Each kind of fault is checked
+// across every parameter before the next kind.
+std::string parameter_fault(const OperatorDescription& description, const OperatorParams& params) {
+    for (const auto& [name, value] : params)
+        if (!find_parameter(description, name)) return "The operator has no parameter named " + name + ".";
+    for (const auto& [name, value] : params)
+        if (!has_type(find_parameter(description, name)->type, value))
+            return "The parameter " + name + " has the wrong type.";
+    for (const auto& [name, value] : params)
+        if (!is_choice(*find_parameter(description, name), value))
+            return "The value of " + name + " is not one of its choices.";
+    for (const auto& parameter : description.parameters)
+        if (parameter.required && !params.count(parameter.name))
+            return "The parameter " + parameter.name + " is required.";
+    return {};
+}
+
+}
 
 OperatorRegistry::OperatorRegistry(Document& document, UndoStack& undo, ActionRegistry& actions)
     : document_(document), undo_(undo), actions_(actions) {
@@ -29,17 +85,47 @@ OperatorRegistry::~OperatorRegistry() {
     actions_.remove("edit.redo");
 }
 
-void OperatorRegistry::add(ActionDefinition definition, Execute execute, Poll poll, MergeKey merge_key) {
+void OperatorRegistry::add_entry(ActionDefinition definition, OperatorDescription description, Execute execute,
+        Poll poll, MergeKey merge_key) {
     if (!execute) throw std::invalid_argument("An operator needs an execute function: " + definition.id);
     const auto id = definition.id;
+    description.id = definition.id;
+    description.title = definition.title;
+    description.category = definition.category;
     auto entry = std::make_shared<const Entry>(Entry{definition.title, std::move(execute), std::move(poll),
-        std::move(merge_key)});
+        std::move(merge_key), std::move(description)});
     actions_.add_contextual(std::move(definition),
         [this, id](const ActionContext& context) { run(id, {}, context); },
         [this, entry](const ActionContext& context) {
             return entry->poll ? entry->poll(document_, {}, context) : ActionStatus();
         });
     entries_.emplace(id, std::move(entry));
+}
+
+void OperatorRegistry::add(OperatorDefinition definition, Execute execute, Poll poll, MergeKey merge_key) {
+    const auto& id = definition.action.id;
+    std::set<std::string_view> names;
+    for (const auto& parameter : definition.parameters) {
+        const auto& name = parameter.name;
+        if (name.empty()) throw std::invalid_argument("Empty operator parameter name: " + id);
+        if (!names.insert(name).second) throw std::invalid_argument("Duplicate operator parameter: " + id + " " + name);
+        if (!parameter.choices.empty() && parameter.type != ParameterType::String)
+            throw std::invalid_argument("Choices on a parameter that is not a string: " + id + " " + name);
+        if (parameter.initial && !has_type(parameter.type, *parameter.initial))
+            throw std::invalid_argument("Initial value of the wrong type: " + id + " " + name);
+        if (parameter.initial && !is_choice(parameter, *parameter.initial))
+            throw std::invalid_argument("Initial value outside the choices: " + id + " " + name);
+    }
+    OperatorDescription description;
+    description.description = std::move(definition.description);
+    description.parameters = std::move(definition.parameters);
+    description.declared = true;
+    add_entry(std::move(definition.action), std::move(description), std::move(execute), std::move(poll),
+        std::move(merge_key));
+}
+
+void OperatorRegistry::add(ActionDefinition definition, Execute execute, Poll poll, MergeKey merge_key) {
+    add_entry(std::move(definition), {}, std::move(execute), std::move(poll), std::move(merge_key));
 }
 
 bool OperatorRegistry::remove(std::string_view id) {
@@ -50,15 +136,52 @@ bool OperatorRegistry::remove(std::string_view id) {
     return true;
 }
 
-bool OperatorRegistry::run(std::string_view id, const OperatorParams& params, const ActionContext& context) {
+std::optional<OperatorDescription> OperatorRegistry::describe(std::string_view id) const {
     const auto found = entries_.find(id);
-    if (found == entries_.end()) return false;
-    const auto entry = found->second;
-    if (entry->poll && !entry->poll(document_, params, context).enabled) return false;
-    const auto change = entry->execute(document_, params, context);
-    if (change.empty()) return true;
-    undo_.commit(entry->title, change, entry->merge_key ? entry->merge_key(params, context) : std::string());
-    return true;
+    if (found == entries_.end()) return {};
+    return found->second->description;
 }
+
+std::vector<OperatorDescription> OperatorRegistry::list() const {
+    std::vector<OperatorDescription> described;
+    described.reserve(entries_.size());
+    for (const auto& entry : entries_) described.push_back(entry.second->description);
+    return described;
+}
+
+OperatorResult OperatorRegistry::run(std::string_view id, const OperatorParams& params,
+        const ActionContext& context) {
+    const auto found = entries_.find(id);
+    if (found == entries_.end()) return refused("There is no operator " + std::string(id) + ".");
+    const auto entry = found->second;
+    auto filled = params;
+    if (entry->description.declared) {
+        auto fault = parameter_fault(entry->description, params);
+        if (!fault.empty()) return refused(std::move(fault));
+        for (const auto& parameter : entry->description.parameters)
+            if (parameter.initial && !filled.count(parameter.name)) filled.emplace(parameter.name, *parameter.initial);
+    }
+    if (entry->poll) {
+        const auto status = entry->poll(document_, filled, context);
+        if (!status.enabled)
+            return refused(status.disabled_reason.empty() ? "The operator is not available." : status.disabled_reason);
+    }
+    const auto change = entry->execute(document_, filled, context);
+    OperatorResult result;
+    result.done = true;
+    if (change.empty()) return result;
+    undo_.commit(entry->title, change, entry->merge_key ? entry->merge_key(filled, context) : std::string());
+    // A change can create an ID and remove it again, so only the IDs that remain count as created.
+    for (const auto& edit : change.edits()) {
+        if (edit.kind != Change::Kind::Create || !document_.contains(edit.id)) continue;
+        if (std::find(result.created.begin(), result.created.end(), edit.id) == result.created.end())
+            result.created.push_back(edit.id);
+    }
+    return result;
+}
+
+void OperatorRegistry::begin_group(std::string label) { undo_.begin_group(std::move(label)); }
+
+void OperatorRegistry::end_group() { undo_.end_group(); }
 
 }

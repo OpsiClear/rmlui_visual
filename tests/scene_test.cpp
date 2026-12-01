@@ -34,7 +34,7 @@ struct Fixture {
         moved.translation.x = x;
         OperatorParams params{{"object", std::string(object)}, {"transform", moved}};
         if (gesture) params["gesture"] = gesture;
-        return operators.run(set_transform_operator, params);
+        return bool(operators.run(set_transform_operator, params));
     }
 };
 

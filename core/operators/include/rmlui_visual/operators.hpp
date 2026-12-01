@@ -7,8 +7,10 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace rmlui_visual {
@@ -61,6 +63,44 @@ public:
 
 using OperatorParams = std::map<std::string, DocumentValue, std::less<>>;
 
+// Each type names one DocumentValue alternative: Integer is std::int64_t, Real is double and Color is
+// DocumentColor.
+enum class ParameterType { Bool, Integer, Real, String, Vec3, Transform, Color };
+
+struct OperatorParameter {
+    std::string name, description;          // the description is one sentence
+    ParameterType type = ParameterType::String;
+    bool required = false;
+    std::optional<DocumentValue> initial;    // used when a run omits the parameter
+    std::vector<std::string> choices;        // String only: the allowed values; empty allows any text
+};
+
+// The constructors keep OperatorRegistry::add({"id", "Title", "Category"}, ...) choosing the ActionDefinition
+// overload. As an aggregate, the braced list would also initialize this type through brace elision.
+struct OperatorDefinition {
+    ActionDefinition action;
+    std::string description;                 // one sentence
+    std::vector<OperatorParameter> parameters;
+
+    OperatorDefinition() = default;
+    OperatorDefinition(ActionDefinition action, std::string description,
+            std::vector<OperatorParameter> parameters = {})
+        : action(std::move(action)), description(std::move(description)), parameters(std::move(parameters)) {}
+};
+
+struct OperatorDescription {
+    std::string id, title, category, description;
+    std::vector<OperatorParameter> parameters;
+    bool declared = false;                   // false for an operator added without a definition
+};
+
+struct OperatorResult {
+    bool done = false;
+    std::string reason;                      // a full sentence when the run was refused
+    std::vector<std::string> created;        // IDs the change created, in edit order
+    explicit operator bool() const { return done; }
+};
+
 // Every document edit goes through an operator. Each one is also an action, so palettes,
 // shortcuts and menus need nothing extra.
 class OperatorRegistry {
@@ -75,22 +115,38 @@ private:
         Execute execute;
         Poll poll;
         MergeKey merge_key;
+        OperatorDescription description;
     };
     Document& document_;
     UndoStack& undo_;
     ActionRegistry& actions_;
     std::map<std::string, std::shared_ptr<const Entry>, std::less<>> entries_;
 
+    void add_entry(ActionDefinition definition, OperatorDescription description, Execute execute, Poll poll,
+        MergeKey merge_key);
+
 public:
     OperatorRegistry(Document& document, UndoStack& undo, ActionRegistry& actions);
     ~OperatorRegistry();
     OperatorRegistry(const OperatorRegistry&) = delete;
     OperatorRegistry& operator=(const OperatorRegistry&) = delete;
+    // Throws std::invalid_argument for a duplicate or empty parameter name, a choice list on a non-String
+    // parameter, or an initial value whose type differs from the parameter's or that is not one of its choices.
+    void add(OperatorDefinition definition, Execute execute, Poll poll = {}, MergeKey merge_key = {});
+    // Adds an undeclared operator, whose runs pass their parameters through unchecked.
     void add(ActionDefinition definition, Execute execute, Poll poll = {}, MergeKey merge_key = {});
     bool remove(std::string_view id);
-    // Returns false when the operator is unknown or disabled. Exceptions from execute reach the caller
-    // and leave the document and undo stack unchanged.
-    bool run(std::string_view id, const OperatorParams& params = {}, const ActionContext& context = {});
+    std::optional<OperatorDescription> describe(std::string_view id) const;
+    // Sorted by ID.
+    std::vector<OperatorDescription> list() const;
+    // Refuses an unknown operator, parameters that break its declaration, or a disabled poll, with the reason.
+    // Initial values fill omitted parameters before the poll runs. A change that alters nothing succeeds
+    // without an undo step. Exceptions from execute reach the caller and leave the document and undo stack
+    // unchanged.
+    OperatorResult run(std::string_view id, const OperatorParams& params = {}, const ActionContext& context = {});
+    // Forward to the UndoStack, so a module holding only the registry can make several runs one undo step.
+    void begin_group(std::string label);
+    void end_group();
 };
 
 }
