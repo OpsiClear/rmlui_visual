@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -30,6 +31,8 @@ struct Clip {
     Time start, end, offset;
     std::size_t sibling = 0;
     std::vector<Channel> channels;
+    // (pair slot, channel index) for every channel, sorted, so a state query finds a pair's channels by search.
+    std::vector<std::pair<std::size_t, std::size_t>> by_pair;
     // The IDs of every channel and key under the clip, so a change to one that is gone still finds its clip.
     std::vector<std::string> members;
 };
@@ -96,8 +99,11 @@ struct AnimationIndex::Impl {
     std::string sequence;
     std::size_t token = 0;
     std::uint64_t revision = 1;
-    // The document revision the index reflects, or that its listener has queued as dirty clips.
+    // The document revision the index reflects, or that its listener has queued as dirty clips, and the document size
+    // those changes lead to. A size that differs at that revision means the document changed without notifying, as a
+    // move from it does, so the incremental path cannot be trusted.
     std::uint64_t seen = 0;
+    std::size_t seen_size = 0;
     bool full = true;
     std::vector<Track> tracks;
     std::unordered_map<std::string, std::size_t> track_index;
@@ -106,7 +112,8 @@ struct AnimationIndex::Impl {
     std::unordered_map<std::string, std::string> owner;
     // Clip ID -> whether the clip itself was created, removed or moved, which reorders its track.
     std::unordered_map<std::string, bool> dirty;
-    std::map<std::pair<std::string, std::string>, std::size_t> pair_slots;
+    // Object -> property -> pair slot, searchable by string views.
+    std::map<std::string, std::map<std::string, std::size_t, std::less<>>, std::less<>> pair_slots;
     std::vector<Pair> pairs;
     std::vector<std::size_t> free_pairs;
     // The working copies of one evaluation, a slot per pair: a slot is in use when its stamp is the evaluation's.
@@ -127,7 +134,7 @@ struct AnimationIndex::Impl {
     Impl(const Document& document, std::string sequence) : document(document), sequence(std::move(sequence)) {}
 
     std::size_t acquire(const std::string& object, const std::string& property) {
-        auto [found, inserted] = pair_slots.emplace(std::make_pair(object, property), 0);
+        auto [found, inserted] = pair_slots[object].emplace(property, 0);
         if (inserted) {
             if (free_pairs.empty()) {
                 found->second = pairs.size();
@@ -145,14 +152,25 @@ struct AnimationIndex::Impl {
     void release(std::size_t slot) {
         auto& pair = pairs[slot];
         if (--pair.users != 0) return;
-        pair_slots.erase(std::make_pair(pair.object, pair.property));
+        const auto object = pair_slots.find(pair.object);
+        object->second.erase(pair.property);
+        if (object->second.empty()) pair_slots.erase(object);
         pair = Pair();
         free_pairs.push_back(slot);
+    }
+
+    std::optional<std::size_t> find_pair(std::string_view object, std::string_view property) const {
+        const auto properties = pair_slots.find(object);
+        if (properties == pair_slots.end()) return {};
+        const auto found = properties->second.find(property);
+        if (found == properties->second.end()) return {};
+        return found->second;
     }
 
     void forget(Clip& clip) {
         for (const auto& channel : clip.channels) release(channel.pair);
         clip.channels.clear();
+        clip.by_pair.clear();
         for (const auto& member : clip.members) {
             const auto found = owner.find(member);
             // A member that moved to a clip rebuilt earlier in this pass belongs to that clip now.
@@ -180,8 +198,10 @@ struct AnimationIndex::Impl {
             std::stable_sort(channel.keys.begin(), channel.keys.end(),
                     [](const Key& a, const Key& b) { return a.time < b.time; });
             channel.pair = acquire(channel.object, channel.property);
+            clip.by_pair.emplace_back(channel.pair, clip.channels.size());
             clip.channels.push_back(std::move(channel));
         }
+        std::sort(clip.by_pair.begin(), clip.by_pair.end());
         for (const auto& member : clip.members) owner[member] = clip.id;
     }
 
@@ -234,6 +254,11 @@ struct AnimationIndex::Impl {
         auto& track = tracks[index];
         track.resync = false;
         track.clips.clear();
+        // A track that vanished without a notice of it leaves nothing to trust.
+        if (!document.contains(track.id)) {
+            full = true;
+            return;
+        }
         const auto& children = document.children(track.id);
         for (std::size_t i = 0; i < children.size(); ++i) {
             const auto found = clips.find(children[i]);
@@ -269,6 +294,7 @@ struct AnimationIndex::Impl {
         pairs.clear();
         free_pairs.clear();
         seen = document.revision();
+        seen_size = document.size();
         full = false;
         if (sequence.empty() || !is_type(document, sequence, sequence_type)) return size_scratch();
         for (const auto& id : document.children(sequence)) {
@@ -290,12 +316,13 @@ struct AnimationIndex::Impl {
 
     // Runs before every read, so a change that the listener has not seen yet, in any listener order, still counts.
     void refresh() {
-        if (full || document.revision() != seen) return rebuild_all();
+        if (full || document.revision() != seen || document.size() != seen_size) return rebuild_all();
         if (dirty.empty()) return;
         for (const auto& [id, structural] : dirty) rebuild_clip(id, structural);
         dirty.clear();
         for (std::size_t i = 0; i < tracks.size(); ++i)
             if (tracks[i].resync) resync(i);
+        if (full) return rebuild_all();
         size_scratch();
     }
 
@@ -333,6 +360,11 @@ struct AnimationIndex::Impl {
         if (change.revision == seen) return;
         if (change.replaced || change.revision != seen + 1) full = true;
         seen = change.revision;
+        // An object both created and removed in one change existed before and after it, or neither.
+        for (const auto& object : change.changes) {
+            if (object.created && !object.removed) ++seen_size;
+            if (object.removed && !object.created) --seen_size;
+        }
         if (full) return;
         for (const auto& object : change.changes) {
             note(object);
@@ -410,6 +442,8 @@ struct AnimationIndex::Impl {
 
     PropertyState state(Time time, std::string_view object, std::string_view property,
             std::string_view component) const {
+        const auto pair = find_pair(object, property);
+        if (!pair) return PropertyState::Stored;
         // Walks backwards, so the first channel met for a component is the one whose write wins.
         constexpr std::size_t most_components = 9;
         std::string_view decided[most_components];
@@ -420,8 +454,12 @@ struct AnimationIndex::Impl {
             const auto* clip = active(*track, time);
             if (!clip) continue;
             const auto content = time - clip->start + clip->offset;
-            for (auto channel = clip->channels.rbegin(); channel != clip->channels.rend(); ++channel) {
-                if (channel->object != object || channel->property != property) continue;
+            const auto& by_pair = clip->by_pair;
+            const auto first = std::lower_bound(by_pair.begin(), by_pair.end(), std::make_pair(*pair, std::size_t(0)));
+            auto entry = std::upper_bound(first, by_pair.end(),
+                    std::make_pair(*pair, std::numeric_limits<std::size_t>::max()));
+            while (entry != first) {
+                const auto* channel = &clip->channels[(--entry)->second];
                 if (!component.empty() && channel->component != component) continue;
                 if (std::find(decided, decided + count, channel->component) != decided + count) continue;
                 if (!number(*channel, content)) continue;
@@ -447,8 +485,6 @@ AnimationIndex::AnimationIndex(const Document& document, std::string sequence)
 
 AnimationIndex::~AnimationIndex() { impl_->document.unsubscribe(impl_->token); }
 
-const Document& AnimationIndex::document() const { return impl_->document; }
-
 void AnimationIndex::set_sequence(std::string sequence) {
     if (sequence == impl_->sequence) return;
     impl_->sequence = std::move(sequence);
@@ -473,19 +509,20 @@ PropertyState AnimationIndex::state(Time time, std::string_view object, std::str
 
 EvaluationProvider animation_provider(std::shared_ptr<AnimationIndex> index) {
     if (!index) throw std::invalid_argument("The animation provider needs an index");
-    const auto same = [](const AnimationIndex& index, const Document& document) {
-        if (&index.document() != &document) throw std::logic_error("The animation index reads another document");
+    const auto* own = &index->impl_->document;
+    const auto same = [own](const Document& document) {
+        if (own != &document) throw std::logic_error("The animation index reads another document");
     };
     EvaluationProvider provider;
     provider.id = "animation";
     provider.order = 100;
     provider.evaluate = [index, same](const Document& document, Time time, OverrideSink& out) {
-        same(*index, document);
+        same(document);
         index->evaluate(time, out);
     };
     provider.state = [index, same](const Document& document, Time time, std::string_view object,
             std::string_view property, std::string_view component) {
-        same(*index, document);
+        same(document);
         return index->state(time, object, property, component);
     };
     provider.revision = [index] { return index->revision(); };

@@ -111,18 +111,22 @@ bool set_component(DocumentValue& value, std::string_view component, double numb
 // A property of the wrong type counts as absent and takes the schema's default: mute false, kind "animation", offset
 // 0, component "", interpolation linear and handles 0. An unknown interpolation name is linear too.
 // Clips are sorted by start and keys by time, both by sibling order for equal times.
-// It reads the document by reference and holds no pointer into it: after a replace() it rebuilds, and over a document
-// that was moved from it drives nothing, because the targets are gone. Use it from the UI thread only.
+// It reads the document by reference and holds no pointer into it. After a replace() it rebuilds, and after a move from
+// the document it rebuilds at the next read, so it drives nothing from what the move took away, even once the
+// moved-from document is edited again.
+// A read of the index, or of a view it feeds, from inside a document listener that runs before the index's own
+// rebuilds the whole index for that change. Read values in a frame or a module's tick, not in document listeners.
+// Use it from the UI thread only.
 class AnimationIndex {
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    friend EvaluationProvider animation_provider(std::shared_ptr<AnimationIndex> index);
 
 public:
     AnimationIndex(const Document& document, std::string sequence);
     ~AnimationIndex();
     AnimationIndex(const AnimationIndex&) = delete;
     AnimationIndex& operator=(const AnimationIndex&) = delete;
-    const Document& document() const;
     // An empty ID, or one that names no sequence, evaluates nothing until a sequence with that ID appears.
     void set_sequence(std::string sequence);
     const std::string& sequence() const;
@@ -136,20 +140,22 @@ public:
     //   value. Channels on different components of one property compose into one value. Where two channels write the
     //   same component, the later one wins: a later track over an earlier one, and a later sibling within a clip.
     // - A channel contributes nothing when its target or property is missing, when its component does not fit the
-    //   stored value's type, or when its value at that time is missing or not finite. The index writes only finite
-    //   numbers; the other components keep the stored ones.
+    //   stored value's type, or when its value at that time is missing or not finite. The index filters keys, not
+    //   stored values: the components it writes are finite, and every other component keeps the stored number
+    //   exactly, a non-finite one included, as it reads when the property is not driven.
     // Evaluation costs the channels of the active clips, and allocates nothing while the index is current.
     void evaluate(Time time, OverrideSink& out) const;
     // For one component, the state of the channel whose write wins: Keyed when it has a key at exactly the content
     // time, Animated when it writes, and Stored without one. An empty component asks about the whole property: Keyed
-    // when any winning channel is keyed.
+    // when any winning channel is keyed. It costs a search per unmuted track and the asked pair's own channels.
     PropertyState state(Time time, std::string_view object, std::string_view property,
         std::string_view component) const;
 };
 
 // The provider "animation", order 100, with the index's evaluation, state and revision. It has no commit or key
 // operator, so the view refuses edits of the values it drives. It throws std::invalid_argument for a null index, and
-// its functions throw std::logic_error when the view's document is not the index's.
+// its functions throw std::logic_error when the view's document is not the index's. One view takes one animation
+// provider: its ID is fixed, so a second add_provider() of one throws.
 EvaluationProvider animation_provider(std::shared_ptr<AnimationIndex> index);
 
 }

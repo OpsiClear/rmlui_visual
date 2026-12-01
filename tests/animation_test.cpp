@@ -306,16 +306,32 @@ Properties random_key(std::mt19937& random) {
             {left_value_property, random_value(random)}, {right_value_property, random_value(random)}};
 }
 
-// One of ten edits: add, retime (or move), revalue or delete a key; add or delete a channel; add, move or delete a
-// clip; mute or unmute a track.
-void apply_random_edit(Document& document, std::mt19937& random) {
-    static const char* const addresses[] = {"translation.x", "translation.y", "scale.z", "w"};
+// Random edits of an animated document, and undo and redo stacks of the inverses Document::apply returns, so an
+// undo or a redo applies them in the order an undo stack would.
+struct RandomEdits {
+    static constexpr int kinds = 22;
+    std::mt19937 random{1};
+    std::vector<Change> undo, redo;
+    // How often each kind applied something.
+    int applied[kinds] = {};
+    bool undone = false;
+};
+
+const char* const random_addresses[] = {"translation.x", "translation.y", "scale.z", "w", ""};
+
+// One edit of the kind, or an empty change when there is nothing to act on. Kinds 10 and 11, undo and redo, are
+// handled by apply_random_edit.
+// 0-3: add, retime or move, revalue and delete a key. 4-5: add and delete a channel. 6-8: add, move or restart and
+// delete a clip. 9: mute or unmute a track. 12-14: change a channel's target, property or component. 15-16: change a
+// clip's duration or offset. 17: several unrelated edits in one change. 18-20: create, remove and change the kind of a
+// track. 21: a child of an unknown type under a channel.
+Change random_change(const Document& document, std::mt19937& random, int kind) {
     const auto keys = of_type(document, key_type), channels = of_type(document, channel_type),
             clips = of_type(document, clip_type), tracks = of_type(document, track_type),
             cubes = of_type(document, "cube");
     const auto pick = [&](const std::vector<std::string>& ids) { return ids[random() % ids.size()]; };
     Change change;
-    switch (random() % 10) {
+    switch (kind) {
         case 0:
             if (!channels.empty()) change.create_child(pick(channels), fresh_id(document, random, "key-"), key_type,
                     random_key(random));
@@ -338,7 +354,7 @@ void apply_random_edit(Document& document, std::mt19937& random) {
             const auto channel = fresh_id(document, random, "channel-");
             const std::string property = random() % 8 == 0 ? "missing" : "transform";
             change.create_child(pick(clips), channel, channel_type,
-                    channel_of(pick(cubes), addresses[random() % 4], property), random() % 3)
+                    channel_of(pick(cubes), random_addresses[random() % 4], property), random() % 3)
                     .create_child(channel, fresh_id(document, random, "key-"), key_type, random_key(random));
             break;
         }
@@ -346,15 +362,16 @@ void apply_random_edit(Document& document, std::mt19937& random) {
             if (!channels.empty()) change.remove(pick(channels));
             break;
         case 6: {
+            if (tracks.empty()) break;
             const auto clip = fresh_id(document, random, "clip-"), channel = fresh_id(document, random, "channel-");
             change.create_child(pick(tracks), clip, clip_type, clip_at(std::int64_t(random() % 1000) - 100,
                     1 + std::int64_t(random() % 500), std::int64_t(random() % 100) - 50), random() % 3)
-                    .create_child(clip, channel, channel_type, channel_of(pick(cubes), addresses[random() % 4]))
+                    .create_child(clip, channel, channel_type, channel_of(pick(cubes), random_addresses[random() % 4]))
                     .create_child(channel, fresh_id(document, random, "key-"), key_type, random_key(random));
             break;
         }
         case 7:
-            if (clips.empty()) break;
+            if (clips.empty() || tracks.empty()) break;
             if (random() % 2)
                 change.move(pick(clips), pick(tracks), random() % 3);
             else
@@ -364,13 +381,125 @@ void apply_random_edit(Document& document, std::mt19937& random) {
             if (!clips.empty()) change.remove(pick(clips));
             break;
         case 9: {
+            if (tracks.empty()) break;
             const auto track = pick(tracks);
             const auto* mute = document.get(track, mute_property);
-            change.set(track, mute_property, !(mute && std::get<bool>(*mute)));
+            change.set(track, mute_property, !(mute && std::get_if<bool>(mute) && std::get<bool>(*mute)));
             break;
         }
+        case 12:
+            if (channels.empty()) break;
+            // The sequence has no transform, so a channel that names it drives nothing; no edit removes it, so the
+            // reference never blocks a removal.
+            change.set(pick(channels), target_property, Ref{random() % 4 == 0 ? std::string("sequence-1") :
+                    pick(cubes)});
+            break;
+        case 13: {
+            if (channels.empty()) break;
+            static const char* const properties[] = {"transform", "transform", "missing", "label"};
+            if (random() % 5 == 0)
+                change.set(pick(channels), channel_property_property, 1.0);
+            else
+                change.set(pick(channels), channel_property_property, std::string(properties[random() % 4]));
+            break;
+        }
+        case 14:
+            if (channels.empty()) break;
+            if (random() % 6 == 0)
+                change.unset(pick(channels), component_property);
+            else
+                change.set(pick(channels), component_property, std::string(random_addresses[random() % 5]));
+            break;
+        case 15:
+            if (clips.empty()) break;
+            change.set(pick(clips), duration_property, random() % 10 == 0 ? Time{time_limit} :
+                    Time{std::int64_t(random() % 610) - 10});
+            break;
+        case 16: {
+            if (clips.empty()) break;
+            const auto clip = pick(clips);
+            switch (random() % 8) {
+                case 0: change.set(clip, offset_property, Time{time_limit + 5}); break;
+                case 1: change.set(clip, offset_property, 2.0); break;
+                case 2: change.unset(clip, offset_property); break;
+                default: change.set(clip, offset_property, Time{std::int64_t(random() % 200) - 100});
+            }
+            break;
+        }
+        case 17: {
+            // Sets on existing objects and creations first, then at most one removal, so every edit stays valid.
+            if (!keys.empty()) change.set(pick(keys), value_property, random_value(random));
+            if (!clips.empty()) change.set(pick(clips), offset_property, Time{std::int64_t(random() % 100) - 50});
+            if (!channels.empty()) {
+                change.set(pick(channels), component_property, std::string(random_addresses[random() % 5]));
+                change.create_child(pick(channels), fresh_id(document, random, "key-"), key_type, random_key(random));
+            }
+            if (!tracks.empty()) change.set(pick(tracks), mute_property, random() % 2 == 0);
+            if (!keys.empty() && random() % 2) change.remove(pick(keys));
+            break;
+        }
+        case 18: {
+            // With a clip in the same change, so a new track counts at once, and a later kind change too.
+            Properties properties{{mute_property, false}};
+            if (random() % 3 == 0) properties[kind_property] = std::string(random() % 2 ? "video" : "animation");
+            const auto track = fresh_id(document, random, "track-"), clip = fresh_id(document, random, "clip-"),
+                    channel = fresh_id(document, random, "channel-");
+            change.create_child("sequence-1", track, track_type, properties, random() % 3)
+                    .create_child(track, clip, clip_type, clip_at(std::int64_t(random() % 400) - 100, 600))
+                    .create_child(clip, channel, channel_type, channel_of(pick(cubes), random_addresses[random() % 4]))
+                    .create_child(channel, fresh_id(document, random, "key-"), key_type, random_key(random));
+            break;
+        }
+        case 19:
+            // Keeps one track, so the other kinds still have somewhere to act.
+            if (tracks.size() > 1) change.remove(pick(tracks));
+            break;
+        case 20: {
+            if (tracks.empty()) break;
+            const auto track = pick(tracks);
+            switch (random() % 4) {
+                case 0: change.set(track, kind_property, std::string("video")); break;
+                case 1: change.set(track, kind_property, std::string("animation")); break;
+                case 2: change.set(track, kind_property, std::int64_t(3)); break;
+                default: change.unset(track, kind_property);
+            }
+            break;
+        }
+        case 21:
+            if (!channels.empty()) change.create_child(pick(channels), fresh_id(document, random, "marker-"), "marker",
+                    random_key(random), random() % 3);
+            break;
     }
-    document.apply(change);
+    return change;
+}
+
+// Applies one random edit and counts its kind when it changed something. After an undo, a redo follows half the time.
+void apply_random_edit(Document& document, RandomEdits& edits) {
+    auto& random = edits.random;
+    const int kind = edits.undone && random() % 2 ? 11 : int(random() % RandomEdits::kinds);
+    edits.undone = false;
+    if (kind == 10) {
+        if (edits.undo.empty()) return;
+        auto inverse = std::move(edits.undo.back());
+        edits.undo.pop_back();
+        edits.redo.push_back(document.apply(inverse));
+        edits.undone = true;
+        ++edits.applied[kind];
+        return;
+    }
+    if (kind == 11) {
+        if (edits.redo.empty()) return;
+        auto again = std::move(edits.redo.back());
+        edits.redo.pop_back();
+        edits.undo.push_back(document.apply(again));
+        ++edits.applied[kind];
+        return;
+    }
+    const auto change = random_change(document, random, kind);
+    if (change.empty()) return;
+    edits.undo.push_back(document.apply(change));
+    edits.redo.clear();
+    ++edits.applied[kind];
 }
 
 // An evaluation provider around the index that counts its evaluations.
@@ -1029,13 +1158,13 @@ int main() {
                 check(sample(live, t) == sample(fresh, t), "the incremental index diverged");
         }},
         {"incremental_index_matches_a_rebuild", [] {
-            std::mt19937 random(1);
+            RandomEdits edits;
             auto document = build();
-            document.apply(Change().create("cube-2", "cube", {{"transform", Transform{}}})
+            document.apply(Change().create("cube-2", "cube", {{"transform", Transform{}}, {"label", std::string("a")}})
                     .create_child("sequence-1", "track-2", track_type, {{mute_property, false}}));
             AnimationIndex live(document, "sequence-1");
-            for (int i = 0; i < 300; ++i) {
-                apply_random_edit(document, random);
+            for (int i = 0; i < 900; ++i) {
+                apply_random_edit(document, edits);
                 AnimationIndex fresh(document, "sequence-1");
                 for (const std::int64_t t : {-10, 0, 37, 100, 999})
                     check(sample(live, t) == sample(fresh, t), "the incremental index diverged");
@@ -1043,6 +1172,8 @@ int main() {
                     check(live.state(Time{37}, "cube-1", "transform", component) ==
                             fresh.state(Time{37}, "cube-1", "transform", component), "the states diverged");
             }
+            for (int kind = 0; kind < RandomEdits::kinds; ++kind)
+                check(edits.applied[kind] >= 10, "an edit kind was too rare to count");
         }},
         {"a_listener_order_cannot_leave_it_stale", [] {
             Document document = build();
@@ -1116,6 +1247,65 @@ int main() {
             check(out.values.empty(), "an index over a moved-from document drove a value");
             check(index.state(Time{0}, "cube-1", "transform", "scale.x") == PropertyState::Stored,
                     "an index over a moved-from document reported a driven state");
+        }},
+        {"a_moved_from_document_edited_later_drives_nothing", [] {
+            auto document = build();
+            AnimationIndex index(document, "sequence-1");
+            check(sample(index, 50).size() == 1, "before the move");
+            const Document other(std::move(document));
+            // The moved-from document gains an object of the same ID as the vanished target.
+            document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}}));
+            Recorder out;
+            index.evaluate(Time{50}, out);
+            check(out.values.empty(), "the vanished sequence drove the new cube");
+            check(index.state(Time{100}, "cube-1", "transform", "translation.x") == PropertyState::Stored,
+                    "the vanished sequence keyed the new cube");
+            document.apply(Change().create("sequence-1", sequence_type)
+                    .create_child("sequence-1", "track-1", track_type)
+                    .create_child("track-1", "clip-1", clip_type, clip_at(0, 1000))
+                    .create_child("clip-1", "channel-1", channel_type, channel_of("cube-1", "translation.x"))
+                    .create_child("channel-1", "key-1", key_type, key_at(0, 4)));
+            index.evaluate(Time{50}, out);
+            check(out.x("cube-1") == 4, "a sequence created after the move was not indexed");
+        }},
+        {"a_provider_refuses_another_documents_view", [] {
+            auto document = build(), other = build();
+            EvaluatedView view(other);
+            view.add_provider(animation_provider(std::make_shared<AnimationIndex>(document, "sequence-1")));
+            view.set_time(Time{50});
+            check(view_x(view) == 0 && !view.driver("cube-1", "transform"), "an index drove another document");
+            check(view.take_errors() == std::vector<std::string>{"animation: The animation index reads another "
+                    "document"}, "the refusal was not reported");
+            bool refused = false;
+            try {
+                animation_provider(nullptr);
+            } catch (const std::invalid_argument&) {
+                refused = true;
+            }
+            check(refused, "a provider without an index");
+        }},
+        {"state_cost_follows_the_pairs_channels", [] {
+            // The state of one pair asked in a clip of n and of 8n channels: a bound of 3.
+            struct Setup {
+                Document document;
+                AnimationIndex index;
+                explicit Setup(int channels) : document(many_channels(channels, 8)), index(document, "sequence-1") {
+                    index.state(Time{0}, "cube-0", "transform", "");
+                }
+                Seconds run() {
+                    int keyed = 0;
+                    const auto start = std::chrono::steady_clock::now();
+                    for (int i = 0; i < 40000; ++i)
+                        keyed += index.state(Time{i % 8 * 100}, "cube-0", "transform", "translation.x") ==
+                                PropertyState::Keyed;
+                    const auto elapsed = std::chrono::steady_clock::now() - start;
+                    check(keyed == 40000, "a key was not reported");
+                    return elapsed;
+                }
+            };
+            Setup small(500), large(4000);
+            check(cost_ratio([&] { return small.run(); }, [&] { return large.run(); }) < 3,
+                    "a state walks every channel of the clip");
         }},
         {"steady_evaluation_does_not_allocate", [] {
             auto document = many_channels(50, 8);
