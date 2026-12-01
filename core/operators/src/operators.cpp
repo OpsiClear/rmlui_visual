@@ -12,10 +12,10 @@ OperatorRegistry::OperatorRegistry(Document& document, UndoStack& undo, ActionRe
     no_undo.disabled_reason = "Nothing to undo.";
     no_redo.enabled = false;
     no_redo.disabled_reason = "Nothing to redo.";
-    actions_.add({"edit.undo", "Undo", "Edit", "Ctrl+Z", {}, {{"palette", 0, 0}}}, [this] { undo_.undo(); },
-        [this, no_undo] { return undo_.can_undo() ? ActionStatus() : no_undo; });
+    actions_.add({"edit.undo", "Undo", "Edit", "Ctrl+Z", {}, {{"palette", 0, 0}, {"menubar.edit", 0, 0}}},
+        [this] { undo_.undo(); }, [this, no_undo] { return undo_.can_undo() ? ActionStatus() : no_undo; });
     try {
-        actions_.add({"edit.redo", "Redo", "Edit", "Ctrl+Shift+Z", {}, {{"palette", 0, 1}}},
+        actions_.add({"edit.redo", "Redo", "Edit", "Ctrl+Shift+Z", {}, {{"palette", 0, 1}, {"menubar.edit", 0, 1}}},
             [this] { undo_.redo(); }, [this, no_redo] { return undo_.can_redo() ? ActionStatus() : no_redo; });
     } catch (...) {
         actions_.remove("edit.undo");

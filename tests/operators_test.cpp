@@ -290,7 +290,7 @@ void undo_redo_actions() {
     check(*transform_of(document) == moved(8), "redone");
 }
 
-void undo_and_redo_join_the_palette() {
+void undo_and_redo_join_the_palette_and_edit_menu() {
     Document document;
     UndoStack undo(document);
     ActionRegistry actions;
@@ -306,6 +306,9 @@ void undo_and_redo_join_the_palette() {
         redo_listed = redo_listed || entry.definition.id == "edit.redo";
     }
     check(undo_listed && redo_listed, "undo and redo are in the palette");
+    const auto edit_menu = actions.actions_at("menubar.edit");
+    check(edit_menu.size() == 2 && edit_menu[0].definition.id == "edit.undo" &&
+        edit_menu[1].definition.id == "edit.redo", "undo and redo are not the Edit menu's first group");
     check(!actions.status("edit.undo").enabled, "undo enabled before any commit");
     check(operators.run("scene.add"), "operator ran");
     check(actions.status("edit.undo").enabled, "undo disabled after a commit");
@@ -347,7 +350,7 @@ int main() {
         {"poll_disables_run_and_action", poll_disables_run_and_action},
         {"throwing_operator_changes_nothing", throwing_operator_changes_nothing},
         {"undo_redo_actions", undo_redo_actions},
-        {"undo_and_redo_join_the_palette", undo_and_redo_join_the_palette},
+        {"undo_and_redo_join_the_palette_and_edit_menu", undo_and_redo_join_the_palette_and_edit_menu},
         {"destructor_removes_actions", destructor_removes_actions},
     });
 }
