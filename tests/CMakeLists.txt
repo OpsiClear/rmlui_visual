@@ -72,6 +72,17 @@ if(TARGET rmlui_visual::workbench)
   target_compile_definitions(canvas_test PRIVATE
     "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
   add_test(NAME canvas COMMAND canvas_test)
+
+  # The diagnostics scene drawn on OpenGL and on Dawn in one process, compared. It exits 77 without a Vulkan adapter.
+  if(RMLUI_VISUAL_BUILD_DAWN)
+    add_executable(canvas_backends_test canvas_backends_test.cpp)
+    target_link_libraries(canvas_backends_test PRIVATE rmlui_visual::canvas rmlui_visual::gpu_dawn glfw OpenGL::GL
+      RmlUi::Core)
+    target_compile_definitions(canvas_backends_test PRIVATE RMLUI_VISUAL_CANVAS_DAWN
+      "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
+    add_test(NAME canvas_backends COMMAND canvas_backends_test)
+    set_tests_properties(canvas_backends PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
 endif()
 
 if(RMLUI_VISUAL_BUILD_MODULES AND RMLUI_VISUAL_BUILD_DAWN)

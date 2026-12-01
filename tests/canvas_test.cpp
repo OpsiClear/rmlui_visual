@@ -2999,7 +2999,7 @@ void diagnostics_scene_follows_its_contract() {
     h.frame();
     // f = 24 at 4 dp per frame: clip 41 is row 1, slot 1.
     check(view_rect_is(canvas.item_bounds("clip.41"), 100, 66, 188, 94) &&
-        view_rect_is(canvas.item_bounds("label.41"), 104, 78, 188, 92), "clip 41 is not where the header puts it");
+        view_rect_is(canvas.item_bounds("label.41"), 104, 78, 184, 92), "clip 41 is not where the header puts it");
     check(view_rect_is(canvas.item_bounds("key.41.0"), 116, 68, 124, 76) &&
         view_rect_is(canvas.item_bounds("key.41.1"), 164, 68, 172, 76), "clip 41's keys are not on its top band");
     check(view_rect_is(canvas.item_bounds("ruler.label.3"), 292, 0, 336, 14) && canvas.item_bounds("ruler.major.39") &&
@@ -3050,8 +3050,9 @@ std::size_t visible_clips(const CanvasView& view, CanvasPoint size, std::size_t 
     return count;
 }
 
-// What the canvas builds for the clips, labels and keys in the tiles at ratio 1: each tile queries its layer's items
-// meeting its rectangle grown by the layer's extent, the clips layer by its 11 px text and the keys layer by half a key.
+// What the canvas builds for the clips, labels and keys in a tile at ratio 1: the tile queries each layer's items
+// meeting its rectangle grown by the layer's extent, the clips layer's by its 11 px text and the keys layer's by half
+// a key, each plus the fixed extent.
 std::size_t tile_items(const CanvasView& view, std::int64_t i, std::int64_t j, std::size_t clips, double f) {
     const double tile = canvas_tile_px, sx = view.scale_x, sy = view.scale_y;
     const auto grown = [&](double grow) {
@@ -3119,7 +3120,8 @@ void scale_10000_items() {
     std::size_t fresh = 0;
     for (auto j = after[2]; j <= after[3]; ++j)
         for (auto i = after[0]; i <= after[1]; ++i)
-            if (i < before[0] || i > before[1] || j < before[2] || j > before[3]) fresh += tile_items(view, i, j, 10000, f);
+            if (i < before[0] || i > before[1] || j < before[2] || j > before[3])
+                fresh += tile_items(view, i, j, 10000, f);
     check(canvas->stats().tiles_built > 0 && canvas->stats().items_built <= fresh,
         "a pan into new tiles built more than the new tiles' items");
     canvas.reset();

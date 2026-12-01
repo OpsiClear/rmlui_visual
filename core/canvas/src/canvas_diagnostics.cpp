@@ -72,7 +72,7 @@ void show_canvas_diagnostics(Canvas& canvas, const CanvasDiagnostics& diagnostic
         clip.style.selected_fill = "list.activeSelectionBackground";
         clip.accessible_name = "Clip " + name;
         clips.push_back(std::move(clip));
-        clips.push_back(text("label." + name, {x + 2, top + 12}, {x + f - 1, top + 26}, "Clip " + name, 11));
+        clips.push_back(text("label." + name, {x + 2, top + 12}, {x + f - 2, top + 26}, "Clip " + name, 11));
         if (n == 0) {
             auto widget = item("widget", CanvasShape::Rect, {{x + 3 * f / 8, top + 2}, {x + 5 * f / 8, top + 10}}, {});
             widget.widget = true;

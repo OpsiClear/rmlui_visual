@@ -3883,7 +3883,8 @@ void verify_canvas(GLFWwindow* window, const std::vector<unsigned char>& font) {
     AccessibilityFrame published;
     canvas->describe_accessibility(published, "", frame.framebuffer_scale);
     check(published.focused == "host/canvas/diagnostics/item/clip.1" && published.controls.size() > 10 &&
-        published.controls.front().id == "host/canvas/diagnostics", "Canvas: the list and its clips were not published");
+        published.controls.front().id == "host/canvas/diagnostics",
+        "Canvas: the list and its clips were not published");
     workbench.publish_accessibility(published);
 
     // A dp ratio change keeps the view in dp and draws at the new pixel size.
