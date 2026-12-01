@@ -82,6 +82,7 @@ void Selection::replace(std::vector<std::string> ids, std::string primary) {
     std::vector<std::string> order;
     std::unordered_map<std::string, std::size_t> position;
     order.reserve(ids.size());
+    position.reserve(ids.size());
     for (auto& id : ids) {
         if (id.empty() || position.count(id)) continue;
         position.emplace(id, order.size());

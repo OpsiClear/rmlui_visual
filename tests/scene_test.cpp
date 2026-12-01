@@ -874,6 +874,25 @@ void set_parent_refuses_a_hidden_parent() {
     check(bool(f.parent("cube-3", "seq-1")), "Set Parent refused a shown parent");
 }
 
+// Set Parent reads ModuleContext::types when it polls and runs, as Select All does, so a registry the host lends after
+// attach hides parents too.
+void set_parent_reads_a_registry_lent_after_attach() {
+    ObjectTypes types;
+    Fixture f(true);
+    f.context.types = &types;
+    add_a_sequence(f, types);
+    const std::string hidden = "An object cannot go under a parent that the Outliner hides.";
+    const auto refused = f.parent("cube-1", "track-1");
+    check(!refused && refused.reason == hidden, "Set Parent took a hidden parent of a registry lent after attach");
+    f.selection.replace({"cube-1", "cube-2"}, "cube-2");
+    check(f.actions.status(set_parent_operator).disabled_reason == hidden,
+        "the remembered poll missed a registry lent after attach");
+    check(f.actions.invoke(select_all_action) && f.selection.objects() == Objects({"cube-1", "seq-1"}),
+        "Select All did not read the registry lent after attach");
+    f.context.types = nullptr;
+    check(bool(f.parent("cube-1", "track-1")), "Set Parent kept reading a registry the host took back");
+}
+
 }
 
 int main() {
@@ -918,5 +937,6 @@ int main() {
         {"deleting_an_animated_cube_undoes_whole", deleting_an_animated_cube_undoes_whole},
         {"delete_takes_the_referrers_of_hidden_descendants", delete_takes_the_referrers_of_hidden_descendants},
         {"set_parent_refuses_a_hidden_parent", set_parent_refuses_a_hidden_parent},
+        {"set_parent_reads_a_registry_lent_after_attach", set_parent_reads_a_registry_lent_after_attach},
     });
 }

@@ -378,7 +378,6 @@ void SceneModule::attach(ModuleContext& context) {
     };
     auto& operators = context.operators;
     const auto& selection = context.selection;
-    const ObjectTypes* types = context.types;
     const auto category = text("Object");
     // What this attach registered, so a throw removes exactly that and leaves the module detached.
     std::vector<std::string> added_operators, added_actions;
@@ -443,21 +442,24 @@ void SceneModule::attach(ModuleContext& context) {
             {parameter("object", "The object to move; when omitted, the operator moves the selected objects other "
                 "than the parent, except those whose ancestor moves too.", ParameterType::String),
                 parameter("parent", "The new parent; when omitted, the selection's primary.", ParameterType::String)},
-            [&selection, types](const Document& document, const OperatorParams& params, const ActionContext&) {
+            // The registry is read from the context on every call, as Select All reads it, because the host may lend
+            // or change it after attach.
+            [&context](const Document& document, const OperatorParams& params, const ActionContext&) {
                 Change change;
-                const auto plan = parenting(document, params, selection, types);
+                const auto plan = parenting(document, params, context.selection, context.types);
                 if (!plan.refusal.empty()) return change;
                 for (const auto& child : plan.children) change.move(child, plan.parent);
                 return change;
             },
-            [&selection, types, text, memo = std::make_shared<PollMemo>()](const Document& document,
+            [&context, text, memo = std::make_shared<PollMemo>()](const Document& document,
                     const OperatorParams& params, const ActionContext& run) {
+                const ObjectTypes* types = context.types;
                 if (!params.empty()) {
-                    const auto refusal = parenting(document, params, selection, types).refusal;
+                    const auto refusal = parenting(document, params, context.selection, types).refusal;
                     return refusal.empty() ? ActionStatus() : disabled(text(refusal));
                 }
-                const auto& refusal = remembered(*memo, document, selection, run, [&](PollMemo& fresh) {
-                    fresh.refusal = parenting(document, params, selection, types).refusal;
+                const auto& refusal = remembered(*memo, document, context.selection, run, [&](PollMemo& fresh) {
+                    fresh.refusal = parenting(document, params, context.selection, types).refusal;
                 }, types ? types->revision() : 0).refusal;
                 return refusal.empty() ? ActionStatus() : disabled(text(refusal));
             });

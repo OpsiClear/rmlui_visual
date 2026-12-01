@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -13,16 +14,27 @@ using namespace rmlui_visual;
 
 namespace {
 
-// The fastest of three runs, in seconds. Sizes are chosen so the small run takes at least 2 ms in Release.
-double fastest(const std::function<void()>& setup, const std::function<void()>& run) {
-    double best = 1e9;
-    for (int i = 0; i < 3; ++i) {
+// One timed run of a case, in seconds, which prepares its state before it starts the clock.
+using Trial = std::function<double()>;
+
+Trial timed(std::function<void()> setup, std::function<void()> run) {
+    return [setup = std::move(setup), run = std::move(run)] {
         setup();
         const auto start = std::chrono::steady_clock::now();
         run();
-        best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    };
+}
+
+// The fastest of three runs of large over the fastest of three of small, with the runs interleaved so a busy moment
+// of the machine slows both. Cases are sized so the small run takes at least 2 ms in Release.
+double ratio(const Trial& small, const Trial& large) {
+    double best_small = 1e9, best_large = 1e9;
+    for (int i = 0; i < 3; ++i) {
+        best_small = std::min(best_small, small());
+        best_large = std::min(best_large, large());
     }
-    return best;
+    return best_large / best_small;
 }
 
 // The members of tests/scene_test.cpp's Fixture, with count cubes made directly. With a group of g, every g-th cube
@@ -64,16 +76,15 @@ struct Fixture {
     ~Fixture() { scene.detach(context); }
 };
 
-// Four times the size may cost at most eight times as long: linear work takes about 4, quadratic about 16.
-void linear(const char* what, const std::function<double(int)>& cost) {
-    const double small = cost(20000), large = cost(80000);
-    check(large / small < 8, what);
+// Four times the size may cost at most eight times as long: linear work takes about 4, quadratic about 16. A trial
+// keeps what it prepares alive, so both sizes exist while their runs interleave.
+void linear(const char* what, const std::function<Trial(int)>& prepare, int size = 20000) {
+    check(ratio(prepare(size), prepare(4 * size)) < 8, what);
 }
 
 // Eight times the size may cost at most three times as long: constant work takes about 1, linear about 8.
-void constant(const char* what, const std::function<double(int)>& cost) {
-    const double small = cost(2500), large = cost(20000);
-    check(large / small < 3, what);
+void constant(const char* what, const std::function<Trial(int)>& prepare) {
+    check(ratio(prepare(2500), prepare(20000)) < 3, what);
 }
 
 }
@@ -81,38 +92,46 @@ void constant(const char* what, const std::function<double(int)>& cost) {
 int main() {
     return run_cases("scale_test.cpp", {
         {"select_all_is_linear", [] {
+            // Each Select All copies every ID twice, which costs more per ID once the copies outgrow the allocator's
+            // small blocks and the caches, so the case repeats it on small documents to reach the 2 ms floor.
             linear("Select All is not linear", [](int n) {
-                Fixture f(n);
-                return fastest([&] { f.selection.clear(); }, [&] { f.actions.invoke(select_all_action); });
-            });
+                auto f = std::make_shared<Fixture>(n);
+                return timed([] {}, [f] {
+                    for (int i = 0; i < 64; ++i) {
+                        f->selection.clear();
+                        f->actions.invoke(select_all_action);
+                    }
+                });
+            }, 1000);
         }},
         {"select_all_of_shown_objects_is_linear", [] {
             // Half the objects are hidden children of the other half.
             linear("Select All of the shown objects is not linear", [](int n) {
-                Fixture f(n, 2, true);
-                const double cost = fastest([&] { f.selection.clear(); }, [&] { f.actions.invoke(select_all_action); });
-                check(f.selection.size() == static_cast<std::size_t>(n / 2), "Select All selected a hidden object");
-                return cost;
+                auto f = std::make_shared<Fixture>(n, 2, true);
+                return timed([f] { f->selection.clear(); }, [f, n] {
+                    f->actions.invoke(select_all_action);
+                    check(f->selection.size() == static_cast<std::size_t>(n / 2), "Select All selected a hidden object");
+                });
             });
         }},
         {"delete_of_a_tenth_is_linear", [] {
             // One child of each root of ten goes, so the document's own cost of removing siblings stays small.
             linear("deleting a tenth of the objects is not linear", [](int n) {
-                Fixture f(n, 10);
+                auto f = std::make_shared<Fixture>(n, 10);
                 std::vector<std::string> chosen;
                 for (int i = 2; i <= n; i += 10) chosen.push_back("cube-" + std::to_string(i));
-                return fastest([&] { f.undo.undo(); f.selection.replace(chosen); },
-                    [&] { f.operators.run(delete_object_operator); });
+                return timed([f, chosen] { f->undo.undo(); f->selection.replace(chosen); },
+                    [f] { f->operators.run(delete_object_operator); });
             });
         }},
         {"delete_of_a_tenth_of_the_roots_is_linear", [] {
             // Every tenth root goes in one change, which the document compacts from its roots once.
             linear("deleting a tenth of the roots is not linear", [](int n) {
-                Fixture f(n);
+                auto f = std::make_shared<Fixture>(n);
                 std::vector<std::string> chosen;
                 for (int i = 1; i <= n; i += 10) chosen.push_back("cube-" + std::to_string(i));
-                return fastest([&] { f.undo.undo(); f.selection.replace(chosen); },
-                    [&] { f.operators.run(delete_object_operator); });
+                return timed([f, chosen] { f->undo.undo(); f->selection.replace(chosen); },
+                    [f] { f->operators.run(delete_object_operator); });
             });
         }},
         {"repeated_polls_are_memoized", [] {
@@ -122,33 +141,38 @@ int main() {
                 f.selection.clear();
                 f.actions.invoke(select_all_action);
             };
-            const double one = fastest(renew, [&] { f.actions.status(delete_object_operator); });
-            const double many = fastest(renew, [&] {
+            const auto one = timed(renew, [&] { f.actions.status(delete_object_operator); });
+            const auto many = timed(renew, [&] {
                 for (int i = 0; i < 1000; ++i) f.actions.status(delete_object_operator);
             });
             // A memo keyed on revisions costs about one computation, and one that compared the selection's members
             // would cost several.
-            check(many / one < 4, "a thousand polls cost more than a few computations");
+            check(ratio(one, many) < 4, "a thousand polls cost more than a few computations");
         }},
         {"a_transform_change_does_not_walk_the_selection", [] {
             // Neither the scene's selection nor the inspector's copy of it is pruned by a change that removes nothing.
-            constant("a transform change walks the selection", [](int n) {
-                Fixture f(n);
-                f.actions.invoke(select_all_action);
+            struct Inspected {
+                Fixture f;
                 InspectorModule inspector;
-                inspector.attach(f.context);
                 double x = 0;
-                const double cost = fastest([] {}, [&] {
+                explicit Inspected(int n) : f(n) {
+                    f.actions.invoke(select_all_action);
+                    inspector.attach(f.context);
+                }
+                ~Inspected() { inspector.detach(f.context); }
+            };
+            constant("a transform change walks the selection", [](int n) {
+                auto s = std::make_shared<Inspected>(n);
+                return timed([] {}, [s, n] {
                     for (int i = 0; i < 1000; ++i) {
                         Transform moved;
-                        moved.translation.x = ++x;
-                        f.operators.run(set_transform_operator,
+                        moved.translation.x = ++s->x;
+                        s->f.operators.run(set_transform_operator,
                             {{"object", std::string("cube-1")}, {"transform", moved}});
                     }
+                    check(s->f.selection.size() == static_cast<std::size_t>(n),
+                        "the transform changes altered the selection");
                 });
-                check(f.selection.size() == static_cast<std::size_t>(n), "the transform changes altered the selection");
-                inspector.detach(f.context);
-                return cost;
             });
         }},
     });
