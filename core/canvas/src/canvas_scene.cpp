@@ -4,6 +4,7 @@
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementUtilities.h>
 #include <RmlUi/Core/Log.h>
 #include <RmlUi/Core/RenderManager.h>
 
@@ -25,9 +26,6 @@ using Paint = std::optional<Premultiplied>;
 
 // Past 2^52 device pixels from 0 a double no longer holds whole pixels, so a view there draws nothing.
 inline constexpr double max_device_px = 4503599627370496.0;
-// What any item may draw past its extent_dp, in device pixels: the feather, a feathered miter, an end cap and a
-// snapped edge.
-inline constexpr double fixed_extent_px = 4;
 
 bool finite(CanvasPoint p) { return std::isfinite(p.x) && std::isfinite(p.y); }
 
@@ -94,13 +92,6 @@ Paint paint(Premultiplied color) {
     return color;
 }
 
-// Maps content to the pixels of one tile: S(p) minus the tile's origin, in doubles.
-struct TileSpace {
-    double sx = 1, sy = 1, ox = 0, oy = 0, ratio = 1;
-
-    CanvasPoint px(CanvasPoint p) const { return {p.x * sx - ox, p.y * sy - oy}; }
-};
-
 // Keeps a coordinate within the tile grown by pad, so a shape far larger than the tile keeps float precision. The
 // parts that move lie outside the tile's scissor.
 float near_tile(double v, double pad) { return static_cast<float>(std::clamp(v, -pad, canvas_tile_px + pad)); }
@@ -156,16 +147,21 @@ void add_clipped_polyline(Rml::Mesh& mesh, const std::vector<CanvasPoint>& point
     flush();
 }
 
-// The rectangle between two tile pixel corners, snapped, at least one pixel wide and tall where it has any extent,
-// with a snapped stroke inside.
+// The rectangle between two tile pixel corners, snapped, at least one pixel wide and tall where it has any extent.
+PixelBox snapped_box(CanvasPoint a, CanvasPoint b) {
+    PixelBox box{std::round(std::min(a.x, b.x)), std::round(std::min(a.y, b.y)), std::round(std::max(a.x, b.x)),
+        std::round(std::max(a.y, b.y))};
+    if (box.right == box.left && a.x != b.x) box.right = box.left + 1;
+    if (box.bottom == box.top && a.y != b.y) box.bottom = box.top + 1;
+    return box;
+}
+
+// The snapped rectangle between two tile pixel corners with a snapped stroke inside.
 void add_snapped_box(Rml::Mesh& mesh, CanvasPoint a, CanvasPoint b, double stroke_px, Paint fill, Paint stroke) {
-    double left = std::round(std::min(a.x, b.x)), right = std::round(std::max(a.x, b.x));
-    double top = std::round(std::min(a.y, b.y)), bottom = std::round(std::max(a.y, b.y));
-    if (right == left && a.x != b.x) right = left + 1;
-    if (bottom == top && a.y != b.y) bottom = top + 1;
+    const auto box = snapped_box(a, b);
     const double width = std::max(1.0, std::round(stroke_px)), pad = width + 4;
-    const auto rect = Rml::Rectanglef::FromCorners({near_tile(left, pad), near_tile(top, pad)},
-        {near_tile(right, pad), near_tile(bottom, pad)});
+    const auto rect = Rml::Rectanglef::FromCorners({near_tile(box.left, pad), near_tile(box.top, pad)},
+        {near_tile(box.right, pad), near_tile(box.bottom, pad)});
     if (fill) add_snapped_rect(mesh, rect, *fill);
     if (stroke && stroke_px > 0) add_snapped_rect_stroke(mesh, rect, static_cast<float>(width), *stroke);
 }
@@ -175,29 +171,51 @@ void add_rect(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, P
     add_snapped_box(mesh, space.px(item.points[0]), space.px(item.points[1]), stroke_dp * space.ratio, fill, stroke);
 }
 
-void add_rounded_rect(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, Paint fill, Paint stroke,
-        double stroke_dp) {
-    const auto a = space.px(item.points[0]), b = space.px(item.points[1]);
-    const double width = stroke ? stroke_dp * space.ratio : 0;
-    const double left = std::min(a.x, b.x), right = std::max(a.x, b.x);
-    const double top = std::min(a.y, b.y), bottom = std::max(a.y, b.y);
-    const double smaller = std::min(right - left, bottom - top);
-    const double radius = std::min(item.radius_dp * space.ratio, smaller / 2);
+// A RoundedRect's outline in tile pixels: its corners, unsnapped, with the radius clamped to half the smaller side,
+// or a snapped box when it is too thin to show rounding.
+struct RoundedPixels {
+    CanvasPoint a, b;
+    PixelBox box;
+    double radius = 0;
+    bool snapped = false;
+};
+
+RoundedPixels rounded_pixels(const TileSpace& space, const CanvasItem& item) {
+    RoundedPixels out;
+    out.a = space.px(item.points[0]);
+    out.b = space.px(item.points[1]);
+    const auto& a = out.a;
+    const auto& b = out.b;
+    out.box = {std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y)};
+    const double smaller = std::min(out.box.right - out.box.left, out.box.bottom - out.box.top);
+    out.radius = std::min(item.radius_dp * space.ratio, smaller / 2);
     // Feathering insets the outline by half the feather, so the inradius must reach it. The corners' chords lie inside
     // their circle by cos(pi / (4 * segments)), which a radius clamped to half the smaller side brings to the centre.
     // A thinner rectangle shows no rounding and draws as a snapped Rect.
     const double pi = 3.14159265358979323846;
-    const double reach = radius > 0 ? std::cos(pi / (4 * rounded_corner_segments(radius))) : 1;
+    const double reach = out.radius > 0 ? std::cos(pi / (4 * rounded_corner_segments(out.radius))) : 1;
     if (smaller * reach < 2 * feather_half_width) {
-        add_snapped_box(mesh, a, b, width, fill, stroke);
+        out.snapped = true;
+        out.box = snapped_box(a, b);
+    }
+    return out;
+}
+
+void add_rounded_rect(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, Paint fill, Paint stroke,
+        double stroke_dp) {
+    const auto shape = rounded_pixels(space, item);
+    const double width = stroke ? stroke_dp * space.ratio : 0;
+    if (shape.snapped) {
+        add_snapped_box(mesh, shape.a, shape.b, width, fill, stroke);
         return;
     }
+    const auto& box = shape.box;
     // Corners within reach of the tile keep their radius after the clamp.
-    const double pad = 3 * std::min(radius, 1e6) + std::min(width, 1e6) + 4;
-    const auto rect = Rml::Rectanglef::FromCorners({near_tile(left, pad), near_tile(top, pad)},
-        {near_tile(right, pad), near_tile(bottom, pad)});
+    const double pad = 3 * std::min(shape.radius, 1e6) + std::min(width, 1e6) + 4;
+    const auto rect = Rml::Rectanglef::FromCorners({near_tile(box.left, pad), near_tile(box.top, pad)},
+        {near_tile(box.right, pad), near_tile(box.bottom, pad)});
     if (!(rect.Width() > 0) || !(rect.Height() > 0)) return;
-    const float r = std::min({static_cast<float>(radius), rect.Width() / 2, rect.Height() / 2});
+    const float r = std::min({static_cast<float>(shape.radius), rect.Width() / 2, rect.Height() / 2});
     const auto outline = rounded_rect_outline(rect, r);
     if (fill) add_feathered_fill(mesh, outline, *fill);
     if (!stroke || !(width > 0)) return;
@@ -207,25 +225,50 @@ void add_rounded_rect(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem&
         static_cast<float>(width), *stroke, true);
 }
 
+// A Marker's diamond in tile pixels, or, under the feather's size, a snapped square of one pixel. The diamond's
+// inradius is half its width over the square root of 2, and a square of side twice the inradius has the diamond's
+// area; under the feather's half width that square is under a pixel, the area of a diamond at the threshold.
+struct MarkerPixels {
+    CanvasPoint centre;
+    double half = 0, inradius = 0;
+    // Whether the marker draws at all.
+    bool drawn = false;
+    bool snapped = false;
+    PixelBox box;
+};
+
+MarkerPixels marker_pixels(const TileSpace& space, const CanvasItem& item) {
+    MarkerPixels out;
+    out.centre = space.px(item.points[0]);
+    out.half = std::min(item.size_dp * space.ratio / 2, 1e6);
+    if (!finite(out.centre) || !(out.half > 0)) return out;
+    out.drawn = true;
+    out.inradius = out.half / std::sqrt(2.0);
+    if (out.inradius < feather_half_width) {
+        out.snapped = true;
+        out.box = snapped_box({out.centre.x - out.inradius, out.centre.y - out.inradius},
+            {out.centre.x + out.inradius, out.centre.y + out.inradius});
+    }
+    return out;
+}
+
 void add_marker(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, Paint fill, Paint stroke,
         double stroke_dp) {
-    const auto centre = space.px(item.points[0]);
-    const double half = std::min(item.size_dp * space.ratio / 2, 1e6), width = stroke_dp * space.ratio;
-    if (!finite(centre) || !(half > 0)) return;
-    // The diamond's inradius is half its width over the square root of 2, and a square of side twice the inradius has
-    // the diamond's area. Under the feather's half width that square is under a pixel, so the marker draws as a
-    // snapped square of one pixel, the area of a diamond at the threshold.
-    const double inradius = half / std::sqrt(2.0);
-    if (inradius < feather_half_width) {
-        add_snapped_box(mesh, {centre.x - inradius, centre.y - inradius}, {centre.x + inradius, centre.y + inradius},
-            width, fill, stroke);
+    const auto marker = marker_pixels(space, item);
+    const double width = stroke_dp * space.ratio;
+    if (!marker.drawn) return;
+    const auto& centre = marker.centre;
+    if (marker.snapped) {
+        add_snapped_box(mesh, {centre.x - marker.inradius, centre.y - marker.inradius},
+            {centre.x + marker.inradius, centre.y + marker.inradius}, width, fill, stroke);
         return;
     }
+    const double half = marker.half;
     const float x = near_tile(centre.x, half + 4), y = near_tile(centre.y, half + 4), h = static_cast<float>(half);
     const std::vector<Vec> diamond{{x, y - h}, {x + h, y}, {x, y + h}, {x - h, y}};
     if (fill) add_feathered_fill(mesh, diamond, *fill);
     if (!stroke || !(width > 0)) return;
-    if (width / 2 >= inradius) add_feathered_fill(mesh, diamond, *stroke);
+    if (width / 2 >= marker.inradius) add_feathered_fill(mesh, diamond, *stroke);
     else add_feathered_polyline(mesh, offset_outline(diamond, static_cast<float>(-width / 2)),
         static_cast<float>(width), *stroke, true);
 }
@@ -245,7 +288,8 @@ bool add_text(CanvasText& text, Rml::RenderManager& manager, const TileSpace& sp
     double em = std::clamp(static_cast<double>(item.size_dp) * space.ratio, static_cast<double>(canvas_min_text_px),
         static_cast<double>(canvas_max_text_px));
     if (text.full()) em = std::max(em, static_cast<double>(text.largest_px()));
-    const double reach_x = em / 4 + fixed_extent_px, reach_y = em + fixed_extent_px, middle = (top + bottom) / 2;
+    const double reach_x = em / 4 + canvas_fixed_extent_px, reach_y = em + canvas_fixed_extent_px;
+    const double middle = (top + bottom) / 2;
     if (left > canvas_tile_px + reach_x || right < -reach_x || middle > canvas_tile_px + reach_y || middle < -reach_y)
         return true;
     const auto* size = text.size(item.size_dp, static_cast<float>(space.ratio), stats);
@@ -259,16 +303,131 @@ bool add_text(CanvasText& text, Rml::RenderManager& manager, const TileSpace& sp
     return true;
 }
 
-void add_line(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, Paint stroke) {
-    const double width = item.style.stroke_dp * space.ratio;
-    if (!stroke || !(width > 0)) return;
+// A line's points in tile pixels, a curve flattened as drawn.
+std::vector<CanvasPoint> line_pixels(const TileSpace& space, const CanvasItem& item) {
     std::vector<CanvasPoint> points{space.px(item.points[0])};
     if (item.shape == CanvasShape::Bezier)
         flatten_bezier(points[0], space.px(item.points[1]), space.px(item.points[2]), space.px(item.points[3]), points);
     else for (std::size_t k = 1; k < item.points.size(); ++k) points.push_back(space.px(item.points[k]));
-    add_clipped_polyline(mesh, points, std::min(width, 1e6), *stroke);
+    return points;
 }
 
+void add_line(Rml::Mesh& mesh, const TileSpace& space, const CanvasItem& item, Paint stroke) {
+    const double width = item.style.stroke_dp * space.ratio;
+    if (!stroke || !(width > 0)) return;
+    add_clipped_polyline(mesh, line_pixels(space, item), std::min(width, 1e6), *stroke);
+}
+
+bool inside(const PixelBox& box, CanvasPoint q) {
+    return q.x >= box.left && q.x < box.right && q.y >= box.top && q.y < box.bottom;
+}
+
+double box_distance(const PixelBox& box, CanvasPoint q) {
+    const double dx = std::max({box.left - q.x, 0.0, q.x - box.right});
+    const double dy = std::max({box.top - q.y, 0.0, q.y - box.bottom});
+    return std::hypot(dx, dy);
+}
+
+double segment_distance(CanvasPoint q, CanvasPoint a, CanvasPoint b) {
+    const double dx = b.x - a.x, dy = b.y - a.y, length = dx * dx + dy * dy;
+    const double t = length > 0 ? std::clamp(((q.x - a.x) * dx + (q.y - a.y) * dy) / length, 0.0, 1.0) : 0;
+    return std::hypot(q.x - (a.x + dx * t), q.y - (a.y + dy * t));
+}
+
+}
+
+std::optional<CanvasPlacement> canvas_placement(Rml::Element& element, const CanvasView& view) {
+    auto* context = element.GetContext();
+    if (!context) return {};
+    const auto size = element.GetBox().GetSize(Rml::BoxArea::Content);
+    if (!(size.x > 0) || !(size.y > 0)) return {};
+    CanvasPlacement out;
+    out.ratio = context->GetDensityIndependentPixelRatio();
+    out.sx = view.scale_x * out.ratio;
+    out.sy = view.scale_y * out.ratio;
+    const double left = view.origin.x * out.sx, top = view.origin.y * out.sy;
+    const double margin = canvas_cull_margin * out.ratio;
+    if (!(std::abs(left) + size.x + margin < max_device_px) || !(std::abs(top) + size.y + margin < max_device_px))
+        return {};
+    // The element's own clip, which holds its ancestors' clips, narrowed to the content box, where view coordinates
+    // start. It is the scissor RmlUi sets for the element when it draws.
+    out.offset = element.GetAbsoluteOffset(Rml::BoxArea::Content);
+    out.clip = Rml::Rectanglei::FromCorners(
+        {static_cast<int>(std::round(out.offset.x)), static_cast<int>(std::round(out.offset.y))},
+        {static_cast<int>(std::round(out.offset.x + size.x)), static_cast<int>(std::round(out.offset.y + size.y))});
+    Rml::Rectanglei ancestors;
+    if (Rml::ElementUtilities::GetClippingRegion(&element, ancestors, nullptr, true))
+        out.clip = out.clip.Intersect(ancestors);
+    // Every tile moves by the same whole-pixel translation, rounded once, so neighbouring tiles meet exactly.
+    out.base_x = std::round(out.offset.x - left);
+    out.base_y = std::round(out.offset.y - top);
+    return out;
+}
+
+TileSpace tile_at(const CanvasPlacement& placement, CanvasPoint scene) {
+    const double i = std::floor(scene.x / canvas_tile_px), j = std::floor(scene.y / canvas_tile_px);
+    return {placement.sx, placement.sy, i * canvas_tile_px, j * canvas_tile_px, placement.ratio};
+}
+
+bool hits_item(const TileSpace& space, const CanvasItem& item, CanvasPoint q, double slop_px) {
+    switch (item.shape) {
+    case CanvasShape::Rect:
+    case CanvasShape::Text: return inside(snapped_box(space.px(item.points[0]), space.px(item.points[1])), q);
+    case CanvasShape::RoundedRect: {
+        const auto shape = rounded_pixels(space, item);
+        const auto& box = shape.box;
+        if (!inside(box, q)) return false;
+        if (shape.snapped || !(shape.radius > 0)) return true;
+        const double r = shape.radius;
+        const double cx = std::max(box.left + r, std::min(q.x, box.right - r));
+        const double cy = std::max(box.top + r, std::min(q.y, box.bottom - r));
+        return std::hypot(q.x - cx, q.y - cy) <= r;
+    }
+    case CanvasShape::Marker: {
+        const auto marker = marker_pixels(space, item);
+        const auto& c = marker.centre;
+        if (!marker.drawn) return std::hypot(q.x - c.x, q.y - c.y) <= slop_px;
+        if (marker.snapped) return inside(marker.box, q) || box_distance(marker.box, q) <= slop_px;
+        const double dx = std::abs(q.x - c.x), dy = std::abs(q.y - c.y), h = marker.half;
+        // Outside the diamond the nearest point lies on the edge of the point's quadrant.
+        return dx + dy <= h || segment_distance({dx, dy}, {h, 0}, {0, h}) <= slop_px;
+    }
+    case CanvasShape::Polyline:
+    case CanvasShape::Bezier: {
+        const auto points = line_pixels(space, item);
+        const double reach = item.style.stroke_dp * space.ratio / 2 + slop_px;
+        for (std::size_t k = 0; k + 1 < points.size(); ++k)
+            if (segment_distance(q, points[k], points[k + 1]) <= reach) return true;
+        return false;
+    }
+    }
+    return false;
+}
+
+PixelBox item_pixel_box(const TileSpace& space, const CanvasItem& item) {
+    switch (item.shape) {
+    case CanvasShape::Rect:
+    case CanvasShape::Text: return snapped_box(space.px(item.points[0]), space.px(item.points[1]));
+    case CanvasShape::RoundedRect: return rounded_pixels(space, item).box;
+    case CanvasShape::Marker: {
+        const auto marker = marker_pixels(space, item);
+        if (marker.snapped) return marker.box;
+        const auto& c = marker.centre;
+        const double h = marker.drawn ? marker.half : 0;
+        return {c.x - h, c.y - h, c.x + h, c.y + h};
+    }
+    case CanvasShape::Polyline:
+    case CanvasShape::Bezier: {
+        constexpr double inf = std::numeric_limits<double>::infinity();
+        const double half = item.style.stroke_dp * space.ratio / 2;
+        PixelBox box{inf, inf, -inf, -inf};
+        for (const auto& p : line_pixels(space, item))
+            box = {std::min(box.left, p.x - half), std::min(box.top, p.y - half), std::max(box.right, p.x + half),
+                std::max(box.bottom, p.y + half)};
+        return box;
+    }
+    }
+    return {};
 }
 
 void LayerIndex::build(const std::vector<CanvasItem>& items) {
@@ -311,6 +470,7 @@ void LayerIndex::query(const ContentRect& r, std::vector<std::size_t>& out) cons
     const auto visit = [&](std::uint32_t k) {
         if (stamps[k] == stamp) return;
         stamps[k] = stamp;
+        ++canvas_index_visits;
         if (meets(bounds[k], r)) out.push_back(k);
     };
     const int c0 = cell(r.left, extent.left, extent.right, g), c1 = cell(r.right, extent.left, extent.right, g);
@@ -379,13 +539,13 @@ void CanvasScene::set_selection(std::vector<std::string> ids) {
 }
 
 double CanvasScene::grow_px(const SceneLayer& layer) const {
-    if (!layer.text) return layer.extent_dp * ratio_ + fixed_extent_px;
+    if (!layer.text) return layer.extent_dp * ratio_ + canvas_fixed_extent_px;
     // Glyphs centred on a rectangle shorter than their line, and ink past an advance, stay within one font size: the
     // size the item asks for, clamped as drawn, or once the sizes are full any kept size it may fall back to.
     double em = std::clamp(layer.text_dp * ratio_, static_cast<double>(canvas_min_text_px),
         static_cast<double>(canvas_max_text_px));
     if (text_.full()) em = std::max(em, static_cast<double>(text_.largest_px()));
-    return std::max(layer.extent_dp * ratio_, em) + fixed_extent_px;
+    return std::max(layer.extent_dp * ratio_, em) + canvas_fixed_extent_px;
 }
 
 void CanvasScene::drop_item_tiles(SceneLayer& layer, std::size_t position) {
@@ -559,24 +719,15 @@ void CanvasScene::render(Rml::Element& element, const CanvasView& view, CanvasSt
     }
     fonts_changed_ = false;
     stats.text_sizes = text_.sizes();
-    const auto size = element.GetBox().GetSize(Rml::BoxArea::Content);
-    if (layers_.empty() || !(size.x > 0) || !(size.y > 0)) return;
-    const double sx = view.scale_x * ratio, sy = view.scale_y * ratio, tile = canvas_tile_px;
-    const double left = view.origin.x * sx, top = view.origin.y * sy, margin = canvas_cull_margin * ratio;
-    if (!(std::abs(left) + size.x + margin < max_device_px) || !(std::abs(top) + size.y + margin < max_device_px))
-        return;
-    // The element's own clip, which holds its ancestors' clips, narrowed to the content box, where view coordinates
-    // start. Only tiles meeting it, grown by the margin, are visible.
-    const auto offset = element.GetAbsoluteOffset(Rml::BoxArea::Content);
+    if (layers_.empty()) return;
+    const auto placement = canvas_placement(element, view);
+    if (!placement) return;
+    // Only tiles meeting the clip, grown by the margin, are visible. A tile at (i, j) draws at base + (i, j) * tile.
     const auto canvas_clip = manager.GetScissorRegion();
-    auto clip = Rml::Rectanglei::FromCorners(
-        {static_cast<int>(std::round(offset.x)), static_cast<int>(std::round(offset.y))},
-        {static_cast<int>(std::round(offset.x + size.x)), static_cast<int>(std::round(offset.y + size.y))});
-    if (canvas_clip.Valid()) clip = clip.Intersect(canvas_clip);
+    const auto& clip = placement->clip;
     if (clip.Width() <= 0 || clip.Height() <= 0) return;
-    // Every tile moves by the same whole-pixel translation, rounded once, so neighbouring tiles meet exactly. A tile
-    // at (i, j) draws at base + (i, j) * tile.
-    const double base_x = std::round(offset.x - left), base_y = std::round(offset.y - top);
+    const double base_x = placement->base_x, base_y = placement->base_y, tile = canvas_tile_px;
+    const double margin = canvas_cull_margin * ratio;
     const auto first = [tile](double at) { return static_cast<std::int64_t>(std::floor(at / tile)); };
     const auto i0 = first(clip.Left() - base_x - margin), i1 = first(clip.Right() - base_x + margin);
     const auto j0 = first(clip.Top() - base_y - margin), j1 = first(clip.Bottom() - base_y + margin);

@@ -6,21 +6,39 @@
 
 namespace rmlui_visual {
 
+namespace {
+
+// dragstart starts no Drag by itself, since it comes at the press point, but it is a move like drag.
+constexpr const char* listened_events[] = {"mousedown", "mouseup", "dragstart", "drag", "dragend", "mousescroll",
+    "keydown", "blur"};
+
+}
+
 CanvasElement::CanvasElement(const Rml::String& tag) : Rml::Element(tag) {
     SetProperty("display", "block");
     SetProperty("drag", "drag");
     SetProperty("tab-index", "auto");
+    // Widget containers are placed relative to the canvas and clipped by it, even while out of view with focus.
+    SetProperty("position", "relative");
+    SetProperty("overflow", "hidden");
+    for (const char* type : listened_events) AddEventListener(type, this);
 }
 
 CanvasElement::~CanvasElement() {
-    if (!owner_) return;
-    owner_->scene.drop_tiles();
-    owner_->element = nullptr;
+    for (const char* type : listened_events) RemoveEventListener(type, this);
+    if (owner_) owner_->detach();
 }
 
 void CanvasElement::set_owner(Canvas::Impl* owner) { owner_ = owner; }
 
-void CanvasElement::ProcessEvent(Rml::Event&) {}
+void CanvasElement::ProcessEvent(Rml::Event& event) {
+    if (owner_) owner_->process(event);
+}
+
+void CanvasElement::OnUpdate() {
+    Rml::Element::OnUpdate();
+    if (owner_) owner_->update_widgets();
+}
 
 void CanvasElement::OnPropertyChange(const Rml::PropertyIdSet& changed) {
     Rml::Element::OnPropertyChange(changed);
@@ -41,6 +59,12 @@ void CanvasElement::OnStyleSheetChange() {
 void CanvasElement::OnChildAdd(Rml::Element* child) {
     Rml::Element::OnChildAdd(child);
     if (owner_ && child == this) owner_->scene.styles_changed();
+}
+
+// RmlUi tells the removed element itself too; it then cancels its own drag of the element.
+void CanvasElement::OnChildRemove(Rml::Element* child) {
+    Rml::Element::OnChildRemove(child);
+    if (owner_ && child == this) owner_->cancel_press();
 }
 
 void CanvasElement::OnRender() {

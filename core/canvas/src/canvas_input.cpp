@@ -1,0 +1,402 @@
+#include <rmlui_visual/canvas.hpp>
+
+#include "canvas_element.hpp"
+#include "canvas_scene.hpp"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/Input.h>
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace rmlui_visual {
+
+namespace {
+
+CanvasPoint pointer(const Rml::Event& event) {
+    return {event.GetParameter<float>("mouse_x", 0.f), event.GetParameter<float>("mouse_y", 0.f)};
+}
+
+bool held(const Rml::Event& event, const char* modifier) { return event.GetParameter<int>(modifier, 0) != 0; }
+
+CanvasKey canvas_key(int identifier) {
+    switch (identifier) {
+    case Rml::Input::KI_ESCAPE: return CanvasKey::Escape;
+    case Rml::Input::KI_DELETE: return CanvasKey::Delete;
+    case Rml::Input::KI_BACK: return CanvasKey::Backspace;
+    case Rml::Input::KI_RETURN:
+    case Rml::Input::KI_NUMPADENTER: return CanvasKey::Enter;
+    case Rml::Input::KI_SPACE: return CanvasKey::Space;
+    case Rml::Input::KI_LEFT: return CanvasKey::Left;
+    case Rml::Input::KI_RIGHT: return CanvasKey::Right;
+    case Rml::Input::KI_UP: return CanvasKey::Up;
+    case Rml::Input::KI_DOWN: return CanvasKey::Down;
+    case Rml::Input::KI_HOME: return CanvasKey::Home;
+    case Rml::Input::KI_END: return CanvasKey::End;
+    default: return CanvasKey::Other;
+    }
+}
+
+bool meets(const PixelBox& a, const PixelBox& b) {
+    return a.left <= b.right && b.left <= a.right && a.top <= b.bottom && b.top <= a.bottom;
+}
+
+}
+
+std::vector<const SceneLayer*> CanvasScene::drawing_order() const {
+    std::vector<const SceneLayer*> order;
+    for (const auto& [name, layer] : layers_) order.push_back(&layer);
+    std::stable_sort(order.begin(), order.end(), [](const SceneLayer* a, const SceneLayer* b) {
+        return a->order < b->order;
+    });
+    return order;
+}
+
+const CanvasItem* CanvasScene::find(std::string_view id) const {
+    for (const auto& [name, layer] : layers_) {
+        const auto found = layer.positions.find(id);
+        if (found != layer.positions.end()) return &(*layer.items)[found->second];
+    }
+    return nullptr;
+}
+
+const ContentRect* CanvasScene::content_bounds(std::string_view id) const {
+    for (const auto& [name, layer] : layers_) {
+        const auto found = layer.positions.find(id);
+        if (found != layer.positions.end()) return &layer.index.bounds[found->second];
+    }
+    return nullptr;
+}
+
+// Each layer's query reaches as far past the point as its items draw past their points, plus the slop, so only the
+// items near the point are tested; the topmost layer and the last item win.
+const CanvasItem* CanvasScene::hit(const CanvasPlacement& placement, CanvasPoint framebuffer) const {
+    if (!placement.visible(framebuffer)) return nullptr;
+    const CanvasPoint scene{framebuffer.x - placement.base_x, framebuffer.y - placement.base_y};
+    const auto space = tile_at(placement, scene);
+    const CanvasPoint q{scene.x - space.ox, scene.y - space.oy};
+    const double slop = canvas_hit_slop * placement.ratio;
+    std::vector<std::size_t> found;
+    const auto order = drawing_order();
+    for (auto layer = order.rbegin(); layer != order.rend(); ++layer) {
+        const double grow = (*layer)->extent_dp * placement.ratio + slop + canvas_fixed_extent_px;
+        (*layer)->index.query({(scene.x - grow) / placement.sx, (scene.y - grow) / placement.sy,
+            (scene.x + grow) / placement.sx, (scene.y + grow) / placement.sy}, found);
+        const auto& items = *(*layer)->items;
+        for (auto k = found.size(); k-- > 0;) {
+            const auto& item = items[found[k]];
+            if (item.hit_testable && hits_item(space, item, q, slop)) return &item;
+        }
+    }
+    return nullptr;
+}
+
+std::vector<std::string> CanvasScene::hit_rect(const CanvasPlacement& placement, const PixelBox& framebuffer) const {
+    const auto& clip = placement.clip;
+    const PixelBox rect{std::max(framebuffer.left, static_cast<double>(clip.Left())),
+        std::max(framebuffer.top, static_cast<double>(clip.Top())),
+        std::min(framebuffer.right, static_cast<double>(clip.Right())),
+        std::min(framebuffer.bottom, static_cast<double>(clip.Bottom()))};
+    if (!(rect.left < rect.right) || !(rect.top < rect.bottom)) return {};
+    std::vector<std::string> out;
+    std::vector<std::size_t> found;
+    for (const auto* layer : drawing_order()) {
+        const double grow = layer->extent_dp * placement.ratio + canvas_fixed_extent_px;
+        layer->index.query({(rect.left - placement.base_x - grow) / placement.sx,
+            (rect.top - placement.base_y - grow) / placement.sy, (rect.right - placement.base_x + grow) / placement.sx,
+            (rect.bottom - placement.base_y + grow) / placement.sy}, found);
+        for (const auto k : found) {
+            const auto& item = (*layer->items)[k];
+            if (item.hit_testable && meets(item_box(placement, item), rect)) out.push_back(item.id);
+        }
+    }
+    return out;
+}
+
+// The item's pixels in the tile of its first point, which draws them.
+PixelBox CanvasScene::item_box(const CanvasPlacement& placement, const CanvasItem& item) const {
+    const auto& first = item.points[0];
+    const auto space = tile_at(placement, {first.x * placement.sx, first.y * placement.sy});
+    const auto box = item_pixel_box(space, item);
+    const double x = space.ox + placement.base_x, y = space.oy + placement.base_y;
+    return {box.left + x, box.top + y, box.right + x, box.bottom + y};
+}
+
+std::optional<std::string> CanvasScene::neighbour(std::string_view from, CanvasKey direction) const {
+    struct Entry {
+        const ContentRect* bounds;
+        const std::string* id;
+    };
+    std::vector<Entry> entries;
+    for (const auto* layer : drawing_order())
+        for (std::size_t k = 0; k < layer->items->size(); ++k) {
+            const auto& item = (*layer->items)[k];
+            if (!item.accessible_name.empty()) entries.push_back({&layer->index.bounds[k], &item.id});
+        }
+    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+        return std::pair(a.bounds->top, a.bounds->left) < std::pair(b.bounds->top, b.bounds->left);
+    });
+    const auto at = std::find_if(entries.begin(), entries.end(), [&](const Entry& entry) { return *entry.id == from; });
+    if (at == entries.end()) return {};
+    const auto index = static_cast<std::size_t>(at - entries.begin());
+    const auto pick = [&](std::size_t k) -> std::optional<std::string> {
+        if (k == index) return {};
+        return *entries[k].id;
+    };
+    // Left and Right stay in the row: the items whose vertical extent meets this one's, edges included.
+    const auto same_row = [&](std::size_t k) {
+        return entries[k].bounds->top <= at->bounds->bottom && at->bounds->top <= entries[k].bounds->bottom;
+    };
+    switch (direction) {
+    case CanvasKey::Left:
+        for (auto k = index; k-- > 0;)
+            if (same_row(k)) return pick(k);
+        return {};
+    case CanvasKey::Right:
+        for (auto k = index + 1; k < entries.size(); ++k)
+            if (same_row(k)) return pick(k);
+        return {};
+    case CanvasKey::Home: return pick(0);
+    case CanvasKey::End: return pick(entries.size() - 1);
+    case CanvasKey::Up:
+    case CanvasKey::Down: {
+        const auto centre = [](const ContentRect& r) {
+            return CanvasPoint{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+        };
+        const auto origin = centre(*at->bounds);
+        std::optional<std::size_t> best;
+        std::pair<double, double> nearest;
+        for (std::size_t k = 0; k < entries.size(); ++k) {
+            const auto c = centre(*entries[k].bounds);
+            if (direction == CanvasKey::Up ? !(c.y < origin.y) : !(c.y > origin.y)) continue;
+            const std::pair<double, double> distance{std::abs(c.y - origin.y), std::abs(c.x - origin.x)};
+            if (best && !(distance < nearest)) continue;
+            best = k;
+            nearest = distance;
+        }
+        if (!best) return {};
+        return pick(*best);
+    }
+    default: return {};
+    }
+}
+
+std::optional<CanvasPlacement> Canvas::Impl::placement() const {
+    if (!element || !element->IsVisible(true)) return {};
+    return canvas_placement(*element, view);
+}
+
+CanvasPoint Canvas::Impl::view_point(CanvasPoint framebuffer) const {
+    const auto* context = element->GetContext();
+    const double ratio = context ? context->GetDensityIndependentPixelRatio() : 1;
+    const auto offset = element->GetAbsoluteOffset(Rml::BoxArea::Content);
+    return {(framebuffer.x - offset.x) / ratio, (framebuffer.y - offset.y) / ratio};
+}
+
+double Canvas::Impl::slop_px() const {
+    const auto* context = element->GetContext();
+    return canvas_drag_slop * (context ? context->GetDensityIndependentPixelRatio() : 1);
+}
+
+CanvasEvent Canvas::Impl::pointer_event(CanvasEventType type, CanvasPoint point, const Rml::Event& event) const {
+    CanvasEvent out;
+    out.type = type;
+    out.view = point;
+    out.content = view.to_content(point);
+    out.shift = held(event, "shift_key");
+    out.ctrl = held(event, "ctrl_key");
+    out.alt = held(event, "alt_key");
+    return out;
+}
+
+// RmlUi sends mousedown to the topmost element under the pointer, so a press on a widget or on another element over
+// the canvas has another target and never gets here.
+void Canvas::Impl::begin_press(Rml::Event& event) {
+    const int button = event.GetParameter<int>("button", 0);
+    if (press.active && press.button == 0 && button != 0) return;
+    const auto at = placement();
+    const auto framebuffer = pointer(event);
+    if (!at || !at->visible(framebuffer)) return;
+    // A press still in progress lost its release, which went to another element.
+    cancel_press();
+    const auto* item = scene.hit(*at, framebuffer);
+    press.active = true;
+    press.button = button;
+    press.item = item ? item->id : std::string();
+    press.start = press.last = at->view(framebuffer);
+    press.start_px = framebuffer;
+    auto down = pointer_event(CanvasEventType::Down, press.start, event);
+    down.item = press.item;
+    down.button = button;
+    events.push_back(std::move(down));
+}
+
+// RmlUi sends drag events to the element the primary press started on, wherever the pointer is, until the release.
+void Canvas::Impl::move(Rml::Event& event) {
+    if (!element->IsVisible(true)) return cancel_press();
+    const auto framebuffer = pointer(event);
+    press.last = view_point(framebuffer);
+    if (!press.dragging) {
+        if (!(std::hypot(framebuffer.x - press.start_px.x, framebuffer.y - press.start_px.y) > slop_px())) return;
+        press.dragging = true;
+    }
+    auto drag = pointer_event(CanvasEventType::Drag, press.last, event);
+    drag.item = press.item;
+    drag.start = press.start;
+    events.push_back(std::move(drag));
+}
+
+void Canvas::Impl::release(Rml::Event& event) {
+    if (!element->IsVisible(true)) return cancel_press();
+    const auto framebuffer = pointer(event);
+    auto up = pointer_event(CanvasEventType::Up, view_point(framebuffer), event);
+    up.item = std::move(press.item);
+    up.button = press.button;
+    up.start = press.start;
+    const bool click = !press.dragging &&
+        !(std::hypot(framebuffer.x - press.start_px.x, framebuffer.y - press.start_px.y) > slop_px());
+    press = {};
+    events.push_back(up);
+    if (!click) return;
+    up.type = CanvasEventType::Click;
+    events.push_back(std::move(up));
+}
+
+void Canvas::Impl::cancel_press() {
+    if (!press.active) return;
+    CanvasEvent up;
+    up.type = CanvasEventType::Up;
+    up.view = press.last;
+    up.content = view.to_content(press.last);
+    up.start = press.start;
+    up.item = std::move(press.item);
+    up.button = press.button;
+    press = {};
+    if (element) events.push_back(std::move(up));
+}
+
+// The canvas never scrolls: RmlUi scrolls the closest scrollable container only while the event propagates, and it
+// asks the same way before a middle press starts autoscrolling.
+void Canvas::Impl::wheel(Rml::Event& event) {
+    event.StopPropagation();
+    if (event.GetParameter<bool>("autoscroll", false)) return;
+    const auto at = placement();
+    const auto framebuffer = pointer(event);
+    if (!at || !at->visible(framebuffer)) return;
+    auto wheel = pointer_event(CanvasEventType::Wheel, at->view(framebuffer), event);
+    wheel.wheel_x = event.GetParameter<float>("wheel_delta_x", 0.f);
+    wheel.wheel_y = event.GetParameter<float>("wheel_delta_y", 0.f);
+    events.push_back(std::move(wheel));
+}
+
+const CanvasItem* Canvas::Impl::focused_target() const {
+    const auto* item = scene.find(focused);
+    return item && !item->accessible_name.empty() ? item : nullptr;
+}
+
+void Canvas::Impl::key(Rml::Event& event) {
+    const auto* item = focused_target();
+    CanvasEvent out;
+    out.key = canvas_key(event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN));
+    out.type = out.key == CanvasKey::Enter && item ? CanvasEventType::Activate : CanvasEventType::Key;
+    out.shift = held(event, "shift_key");
+    out.ctrl = held(event, "ctrl_key");
+    out.alt = held(event, "alt_key");
+    if (item) {
+        const auto& bounds = *scene.content_bounds(item->id);
+        out.content = {(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2};
+        out.view = view.to_view(out.content);
+        out.item = item->id;
+    }
+    events.push_back(std::move(out));
+}
+
+void Canvas::Impl::process(Rml::Event& event) {
+    if (!element) return;
+    // A widget's own events bubble through the canvas and stay the widget's, except that a release anywhere ends the
+    // canvas's press.
+    const bool own = event.GetTargetElement() == element;
+    switch (event.GetId()) {
+    case Rml::EventId::Mousedown:
+        if (own) begin_press(event);
+        break;
+    case Rml::EventId::Mouseup:
+        if (press.active && event.GetParameter<int>("button", -1) == press.button) release(event);
+        break;
+    case Rml::EventId::Dragstart:
+    case Rml::EventId::Drag:
+        if (press.active && press.button == 0) move(event);
+        break;
+    // RmlUi sends the mouseup to the element under the pointer and then the drag's end to the canvas, so a release
+    // outside the canvas ends the press here.
+    case Rml::EventId::Dragend:
+        if (press.active && press.button == 0) release(event);
+        break;
+    case Rml::EventId::Mousescroll:
+        if (own) wheel(event);
+        break;
+    case Rml::EventId::Keydown:
+        if (own) key(event);
+        break;
+    case Rml::EventId::Blur:
+        if (own) cancel_press();
+        break;
+    default: break;
+    }
+}
+
+std::optional<std::string> Canvas::hit(CanvasPoint view) const {
+    const auto at = impl_->placement();
+    if (!at) return {};
+    const auto* item = impl_->scene.hit(*at, at->framebuffer(view));
+    if (!item) return {};
+    return item->id;
+}
+
+std::vector<std::string> Canvas::hit_rect(Rect view) const {
+    const auto at = impl_->placement();
+    if (!at) return {};
+    const auto a = at->framebuffer({view.x, view.y}), b = at->framebuffer({view.x + view.width, view.y + view.height});
+    return impl_->scene.hit_rect(*at, {std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x),
+        std::max(a.y, b.y)});
+}
+
+std::optional<Rect> Canvas::item_bounds(std::string_view id) const {
+    if (!impl_->element) return {};
+    const auto* item = impl_->scene.find(id);
+    const auto at = canvas_placement(*impl_->element, impl_->view);
+    if (!item || !at) return {};
+    const auto box = impl_->scene.item_box(*at, *item);
+    const auto a = at->view({box.left, box.top}), b = at->view({box.right, box.bottom});
+    return Rect{static_cast<float>(a.x), static_cast<float>(a.y), static_cast<float>(b.x - a.x),
+        static_cast<float>(b.y - a.y)};
+}
+
+std::vector<CanvasEvent> Canvas::take_events() {
+    if (!impl_->element) {
+        impl_->events.clear();
+        return {};
+    }
+    return std::exchange(impl_->events, {});
+}
+
+std::string_view Canvas::focused_item() const {
+    const auto* item = impl_->focused_target();
+    return item ? std::string_view(item->id) : std::string_view();
+}
+
+bool Canvas::focus_item(std::string_view id) {
+    const auto* item = impl_->scene.find(id);
+    if (!item || item->accessible_name.empty()) return false;
+    impl_->focused = std::string(id);
+    return true;
+}
+
+std::optional<std::string> Canvas::neighbour(std::string_view from, CanvasKey direction) const {
+    return impl_->scene.neighbour(from, direction);
+}
+
+}

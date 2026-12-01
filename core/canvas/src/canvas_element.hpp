@@ -7,22 +7,32 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/EventListener.h>
 
+#include <functional>
+#include <map>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
+
+namespace Rml { class Event; }
 
 namespace rmlui_visual {
 
 // The <rvis-canvas> element. It draws for the Canvas that owns it and clips its own drawing, because RmlUi clips an
-// element only by its overflowing ancestors.
+// element only by its overflowing ancestors. It listens to its own input events and removes the listeners before it
+// goes, so RmlUi never calls into a destroyed listener.
 class CanvasElement final : public Rml::Element, private Rml::EventListener {
     Canvas::Impl* owner_ = nullptr;
 
     void ProcessEvent(Rml::Event& event) override;
 
 protected:
+    void OnUpdate() override;
     void OnRender() override;
     void OnPropertyChange(const Rml::PropertyIdSet& changed) override;
     void OnStyleSheetChange() override;
     void OnChildAdd(Rml::Element* child) override;
+    void OnChildRemove(Rml::Element* child) override;
 
 public:
     explicit CanvasElement(const Rml::String& tag);
@@ -35,6 +45,19 @@ public:
 // Creates an <rvis-canvas> element for parent.
 Rml::ElementPtr create_canvas_element(Rml::Element& parent);
 
+// The press in progress, from its Down to its Up.
+struct CanvasPress {
+    bool active = false;
+    // Whether a Drag was reported, so the release is no Click.
+    bool dragging = false;
+    int button = 0;
+    std::string item;
+    // View points of the Down and of the latest pointer position.
+    CanvasPoint start, last;
+    // The Down in framebuffer pixels, for the slop.
+    CanvasPoint start_px;
+};
+
 // The canvas's state, shared by Canvas and its element.
 struct Canvas::Impl {
     std::string id;
@@ -43,8 +66,36 @@ struct Canvas::Impl {
     CanvasView view;
     CanvasStats stats;
     CanvasScene scene;
+    std::vector<CanvasEvent> events;
+    std::string focused;
+    CanvasPress press;
+    std::function<void(const CanvasItem&, Rml::Element&)> widget_builder;
+    // The widget containers by item ID.
+    std::map<std::string, Rml::ObserverPtr<Rml::Element>, std::less<>> widgets;
 
     void render();
+    // The element was destroyed: drop what belongs to it.
+    void detach();
+
+    // canvas_input.cpp
+    // None while the canvas is detached, hidden or without layout.
+    std::optional<CanvasPlacement> placement() const;
+    void process(Rml::Event& event);
+    // Ends the press in progress with Up and no Click.
+    void cancel_press();
+    const CanvasItem* focused_target() const;
+
+    // canvas_widgets.cpp
+    // Adds, removes and places the widget containers for this frame's view, before the context's layout.
+    void update_widgets();
+    CanvasPoint view_point(CanvasPoint framebuffer) const;
+    double slop_px() const;
+    CanvasEvent pointer_event(CanvasEventType type, CanvasPoint point, const Rml::Event& event) const;
+    void begin_press(Rml::Event& event);
+    void move(Rml::Event& event);
+    void release(Rml::Event& event);
+    void wheel(Rml::Event& event);
+    void key(Rml::Event& event);
 };
 
 }

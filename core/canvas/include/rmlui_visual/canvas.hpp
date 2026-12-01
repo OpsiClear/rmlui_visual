@@ -1,7 +1,11 @@
 #pragma once
 
+#include <rmlui_visual/accessibility.hpp>
+
 #include <cstddef>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,10 +50,10 @@ enum class CanvasShape { Rect, RoundedRect, Polyline, Bezier, Marker, Text };
 // color's alpha is kept, premultiplied. A variable the element does not have, or one RmlUi cannot resolve (such as
 // var() of an undefined variable, which RmlUi logs as an invalid substitution on each read), is read again only after
 // the document's style sheets or the canvas element's own properties change, so it logs once per sheet and draws
-// nothing meanwhile; a fix made with an inline property on an ancestor waits for one of those changes. The selected colors apply while the item is selected; empty keeps the plain
-// ones. When the theme gives contrastBorder a color, as only high contrast themes do, a filled Rect, RoundedRect or
-// Marker draws a 1 dp outline in it inside its edge; a selected one draws contrastActiveBorder instead when that has a
-// color.
+// nothing meanwhile; a fix made with an inline property on an ancestor waits for one of those changes. The selected
+// colors apply while the item is selected; empty keeps the plain ones. When the theme gives contrastBorder a color,
+// as only high contrast themes do, a filled Rect, RoundedRect or Marker draws a 1 dp outline in it inside its edge; a
+// selected one draws contrastActiveBorder instead when that has a color.
 struct CanvasStyle {
     std::string fill, stroke, selected_fill, selected_stroke;
     float stroke_dp = 1;
@@ -93,15 +97,41 @@ inline constexpr float canvas_tile_px = 512;
 // made that wanted a size past the bound and took the nearest. deferred_tiles counts visible tiles left undrawn because
 // a font atlas changed while the frame built them; the canvas then asks its context for another update.
 // colors_resolved counts the --vscode-* variables the frame read: every color ID in use and the two contrast borders.
+// widgets counts the widget containers on the canvas.
 struct CanvasStats {
     std::size_t visible_tiles = 0, tiles_built = 0, items_built = 0, vertices_built = 0, draws = 0;
     std::size_t strings_generated = 0, text_sizes = 0, text_size_fallbacks = 0, dropped_items = 0, widgets = 0;
     std::size_t deferred_tiles = 0, colors_resolved = 0;
 };
 
+inline constexpr float canvas_hit_slop = 3;   // dp, for markers, polylines and curves
+inline constexpr float canvas_drag_slop = 3;  // dp
+
+enum class CanvasEventType { Down, Drag, Up, Click, Wheel, Key, Focus, Activate };
+enum class CanvasKey { Other, Escape, Delete, Backspace, Enter, Space, Left, Right, Up, Down, Home, End };
+
+// What the canvas saw, queued until take_events(). Points are computed with the view as it was when RmlUi dispatched
+// the event. An event keeps the item ID it captured, even when the host replaces or removes that item before taking
+// the event, so the host checks the ID against its own data when it acts on it.
+struct CanvasEvent {
+    CanvasEventType type = CanvasEventType::Down;
+    // The pointer; for Key, Focus and Activate the focused item's centre, or 0 without a focused item.
+    CanvasPoint view, content;
+    // Drag, Up and Click: the view point of the Down.
+    CanvasPoint start;
+    // Down: the topmost item under the pointer; Drag, Up and Click repeat it; Key, Focus, Activate: the focused item.
+    std::string item;
+    int button = 0;
+    // Wheel: RmlUi's wheel deltas in lines, positive y scrolling down.
+    double wheel_x = 0, wheel_y = 0;
+    CanvasKey key = CanvasKey::Other;
+    bool shift = false, ctrl = false, alt = false;
+};
+
 // The canvas draws its tiles under scissors in framebuffer pixels, so a CSS transform on the canvas or an ancestor is
 // not supported, and CSS opacity on the canvas or an ancestor does not apply to its drawing. visibility and display
-// hide it as usual.
+// hide it as usual. The element is position: relative and overflow: hidden, so widget containers are placed in it and
+// clipped by it.
 class Canvas {
     struct Impl;
     std::unique_ptr<Impl> impl_;
@@ -136,6 +166,46 @@ public:
     void set_selection(std::vector<std::string> ids);
     // The last rendered frame.
     const CanvasStats& stats() const;
+
+    // Hit testing uses the geometry the canvas draws with the current view and layout: a point hits an item where the
+    // item's pixels are, with Rect and Text rectangles snapped to whole device pixels as drawn and marker sizes fixed
+    // in dp. Points outside the canvas's visible content box (its content box clipped by its ancestors) hit nothing,
+    // as does a hidden or detached canvas. Fill and stroke colors do not matter; hit_testable does.
+    // The topmost hit-testable item, by layer order then item order: inside a Rect, RoundedRect or Text rectangle,
+    // or within canvas_hit_slop of a marker's diamond or a polyline or curve.
+    std::optional<std::string> hit(CanvasPoint view) const;
+    // Every hit-testable item whose bounds meet the rectangle, clipped to the visible content box, in drawing order.
+    std::vector<std::string> hit_rect(Rect view) const;
+    // The item's bounds in view dp, slop excluded; none for an unknown ID or a canvas without layout.
+    std::optional<Rect> item_bounds(std::string_view id) const;
+    // Pointer and key input arrives through RmlUi, which targets the topmost element under the pointer, so a point
+    // covered by another element, a widget included, never reaches the canvas. A press of any button on the visible
+    // content box gives Down; the primary button's Drag follows once the pointer leaves canvas_drag_slop, and goes on
+    // outside the canvas until the release, which gives Up, and Click when no Drag came and the release is within the
+    // slop. Another button pressed during a primary press is ignored, and a press whose release RmlUi sent elsewhere
+    // ends with Up at the next press. A press ends with Up and no Click when the canvas loses keyboard focus, is hidden
+    // or leaves its parent. A wheel over the canvas gives Wheel and does not scroll anything; the canvas never changes
+    // its view. Keys reach the canvas while its element has keyboard focus: Enter on a focused item gives Activate,
+    // and every other key gives Key. A detached canvas drops what it queued and returns nothing.
+    std::vector<CanvasEvent> take_events();
+    // Empty when no item is focused or the focused item is gone.
+    std::string_view focused_item() const;
+    // Moves keyboard focus to an item with an accessible name; false for any other ID.
+    bool focus_item(std::string_view id);
+    // The accessible item next to `from` in a direction (Left, Right, Up, Down, Home, End); nothing at the ends or
+    // for another key. Accessible items are ordered by their points' bounds, top then left, in content space. Left
+    // and Right step through that order within the row, the items whose vertical extent meets that of `from`; Up and
+    // Down pick the nearest item whose centre is above or below, by vertical then horizontal distance; Home and End
+    // take the ends of the order.
+    std::optional<std::string> neighbour(std::string_view from, CanvasKey direction) const;
+    // Called when an item whose widget flag is set becomes visible: fill the container, a positioned child of the
+    // canvas kept over the item's bounds each frame. The canvas removes the container when the item leaves the
+    // visible area unless the container holds focus, and when the item goes. The visible area is the one tiles use,
+    // the visible content box grown by canvas_cull_margin. The container is a div with position: absolute and drag:
+    // block, whose border box the canvas puts on the item's pixels rounded to whole device pixels during the
+    // context's update, before its layout, so the host calls nothing per frame. A replaced item keeps its container and
+    // is not built again. The builder must not change the canvas's layers.
+    void set_widget_builder(std::function<void(const CanvasItem& item, Rml::Element& container)> builder);
 };
 
 }

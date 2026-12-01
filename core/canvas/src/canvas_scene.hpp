@@ -7,7 +7,9 @@
 
 #include <RmlUi/Core/Colour.h>
 #include <RmlUi/Core/Geometry.h>
+#include <RmlUi/Core/Rectangle.h>
 #include <RmlUi/Core/Texture.h>
+#include <RmlUi/Core/Vector2.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -31,6 +33,60 @@ namespace rmlui_visual {
 struct ContentRect {
     double left = 0, top = 0, right = 0, bottom = 0;
 };
+
+// What any item may draw past its extent_dp, in device pixels: the feather, a feathered miter, an end cap and a
+// snapped edge.
+inline constexpr double canvas_fixed_extent_px = 4;
+
+// Test hook: the items LayerIndex::query() examined, each once per query.
+inline std::size_t canvas_index_visits = 0;
+
+// Where the canvas's pixels are. A content point p is at scene pixel S(p) = (p.x * sx, p.y * sy), and scene pixel q at
+// framebuffer pixel q + base: every tile moves by that one whole-pixel translation.
+struct CanvasPlacement {
+    double ratio = 1, sx = 1, sy = 1, base_x = 0, base_y = 0;
+    // The content box's offset in framebuffer pixels.
+    Rml::Vector2f offset;
+    // The content box, rounded to whole pixels, clipped by the element's ancestors: where the canvas draws.
+    Rml::Rectanglei clip;
+
+    // View dp to framebuffer pixels and back.
+    CanvasPoint framebuffer(CanvasPoint view) const {
+        return {offset.x + view.x * ratio, offset.y + view.y * ratio};
+    }
+    CanvasPoint view(CanvasPoint framebuffer) const {
+        return {(framebuffer.x - offset.x) / ratio, (framebuffer.y - offset.y) / ratio};
+    }
+    bool visible(CanvasPoint framebuffer) const {
+        return framebuffer.x >= clip.Left() && framebuffer.x < clip.Right() && framebuffer.y >= clip.Top() &&
+            framebuffer.y < clip.Bottom();
+    }
+};
+
+// None while the element has no context or no content, or the view is too far out for whole pixels.
+std::optional<CanvasPlacement> canvas_placement(Rml::Element& element, const CanvasView& view);
+
+// Maps content to the pixels of one tile: S(p) minus the tile's origin, in doubles.
+struct TileSpace {
+    double sx = 1, sy = 1, ox = 0, oy = 0, ratio = 1;
+
+    CanvasPoint px(CanvasPoint p) const { return {p.x * sx - ox, p.y * sy - oy}; }
+};
+
+// The tile of the placement that holds a scene pixel.
+TileSpace tile_at(const CanvasPlacement& placement, CanvasPoint scene);
+
+// A rectangle in pixels. A point is inside when left <= x < right and top <= y < bottom, so a whole-pixel box holds
+// exactly the pixel columns and rows it covers.
+struct PixelBox {
+    double left = 0, top = 0, right = 0, bottom = 0;
+};
+
+// Hit testing with the drawing's own geometry, in the tile's pixels: whether the point q is on the item, or within
+// slop_px of a marker or a line.
+bool hits_item(const TileSpace& space, const CanvasItem& item, CanvasPoint q, double slop_px);
+// The pixels the item draws over, in the tile's pixels.
+PixelBox item_pixel_box(const TileSpace& space, const CanvasItem& item);
 
 // A uniform grid of g x g buckets over a layer's content bounds, g = std::clamp(int(std::sqrt(n / 4.0)), 1, 256).
 // Each item is in every bucket its bounds meet, except that an item meeting more than large_item_buckets buckets
@@ -137,6 +193,21 @@ public:
     void drop_tiles();
     // Draws the visible tiles of every layer, building those that are missing.
     void render(Rml::Element& element, const CanvasView& view, CanvasStats& stats, const std::string& canvas_id);
+
+    // The layers in drawing order: ascending order, then name.
+    std::vector<const SceneLayer*> drawing_order() const;
+    const CanvasItem* find(std::string_view id) const;
+    // The item's points' bounds in content coordinates.
+    const ContentRect* content_bounds(std::string_view id) const;
+    // The topmost hit-testable item at a framebuffer point inside the placement's clip, or null.
+    const CanvasItem* hit(const CanvasPlacement& placement, CanvasPoint framebuffer) const;
+    // The hit-testable items whose pixels meet a framebuffer rectangle, edges included, in drawing order.
+    std::vector<std::string> hit_rect(const CanvasPlacement& placement, const PixelBox& framebuffer) const;
+    // The item's pixels in the framebuffer.
+    PixelBox item_box(const CanvasPlacement& placement, const CanvasItem& item) const;
+    // The widget items whose content bounds meet the rectangle, in drawing order.
+    std::vector<const CanvasItem*> widget_items(const ContentRect& rect) const;
+    std::optional<std::string> neighbour(std::string_view from, CanvasKey direction) const;
 };
 
 }

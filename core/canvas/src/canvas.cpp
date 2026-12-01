@@ -48,7 +48,18 @@ void CanvasView::pan(double view_dx, double view_dy) {
 
 void Canvas::Impl::render() {
     stats = {};
-    if (element) scene.render(*element, view, stats, id);
+    if (!element) return;
+    scene.render(*element, view, stats, id);
+    for (const auto& [item, container] : widgets)
+        if (container) ++stats.widgets;
+}
+
+void Canvas::Impl::detach() {
+    scene.drop_tiles();
+    element = nullptr;
+    events.clear();
+    press = {};
+    widgets.clear();
 }
 
 Canvas::Canvas(Rml::Element& parent, std::string id) : impl_(std::make_unique<Impl>()) {

@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -219,6 +220,8 @@ void use_detached(Canvas& canvas) {
     check(refused(canvas, CanvasView{{1, 2}, 0, 4}) && same(canvas.view(), view),
         "a detached canvas accepted an invalid view");
     check(canvas.stats().draws == 0 && canvas.stats().visible_tiles == 0, "a detached canvas reported drawing");
+    check(!canvas.hit({1, 1}) && canvas.hit_rect({0, 0, 1000, 1000}).empty(), "a detached canvas hit an item");
+    check(canvas.take_events().empty(), "a detached canvas drained events");
 }
 
 void canvas_outlives_its_parent() {
@@ -1647,6 +1650,544 @@ void color_ids_dedupe_in_linear_steps() {
     check(canvas_color_id_steps == 4000, "ids() took more than one step per ID");
 }
 
+using Events = std::vector<CanvasEvent>;
+
+bool close(double a, double b) { return std::abs(a - b) < 1e-3; }
+
+bool same_point(CanvasPoint a, CanvasPoint b) { return a.x == b.x && a.y == b.y; }
+
+std::vector<CanvasEventType> types(const Events& events) {
+    std::vector<CanvasEventType> out;
+    for (const auto& event : events) out.push_back(event.type);
+    return out;
+}
+
+CanvasItem marker(std::string id, double x, double y, float size_dp, std::string fill = "charts.blue") {
+    auto item = shape(std::move(id), CanvasShape::Marker, {{x, y}}, std::move(fill));
+    item.size_dp = size_dp;
+    return item;
+}
+
+CanvasItem widget_item(std::string id, double x0, double y0, double x1, double y1) {
+    auto item = rect(std::move(id), x0, y0, x1, y1, "charts.blue");
+    item.widget = true;
+    return item;
+}
+
+// Moves the pointer to a framebuffer pixel, as GlfwInput does.
+void move_to(CanvasHarness& h, double x, double y) {
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)), 0);
+}
+
+void click(CanvasHarness& h, int button = 0, int modifiers = 0) {
+    h.context().ProcessMouseButtonDown(button, modifiers);
+    h.context().ProcessMouseButtonUp(button, modifiers);
+}
+
+using Type = CanvasEventType;
+
+void hit_picks_the_topmost_item() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto ghost = rect("n", 20, 20, 40, 40, "charts.red");
+    ghost.hit_testable = false;
+    canvas.set_layer("high", 1, layer_of({rect("b", 50, 30, 150, 80, "charts.red"), ghost}));
+    canvas.set_layer("low", 0, layer_of({rect("a", 10, 10, 110, 60, "charts.blue"),
+        rect("c", 80, 10, 100, 20, "charts.green")}));
+    canvas.set_layer("marks", 2, layer_of({marker("m", 300, 50, 6),
+        shape("l", CanvasShape::Polyline, {{200, 150}, {400, 150}}, "", "charts.orange", 1),
+        shape("z", CanvasShape::Bezier, {{400, 250}, {450, 200}, {500, 300}, {550, 250}}, "", "charts.orange", 1)}));
+    h.frame();
+    const auto at = [&](double x, double y) { return canvas.hit({x, y}).value_or(""); };
+    check(at(60, 40) == "b", "the higher layer's Rect did not win");
+    check(at(20, 50) == "a", "the lower layer's Rect was not hit");
+    check(at(90, 15) == "c", "the later item of a layer did not win");
+    check(at(30, 30) == "a", "an item that is not hit-testable was hit");
+    check(at(300, 300).empty(), "an empty point hit an item");
+    // The diamond is 6 dp wide: its vertices lie 3 dp from the centre, and its edge's midpoint at (1.5, 1.5).
+    check(at(305, 50) == "m" && at(300, 45) == "m", "a point 2 dp outside a vertex missed the marker");
+    check(at(307, 50).empty() && at(300, 43).empty(), "a point 4 dp outside a vertex hit the marker");
+    const double out2 = 2 / std::sqrt(2.0), out4 = 4 / std::sqrt(2.0);
+    check(at(301.5 + out2, 51.5 + out2) == "m", "a point 2 dp outside an edge missed the marker");
+    check(at(301.5 + out4, 51.5 + out4).empty(), "a point 4 dp outside an edge hit the marker");
+    check(at(300, 152.5) == "l" && at(250, 147.5) == "l", "a point 2.5 dp from a 1 dp polyline missed it");
+    check(at(300, 154.5).empty(), "a point 4.5 dp from a 1 dp polyline hit it");
+    // The curve passes through (475, 250) at its middle.
+    check(at(475, 252.5) == "z" && at(475, 254.5).empty(), "the curve was not hit within the slop of its middle");
+    check((canvas.hit_rect({0, 0, 200, 100}) == std::vector<std::string>{"a", "c", "b"}),
+        "hit_rect did not return the items in drawing order");
+    const auto diamond = canvas.item_bounds("m");
+    check(diamond && close(diamond->x, 297) && close(diamond->y, 47) && close(diamond->width, 6) &&
+        close(diamond->height, 6), "the marker's bounds are not its diamond");
+    const auto box = canvas.item_bounds("a");
+    check(box && close(box->x, 10) && close(box->width, 100) && close(box->height, 50), "the Rect's bounds are wrong");
+    check(!canvas.item_bounds("missing") && !canvas.hit({-1, 10}), "an unknown ID or a point outside had a result");
+    canvas.element()->SetProperty("visibility", "hidden");
+    h.frame();
+    check(!canvas.hit({60, 40}), "a hidden canvas hit an item");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// With a fractional pan and zoom at dp ratio 2, a thin Rect and a clip of a few pixels are hit on the first and last
+// pixel column they draw and missed one pixel outside, through hit() and through the pointer.
+void hit_matches_drawn_pixels() {
+    CanvasHarness h(2, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, layer_of({rect("thin", 100.2, 20, 100.35, 60, "charts.green"),
+        rect("clip", 140.37, 20, 143.1, 60, "charts.green")}));
+    canvas.set_view({{3.37, 1.1}, 1.37, 1});
+    h.frame();
+    const auto pixels = h.pixels();
+    const auto green = h.theme_color("charts.green");
+    const int y = 78;
+    for (const auto& [id, x0, x1] : {std::tuple<std::string, int, int>{"thin", 200, 330}, {"clip", 330, 450}}) {
+        int first = -1, last = -1;
+        for (int x = x0; x < x1; ++x)
+            if (same_rgb(pixel_at(pixels, 640, x, y), green)) {
+                if (first < 0) first = x;
+                last = x;
+            }
+        check(first >= 0, "the fixture item drew nothing");
+        // A pixel column x covers view x / 2 to (x + 1) / 2.
+        const auto at = [&](double x) { return canvas.hit({(x + 0.5) / 2, (y + 0.5) / 2}).value_or(""); };
+        check(at(first) == id && at(last) == id, "a drawn pixel column of the item was not hit");
+        check(at(first - 1).empty() && at(last + 1).empty(), "a pixel column beside the item hit it");
+        for (const int x : {first, last, first - 1, last + 1}) {
+            move_to(h, x, y);
+            click(h);
+            const auto events = canvas.take_events();
+            const bool inside = x == first || x == last;
+            check(events.size() == 3 && events[0].type == Type::Down && (events[0].item == id) == inside,
+                "the pointer did not hit the item exactly where it drew");
+        }
+    }
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// A point outside the canvas's clip box hits nothing. A press where another element covers the canvas never reaches
+// it, because RmlUi sends it to the covering element; hit() itself knows only the canvas.
+void hit_respects_clipping_and_cover() {
+    CanvasHarness h(1, 640, 400);
+    fill_body(h);
+    auto* document = h.body().GetOwnerDocument();
+    auto* pane = h.body().AppendChild(document->CreateElement("div"));
+    pane->SetProperty("display", "block");
+    pane->SetProperty("width", "200px");
+    pane->SetProperty("height", "100px");
+    pane->SetProperty("overflow", "hidden");
+    Canvas canvas(*pane, "c");
+    canvas.element()->SetProperty("width", "400px");
+    canvas.element()->SetProperty("height", "300px");
+    canvas.set_layer("a", 0, layer_of({rect("r", 0, 0, 400, 300, "charts.blue")}));
+    auto* cover = h.body().AppendChild(document->CreateElement("div"));
+    cover->SetProperty("position", "absolute");
+    cover->SetProperty("left", "50px");
+    cover->SetProperty("top", "20px");
+    cover->SetProperty("width", "30px");
+    cover->SetProperty("height", "30px");
+    h.frame();
+    check(canvas.hit({150, 50}) == std::optional<std::string>("r") && canvas.hit({60, 30}), "the canvas was not hit");
+    check(!canvas.hit({250, 50}) && !canvas.hit({150, 150}), "a point outside the clip box hit an item");
+    check(canvas.hit_rect({0, 0, 400, 300}).size() == 1, "hit_rect missed the clipped item");
+    check(canvas.hit_rect({210, 0, 100, 300}).empty(), "hit_rect found an item outside the clip box");
+    for (const auto& [x, y] : {std::pair<int, int>{250, 50}, {150, 150}, {60, 30}}) {
+        move_to(h, x, y);
+        click(h);
+        check(canvas.take_events().empty(), "a press outside the clip box or on a covering element reached the canvas");
+    }
+    move_to(h, 150, 50);
+    click(h);
+    check(types(canvas.take_events()).size() == 3, "a press on the visible canvas was not reported");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// A hit test and a rectangle query visit the items near the point or in the rectangle, not the layer.
+void hit_costs_follow_nearby_items() {
+    CanvasHarness h(1, 640, 400);
+    for (const int rows : {100, 200}) {
+        Canvas canvas(h.body(), "c");
+        fill_frame(h, canvas);
+        canvas.set_layer("a", 0, grid_layer("a", 200, rows));
+        h.frame();
+        canvas_index_visits = 0;
+        check(canvas.hit({32 * 3 + 12, 32 * 2 + 12}) == std::optional<std::string>("a2.3"), "the grid item was missed");
+        check(canvas_index_visits <= 64, "a hit test visited more than the items near the point");
+        canvas_index_visits = 0;
+        check(canvas.hit_rect({0, 0, 100, 100}).size() == 9, "hit_rect did not find the nine items");
+        check(canvas_index_visits <= 100, "a rectangle query visited more than the items near the rectangle");
+    }
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+void pointer_events_report_content_points() {
+    for (const float ratio : {1.f, 2.f}) {
+        CanvasHarness h(ratio, 640, 400);
+        Canvas canvas(h.body(), "c");
+        fill_frame(h, canvas);
+        canvas.set_view({{5, 3}, 2, 1.5});
+        canvas.set_layer("a", 0, layer_of({rect("r", 20, 10, 40, 20, "charts.blue")}));
+        h.frame();
+        const auto content = [&](CanvasPoint view) { return canvas.view().to_content(view); };
+        move_to(h, 50 * ratio, 20 * ratio);
+        h.context().ProcessMouseButtonDown(0, Rml::Input::KM_CTRL);
+        move_to(h, 51 * ratio, 20 * ratio);
+        auto events = canvas.take_events();
+        check(events.size() == 1 && events[0].type == Type::Down && events[0].item == "r" && events[0].ctrl &&
+            !events[0].shift && events[0].button == 0, "the press did not give one Down on the item");
+        check(same_point(events[0].view, {50, 20}) && same_point(events[0].content, content({50, 20})),
+            "the Down is not at the pointer's view and content point");
+        move_to(h, 55 * ratio, 20 * ratio);
+        events = canvas.take_events();
+        check(events.size() == 1 && events[0].type == Type::Drag && events[0].item == "r",
+            "a move past the slop did not give one Drag");
+        check(same_point(events[0].view, {55, 20}) && same_point(events[0].start, {50, 20}) &&
+            same_point(events[0].content, content({55, 20})), "the Drag is not at the pointer");
+        h.context().ProcessMouseButtonUp(0, 0);
+        events = canvas.take_events();
+        check((types(events) == std::vector<Type>{Type::Up}) && events[0].item == "r" &&
+            same_point(events[0].start, {50, 20}), "the release after a drag did not give one Up");
+        click(h);
+        events = canvas.take_events();
+        check((types(events) == std::vector<Type>{Type::Down, Type::Up, Type::Click}) && events[2].item == "r",
+            "a press and release without movement did not click");
+        // Another button during a primary press is ignored; alone, it is a press of its own.
+        h.context().ProcessMouseButtonDown(0, 0);
+        click(h, 1);
+        h.context().ProcessMouseButtonUp(0, 0);
+        events = canvas.take_events();
+        check((types(events) == std::vector<Type>{Type::Down, Type::Up, Type::Click}) && events[0].button == 0 &&
+            events[2].button == 0, "a second button during a press was reported");
+        for (const int button : {1, 2}) {
+            click(h, button);
+            events = canvas.take_events();
+            check((types(events) == std::vector<Type>{Type::Down, Type::Up, Type::Click}) &&
+                events[0].button == button && events[2].button == button, "another button did not press alone");
+        }
+        h.frame();
+        check(h.log.empty(), "RmlUi logged a message");
+    }
+}
+
+struct Destroyer final : Rml::EventListener {
+    std::unique_ptr<Canvas>* canvas = nullptr;
+    void ProcessEvent(Rml::Event&) override { canvas->reset(); }
+};
+
+// The primary press holds the pointer until its release, even outside the canvas, and ends with Up and no Click when
+// focus leaves, the canvas hides or leaves its parent; destroying the canvas mid-drag or mid-dispatch is safe.
+void capture_ends_with_the_gesture() {
+    CanvasHarness h(1, 640, 400);
+    fill_body(h);
+    auto* document = h.body().GetOwnerDocument();
+    auto* pane = h.body().AppendChild(document->CreateElement("div"));
+    pane->SetProperty("display", "block");
+    pane->SetProperty("width", "300px");
+    pane->SetProperty("height", "200px");
+    auto* other = h.body().AppendChild(document->CreateElement("div"));
+    other->SetProperty("display", "block");
+    other->SetProperty("tab-index", "auto");
+    other->SetProperty("height", "20px");
+    auto canvas = std::make_unique<Canvas>(*pane, "c");
+    const auto fill = [&] {
+        canvas->element()->SetProperty("width", "100%");
+        canvas->element()->SetProperty("height", "100%");
+        canvas->set_layer("a", 0, layer_of({rect("r", 0, 0, 300, 200, "charts.blue")}));
+    };
+    fill();
+    h.frame();
+    const auto drag_out = [&] {
+        move_to(h, 100, 100);
+        h.context().ProcessMouseButtonDown(0, 0);
+        move_to(h, 110, 100);
+        move_to(h, 500, 300);
+    };
+    const std::vector<Type> ended{Type::Down, Type::Drag, Type::Drag, Type::Up};
+    drag_out();
+    h.context().ProcessMouseButtonUp(0, 0);
+    auto events = canvas->take_events();
+    check(types(events) == ended && same_point(events[3].view, {500, 300}),
+        "the drag did not go on outside the canvas until the release");
+    drag_out();
+    other->Focus();
+    move_to(h, 520, 300);
+    h.context().ProcessMouseButtonUp(0, 0);
+    check(types(canvas->take_events()) == ended, "losing focus did not end the press");
+    // Without focus on the canvas, hiding it or removing it blurs nothing, so that alone ends the press.
+    canvas->element()->SetProperty("focus", "none");
+    h.frame();
+    drag_out();
+    check(h.context().GetFocusElement() != canvas->element(), "the canvas took focus");
+    canvas->element()->SetProperty("visibility", "hidden");
+    h.frame();
+    move_to(h, 520, 300);
+    h.context().ProcessMouseButtonUp(0, 0);
+    check(types(canvas->take_events()) == ended, "hiding the canvas did not end the press");
+    canvas->element()->RemoveProperty("visibility");
+    h.frame();
+    drag_out();
+    auto kept = pane->RemoveChild(canvas->element());
+    move_to(h, 520, 300);
+    h.context().ProcessMouseButtonUp(0, 0);
+    check(types(canvas->take_events()) == ended && canvas->attached(), "leaving the parent did not end the press");
+    pane->AppendChild(std::move(kept));
+    canvas->element()->RemoveProperty("focus");
+    h.frame();
+    move_to(h, 100, 100);
+    click(h);
+    check((types(canvas->take_events()) == std::vector<Type>{Type::Down, Type::Up, Type::Click}),
+        "a press after the others did not click");
+    drag_out();
+    canvas.reset();
+    move_to(h, 520, 320);
+    h.context().ProcessMouseButtonUp(0, 0);
+    h.frame();
+    check(pane->GetNumChildren() == 0, "the destroyed canvas left its element");
+    canvas = std::make_unique<Canvas>(*pane, "c");
+    fill();
+    h.frame();
+    Destroyer destroyer;
+    destroyer.canvas = &canvas;
+    pane->AddEventListener("mousedown", &destroyer, true);
+    move_to(h, 100, 100);
+    h.context().ProcessMouseButtonDown(0, 0);
+    move_to(h, 110, 100);
+    h.context().ProcessMouseButtonUp(0, 0);
+    pane->RemoveEventListener("mousedown", &destroyer, true);
+    h.frame();
+    check(!canvas && pane->GetNumChildren() == 0, "the listener did not destroy the canvas");
+    // A canvas whose element RmlUi destroyed mid-drag drops its queue.
+    canvas = std::make_unique<Canvas>(*pane, "c");
+    fill();
+    h.frame();
+    drag_out();
+    h.body().RemoveChild(pane);
+    h.context().ProcessMouseButtonUp(0, 0);
+    h.frame();
+    check(!canvas->attached() && canvas->take_events().empty(), "a detached canvas drained events");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+void wheel_is_reported_and_stopped() {
+    CanvasHarness h(1, 640, 400);
+    h.context().SetDefaultScrollBehavior(Rml::ScrollBehavior::Instant, 1);
+    fill_body(h);
+    h.body().SetProperty("overflow-y", "auto");
+    Canvas canvas(h.body(), "c");
+    canvas.element()->SetProperty("width", "300px");
+    canvas.element()->SetProperty("height", "200px");
+    canvas.set_layer("a", 0, layer_of({rect("r", 0, 0, 300, 200, "charts.blue")}));
+    auto* spacer = h.body().AppendChild(h.body().GetOwnerDocument()->CreateElement("div"));
+    spacer->SetProperty("display", "block");
+    spacer->SetProperty("height", "2000px");
+    h.frame();
+    h.frame();
+    const auto view = canvas.view();
+    move_to(h, 100, 100);
+    const bool passed = h.context().ProcessMouseWheel(Rml::Vector2f{0, 2}, Rml::Input::KM_CTRL);
+    for (int k = 0; k < 5; ++k) h.frame();
+    const auto events = canvas.take_events();
+    check(events.size() == 1 && events[0].type == Type::Wheel && events[0].ctrl && events[0].wheel_y == 2 &&
+        events[0].wheel_x == 0 && same_point(events[0].view, {100, 100}), "Ctrl+wheel did not give one Wheel");
+    check(!passed && h.body().GetScrollTop() == 0, "the wheel over the canvas scrolled the document");
+    check(same(canvas.view(), view), "the canvas changed its own view");
+    move_to(h, 100, 300);
+    h.context().ProcessMouseWheel(Rml::Vector2f{0, 2}, 0);
+    for (int k = 0; k < 5; ++k) h.frame();
+    check(h.body().GetScrollTop() > 0 && canvas.take_events().empty(), "the fixture document did not scroll");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+void keys_are_reported_and_enter_activates() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    std::vector<CanvasItem> items;
+    for (const auto& [id, x, y] : {std::tuple<std::string, double, double>{"a", 100, 100}, {"b", 200, 100},
+             {"c", 300, 100}, {"d", 200, 200}, {"x", 250, 100}}) {
+        auto item = marker(id, x, y, 10);
+        if (id != "x") item.accessible_name = "Key " + id;
+        items.push_back(std::move(item));
+    }
+    canvas.set_layer("a", 0, layer_of(std::move(items)));
+    h.frame();
+    const auto next = [&](std::string_view from, CanvasKey key) { return canvas.neighbour(from, key).value_or(""); };
+    check(next("b", CanvasKey::Right) == "c" && next("b", CanvasKey::Left) == "a", "Left and Right did not step");
+    check(next("c", CanvasKey::Right).empty() && next("a", CanvasKey::Left).empty(), "an end had a neighbour");
+    check(next("b", CanvasKey::Down) == "d" && next("d", CanvasKey::Up) == "b", "Up and Down did not pick the nearest");
+    check(next("c", CanvasKey::Home) == "a" && next("a", CanvasKey::End) == "d", "Home and End did not take the ends");
+    check(next("b", CanvasKey::Space).empty() && next("x", CanvasKey::Right).empty(), "a neighbour for no direction");
+    check(!canvas.focus_item("x") && !canvas.focus_item("missing") && canvas.focused_item().empty(),
+        "an item without an accessible name took focus");
+    check(canvas.focus_item("b") && canvas.focused_item() == "b", "focus_item did not focus the item");
+    canvas.element()->Focus();
+    h.context().ProcessKeyDown(Rml::Input::KI_RIGHT, Rml::Input::KM_SHIFT);
+    h.context().ProcessKeyDown(Rml::Input::KI_SPACE, 0);
+    h.context().ProcessKeyDown(Rml::Input::KI_RETURN, 0);
+    h.context().ProcessKeyDown(Rml::Input::KI_DELETE, 0);
+    const auto events = canvas.take_events();
+    check((types(events) == std::vector<Type>{Type::Key, Type::Key, Type::Activate, Type::Key}),
+        "the keys did not give Key, Key, Activate and Key");
+    check(events[0].key == CanvasKey::Right && events[0].shift && events[1].key == CanvasKey::Space &&
+        events[3].key == CanvasKey::Delete, "the keys were not reported as pressed");
+    for (const auto& event : events)
+        check(event.item == "b" && same_point(event.view, {200, 100}) && same_point(event.content, {200, 100}),
+            "a key event is not at the focused item");
+    check(canvas.focused_item() == "b", "a key moved item focus");
+    canvas.set_layer("a", 0, layer_of({}));
+    check(canvas.focused_item().empty(), "a removed item kept focus");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+// A builder that fills the container with a text input.
+struct InputBuilder {
+    std::size_t runs = 0;
+
+    std::function<void(const CanvasItem&, Rml::Element&)> callback() {
+        return [this](const CanvasItem&, Rml::Element& container) {
+            ++runs;
+            auto input = container.GetOwnerDocument()->CreateElement("input");
+            input->SetAttribute("type", "text");
+            input->SetProperty("display", "block");
+            input->SetProperty("width", "100%");
+            input->SetProperty("height", "100%");
+            container.AppendChild(std::move(input));
+        };
+    }
+};
+
+void widgets_exist_only_for_visible_items() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    std::vector<CanvasItem> items;
+    for (int k = 0; k < 200; ++k)
+        items.push_back(widget_item("w" + std::to_string(k), 50.0 * k, 10, 50.0 * k + 40, 40));
+    canvas.set_layer("a", 0, layer_of(std::move(items)));
+    std::size_t runs = 0;
+    std::set<std::string> built;
+    canvas.set_widget_builder([&](const CanvasItem& item, Rml::Element&) {
+        ++runs;
+        built.insert(item.id);
+    });
+    const auto expected = [](double left) {
+        std::set<std::string> ids;
+        for (int k = 0; k < 200; ++k)
+            if (50.0 * k <= left + 640 + canvas_cull_margin && 50.0 * k + 40 >= left - canvas_cull_margin)
+                ids.insert("w" + std::to_string(k));
+        return ids;
+    };
+    h.frame();
+    h.frame();
+    check(built == expected(0) && runs == built.size(), "the builder did not run once per visible widget item");
+    check(canvas.stats().widgets == built.size() && canvas.element()->GetNumChildren() == built.size(),
+        "the containers are not the visible widget items");
+    canvas.set_view({{5000, 0}, 1, 1});
+    h.frame();
+    check(canvas.stats().widgets == expected(5000).size() &&
+        canvas.element()->GetNumChildren() == expected(5000).size(), "panning away did not remove the containers");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+void widget_follows_its_item_while_panning() {
+    for (const float ratio : {1.f, 1.5f}) {
+        CanvasHarness h(ratio, 640, 400);
+        Canvas canvas(h.body(), "c");
+        fill_frame(h, canvas);
+        canvas.set_layer("a", 0, layer_of({widget_item("w", 100.3, 50.6, 180.2, 80.4)}));
+        InputBuilder builder;
+        canvas.set_widget_builder(builder.callback());
+        canvas.set_view({{0.1, 0.2}, 1.3, 1});
+        h.frame();
+        for (int k = 0; k < 20; ++k) {
+            auto view = canvas.view();
+            view.pan(-0.3, 0);
+            canvas.set_view(view);
+            h.frame();
+            check(canvas.element()->GetNumChildren() == 1, "the widget has no container");
+            auto* container = canvas.element()->GetChild(0);
+            const double sx = view.scale_x * ratio, sy = view.scale_y * ratio;
+            const double base_x = std::round(-view.origin.x * sx), base_y = std::round(-view.origin.y * sy);
+            const double left = std::round(100.3 * sx) + base_x, right = std::round(180.2 * sx) + base_x;
+            const double top = std::round(50.6 * sy) + base_y, bottom = std::round(80.4 * sy) + base_y;
+            const auto offset = container->GetAbsoluteOffset(Rml::BoxArea::Border);
+            const auto size = container->GetBox().GetSize(Rml::BoxArea::Border);
+            check(close(offset.x, left) && close(offset.y, top) && close(size.x, right - left) &&
+                close(size.y, bottom - top), "the container is not at the item's rounded pixel bounds");
+        }
+        check(builder.runs == 1, "the builder ran more than once");
+        check(h.log.empty(), "RmlUi logged a message");
+    }
+}
+
+void focused_widget_survives_culling() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, layer_of({widget_item("w", 100, 50, 200, 80)}));
+    InputBuilder builder;
+    canvas.set_widget_builder(builder.callback());
+    h.frame();
+    h.frame();
+    check(canvas.element()->GetNumChildren() == 1, "the widget has no container");
+    auto* container = canvas.element()->GetChild(0);
+    auto* input = container->GetChild(0);
+    input->Focus();
+    h.context().ProcessTextInput("ab");
+    for (int k = 0; k < 10; ++k) {
+        canvas.set_view({{5000, 0}, 1, 1});
+        h.frame();
+        check(canvas.element()->GetNumChildren() == 1 && canvas.element()->GetChild(0) == container,
+            "the focused container was removed");
+    }
+    canvas.set_view({});
+    h.frame();
+    h.context().ProcessTextInput("c");
+    h.frame();
+    check(input->GetAttribute<Rml::String>("value", "") == "abc", "typing into the widget lost text");
+    check(canvas.element()->GetChild(0) == container && container->GetChild(0) == input && builder.runs == 1,
+        "the widget was built again");
+    input->Blur();
+    canvas.set_view({{5000, 0}, 1, 1});
+    h.frame();
+    check(canvas.element()->GetNumChildren() == 0 && canvas.stats().widgets == 0,
+        "a container without focus stayed out of view");
+    canvas.set_view({});
+    h.frame();
+    check(canvas.element()->GetNumChildren() == 1 && builder.runs == 2, "the widget was not built again");
+    canvas.element()->GetChild(0)->GetChild(0)->Focus();
+    canvas.set_layer("a", 0, layer_of({}));
+    h.frame();
+    check(canvas.element()->GetNumChildren() == 0, "a focused container outlived its item");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+void mouse_down_on_a_widget_is_not_a_canvas_press() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_layer("a", 0, layer_of({widget_item("w", 100, 50, 200, 80)}));
+    InputBuilder builder;
+    canvas.set_widget_builder(builder.callback());
+    h.frame();
+    h.frame();
+    auto* input = canvas.element()->GetChild(0)->GetChild(0);
+    move_to(h, 150, 65);
+    click(h);
+    check(h.context().GetFocusElement() == input, "the click did not focus the widget");
+    h.context().ProcessKeyDown(Rml::Input::KI_LEFT, 0);
+    h.context().ProcessKeyDown(Rml::Input::KI_DELETE, 0);
+    check(canvas.take_events().empty(), "a press or key on the widget reached the canvas");
+    move_to(h, 300, 65);
+    click(h);
+    const auto events = canvas.take_events();
+    check((types(events) == std::vector<Type>{Type::Down, Type::Up, Type::Click}) && events[0].item.empty(),
+        "a press beside the widget was not a canvas press");
+    check(h.context().GetFocusElement() == canvas.element(), "the press beside the widget did not focus the canvas");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
 }
 
 int main() {
@@ -1703,5 +2244,17 @@ int main() {
         {"text_without_a_font_face_draws_nothing", text_without_a_font_face_draws_nothing},
         {"broken_variables_log_once_per_sheet", broken_variables_log_once_per_sheet},
         {"color_ids_dedupe_in_linear_steps", color_ids_dedupe_in_linear_steps},
+        {"hit_picks_the_topmost_item", hit_picks_the_topmost_item},
+        {"hit_matches_drawn_pixels", hit_matches_drawn_pixels},
+        {"hit_respects_clipping_and_cover", hit_respects_clipping_and_cover},
+        {"hit_costs_follow_nearby_items", hit_costs_follow_nearby_items},
+        {"pointer_events_report_content_points", pointer_events_report_content_points},
+        {"capture_ends_with_the_gesture", capture_ends_with_the_gesture},
+        {"wheel_is_reported_and_stopped", wheel_is_reported_and_stopped},
+        {"keys_are_reported_and_enter_activates", keys_are_reported_and_enter_activates},
+        {"widgets_exist_only_for_visible_items", widgets_exist_only_for_visible_items},
+        {"widget_follows_its_item_while_panning", widget_follows_its_item_while_panning},
+        {"focused_widget_survives_culling", focused_widget_survives_culling},
+        {"mouse_down_on_a_widget_is_not_a_canvas_press", mouse_down_on_a_widget_is_not_a_canvas_press},
     });
 }
