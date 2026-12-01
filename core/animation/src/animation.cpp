@@ -261,58 +261,101 @@ std::vector<std::string> children_of(const Document& document, const std::string
     return ids;
 }
 
-// The last unmuted animation track of the sequence, whose writes win over the earlier ones, or an empty ID.
-std::string winning_track(const Document& document, const std::string& sequence) {
-    std::string chosen;
-    for (const auto& id : children_of(document, sequence, track_type))
-        if (typed_or(document, id, kind_property, std::string(animation_track_kind)) == animation_track_kind &&
-                !typed_or(document, id, mute_property, false))
-            chosen = id;
-    return chosen;
+// Whether the index reads the key: a time within time_limit and finite values.
+bool readable_key(const Document& document, const std::string& id) {
+    const auto* time = typed<Time>(document, id, time_property);
+    const auto* value = typed<double>(document, id, value_property);
+    return time && value && within_time_limit(*time) && std::isfinite(*value) &&
+            std::isfinite(typed_or(document, id, left_value_property, 0.0)) &&
+            std::isfinite(typed_or(document, id, right_value_property, 0.0));
 }
 
-// The clip of the track that holds the time, as the index picks it, with the window it needs: the active clip as it
-// is; else the clip that ends last before the time, grown to cover it; else the clip that starts first, started at
-// the time. Nothing when the track has no clip the index reads.
-std::optional<std::pair<std::string, Window>> holding_clip(const Document& document, const std::string& track,
-        Time time) {
-    std::optional<std::pair<std::string, Window>> active, before, after;
-    for (const auto& id : children_of(document, track, clip_type)) {
-        const auto window = clip_window(document, id);
-        if (!window) continue;
-        if (window->start <= time && time < window->end)
-            active = {id, *window};
-        else if (window->end <= time && (!before || before->second.end <= window->end))
-            before = {id, *window};
-        else if (time < window->start && (!after || window->start < after->second.start))
-            after = {id, *window};
-    }
-    if (active) return active;
-    if (before) {
-        before->second.end = time + Time{1};
-        return before;
-    }
-    if (after) {
-        auto& window = after->second;
-        window.offset = window.offset - (window.start - time);
-        window.start = time;
-    }
-    return after;
+// Whether the channel has a key the index reads, so that it writes wherever its clip is active.
+bool has_readable_key(const Document& document, const std::string& channel) {
+    for (const auto& id : document.children(channel))
+        if (document.type(id) == key_type && readable_key(document, id)) return true;
+    return false;
 }
 
-// The last channel of the clip that writes the component, as the index matches it, or an empty ID.
-std::string matching_channel(const Document& document, const std::string& clip, const KeyRequest& request,
-        const std::string& component) {
-    std::string chosen;
-    for (const auto& id : children_of(document, clip, channel_type)) {
-        const auto* target = typed<Ref>(document, id, target_property);
-        const auto* property = typed<std::string>(document, id, channel_property_property);
-        if (target && target->id == request.object && property && *property == request.property &&
-                typed_or(document, id, component_property, std::string()) == component)
-            chosen = id;
+// Whether a comes after b among the children of their common parent.
+bool later_sibling(const Document& document, const std::string& a, const std::string& b) {
+    for (const auto& id : document.children(document.parent(a))) {
+        if (id == a) return false;
+        if (id == b) return true;
     }
-    return chosen;
+    return false;
 }
+
+struct TrackClip {
+    std::string id;
+    Window window;
+};
+
+// The clips of the sequence's tracks as the index reads them, each track read once, and how a clip grows to the time.
+class Timeline {
+    const Document& document_;
+    Time time_, sequence_end_;
+    std::map<std::string, std::vector<TrackClip>, std::less<>> clips_;
+
+public:
+    Timeline(const Document& document, Time time, Time sequence_end)
+            : document_(document), time_(time), sequence_end_(sequence_end) {}
+
+    // The track's clips that the index reads, in sibling order.
+    const std::vector<TrackClip>& clips(const std::string& track) {
+        const auto found = clips_.find(track);
+        if (found != clips_.end()) return found->second;
+        std::vector<TrackClip> list;
+        for (const auto& id : children_of(document_, track, clip_type))
+            if (const auto window = clip_window(document_, id)) list.push_back({id, *window});
+        return clips_.emplace(track, std::move(list)).first->second;
+    }
+
+    bool holds(const Window& window) const { return window.start <= time_ && time_ < window.end; }
+
+    // The clip the index takes at the time, the last sibling that holds it, or null.
+    const TrackClip* active(const std::string& track) {
+        const TrackClip* found = nullptr;
+        for (const auto& clip : clips(track))
+            if (holds(clip.window)) found = &clip;
+        return found;
+    }
+
+    // The window that makes the clip hold the time without overlapping another clip of its track, or nothing. A clip
+    // that ends before the time grows to the later of the sequence's end and one flick past the time, but no further
+    // than the next clip's start. A clip that starts after it starts at the time, with its offset moved so that its
+    // keys keep their sequence times.
+    std::optional<Window> grow(const std::string& track, const TrackClip& clip) {
+        auto window = clip.window;
+        if (holds(window)) return window;
+        Time from, to;
+        if (window.end <= time_) {
+            auto end = std::max(sequence_end_, time_ + Time{1});
+            for (const auto& other : clips(track))
+                if (other.id != clip.id && window.end <= other.window.start) end = std::min(end, other.window.start);
+            from = window.end;
+            to = window.end = end;
+        } else {
+            window.offset = window.offset - (window.start - time_);
+            from = time_;
+            to = window.start;
+            window.start = time_;
+        }
+        if (!holds(window)) return {};
+        for (const auto& other : clips(track))
+            if (other.id != clip.id && other.window.start < to && from < other.window.end) return {};
+        return window;
+    }
+};
+
+// A channel of the sequence that writes the requested property and component of the object.
+struct Candidate {
+    std::string channel, clip, track;
+    // Among the sequence's unmuted animation tracks, so a later track ranks higher.
+    std::size_t track_position = 0;
+    Window window;
+    bool keyed = false;
+};
 
 // The channel's keys at the time that the index reads, whatever their values: a key with a non-finite handle value is
 // left out.
@@ -469,6 +512,159 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
             }
     }
 
+    // The sequence's range when the index could hold a clip of it, else 240 frames at 24 fps from 0.
+    const auto default_duration = *frame_time(default_frames, default_rate);
+    Window range{Time{}, default_duration, Time{}};
+    std::vector<std::string> tracks;
+    if (!sequence.empty()) {
+        const auto* start = typed<Time>(document, sequence, start_property);
+        const auto* duration = typed<Time>(document, sequence, duration_property);
+        if (start && duration && within_time_limit(*start) && within_time_limit(*duration) &&
+                valid({*start, *start + *duration, Time{}}))
+            range = {*start, *start + *duration, Time{}};
+        for (const auto& id : children_of(document, sequence, track_type))
+            if (typed_or(document, id, kind_property, std::string(animation_track_kind)) == animation_track_kind &&
+                    !typed_or(document, id, mute_property, false))
+                tracks.push_back(id);
+    }
+    Timeline timeline(document, time, range.end);
+
+    // The object's channels in the sequence, found through the references to the object, so the cost follows them
+    // and not the size of the clips they share.
+    std::map<std::string, std::vector<Candidate>, std::less<>> candidates;
+    if (!tracks.empty())
+        for (const auto& referrer : document.referrers(request.object)) {
+            const auto& channel = referrer.object;
+            if (referrer.property != target_property || document.type(channel) != channel_type) continue;
+            const auto* property = typed<std::string>(document, channel, channel_property_property);
+            if (!property || *property != request.property) continue;
+            const auto component = typed_or(document, channel, component_property, std::string());
+            if (std::find(keyed.begin(), keyed.end(), component) == keyed.end()) continue;
+            const auto clip = std::string(document.parent(channel));
+            if (clip.empty() || document.type(clip) != clip_type) continue;
+            const auto window = clip_window(document, clip);
+            if (!window) continue;
+            const auto track = std::string(document.parent(clip));
+            const auto position = std::find(tracks.begin(), tracks.end(), track);
+            if (position == tracks.end()) continue;
+            candidates[component].push_back({channel, clip, track, std::size_t(position - tracks.begin()), *window,
+                    has_readable_key(document, channel)});
+        }
+
+    // Where each component's key goes: a channel, or a new one (empty) in a clip, or in the clip to create (empty).
+    struct Placement {
+        std::string channel, clip;
+        Window window;
+    };
+    // The clip that holds the time on each track that takes a key, so that a track never has two. The empty ID
+    // stands for the track to create.
+    std::map<std::string, Placement, std::less<>> holding;
+    // The clip of the last unmuted animation track that holds the time: its active clip, else the clip that ends last
+    // before the time or else the first that starts after it, grown; else a new clip.
+    const std::string last_track = tracks.empty() ? std::string() : tracks.back();
+    const auto fallback = [&]() -> Placement {
+        const auto claimed = holding.find(last_track);
+        if (claimed != holding.end()) return claimed->second;
+        Placement place;
+        bool placed = false;
+        if (!last_track.empty()) {
+            const auto& clips = timeline.clips(last_track);
+            const TrackClip* before = nullptr;
+            const TrackClip* after = nullptr;
+            for (const auto& clip : clips)
+                if (clip.window.end <= time && (!before || before->window.end <= clip.window.end))
+                    before = &clip;
+                else if (time < clip.window.start && (!after || clip.window.start < after->window.start))
+                    after = &clip;
+            for (const auto* clip : {timeline.active(last_track), before, after}) {
+                const auto window = clip ? timeline.grow(last_track, *clip) : std::nullopt;
+                if (!window) continue;
+                place = {{}, clip->id, *window};
+                placed = true;
+                break;
+            }
+            // Clips that overlap can block every growth; a clip of its own then holds only the time.
+            if (!placed && !clips.empty()) {
+                place.window = {time, time + Time{1}, Time{}};
+                placed = true;
+            }
+        }
+        if (!placed) place.window = {std::min(range.start, time), std::max(range.end, time + Time{1}), Time{}};
+        holding.emplace(last_track, place);
+        return place;
+    };
+    // The window in which the candidate's clip would hold the time, or nothing when it cannot.
+    const auto usable = [&](const Candidate& candidate) -> std::optional<Window> {
+        const auto claimed = holding.find(candidate.track);
+        if (claimed != holding.end()) {
+            if (claimed->second.clip == candidate.clip) return claimed->second.window;
+            return {};
+        }
+        if (const auto* active = timeline.active(candidate.track)) {
+            if (active->id == candidate.clip) return candidate.window;
+            return {};
+        }
+        return timeline.grow(candidate.track, {candidate.clip, candidate.window});
+    };
+    const auto forward = [time](const Candidate& candidate) { return candidate.window.end <= time; };
+    // Between two candidates that can hold the time: the later track, then within a track the clip nearest in time,
+    // then the later sibling.
+    const auto better = [&](const Candidate& a, const Candidate& b) {
+        if (a.track_position != b.track_position) return a.track_position > b.track_position;
+        if (a.clip == b.clip) return later_sibling(document, a.channel, b.channel);
+        if (forward(a) != forward(b)) return forward(a);
+        if (forward(a) && a.window.end != b.window.end) return b.window.end < a.window.end;
+        if (!forward(a) && a.window.start != b.window.start) return a.window.start < b.window.start;
+        return later_sibling(document, a.clip, b.clip);
+    };
+    // The clip that will hold the time on the track: the one claimed in this change, else the active one.
+    const auto holder = [&](const std::string& track) -> std::optional<std::pair<std::string, Window>> {
+        const auto claimed = holding.find(track);
+        if (claimed != holding.end()) return std::make_pair(claimed->second.clip, claimed->second.window);
+        if (const auto* active = timeline.active(track)) return std::make_pair(active->id, active->window);
+        return {};
+    };
+    std::vector<Placement> placements;
+    // A clip grown for one component can hold the time for another component's keyed channel, which then wins, so the
+    // components are placed again until a pass claims no further clip.
+    std::size_t claims = 0;
+    do {
+        claims = holding.size();
+        placements.clear();
+        for (const auto& component : keyed) {
+            const auto found = candidates.find(component);
+            const Candidate* best = nullptr;
+            std::optional<Window> best_window;
+            if (found != candidates.end()) {
+                // The channel whose write wins at the time, as the index picks it: the last track whose clip at the
+                // time has a keyed channel, and the last such channel in that clip.
+                for (const auto& candidate : found->second) {
+                    const auto held = candidate.keyed ? holder(candidate.track) : std::nullopt;
+                    if (!held || held->first != candidate.clip || (best && !better(candidate, *best))) continue;
+                    best = &candidate;
+                    best_window = held->second;
+                }
+                // Else a channel that writes nothing at the time, whose clip holds the time or can grow to it.
+                if (!best)
+                    for (const auto& candidate : found->second) {
+                        const auto window = usable(candidate);
+                        if (!window || (best && !better(candidate, *best))) continue;
+                        best = &candidate;
+                        best_window = window;
+                    }
+            }
+            if (!best) {
+                placements.push_back(fallback());
+                continue;
+            }
+            holding.emplace(best->track, Placement{{}, best->clip, *best_window});
+            placements.push_back({best->channel, best->clip, *best_window});
+        }
+    } while (holding.size() != claims);
+    for (const auto& placement : placements)
+        if (!valid(placement.window) || !within_time_limit(time - placement.window.start + placement.window.offset))
+            return refuse(beyond);
+
     Change change;
     IdMaker ids(document);
     const auto create = [&](const std::string& parent, const char* type, Properties properties, const char* name) {
@@ -480,57 +676,47 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
             change.create_child(parent, id, type, std::move(properties));
         return id;
     };
-    const auto default_duration = *frame_time(default_frames, default_rate);
-    std::string track;
     if (sequence.empty())
         sequence = create({}, sequence_type, {{frame_rate_numerator_property, default_rate.numerator},
                 {frame_rate_denominator_property, default_rate.denominator}, {start_property, Time{}},
                 {duration_property, default_duration}}, "Sequence");
-    else
-        track = winning_track(document, sequence);
-    std::optional<std::pair<std::string, Window>> held;
-    if (track.empty())
-        track = create(sequence, track_type, {{kind_property, std::string(animation_track_kind)},
-                {mute_property, false}}, "Track");
-    else
-        held = holding_clip(document, track, time);
-    std::string clip;
-    Window window;
-    if (held) {
-        clip = held->first;
-        window = held->second;
-        if (!valid(window)) return refuse(beyond);
+    if (std::any_of(placements.begin(), placements.end(), [](const Placement& p) { return p.clip.empty(); })) {
+        auto track = last_track;
+        if (track.empty())
+            track = create(sequence, track_type, {{kind_property, std::string(animation_track_kind)},
+                    {mute_property, false}}, "Track");
+        const auto& window = holding.at(last_track).window;
+        const auto clip = create(track, clip_type, {{start_property, window.start},
+                {duration_property, window.end - window.start}, {offset_property, Time{}}}, "Clip");
+        for (auto& placement : placements)
+            if (placement.clip.empty()) placement.clip = clip;
+    }
+    // A grown clip changes once, however many components it holds.
+    std::vector<std::string> grown;
+    for (const auto& placement : placements) {
+        const auto& clip = placement.clip;
+        if (std::find(grown.begin(), grown.end(), clip) != grown.end()) continue;
+        grown.push_back(clip);
         const auto before = clip_window(document, clip);
+        if (!before) continue;
+        const auto& window = placement.window;
         if (window.start != before->start) change.set(clip, start_property, window.start);
         if (window.end - window.start != before->end - before->start)
             change.set(clip, duration_property, window.end - window.start);
         if (window.offset != before->offset) change.set(clip, offset_property, window.offset);
-    } else {
-        // The sequence's range, when the index could hold a clip of it, and the time.
-        Window range{Time{}, default_duration, Time{}};
-        const auto* start = typed<Time>(document, sequence, start_property);
-        const auto* duration = typed<Time>(document, sequence, duration_property);
-        if (start && duration && within_time_limit(*start) && within_time_limit(*duration) &&
-                valid({*start, *start + *duration, Time{}}))
-            range = {*start, *start + *duration, Time{}};
-        window = {std::min(range.start, time), std::max(range.end, time + Time{1}), Time{}};
-        if (!valid(window)) return refuse(beyond);
-        clip = create(track, clip_type, {{start_property, window.start},
-                {duration_property, window.end - window.start}, {offset_property, Time{}}}, "Clip");
     }
-    const auto content = time - window.start + window.offset;
-    if (!within_time_limit(content)) return refuse(beyond);
-
-    for (const auto& component : keyed) {
-        const auto value = *component_value(request.value, component);
-        auto channel = held ? matching_channel(document, clip, request, component) : std::string();
+    for (std::size_t i = 0; i < keyed.size(); ++i) {
+        const auto& placement = placements[i];
+        const auto value = *component_value(request.value, keyed[i]);
+        const auto content = time - placement.window.start + placement.window.offset;
+        auto channel = placement.channel;
         if (!channel.empty()) {
             const auto existing = keys_at(document, channel, content);
             for (const auto& key : existing) change.set(key, value_property, value);
             if (!existing.empty()) continue;
         } else {
-            channel = create(clip, channel_type, {{target_property, Ref{request.object}},
-                    {channel_property_property, request.property}, {component_property, component}}, nullptr);
+            channel = create(placement.clip, channel_type, {{target_property, Ref{request.object}},
+                    {channel_property_property, request.property}, {component_property, keyed[i]}}, nullptr);
         }
         create(channel, key_type, {{time_property, content}, {value_property, value},
                 {interpolation_property, std::string(interpolation_name(request.interpolation))}}, nullptr);

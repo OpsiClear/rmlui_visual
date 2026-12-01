@@ -174,17 +174,32 @@ struct KeyRequest {
 // Keys the components at the time. Creates what is missing, in one change: a sequence of 24 fps and 240 frames
 // from 0, an animation track, a clip covering the sequence (or the first clip, extended to cover the time),
 // and a channel per component. A key at the same content time gets the new value.
-// - Every listed component is keyed, whether or not it differs from the value shown; a caller that keys only what
-//   changed compares first. A component listed twice is keyed once.
-// - The key goes where the index lets it win: in the last unmuted animation track of the sequence, in its active
-//   clip at the time, in the last channel of that clip with the same target, property and component. Without an
-//   active clip, the clip that ends last before the time grows to cover it, or else the clip that starts first starts
-//   at the time, with its offset moved so that its keys keep their sequence times. A new clip covers the sequence's
-//   range, or 240 frames at 24 fps from 0 when the sequence has no valid range, and the time.
+// - It keys every listed component without comparing it with the value shown; the caller compares against the
+//   evaluated value and lists what changed. A component listed twice is keyed once. It never writes stored values:
+//   setting the stored value of a component without a channel is a commit operator's work.
+// - Each component's key goes, among the unmuted animation tracks of the sequence:
+//   a. to the channel that drives the component at the time, as the index picks it: the last track whose active
+//      clip has a channel with a key the index reads, and the last such channel in that clip;
+//   b. else to a channel of the component that writes nothing at the time, whose clip holds the time or can grow to
+//      it: the last such track, and in it the clip nearest in time (the one that ends last before the time, else
+//      the first that starts after it), so a component stays on its track;
+//   c. else to a new channel on the last unmuted animation track, in its active clip, else in its clip that ends last
+//      before the time or else the first that starts after it, grown, else in a new clip that covers the sequence's
+//      range (or 240 frames at 24 fps from 0 when the sequence has no valid range) and the time; a track is created
+//      when none qualifies.
+//   Channels are found through the references to the object, so the cost follows the object's channels.
+// - Growing never makes clips of a track overlap. A clip that ends before the time grows to the later of the
+//   sequence's end and one flick past the time, but no further than the next clip's start, which lies after the
+//   time because no clip of the track holds it. A clip that starts after the time starts at it, with its offset moved
+//   so that its keys keep their sequence times. A clip that cannot grow to the time without crossing another clip is
+//   passed over. On each track one clip holds the time for every component of the request. A grown clip's other
+//   channels also write in the range it gained, which can override earlier tracks there.
 // - Every key at that content time that the index reads gets the new value and keeps its interpolation and handles.
-//   A new key has the request's interpolation and no handles.
+//   A new key has the request's interpolation and no handles; a Bezier key without handles evaluates as linear in
+//   time until its handles are set.
 // - New objects are named <type>-<N>, with N counted up from the document's size + 1 to the first free ID; a new
-//   sequence, track or clip is also named "Sequence N", "Track N" or "Clip N" with the same N.
+//   sequence, track or clip is also named "Sequence N", "Track N" or "Clip N" with the same N, so the first sequence
+//   of a document of two objects is "Sequence 3".
 // The change is empty when it refuses, with the first of these reasons that applies:
 // 1. "The object does not exist."
 // 2. "The property cannot be animated." The property is absent, or its stored type has no components.

@@ -1485,6 +1485,8 @@ int main() {
         }},
         {"key_property_extends_the_first_clip", [] {
             auto document = build();
+            document.apply(Change().set("sequence-1", start_property, Time{0})
+                    .set("sequence-1", duration_property, Time{1000}));
             const auto count = document.size();
             const auto clip = [&](const char* id) {
                 return std::make_tuple(std::get<Time>(*document.get(id, start_property)).flicks,
@@ -1521,29 +1523,165 @@ int main() {
             check(clip("clip-1") == std::make_tuple(-900, 2901, -900), "the first clip did not grow back");
             check(x(-900) == 1 && x(2000) == 7 && x(3500) == 9 && x(5000) == 11 && x(1500) == 50, "a key was lost");
         }},
-        {"key_property_keys_the_track_that_wins", [] {
-            auto document = build();
-            document.apply(Change().create_child("sequence-1", "track-2", track_type, {{mute_property, true}})
-                    .create_child("sequence-1", "track-3", track_type, {{kind_property, std::string("video")}}));
-            Transform raised;
-            raised.translation.y = 3;
-            key(document, {"cube-1", "transform", {"translation.y"}, raised, Time{50}});
-            check(children_of_type(document, "clip-1", channel_type).size() == 2, "a muted or video track was keyed");
-            const auto sample_at_50 = [&]() {
+        {"key_property_grows_a_clip_to_the_sequence_end_or_the_next_clip", [] {
+            const auto frame = [](std::int64_t number) { return *frame_time(number, {24, 1}); };
+            // sequence-1 from 0 to 240 frames; clip-1 from 0 to 100 frames drives translation.x 0 -> 0, 50 -> 5.
+            const auto make = [&] {
+                Document document;
+                document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}})
+                        .create("sequence-1", sequence_type, {{start_property, Time{0}},
+                                {duration_property, frame(240)}})
+                        .create_child("sequence-1", "track-1", track_type)
+                        .create_child("track-1", "clip-1", clip_type, clip_at(0, frame(100).flicks))
+                        .create_child("clip-1", "channel-1", channel_type, channel_of("cube-1", "translation.x"))
+                        .create_child("channel-1", "key-1", key_type, key_at(0, 0))
+                        .create_child("channel-1", "key-2", key_type, key_at(frame(50).flicks, 5)));
+                return document;
+            };
+            const auto sample = [](const Document& document, Time time) {
                 AnimationIndex index(document, "sequence-1");
                 Recorder out;
-                index.evaluate(Time{50}, out);
+                index.evaluate(time, out);
+                return out.x("cube-1");
+            };
+            auto document = make();
+            key(document, {"cube-1", "transform", {"translation.x"}, at_x(9), frame(150)});
+            check(std::get<Time>(*document.get("clip-1", duration_property)) == frame(240),
+                    "not to the sequence's end");
+            for (const std::int64_t number : {150, 151, 200, 239})
+                check(sample(document, frame(number)) == 9, "the key's value does not hold to the end");
+            check(sample(document, frame(50)) == 5 && std::isnan(sample(document, frame(240))), "outside the key");
+            // A clip that starts at frame 200 stops the growth there.
+            auto stopped = make();
+            stopped.apply(Change().create_child("track-1", "clip-2", clip_type, clip_at(frame(200).flicks,
+                    frame(40).flicks)));
+            key(stopped, {"cube-1", "transform", {"translation.x"}, at_x(9), frame(150)});
+            check(std::get<Time>(*stopped.get("clip-1", duration_property)) == frame(200), "grew into the next clip");
+            check(sample(stopped, frame(199)) == 9 && std::isnan(sample(stopped, frame(200))), "the next clip");
+            // y lives in clip-1 before the time and z in clip-2 after it, on one track. One clip holds the time for
+            // both: clip-1 grows up to clip-2, and z gets a channel there instead of clip-2 growing back over it.
+            auto split = make();
+            split.apply(Change().create_child("track-1", "clip-2", clip_type, clip_at(frame(200).flicks,
+                    frame(40).flicks))
+                    .create_child("clip-2", "z-2", channel_type, channel_of("cube-1", "translation.z"))
+                    .create_child("z-2", "z-2-key", key_type, key_at(0, 4))
+                    .create_child("clip-1", "y-1", channel_type, channel_of("cube-1", "translation.y"))
+                    .create_child("y-1", "y-1-key", key_type, key_at(0, 3)));
+            Transform both;
+            both.translation = {0, 6, 7};
+            key(split, {"cube-1", "transform", {"translation.y", "translation.z"}, both, frame(150)});
+            AnimationIndex index(split, "sequence-1");
+            Recorder out;
+            index.evaluate(frame(150), out);
+            const auto shown = std::get<Transform>(out.last("cube-1")->value).translation;
+            check(shown.y == 6 && shown.z == 7 && std::get<Time>(*split.get("clip-2", start_property)) == frame(200) &&
+                    std::get<Time>(*split.get("clip-1", duration_property)) == frame(200), "two clips held the time");
+        }},
+        {"key_property_growth_lets_the_grown_clip_drive_its_other_channels", [] {
+            // Track-1 drives y over the whole sequence; track-2's clip drives x and y for the first 100 frames.
+            const auto frame = [](std::int64_t number) { return *frame_time(number, {24, 1}); };
+            const auto make = [&] {
+                Document document;
+                document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}})
+                        .create("sequence-1", sequence_type, {{start_property, Time{0}},
+                                {duration_property, frame(240)}})
+                        .create_child("sequence-1", "track-1", track_type)
+                        .create_child("track-1", "clip-1", clip_type, clip_at(0, frame(240).flicks))
+                        .create_child("clip-1", "y-1", channel_type, channel_of("cube-1", "translation.y"))
+                        .create_child("y-1", "y-1-key", key_type, key_at(0, 1))
+                        .create_child("sequence-1", "track-2", track_type)
+                        .create_child("track-2", "clip-2", clip_type, clip_at(0, frame(100).flicks))
+                        .create_child("clip-2", "x-2", channel_type, channel_of("cube-1", "translation.x"))
+                        .create_child("x-2", "x-2-key", key_type, key_at(0, 2))
+                        .create_child("clip-2", "y-2", channel_type, channel_of("cube-1", "translation.y"))
+                        .create_child("y-2", "y-2-key", key_type, key_at(0, 5)));
+                return document;
+            };
+            const auto at_150 = [&](const Document& document) {
+                AnimationIndex index(document, "sequence-1");
+                Recorder out;
+                index.evaluate(frame(150), out);
                 return std::get<Transform>(out.last("cube-1")->value).translation;
             };
-            // A later unmuted animation track wins, so it takes the key.
-            document.apply(Change().set("track-2", mute_property, false));
+            auto document = make();
+            check(at_150(document) == Vec3{0, 1, 0}, "before the key");
+            key(document, {"cube-1", "transform", {"translation.x"}, at_x(8), frame(150)});
+            // x went to its own channel on track-2, whose grown clip now also drives y over track-1's.
+            check(document.children("x-2").size() == 2 && at_150(document) == Vec3{8, 5, 0},
+                    "the grown clip's side effect");
+            // Keying y and x together: x grows track-2's clip, so y's key goes to track-2's y channel, which wins.
+            auto both = make();
+            Transform moved;
+            moved.translation = {8, 9, 0};
+            key(both, {"cube-1", "transform", {"translation.y", "translation.x"}, moved, frame(150)});
+            check(both.children("y-2").size() == 2 && both.children("y-1").size() == 1 && at_150(both) == Vec3{8, 9, 0},
+                    "a key went to a channel that the grown clip overrides");
+        }},
+        {"key_property_keys_the_channel_that_drives_the_value", [] {
+            auto document = build();
+            // An unmuted, empty track-2 after track-1, which drives x with 0 -> 0 and 100 -> 10.
+            document.apply(Change().create_child("sequence-1", "track-2", track_type, {{mute_property, false}}));
+            const auto count = document.size();
+            const auto sample = [&](std::int64_t time) {
+                AnimationIndex index(document, "sequence-1");
+                Recorder out;
+                index.evaluate(Time{time}, out);
+                return std::get<Transform>(out.last("cube-1")->value).translation;
+            };
             key(document, {"cube-1", "transform", {"translation.x"}, at_x(70), Time{50}});
-            check(children_of_type(document, "track-2", clip_type).size() == 1, "the last unmuted track got no clip");
-            check(sample_at_50() == Vec3{70, 3, 0}, "the key did not win");
+            check(document.size() == count + 1 && document.children("channel-1").size() == 3,
+                    "the key did not go to the channel that drives x");
+            check(sample(0).x == 0 && sample(50).x == 70 && sample(100).x == 10, "the curve was flattened");
+            // (a) A later track that drives the component wins, so it gets the key.
+            document.apply(Change().create_child("sequence-1", "track-3", track_type)
+                    .create_child("track-3", "clip-3", clip_type, clip_at(0, 1000))
+                    .create_child("clip-3", "channel-3", channel_type, channel_of("cube-1", "translation.x"))
+                    .create_child("channel-3", "key-3", key_type, key_at(0, 5)));
+            key(document, {"cube-1", "transform", {"translation.x"}, at_x(40), Time{30}});
+            check(document.children("channel-3").size() == 2 && document.children("channel-1").size() == 3 &&
+                    sample(30).x == 40 && sample(0).x == 5, "the driving channel on the later track");
+            // Within one clip the later of two channels writes, so it gets the key.
+            document.apply(Change().create_child("clip-3", "channel-3b", channel_type,
+                    channel_of("cube-1", "translation.x"))
+                    .create_child("channel-3b", "key-3b", key_type, key_at(0, 6)));
+            key(document, {"cube-1", "transform", {"translation.x"}, at_x(41), Time{30}});
+            check(document.children("channel-3b").size() == 2 && document.children("channel-3").size() == 2 &&
+                    sample(30).x == 41, "the later sibling channel");
+            document.apply(Change().remove("track-3"));
+            // (b) A channel whose clip is not active gets its clip grown; its keys keep their sequence times.
+            key(document, {"cube-1", "transform", {"translation.x"}, at_x(-20), Time{-200}});
+            check(document.children("channel-1").size() == 4 && document.size() == count + 2 &&
+                    std::get<Time>(*document.get("clip-1", start_property)) == Time{-200}, "the clip did not grow");
+            check(sample(-200).x == -20 && sample(0).x == 0 && sample(50).x == 70 && sample(100).x == 10,
+                    "the earlier keys moved");
+            // (c) A component nobody animates goes to the last unmuted track.
+            Transform lifted;
+            lifted.translation.z = 3;
+            key(document, {"cube-1", "transform", {"translation.z"}, lifted, Time{50}});
+            const auto clips = children_of_type(document, "track-2", clip_type);
+            check(clips.size() == 1 && children_of_type(document, clips[0], channel_type).size() == 1 &&
+                    sample(50) == Vec3{70, 0, 3}, "the new component's channel");
+            // One request keys x on track-1 and y on track-2, each on its own track, in one change.
+            document.apply(Change().create_child(clips[0], "y-2", channel_type, channel_of("cube-1", "translation.y"))
+                    .create_child("y-2", "y-2-key", key_type, key_at(0, 1)));
+            Transform both;
+            both.translation = {60, 6, 0};
+            const auto before = document.size();
+            const auto edit = key_property(document, {"cube-1", "transform", {"translation.x", "translation.y"}, both,
+                    Time{20}});
+            check(edit.refusal.empty(), "refused");
+            document.apply(edit.change);
+            check(document.size() == before + 2 && document.children("channel-1").size() == 5 &&
+                    document.children("y-2").size() == 2 && sample(20) == Vec3{60, 6, 3}, "each on its own track");
             // With every animation track muted, a new track takes it.
             document.apply(Change().set("track-1", mute_property, true).set("track-2", mute_property, true));
             key(document, {"cube-1", "transform", {"translation.x"}, at_x(90), Time{50}});
-            check(of_type(document, track_type).size() == 4 && sample_at_50() == Vec3{90, 0, 0}, "a new track");
+            check(of_type(document, track_type).size() == 3 && sample(50) == Vec3{90, 0, 0}, "a new track");
+            // A muted or video track is never keyed.
+            document.apply(Change().create_child("sequence-1", "track-v", track_type,
+                    {{kind_property, std::string("video")}}));
+            key(document, {"cube-1", "transform", {"translation.x"}, at_x(91), Time{50}});
+            check(children_of_type(document, "track-v", clip_type).empty() && sample(50).x == 91, "a video track");
             // The first root sequence is the default; another one is keyed by name.
             document.apply(Change().create("sequence-9", sequence_type));
             key(document, {"cube-1", "transform", {"translation.x"}, at_x(5), Time{0}, "sequence-9"});
@@ -1645,10 +1783,17 @@ int main() {
                         break;
                     }
                 view.set_time(request.time);
+                Recorder out;
+                index->evaluate(request.time, out);
+                const auto* indexed = out.last(request.object, request.property);
+                check(indexed != nullptr, "the index does not drive the keyed property");
                 for (const auto& component : request.components.empty() ? components(request.value) :
                         request.components) {
-                    check(component_value(*view.get(request.object, request.property), component) ==
-                            component_value(request.value, component), "the view does not show the keyed value");
+                    const auto expected = *component_value(request.value, component);
+                    check(same_bits(*component_value(indexed->value, component), expected),
+                            "the index does not give the keyed value");
+                    check(same_bits(*component_value(*view.get(request.object, request.property), component),
+                            expected), "the view does not show the keyed value");
                     check(view.state(request.object, request.property, component) == PropertyState::Keyed,
                             "the component is not keyed");
                 }
@@ -1680,6 +1825,21 @@ int main() {
             };
             check(cost_ratio([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }) < 3,
                     "a state walks every channel of the clip");
+        }},
+        {"keying_costs_the_objects_own_channels", [] {
+            // One object keyed among n and among 8n other animated channels in its clip: a bound of 3.
+            const auto run = [](ChannelClip& clip) {
+                std::size_t edits = 0;
+                const auto start = std::chrono::steady_clock::now();
+                for (int i = 0; i < 2000; ++i)
+                    edits += key_property(clip.document, {"cube-0", "transform", {"translation.x"}, at_x(i),
+                            Time{50}}).change.edits().size();
+                const auto elapsed = std::chrono::steady_clock::now() - start;
+                check(edits == 2000, "a key was not built");
+                return Seconds(elapsed);
+            };
+            check(cost_ratio([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }) < 3,
+                    "keying walks every channel of the clip");
         }},
         {"steady_evaluation_does_not_allocate", [] {
             auto document = many_channels(50, 8);
