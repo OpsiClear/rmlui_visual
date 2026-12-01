@@ -1,0 +1,223 @@
+#include <rmlui_visual/time_axis.hpp>
+
+#include "check.hpp"
+#include "cost.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <vector>
+
+using namespace rmlui_visual;
+
+namespace {
+
+constexpr double inf = std::numeric_limits<double>::infinity();
+constexpr double ntsc = 24000.0 / 1001;
+
+// The distance between the first two ticks in frames, or 0 when fewer than two are returned.
+double step_of(const std::vector<TimeTick>& ticks) {
+    return ticks.size() < 2 ? 0 : ticks[1].frame - ticks[0].frame;
+}
+
+bool ordered(const std::vector<TimeTick>& ticks) {
+    for (std::size_t i = 1; i < ticks.size(); ++i)
+        if (!(ticks[i - 1].frame < ticks[i].frame)) return false;
+    return true;
+}
+
+const TimeTick* tick_at(const std::vector<TimeTick>& ticks, double frame) {
+    for (const auto& tick : ticks)
+        if (tick.frame == frame) return &tick;
+    return nullptr;
+}
+
+// Zooming out never makes the step finer, and once no step fits none fits further out.
+void steps_grow_with_the_scale(double frames_per_second) {
+    double previous = 0;
+    bool emptied = false;
+    for (double scale = 2e-3; scale < 1e7; scale *= 1.01) {
+        const TimeAxis axis{-123.5, scale, 0, 1000};
+        const auto ticks = axis.ticks(8, frames_per_second);
+        check(ordered(ticks), "ticks out of order");
+        if (ticks.empty()) {
+            emptied = true;
+            continue;
+        }
+        check(!emptied, "a step fits again after none fitted");
+        check(ticks.size() >= 2, "a wide axis returned one tick");
+        const auto step = step_of(ticks);
+        check(step / scale >= 8, "ticks closer than the minimum spacing");
+        check(step >= previous, "zooming out made the ticks finer");
+        check(ticks.front().frame >= axis.frame_at(0) && ticks.back().frame <= axis.frame_at(1000),
+                "a tick outside the visible range");
+        previous = step;
+    }
+    check(emptied, "the coarsest step fitted at every scale");
+}
+
+Seconds tick_run(double frames_per_dp) {
+    const TimeAxis axis{-5e11, frames_per_dp, 0, 1000};
+    std::size_t total = 0;
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 8000; ++i) total += axis.ticks(8, 1e6).size();
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    check(total >= 8000 * 99 && total <= 8000 * 101, "not about 100 ticks per call");
+    return Seconds(elapsed);
+}
+
+}
+
+int main() {
+    return run_cases("time_axis_test", {
+        {"x_and_frame_at_invert", [] {
+            TimeAxis axis{10, 0.5, 100, 400};
+            check(axis.x(10) == 100 && axis.x(12) == 104 && axis.frame_at(104) == 12, "mapping");
+        }},
+        {"zoom_keeps_the_frame_under_the_point", [] {
+            TimeAxis axis{0, 1, 0, 400};
+            const auto before = axis.frame_at(150);
+            axis.zoom_at(150, 2);
+            check(axis.frame_at(150) == before && axis.frames_per_dp == 0.5, "zoom");
+            axis.zoom_at(150, 0);
+            axis.zoom_at(150, std::nan(""));
+            check(axis.frames_per_dp == 0.5, "an invalid factor changed the axis");
+            // Frame 75 sits at x = 0 after the zoom, and 20 dp span 10 frames.
+            axis.scroll(20);
+            check(axis.first_frame == 85, "scroll");
+        }},
+        {"ticks_step_through_frames_seconds_and_minutes", [] {
+            TimeAxis axis{0, 0.25, 0, 100};                       // 25 frames visible
+            auto ticks = axis.ticks(8, 24);                      // 1 frame = 4 dp < 8, 2 frames = 8 dp
+            check(ticks.front().frame == 0 && ticks[1].frame == 2 && ticks.front().major && !ticks[1].major &&
+                ticks[5].major && ticks[5].frame == 10, "frame steps");
+            axis.frames_per_dp = 2;                              // 10 frames = 5 dp; 1 s = 12 dp
+            check(axis.ticks(8, 24)[1].frame == 24, "seconds");
+            axis.frames_per_dp = 1000;                           // minutes
+            check(axis.ticks(8, 24)[1].frame == 24 * 60 * 10, "minutes");  // 5 minutes = 7.2 dp < 8, 10 minutes = 14.4 dp
+            check(TimeAxis{0, 1, 0, 0}.ticks(8, 24).size() <= 1, "an empty width");
+        }},
+        {"zooming_in_never_coarsens_the_ticks", [] {
+            steps_grow_with_the_scale(24);
+            steps_grow_with_the_scale(ntsc);
+            steps_grow_with_the_scale(5);  // a second is finer than 10 frames
+            steps_grow_with_the_scale(0);  // frames only
+        }},
+        {"a_scale_on_a_threshold_takes_the_finer_step", [] {
+            // 2 frames span exactly 8 dp at 0.25 frames per dp.
+            check(step_of(TimeAxis{0, 0.25, 0, 100}.ticks(8, 24)) == 2, "on the threshold");
+            check(step_of(TimeAxis{0, std::nextafter(0.25, 1.0), 0, 100}.ticks(8, 24)) == 5, "past the threshold");
+            // 1 s spans exactly 12 dp at 2 frames per dp.
+            check(step_of(TimeAxis{0, 2, 0, 1000}.ticks(12, 24)) == 24, "a second on the threshold");
+            check(step_of(TimeAxis{0, std::nextafter(2.0, 3.0), 0, 1000}.ticks(12, 24)) == 48, "past it");
+        }},
+        {"every_step_of_the_ladder", [] {
+            const double steps[] = {1, 2, 5, 10, 24, 48, 120, 240, 360, 720, 1440, 2880, 7200, 14400, 21600, 43200,
+                86400};
+            for (const auto step : steps) {
+                // The step spans about 10.5 dp, and the finer steps at most 7.
+                const auto ticks = TimeAxis{0, step / 10.5, 0, 1000}.ticks(10, 24);
+                check(step_of(ticks) == step, "a step of the ladder was skipped");
+                check(ticks.size() == 96, "one tick per 10.5 dp from 0 to 1000 dp");
+                for (std::size_t i = 0; i < ticks.size(); ++i)
+                    check(ticks[i].frame == double(i) * step && ticks[i].major == (i % 5 == 0), "tick");
+            }
+            check(TimeAxis{0, 86400.0 / 10 * 1.5, 0, 1000}.ticks(10, 24).empty(), "past an hour");
+        }},
+        {"negative_frames_take_the_multiple_below", [] {
+            const auto ticks = TimeAxis{-7, 1, 0, 20}.ticks(4, 24);  // 5 frames = 5 dp
+            check(ticks.size() == 4 && ticks[0].frame == -5 && !ticks[0].major && ticks[1].frame == 0 &&
+                    ticks[1].major && ticks[3].frame == 10, "the tick before zero");
+            const auto before = TimeAxis{-27, 1, 0, 20}.ticks(4, 24);
+            check(before.front().frame == -25 && before.front().major && before.back().frame == -10 &&
+                    !before.back().major, "a range below zero");
+            const auto edge = TimeAxis{-10, 1, 0, 10}.ticks(4, 24);
+            check(edge.size() == 3 && edge.front().frame == -10 && edge.back().frame == 0, "both ends included");
+        }},
+        {"empty_inverted_and_non_finite_input", [] {
+            check(TimeAxis{0, 1, 0, -1}.ticks(8, 24).empty(), "an inverted range");
+            check(TimeAxis{0, 1, 0, 0}.ticks(8, 24).size() == 1, "frame 0 alone");
+            check(TimeAxis{0.5, 1, 0, 0}.ticks(8, 24).empty(), "an empty range between ticks");
+            const double bad[] = {std::nan(""), inf, -inf};
+            for (const auto value : bad) {
+                check(TimeAxis{value, 1, 0, 100}.ticks(8, 24).empty(), "a first frame that is not finite");
+                check(TimeAxis{0, value, 0, 100}.ticks(8, 24).empty(), "a scale that is not finite");
+                check(TimeAxis{0, 1, float(value), 100}.ticks(8, 24).empty(), "a left that is not finite");
+                check(TimeAxis{0, 1, 0, float(value)}.ticks(8, 24).empty(), "a width that is not finite");
+            }
+            check(TimeAxis{0, 0, 0, 100}.ticks(8, 24).empty() && TimeAxis{0, -1, 0, 100}.ticks(8, 24).empty(),
+                    "a scale that is not positive");
+            check(TimeAxis{0, 1, 0, 100}.ticks(float(inf), 24).empty(), "an infinite spacing");
+            // A spacing that is not positive counts as none: every frame, within the bound.
+            for (const auto spacing : {0.0f, -5.0f, float(std::nan(""))})
+                check(step_of(TimeAxis{0, 1, 0, 100}.ticks(spacing, 24)) == 1, "a spacing that is not positive");
+            // Without a positive finite rate only the frame steps take part.
+            for (const auto rate : {0.0, -24.0, std::nan(""), inf}) {
+                check(step_of(TimeAxis{0, 1, 0, 100}.ticks(8, rate)) == 10, "frames without a rate");
+                check(TimeAxis{0, 2, 0, 100}.ticks(8, rate).empty(), "seconds without a rate");
+            }
+            // Beyond 2^50 frames from zero no step is exact, so no ticks.
+            check(TimeAxis{1e300, 1, 0, 100}.ticks(8, 24).empty() && TimeAxis{-1e300, 1, 0, 100}.ticks(8, 24).empty(),
+                    "a far range");
+            check(TimeAxis{1e15, 1, 0, 100}.ticks(8, 24).size() == 11, "a range just within the limit");
+        }},
+        {"an_invalid_zoom_or_scroll_changes_nothing", [] {
+            TimeAxis axis{10, 1e-300, 0, 100};
+            axis.zoom_at(50, 1e300);  // the scale would round to zero
+            check(axis.frames_per_dp == 1e-300 && axis.first_frame == 10, "a zoom to zero");
+            axis = {10, 1e300, 0, 100};
+            axis.zoom_at(50, 1e-300);  // the scale would overflow
+            check(axis.frames_per_dp == 1e300 && axis.first_frame == 10, "a zoom to infinity");
+            axis.zoom_at(50, -2);
+            axis.zoom_at(50, inf);
+            check(axis.frames_per_dp == 1e300, "a negative or infinite factor");
+            axis = {10, 1, 0, 100};
+            axis.scroll(float(std::nan("")));
+            axis.scroll(float(inf));
+            check(axis.first_frame == 10, "a distance that is not finite");
+            axis.scroll(-30);
+            check(axis.first_frame == -20 && axis.frame_at(0) == -20, "a negative distance shows earlier frames");
+        }},
+        {"rates_that_are_not_whole_do_not_drift", [] {
+            // One second at 24000/1001 frames per second spans 12 dp, so the step is one second.
+            for (const auto seconds : {3600.0, 36000.0}) {
+                const double exact = seconds * 24000 / 1001;
+                const TimeAxis axis{exact - 50, 2, 0, 100};
+                const auto ticks = axis.ticks(8, ntsc);
+                const auto* hour = tick_at(ticks, seconds * ntsc);
+                check(hour && hour->major, "the hour is not a major tick");
+                check(std::abs(hour->frame - exact) <= 1e-8, "the hour drifted");
+                check(std::abs(step_of(ticks) - ntsc) <= 1e-8, "the step is not one second");
+                for (const auto& tick : ticks) {
+                    const auto second = std::round(tick.frame / ntsc);
+                    check(tick.frame == second * ntsc, "a tick is not computed from its index");
+                    check(std::abs(tick.frame - second * 24000 / 1001) <= 1e-8, "a tick drifted");
+                }
+            }
+            // Ten minutes at the same rate.
+            const auto minutes = TimeAxis{0, 1000, 0, 1000}.ticks(8, ntsc);
+            check(step_of(minutes) == 600 * ntsc && minutes[6].frame == 3600 * ntsc, "ten minutes");
+        }},
+        {"ticks_are_bounded_for_any_range", [] {
+            // 10^12 frames in 1000 dp: the five-minute step at a million frames per second keeps 3,334 ticks.
+            const auto many = TimeAxis{0, 1e9, 0, 1000}.ticks(0, 1e6);
+            check(!many.empty() && many.size() <= time_axis_max_ticks, "a range of 10^12 frames");
+            check(step_of(many) == 3e8 && many.size() == 3334, "the step that keeps the bound");
+            // Every frame of 10^12 cannot be drawn, and no step of the ladder keeps the bound at 24 frames per second.
+            check(TimeAxis{0, 1e9, 0, 1000}.ticks(0, 24).empty(), "a range beyond the coarsest step");
+            check(TimeAxis{0, 1, 0, 1e30f}.ticks(8, 24).empty(), "an absurd width");
+            // The count follows the width over the spacing.
+            for (const auto width : {10.0f, 100.0f, 1000.0f, 8000.0f, 32000.0f}) {
+                const auto ticks = TimeAxis{0.25, 1, 0, width}.ticks(8, 24);
+                check(ticks.size() <= std::size_t(width / 8) + 1, "more ticks than the width allows");
+            }
+            check(TimeAxis{0, 1, 0, 100000}.ticks(0, 24).size() <= time_axis_max_ticks, "no spacing");
+        }},
+        {"tick_cost_follows_the_ticks_not_the_range", [] {
+            // About 100 ticks over 1,000 frames (10 frames apart) and over 3.6 * 10^11 frames (an hour apart).
+            check(constant_cost([] { return tick_run(1); }, [] { return tick_run(3.6e8); }),
+                    "the cost grows with the range");
+        }},
+    });
+}
