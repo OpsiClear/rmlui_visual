@@ -1060,6 +1060,22 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
     workbench.close_quick_pick();
     check(panel.invoke(menu), "The blocked view menu did not close");
     layout.set_view_collapsed("log", false);
+    // A menu that lost the Quick Pick to another picker, on a header the host no longer places, does not keep the
+    // other headers' menus closed. Its header still asks its host once to close it.
+    place_panel();
+    check(panel.invoke(menu) && place_panel() > 0 && workbench.quick_pick_open(), "The panel's view menu did not open");
+    workbench.open_quick_pick({"Search", "No results", QuickPickPresentation::Search});
+    workbench.close_quick_pick();
+    const auto primary_menu = view_header_id(ViewHeaderAction::Menu, "files");
+    check(primary.invoke(primary_menu) && place_primary() > 0 && workbench.quick_pick_open(),
+        "A stale view menu on a header that is no longer placed blocked another header's menu");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    check(workbench.take_view_commands("primary") == std::vector<std::string>{primary_menu} &&
+        primary.invoke(primary_menu) && workbench.take_view_commands("panel") == std::vector<std::string>{menu} &&
+        panel.invoke(menu), "The stale and the dismissed view menus did not ask their hosts to close them");
+    place_primary();
+    place_panel();
+    check(!workbench.quick_pick_open(), "A closed view menu reopened");
 
     // A stack's sections have 22 px headers with a chevron twisty. The first draws no line above it; the others draw
     // sideBarSectionHeader.border across their whole header, order buttons included.

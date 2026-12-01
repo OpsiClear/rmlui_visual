@@ -1185,6 +1185,21 @@ struct Workbench::Impl final : Rml::EventListener {
         return view_menu && quick_pick && quick_pick->is_open() && picker_session == view_menu->session;
     }
 
+    // Forgets a menu that lost the Quick Pick, so a header the host no longer places does not keep other menus closed.
+    // Its header asks its host once to close the menu, as its own next placement would.
+    void release_stale_view_menu() {
+        if (!view_menu || view_menu_live()) return;
+        const auto at = headers.find(view_menu->mount);
+        if (at != headers.end() && !view_menu->overflow) {
+            auto& header = at->second;
+            const auto anchor = std::find_if(header.items.begin(), header.items.end(),
+                [](const auto& item) { return item.is_menu() && !item.is_overflow() && item.selected; });
+            if (anchor != header.items.end() && header.commands.size() < 32) header.commands.push_back(anchor->id);
+            header.menu_refused = true;
+        }
+        view_menu.reset();
+    }
+
     // Shows a header's menu entries in the Quick Pick's menu presentation, anchored under its selected Menu item. When
     // another menu or picker holds the Quick Pick, or the anchor is hidden, the header asks its host once to close the
     // menu, so one menu is open at a time. Closing the popup elsewhere does the same.
@@ -1218,6 +1233,7 @@ struct Workbench::Impl final : Rml::EventListener {
             button_bounds(header.buttons[static_cast<std::size_t>(anchor - header.items.begin())]);
         if (!live) {
             if (owner) view_menu.reset();
+            else release_stale_view_menu();
             // A blocked frame defers the popup until input returns.
             if (header.menu_refused || (!owner && frame.blocked)) return;
             const bool available = !owner && !self.quick_pick_open() && !view_menu && box.width > 0 && box.height > 0;
@@ -3016,6 +3032,7 @@ std::vector<std::string> Workbench::take_view_commands(std::string_view mount) {
 
 bool Workbench::open_view_header_overflow(std::string_view mount) {
     auto& p = *impl_;
+    p.release_stale_view_menu();
     const auto at = p.headers.find(mount);
     if (at == p.headers.end() || !at->second.visible || p.frame.blocked || quick_pick_open() || p.view_menu)
         return false;
