@@ -175,6 +175,7 @@ bool InspectorModule::tick(ModuleContext&) {
     if (!context_) return false;
     const bool retyped = follow_types();
     const bool committed = pane_ && pane_->take_placed_commit();
+    if (pane_) pane_->follow_view();
     const bool moved = pane_ && pane_->take_view_moved();
     return std::exchange(outliner_changed_, false) || retyped || committed || moved;
 }

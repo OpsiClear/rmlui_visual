@@ -3,15 +3,18 @@
 #include <rmlui_visual/refusal_queue.hpp>
 #include <rmlui_visual/scene.hpp>
 
+#include "canvas_harness.hpp"
 #include "check.hpp"
 #include "cost.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 using namespace rmlui_visual;
 
@@ -521,6 +524,102 @@ void fields_show_the_evaluated_values() {
         find_component(one, "inspector-location", "z")->draft == "3" &&
         find_field(one, "inspector-color")->draft == "#FF0000FF", "cube-1 does not show its evaluated values");
     check(f.transform("cube-1").translation == Vec3{1, 0, 3}, "showing evaluated values changed the document");
+}
+
+// The Properties pane under a content element in a hidden window, placed by the controller at the start of each frame
+// and ticked after the frame's input, as a host does.
+struct PaneFixture {
+    CanvasHarness h{1, 1000, 700};
+    Fixture f;
+    InspectorModule inspector;
+    // Whether the inspector's last tick asked for another frame.
+    bool requested = false;
+
+    PaneFixture() {
+        auto element = h.body().GetOwnerDocument()->CreateElement("div");
+        auto* content = h.body().AppendChild(std::move(element));
+        for (const auto& [name, value] : {std::pair<const char*, const char*>{"position", "absolute"},
+                {"left", "0px"}, {"top", "0px"}, {"width", "100%"}, {"height", "100%"}})
+            content->SetProperty(name, value);
+        f.context.content = content;
+        f.context.frame = &h.workbench_frame();
+        f.context.evaluated = &f.view;
+        inspector.attach(f.context);
+    }
+    ~PaneFixture() { inspector.detach(f.context); }
+
+    // One frame: the controller places the pane, then between() runs as the frame's input and the ticks of earlier
+    // modules would, then the modules tick.
+    void draw(const std::function<void()>& between = {}) {
+        h.frame([this, &between] {
+            f.views.present(h.workbench(), h.workbench_frame(), {});
+            f.views.dispatch(h.workbench());
+            if (between) between();
+            f.scene.tick(f.context);
+            requested = inspector.tick(f.context);
+        });
+    }
+    void settle() {
+        for (int i = 0; i < 8; ++i) {
+            draw();
+            if (!requested) return;
+        }
+        check(false, "the inspector kept asking for frames");
+    }
+    Rml::ElementFormControlInput* input(const char* id) {
+        return dynamic_cast<Rml::ElementFormControlInput*>(h.body().GetOwnerDocument()->GetElementById(id));
+    }
+    bool focused(Rml::Element* element) { return element && h.context().GetFocusElement() == element; }
+    bool caret(Rml::ElementFormControlInput& input, int at) {
+        int start = -1, end = -1;
+        input.GetSelection(&start, &end, nullptr);
+        return start == at && end == at;
+    }
+};
+
+// Drives cube-1's location x to the view's time in flicks.
+EvaluationProvider x_at_the_time() {
+    EvaluationProvider provider;
+    provider.id = "time";
+    provider.evaluate = [](const Document& document, Time time, OverrideSink& sink) {
+        auto transform = std::get<Transform>(*document.get("cube-1", object_transform_property));
+        transform.translation.x = double(time.flicks);
+        sink.set("cube-1", object_transform_property, transform);
+    };
+    return provider;
+}
+
+// A view that moves after the pane was placed and before the inspector's tick, as a time that the frame's input or an
+// earlier module's tick sets, shows in that frame: the tick shows the new values in place, building nothing, and asks
+// for no frame. A focused field with an edit keeps the user's text and caret; a focused field without one follows the
+// values and keeps its caret.
+void the_pane_follows_the_view_in_its_tick() {
+    PaneFixture p;
+    p.f.add(1);
+    p.f.view.add_provider(x_at_the_time());
+    p.f.selection.select("cube-1");
+    p.settle();
+    auto* x = p.input("inspector-location-x");
+    auto* y = p.input("inspector-location-y");
+    check(x && y && x->GetValue() == "0" && y->GetValue() == "0", "the pane does not show cube-1 at time 0");
+    check(y->Focus(), "Location Y took no focus");
+    y->SetValue("5");
+    y->SetSelectionRange(1, 1);
+    p.draw([&] { p.f.view.set_time(Time{3}); });
+    check(p.input("inspector-location-x") == x && x->GetValue() == "3",
+        "the tick did not show Location X at the time set after the pane was placed");
+    check(!p.requested, "the tick that showed the moved view asked for another frame");
+    check(p.input("inspector-location-y") == y && y->GetValue() == "5" && p.caret(*y, 1) && p.focused(y) &&
+        !p.f.undo.can_undo(), "the focused field's edit, caret or focus did not stay, or it committed");
+    // The same text as shown is no edit: a focused field without one follows the values with its caret.
+    y->SetValue("0");
+    check(x->Focus() && !p.f.undo.can_undo(), "Location X took no focus, or leaving Location Y committed");
+    x->SetSelectionRange(1, 1);
+    p.draw([&] { p.f.view.set_time(Time{12}); });
+    check(p.input("inspector-location-x") == x && x->GetValue() == "12" && p.caret(*x, 1) && p.focused(x) &&
+        !p.requested, "a focused field without an edit did not follow the view in the tick with its caret");
+    p.settle();
+    check(x->GetValue() == "12" && !p.f.undo.can_undo(), "the next frame changed the shown values");
 }
 
 // A driven property's edit goes to the driver's commit operator with the whole value the field shows, the typed
@@ -1356,6 +1455,7 @@ int main() {
         {"driven_edits_refuse_at_any_time", driven_edits_refuse_at_any_time},
         {"an_undriven_commit_ignores_the_time", an_undriven_commit_ignores_the_time},
         {"fields_show_the_evaluated_values", fields_show_the_evaluated_values},
+        {"the_pane_follows_the_view_in_its_tick", the_pane_follows_the_view_in_its_tick},
         {"a_driven_commit_runs_the_drivers_commit_operator", a_driven_commit_runs_the_drivers_commit_operator},
         {"a_throwing_commit_operator_changes_nothing", a_throwing_commit_operator_changes_nothing},
         {"fields_cost_what_the_selection_holds", fields_cost_what_the_selection_holds},

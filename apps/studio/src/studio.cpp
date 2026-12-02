@@ -1091,6 +1091,9 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         const bool requested = module->tick(context);
         if (module == &viewport) render_requested = requested;
         else frame_requested = requested || frame_requested;
+        // Properties shows the lent view as the inspector's tick left it, after the ticks that move the time or edit
+        // the document, so only a later change of the view asks for another frame.
+        if (module == &inspector) shown.evaluated = context.evaluated ? context.evaluated->revision() : 0;
     }
     // The editor groups go after the input and the ticks, so the viewports render what they changed in this frame,
     // which is what the viewport's tick asked for. The controller handles the tab gestures and the tab menu of the
@@ -1239,9 +1242,9 @@ void Studio::attach(Module& module) {
         module.detach(context);
         throw;
     }
-    // The studio's own modules tick in their order whenever each attached, so the timeline sets the time before the
-    // viewport draws it.
-    const Module* const order[] = {&scene, &inspector, &timeline, &viewport};
+    // The studio's own modules tick in their order whenever each attached: the timeline sets the time before the
+    // viewport draws it and keys what a drag records at it, and the inspector shows both in the same frame.
+    const Module* const order[] = {&scene, &timeline, &viewport, &inspector};
     const auto rank = [&](const Module* candidate) {
         return static_cast<std::size_t>(std::find(std::begin(order), std::end(order), candidate) - std::begin(order));
     };

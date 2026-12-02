@@ -751,8 +751,9 @@ void check_evaluated_properties(Studio& studio) {
 
     x = 10;
     view.set_time(Time{10});
-    check(studio.inspector.tick(studio.context), "Evaluated: a time change after the pane was placed asked no frame");
-    check(!studio.inspector.tick(studio.context), "Evaluated: one time change asked for a second frame");
+    // The inspector's tick shows a time change made after the pane was placed in the same field, asking no frame.
+    check(!studio.inspector.tick(studio.context) && showing("10"),
+        "Evaluated: the inspector's tick did not show a time change in place without asking for a frame");
     draw(studio);
     check(showing("10"), "Evaluated: a time change did not refresh the value in the same field");
     expect_idle(studio, "Evaluated: the frame after the time change left another frame to draw");
@@ -3407,16 +3408,16 @@ void check_key_buttons(Studio& studio, GLFWwindow* window, std::vector<std::stri
     studio.selection.select("cube-1");
     expect_settles(studio, "Key buttons: the studio did not idle with cube-1 selected");
 
-    // (a) Detached, the timeline keys nothing, so the form has no buttons. Attached again, it ticks between the
-    // inspector and the viewport, and the form has ten.
+    // (a) Detached, the timeline keys nothing, so the form has no buttons. Attached again, it ticks after the scene and
+    // before the viewport and the inspector, and the form has ten.
     studio.detach(studio.timeline);
     expect_settles(studio, "Key buttons: the studio did not idle with the timeline detached");
     check(key_buttons(studio).empty() && field(studio, "inspector-location-x"),
         "Key buttons: Properties shows key buttons without the timeline");
     studio.attach(studio.timeline);
     check(studio.attached ==
-        std::vector<Module*>{&studio.scene, &studio.inspector, &studio.timeline, &studio.viewport},
-        "Key buttons: the timeline attached again does not tick between the inspector and the viewport");
+        std::vector<Module*>{&studio.scene, &studio.timeline, &studio.viewport, &studio.inspector},
+        "Key buttons: the timeline attached again does not tick after the scene and before the viewport");
     expect_settles(studio, "Key buttons: the studio did not idle with the timeline attached again");
     check(key_buttons(studio).size() == 10 && content_element(studio, "inspector-location-x-key") &&
         content_element(studio, "inspector-color-key") && !content_element(studio, "inspector-name-key"),
@@ -4496,12 +4497,26 @@ void content_move(Studio& studio, const Position& at, int modifiers = 0) {
 }
 void content_release(Studio& studio, int modifiers = 0) { studio.content->ProcessMouseButtonUp(0, modifiers); }
 
-// What the modules' ticks change comes after the frame placed the Properties pane and the workbench parts that read
-// context keys: the input the timeline applies in its tick (a key on its rows, a ruler click, a drag), playback, and
-// the keys a tick publishes, such as the scene's selection count. Those parts follow in the next frame, as after an
-// Outliner click, and the studio then idles.
-void expect_pane_follows(Studio& studio, const char* failure) {
-    if (studio.frame_needed()) draw(studio);
+// Whether Properties shows cube-1's Location X as the lent view has it now.
+bool properties_show_x(Studio& studio) {
+    auto* x = field(studio, "inspector-location-x");
+    return x && x->IsVisible(true) && x->GetValue() == draft_of(studio, "cube-1", "inspector-location-x");
+}
+
+// A module's tick can publish a context key (the timeline's focus and play state, the scene's selection count) or make
+// an edit (a drag on the timeline's rows) after the frame placed the toolbar, the menus and the status bar, which read
+// the keys and the undo label; they follow in the next frame. Properties, which the inspector refreshes in its tick
+// after the others, is never behind, and nothing else may be: the studio then idles.
+void expect_workbench_follows(Studio& studio, const char* failure) {
+    if (studio.frame_needed()) {
+        const auto& shown = studio.shown;
+        const auto* lent = studio.context.evaluated;
+        check(!studio.frame_requested && shown.evaluated == (lent ? lent->revision() : 0) &&
+            shown.selection_revision == studio.selection.revision() && shown.alert == studio.alert &&
+            shown.layout == studio.layout.serialize() && shown.title == studio.document_title() &&
+            (shown.keys != studio.keys.revision() || shown.undo_state != studio.undo.state()), failure);
+        draw(studio);
+    }
     expect_idle(studio, failure);
 }
 
@@ -4678,15 +4693,16 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
     draw(studio);
     check(focused(studio, rows->element()) && studio.keys.get(timeline_focus_key) == ContextValue{true},
         "Timeline: a click on empty space did not focus the rows");
-    expect_pane_follows(studio, "Timeline: the studio did not idle with the rows focused");
+    expect_workbench_follows(studio, "Timeline: the studio did not idle with the rows focused");
     for (std::int64_t number = 2; number <= 49; ++number) {
         const auto before = rows->item_bounds("playhead");
         press_key(window, GLFW_KEY_RIGHT);
         draw(studio);
         const auto after = rows->item_bounds("playhead");
-        check(playhead_at(number) && before && after && after->x > before->x,
-            "Timeline: Right on the focused rows did not step one frame in the frame after it");
-        expect_pane_follows(studio, "Timeline: a frame step left frames to draw");
+        check(playhead_at(number) && before && after && after->x > before->x && properties_show_x(studio),
+            "Timeline: Right on the focused rows did not step one frame, in the rows and Properties, in the frame "
+            "after it");
+        expect_idle(studio, "Timeline: a frame step left another frame to draw");
     }
     const auto origin = projected(*view, {}), four = projected(*view, {4, 0, 0});
     check(std::abs(four[1] - origin[1]) < 0.01 && four[0] > origin[0] + 40,
@@ -4731,6 +4747,7 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
         seconds += frame_seconds;
         draw(studio);
         check(playhead_at(number) && transport.playing(), "Timeline: playback did not reach frame 13");
+        check(properties_show_x(studio), "Timeline: Properties did not show Location X in a played frame");
     }
     const Document began(document);
     const auto base = evaluated.bound_to(began);
@@ -4758,19 +4775,29 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
     content_move(studio, {start_at[0] + 40, start_at[1]}, ctrl);
     check(recorded(13, 40) && undo.undo_label() == "Set Transform at Time",
         "Timeline: the first move of a Ctrl+drag at frame 13 while playing did not key the pointer's place there");
+    // Properties shows the recorded value of Location X in each frame the drag plays through.
+    const auto shows_location_x = [&](const char* failure) {
+        auto* x = field(studio, "inspector-location-x");
+        check(x && x->GetValue() == draft_of(studio, "cube-1", "inspector-location-x") &&
+            std::abs(std::stod(x->GetValue()) - shown_pose("cube-1").translation.x) < 1e-3, failure);
+    };
     draw(studio);
     check(transport.playing(), "Timeline: the Ctrl+drag stopped playback");
+    shows_location_x("Timeline: Properties did not show the value recorded at frame 13 in its frame");
     seconds += 2 * frame_seconds;
     draw(studio);
     check(playhead_at(15) && transport.playing() && recorded(15, 40),
         "Timeline: a still pointer did not key the frame that playback showed");
+    shows_location_x("Timeline: Properties did not show the value a still pointer recorded at frame 15 in its frame");
     content_move(studio, {start_at[0] + 60, start_at[1]}, ctrl);
     check(recorded(15, 60), "Timeline: the second move at frame 15 did not key the pointer's place there");
     draw(studio);
+    shows_location_x("Timeline: Properties did not show the second move's value in its frame");
     content_release(studio, ctrl);
     draw(studio);
     seconds += frame_seconds;
     draw(studio);
+    shows_location_x("Timeline: Properties did not show Location X in the frame after the drag");
     const auto recorded_text = write_project(document);
     check(playhead_at(16) && transport.playing() && key_frames(document, "translation.x") ==
         std::vector<double>{1, 13, 15, 49}, "Timeline: the recording drag did not key frames 13 and 15 alone, or "
@@ -4847,14 +4874,18 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
     draw(studio);
     expect_idle(studio, "Timeline: the studio did not idle after the redo and undo");
 
-    // 3. Play from frame 1 on the lent clock: each of 24 frames asks for itself, shows the playhead one frame
-    // further and renders the viewport once, and a frame drawn before the clock reaches the next frame still asks for
-    // one. Pause idles on a frame that a fresh draw repeats.
+    // 3. Space on the focused rows, through the window, plays from frame 1 on the lent clock: each of 24 frames asks
+    // for itself, shows the playhead one frame further, renders the viewport once and shows the same Location X in
+    // Properties, and a frame drawn before the clock reaches the next frame still asks for one. Space pauses, and the
+    // studio idles on a frame that a fresh draw repeats.
     check(actions.invoke(first_frame_action), "Timeline: First Frame did not run");
+    canvas_click(studio, *rows, empty_point());
     draw(studio);
-    expect_idle(studio, "Timeline: the studio did not idle on frame 1 before playing");
-    check(actions.invoke(play_pause_action) && transport.playing(), "Timeline: Play/Pause did not play from frame 1");
+    expect_workbench_follows(studio, "Timeline: the studio did not idle on frame 1 before playing");
+    check(focused(studio, rows->element()), "Timeline: a click on empty space did not focus the rows again");
+    press_key(window, GLFW_KEY_SPACE);
     draw(studio);
+    check(transport.playing(), "Timeline: Space on the rows did not play from frame 1");
     check(studio.frame_needed(), "Timeline: playback did not ask for a frame");
     auto renders = studio.viewport.renderer()->render_count();
     const double played = seconds;
@@ -4864,16 +4895,19 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
         draw(studio);
         check(playhead_at(number) && studio.viewport.renderer()->render_count() == renders + 1,
             "Timeline: a played frame did not show the playhead one frame further, or did not render the viewport once");
+        check(properties_show_x(studio), "Timeline: Properties did not show Location X in a played frame");
         renders = studio.viewport.renderer()->render_count();
         seconds = played + (double(number - 1) + 0.5) * frame_seconds;
         draw(studio);
         check(studio.frame_needed() && playhead_at(number) && studio.viewport.renderer()->render_count() == renders,
             "Timeline: playback did not ask for a frame");
+        check(properties_show_x(studio), "Timeline: Properties did not show Location X in a played frame");
     }
-    check(actions.invoke(play_pause_action) && !transport.playing() && playhead_at(25),
-        "Timeline: Play/Pause did not pause on frame 25");
+    press_key(window, GLFW_KEY_SPACE);
     draw(studio);
-    expect_idle(studio, "Timeline: the paused studio did not idle on a stable frame");
+    check(!transport.playing() && playhead_at(25) && properties_show_x(studio),
+        "Timeline: Space on the rows did not pause on frame 25");
+    expect_workbench_follows(studio, "Timeline: the paused studio did not idle on a stable frame");
     seconds += frame_seconds;
     check(idles(studio) && playhead_at(25), "Timeline: the clock moved a paused timeline");
 
@@ -4887,7 +4921,8 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
         check(playhead_at(number) && shows_at(x), number == 1 ? "Timeline: a ruler click at frame 1 does not show "
             "the cube at x = 0" : number == 25 ? "Timeline: a ruler click at frame 25 does not show the cube at x = 2" :
             "Timeline: a ruler click at frame 49 does not show the cube at x = 4");
-        expect_pane_follows(studio, "Timeline: a seek left frames to draw");
+        check(properties_show_x(studio), "Timeline: Properties did not show a seek in the frame after it");
+        expect_workbench_follows(studio, "Timeline: a seek left frames to draw");
     }
     check(shown_component(studio, "translation.x") == x_at_49, "Timeline: frame 49 does not show the key's x");
 
@@ -4916,7 +4951,7 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
     seconds += frame_seconds;
     draw(studio);
     check(playhead_at(250) && !transport.playing(), "Timeline: playback without a loop did not stop on frame 250");
-    expect_pane_follows(studio, "Timeline: the studio did not idle after playback stopped on frame 250");
+    expect_workbench_follows(studio, "Timeline: the studio did not idle after playback stopped on frame 250");
     check(actions.invoke(loop_action) && transport.loop(), "Timeline: Loop Playback did not turn the loop on again");
     draw(studio);
     expect_idle(studio, "Timeline: the studio did not idle with the loop on again");
@@ -4983,7 +5018,7 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
     check(undo.undo_label() == "Move Keys" && key_frames(document, "translation.x") == std::vector<double>{1, 61} &&
         rows->item_bounds("keys/property/" + track + "/cube-1/transform/" + std::to_string(frame_at_24(61).flicks)) &&
         !rows->item_bounds(diamond), "Timeline: a key drag from frame 49 to 61 did not move the key and show it there");
-    expect_pane_follows(studio, "Timeline: the studio did not idle after the key drag");
+    expect_workbench_follows(studio, "Timeline: the studio did not idle after the key drag");
     check(actions.invoke("edit.undo") && write_project(document) == points.back() && actions.invoke("edit.redo"),
         "Timeline: the key drag was not one undo step");
     keep();
@@ -4998,7 +5033,7 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
     check(undo.undo_label() == "Move Clips" && time_of(clip, start_property) == clip_start + frame_at_24(12) -
         frame_at_24(0) && key_frames(document, "translation.x") == std::vector<double>{13, 73},
         "Timeline: a clip drag by 12 frames did not move the clip with its keys");
-    expect_pane_follows(studio, "Timeline: the studio did not idle after the clip drag");
+    expect_workbench_follows(studio, "Timeline: the studio did not idle after the clip drag");
     check(actions.invoke("edit.undo") && write_project(document) == points.back() && actions.invoke("edit.redo"),
         "Timeline: the clip drag was not one undo step");
     keep();
@@ -5042,13 +5077,13 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
         "Timeline: Delete did not take cube-1 with its channels and keys in one step");
     const auto deleted_text = write_project(document);
     draw(studio);
-    expect_pane_follows(studio, "Timeline: the studio did not idle after the delete");
+    expect_workbench_follows(studio, "Timeline: the studio did not idle after the delete");
     check(actions.invoke("edit.undo") && write_project(document) == points.back(),
         "Timeline: undo did not bring cube-1 and its channels back");
     studio.selection.select("cube-1");
     draw(studio);
     check(shown_pixels(studio, *view) == before_delete, "Timeline: undo did not bring frame 49's pixels back");
-    expect_pane_follows(studio, "Timeline: the studio did not idle after the delete's undo");
+    expect_workbench_follows(studio, "Timeline: the studio did not idle after the delete's undo");
 
     // 11. Undo walks back through every kept edit to the empty document, and redo forward again, each document byte
     // for byte as it was, each shown in the frame after it; the delete is redone last and undone. The undo that takes
@@ -5058,7 +5093,7 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
         check(actions.invoke("edit.undo") && write_project(document) == points[at - 1],
             "Timeline: undo did not return to the document before an edit");
         draw(studio);
-        if (studio.selection.revision() != selected) expect_pane_follows(studio, "Timeline: an undo left frames to draw");
+        if (studio.selection.revision() != selected) expect_workbench_follows(studio, "Timeline: an undo left frames to draw");
         else expect_idle(studio, "Timeline: an undo left another frame to draw");
     }
     check(!undo.can_undo() && document.objects().empty() && timeline.sequence().empty(),
@@ -5075,7 +5110,7 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
     studio.selection.select("cube-1");
     view->camera() = camera;
     draw(studio);
-    expect_pane_follows(studio, "Timeline: the studio did not idle after the step");
+    expect_workbench_follows(studio, "Timeline: the studio did not idle after the step");
 }
 
 // Timeline files. The scenario's document saves, through Ctrl+S's question, as format 2 with the sequence, its
@@ -5116,7 +5151,7 @@ void check_timeline_files(Studio& studio, GLFWwindow* window, double& seconds) {
         studio.selection.select("cube-1");
         go_to_frame(studio, 25);
         draw(studio);
-        expect_pane_follows(studio, "Timeline files: the studio did not idle on frame 25");
+        expect_workbench_follows(studio, "Timeline files: the studio did not idle on frame 25");
         return std::make_pair(timeline_items(studio.accessibility), shown_pixels(studio, *view));
     };
     const auto saved_poses = poses();
@@ -5732,7 +5767,7 @@ int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font)
         std::cerr << "RmlUi logged an unexpected message: " << logged.front() << '\n';
         return 1;
     }
-    const std::vector<std::string> order{"viewport", "timeline", "inspector", "content"};
+    const std::vector<std::string> order{"inspector", "viewport", "timeline", "content"};
     if (teardown.destroyed != order) {
         std::cerr << "Teardown: the modules did not remove their panes in reverse order before the content went:";
         for (const auto& part : teardown.destroyed) std::cerr << ' ' << part;

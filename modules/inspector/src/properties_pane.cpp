@@ -135,6 +135,12 @@ void InspectorModule::PropertiesPane::remember_view() {
     shown_types_ = types_revision(context_);
 }
 
+void InspectorModule::PropertiesPane::follow_view() {
+    if (!element_ || !placed_ || !built_ || rendered_.revision() != context_.selection.revision() || shows_view())
+        return;
+    refresh_values();
+}
+
 bool InspectorModule::PropertiesPane::take_view_moved() {
     if (!placed_ || !built_ || shows_view()) return false;
     const auto& current = view();

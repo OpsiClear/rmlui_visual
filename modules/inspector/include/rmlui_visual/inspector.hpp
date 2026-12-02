@@ -98,7 +98,9 @@ void select_outliner_row(Selection& selection, std::string& anchor, const Collec
 // collapse state. Properties shows every selected object, whatever its type, with the values that
 // ModuleContext::evaluated shows at its time, or that the module's own pass-through view shows without one; its
 // transform and color fields cover the objects of the types that ModuleContext::types holds spatial, and follow a
-// change of the registry in the next frame.
+// change of the registry in the next frame. Its values follow the view, its time and the document in place when the
+// host places the pane and again in tick(), so a host that ticks the inspector after the modules that move the time
+// or edit the document shows their changes in the frame they make them.
 // While the view has a keying provider, Properties shows the key buttons of property_fields() and follows their states
 // in place; a button that appears or goes builds the form again, keeping the focused field's edit and caret. A click
 // on a button, or Enter or Space on a focused one, runs key_property_field() for the objects the form shows. Pressing

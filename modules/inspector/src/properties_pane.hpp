@@ -25,6 +25,7 @@ namespace rmlui_visual {
 // focused control that holds an edit keeps the user's text; a focused control without one follows the values and
 // keeps its focus, its caret and its selected range, where a selection of the whole text stays whole. A replaced
 // document can reuse the IDs, so the form is built again at once, and its drafts are dropped without a commit.
+// The values follow in place() and again in the module's tick, which sees what the frame's input changed.
 // A key state that changes changes its button in place. A button that appears or goes builds the form again, and the
 // focused control keeps its focus, its edit and its caret through that. A click on a key button, or Enter or Space on
 // a focused one, keys its property of the objects the form was built for through key_property_field(); pressing the
@@ -87,6 +88,10 @@ public:
     void mark_dirty() { dirty_ = true; }
     // Whether place() committed or refused a draft since the last call.
     bool take_placed_commit() { return std::exchange(placed_commit_, false); }
+    // Shows in place the values of a view, a revision or a registry that moved since place(), when the form still
+    // shows the selection: the module's tick calls it, so a time that the frame's input or an earlier tick set shows
+    // in that frame.
+    void follow_view();
     // Whether the placed pane's view, its revision or the registry's revision moved since the pane showed it, once
     // per move.
     bool take_view_moved();

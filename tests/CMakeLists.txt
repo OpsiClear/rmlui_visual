@@ -53,7 +53,10 @@ if(RMLUI_VISUAL_BUILD_MODULES)
   add_test(NAME scene COMMAND scene_test)
 
   add_executable(inspector_test inspector_test.cpp)
-  target_link_libraries(inspector_test PRIVATE rmlui_visual::inspector)
+  target_link_libraries(inspector_test PRIVATE rmlui_visual::inspector rmlui_visual::workbench glfw OpenGL::GL
+    RmlUi::Core)
+  target_compile_definitions(inspector_test PRIVATE
+    "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
   add_test(NAME inspector COMMAND inspector_test)
   set_tests_properties(inspector PROPERTIES RUN_SERIAL TRUE)
 

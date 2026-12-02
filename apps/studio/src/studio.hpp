@@ -198,8 +198,8 @@ struct Studio {
     std::string file_alert;
     SceneModule scene;
     InspectorModule inspector;
-    // Owns the view's time and the animation, and draws the timeline panel. It ticks before the viewport, so a frame
-    // draws the time that its tick set.
+    // Owns the view's time and the animation, and draws the timeline panel. It ticks before the viewport and the
+    // inspector, so a frame draws and shows the time that its tick set.
     TimelineModule timeline;
     ViewportModule viewport;
     // The host controls of the last frame, as it passed them to Workbench::publish_accessibility().
@@ -210,8 +210,8 @@ struct Studio {
     bool workbench_keys = false;
     Rml::ObserverPtr<Rml::Element> content_return, content_parked;
     ContentPressListener content_press{*this};
-    // The attached modules, which are the ones ticked: the studio's own in the order scene, inspector, timeline and
-    // viewport whenever each was attached, and others after them in the order of attachment.
+    // The attached modules, which are the ones ticked: the studio's own in the order scene, timeline, viewport and
+    // inspector whenever each was attached, and others after them in the order of attachment.
     std::vector<Module*> attached;
     std::unique_ptr<GlfwInput> input;
     // Whether a module's tick in the last frame asked for another frame that the frame did not provide. The viewport's
