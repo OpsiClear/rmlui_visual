@@ -43,6 +43,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <clocale>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -3541,6 +3542,17 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
         catch (const std::invalid_argument&) { rejected = true; }
         check(rejected, "The dp metric accessor accepted an em token without the stylesheet");
         check(design_metric(*element, "--size-tab-min") == 36, "The dp metric default differs from its stylesheet");
+    }
+    workspace->SetProperty("--size-tab-min", "36.5dp");
+    {
+        struct NumericLocale {
+            std::string previous = std::setlocale(LC_NUMERIC, nullptr);
+            ~NumericLocale() { std::setlocale(LC_NUMERIC, previous.c_str()); }
+        } locale;
+        check(std::setlocale(LC_NUMERIC, "de-DE") != nullptr, "The decimal-comma numeric locale is unavailable");
+        check(std::localeconv()->decimal_point[0] == ',', "The numeric locale did not select a decimal comma");
+        check(design_metric(*workspace, "--size-tab-min") == 36.5f,
+            "A fractional dp token depends on the host numeric locale");
     }
     const auto* surface = workspace->GetProperty("--vscode-sideBar-background");
     check(workbench.bounds("reset").height == 40 && surface && surface->Get<Rml::String>() == "#0a0b0c" &&
