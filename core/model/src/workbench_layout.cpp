@@ -241,15 +241,17 @@ bool WorkbenchLayout::apply_sash_delta(ViewLayout& views, std::string_view sash_
     if (!std::isfinite(delta) || work_area.width <= 0.f || work_area.height <= 0.f || scale <= 0.f) return false;
     if (sash_id == "sash.primary" && primary_sidebar.width > 0.f) {
         const float signed_delta = sidebar_position == SideBarPosition::Right ? -delta : delta;
+        const float available = dock_area.width - (sidebar_position == SideBarPosition::Right ? secondary_sidebar.width : 0.f);
         const float next = std::clamp(primary_sidebar.width + signed_delta,
-            dock_area.width * 0.1f, dock_area.width * 0.43f);
+            available * 0.1f, available * 0.43f);
         views.extent(ViewArea::PrimarySideBar).resize(next, work_area.width);
         return true;
     }
     if (sash_id == "sash.secondary" && secondary_sidebar.width > 0.f) {
         const float signed_delta = sidebar_position == SideBarPosition::Left ? -delta : delta;
+        const float available = dock_area.width - (sidebar_position == SideBarPosition::Left ? primary_sidebar.width : 0.f);
         const float next = std::clamp(secondary_sidebar.width + signed_delta,
-            dock_area.width * 0.1f, dock_area.width * 0.43f);
+            available * 0.1f, available * 0.43f);
         views.extent(ViewArea::SecondarySideBar).resize(next, work_area.width);
         return true;
     }

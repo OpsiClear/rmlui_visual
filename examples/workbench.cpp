@@ -104,6 +104,23 @@ ViewLayout sample_views() {
 
 void verify_models() {
     {
+        for (const auto position : {SideBarPosition::Left, SideBarPosition::Right}) {
+            ViewLayout views({{"Primary", ViewArea::PrimarySideBar}, {"Secondary", ViewArea::SecondarySideBar}});
+            views.set_sidebar_position(position);
+            const bool primary_right = position == SideBarPosition::Right;
+            const auto left = primary_right ? ViewArea::SecondarySideBar : ViewArea::PrimarySideBar;
+            const auto right = primary_right ? ViewArea::PrimarySideBar : ViewArea::SecondarySideBar;
+            views.extent(left).fraction = .4f;
+            views.extent(right).fraction = 0;
+            const auto before = WorkbenchLayout::compose({0, 0, 1000, 800}, {}, views, 1);
+            check((primary_right ? before.primary_sidebar : before.secondary_sidebar).width == 60, "sidebar minimum setup");
+            check(before.apply_sash_delta(views, primary_right ? "sash.primary" : "sash.secondary", 0, 1), "sidebar drag refused");
+            const auto after = WorkbenchLayout::compose({0, 0, 1000, 800}, {}, views, 1);
+            check((primary_right ? after.primary_sidebar : after.secondary_sidebar).width == 60,
+                "sidebar_sash_preserves_composed_minimum: zero delta moved the sash");
+        }
+    }
+    {
         QuickPick pick;
         std::vector<CommandContribution> commands{{"needle", "Needle"}, {"spare", "Spare"}, {"match", "Needle"}};
         pick.update("", commands);
