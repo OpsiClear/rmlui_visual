@@ -3,7 +3,9 @@
 #include <rmlui_visual/canvas.hpp>
 #include <rmlui_visual/canvas_navigation.hpp>
 #include <rmlui_visual/module.hpp>
+#include <rmlui_visual/property_panel.hpp>
 #include <rmlui_visual/rml_panes.hpp>
+#include <rmlui_visual/timeline.hpp>
 #include <rmlui_visual/timeline_scene.hpp>
 #include <rmlui_visual/transport.hpp>
 
@@ -14,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -21,6 +24,17 @@ namespace rmlui_visual {
 
 // The rows' frames per dp before the view first fits the current sequence's range.
 inline constexpr double timeline_initial_scale = 4;   // dp per frame
+
+// What Insert Key Here keys for the menu the last right click raised: the components that the row under the pointer
+// animates, at the frame under it, for the context the menu was raised with.
+struct TimelineMenuTarget {
+    struct Component {
+        std::string object, property, component;
+    };
+    ActionContext context;
+    std::vector<Component> components;
+    Time time;
+};
 
 // What the view asks of the module that owns it.
 class TimelineViewHost {
@@ -44,13 +58,15 @@ public:
 
 // The timeline pane in the host's content document: a toolbar with the transport, the frame readout, the sequence
 // picker and the Add Sequence, Add Track and Add Clip buttons; an empty state with Add Sequence; and below the toolbar
-// a header column of RmlUi rows beside a ruler canvas over a rows canvas. The rows canvas's view is the master: the
-// ruler copies its x origin and scale, and the header rows follow its y origin. The canvases exist while the pane is
-// placed and keep their view across a hide. Input from buttons and canvases is queued and applied in tick(), never
-// inside RmlUi's dispatch.
+// a header column of RmlUi rows beside a ruler canvas over a rows canvas, with the key strip below them. The rows
+// canvas's view is the master: the ruler copies its x origin and scale, and the header rows follow its y origin. The
+// canvases exist while the pane is placed and keep their view across a hide. Input from buttons, fields and canvases
+// is queued and applied in tick(), never inside RmlUi's dispatch.
 class TimelineView final : private Rml::EventListener {
     struct Command {
         std::string name, row, value;
+        // The key a strip field showed.
+        std::string target;
         double wheel = 0;
         bool shift = false, ctrl = false;
     };
@@ -106,7 +122,8 @@ class TimelineView final : private Rml::EventListener {
     struct Shown {
         TimelineLayers::Builds builds;
         std::uint64_t selection = 0;
-        std::size_t layer_pushes = 0, header_builds = 0, drag_pushes = 0;
+        std::size_t layer_pushes = 0, header_builds = 0, drag_pushes = 0, strip_builds = 0, strip_values = 0,
+            menu_requests = 0;
         CanvasView rows, ruler;
         Time playhead;
         std::string sequence, focused_item, readout;
@@ -131,6 +148,7 @@ class TimelineView final : private Rml::EventListener {
     Rml::Element* picker_ = nullptr;
     Rml::Element* play_ = nullptr;
     Rml::Element* loop_ = nullptr;
+    Rml::Element* strip_ = nullptr;
     std::vector<ActionButton> buttons_;
     std::unique_ptr<Canvas> rows_, ruler_;
     CanvasNavigation navigation_;
@@ -167,6 +185,17 @@ class TimelineView final : private Rml::EventListener {
     bool placed_ = false, focused_ = false, updating_ = false, focus_pending_ = false;
     // Set by a replace: the Drag, Up and Click of a press that began before it name items of the old document.
     bool rows_stale_ = false, ruler_stale_ = false;
+    // The key strip: the key its fields show, the fields' IDs, the text each control showed when the view last set
+    // it, and the selection, scene and document it was found for.
+    std::string strip_key_, strip_form_;
+    std::unordered_map<std::string, std::string> strip_shown_;
+    std::uint64_t strip_selection_ = 0, strip_revision_ = 0;
+    std::size_t scene_updates_ = 0, strip_scene_ = 0, strip_builds_ = 0, strip_values_ = 0;
+    bool strip_visible_ = false, strip_dirty_ = true;
+    // The menu the last right click asked for, until it is taken, and what its Insert Key Here keys.
+    std::optional<TimelineMenuRequest> menu_request_;
+    std::optional<TimelineMenuTarget> menu_target_;
+    std::size_t menu_requests_ = 0;
     std::optional<bool> shown_playing_, shown_loop_, shown_empty_;
     Rect bounds_;
     float ratio_ = 0;
@@ -211,6 +240,15 @@ class TimelineView final : private Rml::EventListener {
     void sync_picker();
     void sync_toolbar();
     void sync_focus();
+    void raise_menu(const CanvasEvent& event);
+    void drop_menu();
+    std::string strip_key() const;
+    Rml::Element* focused_strip_control() const;
+    void commit_strip(const std::string& key, const std::string& control, const std::string& draft);
+    void build_strip(const std::vector<PropertyField>& fields, bool keep_focus);
+    void refresh_strip(const std::vector<PropertyField>& fields);
+    void sync_strip();
+    void strip_event(Rml::Event& event);
     void push(Canvas& canvas, std::string_view name, int order, const CanvasLayer& layer, CanvasLayer& pushed);
     Shown shown() const;
     void ProcessEvent(Rml::Event& event) override;
@@ -232,6 +270,10 @@ public:
     bool tick();
     void describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const;
     bool handle_accessibility(const AccessibilityRequest& request);
+    // The menu the last right click asked for, once.
+    std::optional<TimelineMenuRequest> take_menu_request();
+    // What the last request's Insert Key Here keys, or null.
+    const TimelineMenuTarget* menu_target() const { return menu_target_ ? &*menu_target_ : nullptr; }
     Canvas* canvas() { return rows_.get(); }
     Canvas* ruler() { return ruler_.get(); }
 };

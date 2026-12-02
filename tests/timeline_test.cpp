@@ -46,6 +46,12 @@ std::vector<std::string> transport_action_ids() {
         last_frame_action, next_key_action, previous_key_action, key_transform_action, key_color_action};
 }
 
+// The actions the module adds to the timeline's menu beside timeline.delete.
+std::vector<std::string> menu_action_ids() {
+    return {constant_interpolation_action, linear_interpolation_action, bezier_interpolation_action,
+        insert_key_here_action};
+}
+
 // Every operator the module registers, sorted as OperatorRegistry::list() sorts them.
 std::vector<std::string> timeline_operator_ids() {
     std::vector<std::string> ids{key_property_operator, animated_transform_operator, animated_color_operator,
@@ -192,6 +198,24 @@ struct Fixture {
         return found.empty() ? std::string() : found.front();
     }
     std::vector<std::string> keys() const { return all(key_type); }
+    // A stored number, or zero when the object or the property is missing.
+    double stored_number(std::string_view id, std::string_view property) const {
+        const auto* value = document.contains(id) ? document.get(id, property) : nullptr;
+        return value ? std::get<double>(*value) : 0;
+    }
+    // A stored time, or zero when the object or the property is missing.
+    Time stored_time(std::string_view id, std::string_view property) const {
+        const auto* value = document.contains(id) ? document.get(id, property) : nullptr;
+        return value ? std::get<Time>(*value) : Time{};
+    }
+    // The first key whose content time is the frame.
+    std::string key_at(std::int64_t number) const {
+        for (const auto& key : keys()) {
+            const auto* time = document.get(key, time_property);
+            if (time && std::get<Time>(*time) == Time{number * (flicks_per_second / 24)}) return key;
+        }
+        return {};
+    }
     std::vector<double> key_values() const {
         std::vector<double> values;
         for (const auto& key : keys()) values.push_back(std::get<double>(*document.get(key, value_property)));
@@ -660,7 +684,8 @@ void attach_and_detach_leave_nothing_behind() {
         check(f.types.revision() != revision && added == timeline_operator_ids() &&
             f.document.listener_count() > listeners, "attach registered nothing");
         check(f.placed("palette").size() == palette.size() + 4 + transport_action_ids().size() &&
-            f.placed(timeline_context_surface).size() == menu.size() + 1, "attach placed other actions");
+            f.placed(timeline_context_surface).size() == menu.size() + 1 + menu_action_ids().size(),
+            "attach placed other actions");
         f.timeline.selection().replace({f.document.roots().empty() ? "x" : f.document.roots().front()});
         if (round == 1) {
             // Detach while playing.
@@ -676,6 +701,7 @@ void attach_and_detach_leave_nothing_behind() {
         for (const char* type : {"sequence", "track", "clip", "channel", "key"})
             check(!f.types.find(type), "detach left a type");
         for (const auto& id : transport_action_ids()) check_that(!f.actions.describe(id), id + " stayed");
+        for (const auto& id : menu_action_ids()) check_that(!f.actions.describe(id), id + " stayed");
         for (const char* key : {timeline_playing_key, timeline_loop_key, timeline_focus_key, timeline_has_sequence_key})
             check_that(!f.context_keys.get(key), std::string(key) + " stayed");
         check(!f.timeline.transport().playing() && !f.timeline.tick(f.context) && f.clock_reads == reads,
@@ -915,9 +941,6 @@ struct Keyed : Fixture {
             (std::get<Time>(*document.get(key, time_property)) == frame(0) ? first_key : second_key) = key;
         check(all(channel_type).size() == 1 && !first_key.empty() && !second_key.empty(), "the keyed fixture");
     }
-    Time stored_time(std::string_view id, std::string_view property) const {
-        return std::get<Time>(*document.get(id, property));
-    }
 };
 
 void every_timeline_operator_is_one_undoable_step() {
@@ -1097,6 +1120,114 @@ void set_key_time_keeps_the_keys_of_a_channel_apart() {
     check(bool(f.operators.run(set_key_time_operator, {{"time", frame(5)}})) &&
         f.stored_time(f.first_key, time_property) == frame(5) && f.stored_time(y_key, time_property) == frame(5) &&
         f.key_count() == 3, "keys of different channels did not align");
+}
+
+std::vector<std::string> field_ids(const std::vector<PropertyField>& fields) {
+    std::vector<std::string> ids;
+    for (const auto& field : fields) ids.push_back(field.id);
+    return ids;
+}
+
+const PropertyField& field_of(const std::vector<PropertyField>& fields, std::string_view id) {
+    for (const auto& field : fields)
+        if (field.id == id) return field;
+    throw std::runtime_error("no field " + std::string(id));
+}
+
+void key_fields_show_and_commit() {
+    Fixture f;
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    const auto key = f.key_at(48);
+    const auto fields = key_fields(f.document, key);
+    check(fields.size() == 3 && fields[0].kind == PropertyKind::Time && fields[0].draft == "48" &&
+        fields[0].frame_rate.numerator == 24, "fields");
+    check(field_ids(fields) == std::vector<std::string>{"timeline-key-time", "timeline-key-value",
+        "timeline-key-interpolation"} && fields[1].kind == PropertyKind::Real && fields[1].draft == "4" &&
+        fields[2].kind == PropertyKind::Choice && fields[2].draft == "linear", "the fields' kinds and drafts");
+    std::vector<std::string> choices;
+    for (const auto& choice : fields[2].choices) choices.push_back(choice.value + "=" + choice.label);
+    check(choices == std::vector<std::string>{"constant=Constant", "linear=Linear", "bezier=Bezier"}, "the choices");
+    check(bool(commit_key_field(f.operators, f.document, key, "timeline-key-time", "36")) && f.shown_x(36) == 4,
+        "time");
+    check(bool(commit_key_field(f.operators, f.document, key, "timeline-key-interpolation", "bezier")) &&
+        key_fields(f.document, key).size() == 7, "bezier adds the handles");
+    check(commit_key_field(f.operators, f.document, key, "timeline-key-value", "x").reason == "Enter a finite number.",
+        "draft");
+    check(property_flicks_per_second == flicks_per_second, "the panel's flicks differ");
+    // The flat handles a third of the segment before the key, mirrored after it, in frames relative to the key.
+    auto bezier = key_fields(f.document, key);
+    check(field_ids(bezier) == std::vector<std::string>{"timeline-key-time", "timeline-key-value",
+        "timeline-key-interpolation", "timeline-key-left-time", "timeline-key-left-value", "timeline-key-right-time",
+        "timeline-key-right-value"}, "the handle fields' order");
+    check(field_of(bezier, "timeline-key-left-time").draft == "-12" &&
+        field_of(bezier, "timeline-key-right-time").draft == "12" &&
+        field_of(bezier, "timeline-key-left-value").draft == "0" &&
+        field_of(bezier, "timeline-key-left-time").kind == PropertyKind::Time &&
+        field_of(bezier, "timeline-key-right-value").kind == PropertyKind::Real, "the handle fields");
+    // One handle number changes; the other three stay as stored.
+    check(bool(commit_key_field(f.operators, f.document, key, "timeline-key-right-value", "2")) &&
+        bool(commit_key_field(f.operators, f.document, key, "timeline-key-left-time", "-6")), "the handles");
+    check(f.stored_time(key, left_time_property) == Time{} - frame(6) &&
+        f.stored_time(key, right_time_property) == frame(12) &&
+        f.stored_number(key, right_value_property) == 2 && f.stored_number(key, left_value_property) == 0,
+        "a handle commit changed another number");
+    check(bool(commit_key_field(f.operators, f.document, key, "timeline-key-value", "5")) && f.shown_x(36) == 5,
+        "value");
+    // Leaving Bezier keeps the handles, which come back with it.
+    check(bool(commit_key_field(f.operators, f.document, key, "timeline-key-interpolation", "linear")) &&
+        key_fields(f.document, key).size() == 3 &&
+        bool(commit_key_field(f.operators, f.document, key, "timeline-key-interpolation", "bezier")) &&
+        field_of(key_fields(f.document, key), "timeline-key-left-time").draft == "-6", "the handles were lost");
+    check(f.undo_steps() == 7, "a commit is not one undo step");
+    // Refusals: the field's message as a sentence, a missing key or field, and the operator's own reasons.
+    check(commit_key_field(f.operators, f.document, "cube-1", "timeline-key-value", "1").reason ==
+        "The key does not exist." && commit_key_field(f.operators, f.document, "nothing", "timeline-key-value",
+        "1").reason == "The key does not exist.", "a key that does not exist");
+    check(commit_key_field(f.operators, f.document, key, "timeline-key-speed", "1").reason ==
+        "The field does not exist.", "a field that does not exist");
+    check(commit_key_field(f.operators, f.document, key, "timeline-key-interpolation", "cubic").reason ==
+        "Choose an available value.", "an unknown interpolation");
+    check(commit_key_field(f.operators, f.document, key, "timeline-key-time", "200000000").reason ==
+        "A time must lie within about 74 days of zero.", "a time beyond the limit");
+    check(f.undo_steps() == 7, "a refused commit changed the document");
+    // A time dropped onto another key of the channel replaces it in one step, and the moved key stays.
+    const auto first = f.key_at(0);
+    check(bool(commit_key_field(f.operators, f.document, key, "timeline-key-time", "0")) && f.key_count() == 1 &&
+        f.document.contains(key) && !f.document.contains(first) && f.undo_steps() == 8, "a drop onto a key");
+    check(f.undo.undo() && f.key_count() == 2 && f.document.contains(first), "undo");
+}
+
+void key_fields_read_sequence_time() {
+    const Translate translate = [](std::string_view english) { return "T:" + std::string(english); };
+    Fixture f(true, &translate);
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    const auto key = f.key_at(48), clip = f.first(clip_type);
+    const auto duration = f.stored_time(clip, duration_property);
+    // The clip starts at frame 10 and its content at frame 4: content frame 48 shows at frame 54.
+    check(bool(f.operators.run(set_clip_range_operator, {{"clip", clip}, {"start", frame(10)}, {"duration", duration},
+        {"offset", frame(4)}})), "the clip's range");
+    auto fields = key_fields(f.document, key, &translate);
+    check(fields.size() == 3 && fields[0].draft == "54" && fields[0].label == "T:Time" &&
+        fields[1].label == "T:Value" && fields[2].label == "T:Interpolation" && fields[2].choices[0].label ==
+        "T:Constant", "a key's sequence time or the translated labels");
+    check(bool(commit_key_field(f.operators, f.document, key, "timeline-key-time", "60", &translate)) &&
+        f.stored_time(key, time_property) == frame(54), "a typed sequence time");
+    check(commit_key_field(f.operators, f.document, key, "timeline-key-value", "x", &translate).reason ==
+        "T:Enter a finite number.", "the field's sentence is translated");
+    // A typed frame lands in its frame: at 11 fps, which only a hand-edited file holds, a frame is no whole number of
+    // flicks.
+    f.document.apply(Change().set(f.first(sequence_type), frame_rate_numerator_property, std::int64_t(11))
+        .set(f.first(sequence_type), frame_rate_denominator_property, std::int64_t(1)));
+    fields = key_fields(f.document, key);
+    check(fields[0].frame_rate.numerator == 11 && fields[0].frame_rate.denominator == 1, "the field's rate");
+    check(bool(commit_key_field(f.operators, f.document, key, "timeline-key-time", "100")), "a frame at 11 fps");
+    const auto sequence = f.stored_time(clip, start_property) + f.stored_time(key, time_property) -
+        f.stored_time(clip, offset_property);
+    check(frame_floor(sequence, {11, 1}) == 100 && key_fields(f.document, key)[0].draft == "100",
+        "the typed frame did not land in its frame");
+    // A key whose clip has no valid range, and other objects, have no fields.
+    check(key_fields(f.document, clip).empty() && key_fields(f.document, "cube-1").empty() &&
+        key_fields(f.document, "nothing").empty(), "fields for something that is not a key");
 }
 
 void a_context_item_of_another_type_selects_nothing() {
@@ -4353,7 +4484,8 @@ void a_second_button_leaves_a_drag_alone() {
     f.draw();
     f.h->context().ProcessMouseButtonUp(1, 0);
     f.draw();
-    check(f.rows().item_bounds("drag/" + f.diamond(48)).has_value(), "the second button ended the drag");
+    check(f.rows().item_bounds("drag/" + f.diamond(48)).has_value() && !f.timeline.take_menu_request(),
+        "the second button ended the drag or raised a menu");
     f.move_to(f.rows(), {from.x + 12 * scale, from.y});
     f.draw();
     f.h->context().ProcessMouseButtonUp(0, 0);
@@ -4435,6 +4567,180 @@ void edges_set_the_resize_cursor() {
     check(f.cursor().empty(), "leaving the canvas kept the resize cursor");
 }
 
+Rml::ElementFormControl* form_control(ViewFixture& f, const char* id) {
+    return dynamic_cast<Rml::ElementFormControl*>(f.element(id));
+}
+
+void the_key_strip_shows_and_commits() {
+    ViewFixture f;
+    f.keyed();
+    check(!f.element("timeline-key-time"), "the strip shows fields without a selected key");
+    const double rows_height = f.rows().view_size().y;
+    f.click_item(f.diamond(48));
+    auto* time = form_control(f, "timeline-key-time");
+    auto* value = form_control(f, "timeline-key-value");
+    auto* interpolation = form_control(f, "timeline-key-interpolation");
+    check(time && value && interpolation && time->GetValue() == "48" && value->GetValue() == "4" &&
+        interpolation->GetValue() == "linear" && !f.element("timeline-key-left-time"), "the strip's fields");
+    check(f.rows().view_size().y < rows_height, "the strip does not take its place below the rows");
+    check(f.shows_text("Time") && f.shows_text("Value") && f.shows_text("Interpolation"), "the fields' labels");
+    const auto key = f.timeline.selection().objects().front();
+    // Enter commits the time, which moves the key; the strip follows it in place.
+    time->Focus();
+    time->SetValue("36");
+    f.settle();
+    check(f.undo_steps() == 0, "typing committed");
+    f.h->context().ProcessKeyDown(Rml::Input::KI_RETURN, 0);
+    f.settle();
+    check(f.shown_x(36) == 4 && f.undo_steps() == 1 && f.selected() == std::vector<std::string>{key},
+        "Enter did not commit the time");
+    check(form_control(f, "timeline-key-time") == time && time->GetValue() == "36", "the strip was built again");
+    // Escape reverts the draft and keeps the selection; keys typed in a field never reach the rows.
+    time->SetValue("12");
+    f.h->context().ProcessKeyDown(Rml::Input::KI_ESCAPE, 0);
+    f.settle();
+    check(time->GetValue() == "36" && f.undo_steps() == 1 && f.selected() == std::vector<std::string>{key},
+        "Escape did not revert the draft alone");
+    f.h->context().ProcessKeyDown(Rml::Input::KI_SPACE, 0);
+    f.h->context().ProcessKeyDown(Rml::Input::KI_DELETE, 0);
+    f.settle();
+    check(!f.timeline.transport().playing() && f.document.contains(key) &&
+        !f.context_keys.truthy(timeline_focus_key), "a key typed in a field reached the rows");
+    f.h->context().ProcessKeyDown(Rml::Input::KI_ESCAPE, 0);
+    f.settle();
+    check(time->GetValue() == "36", "Escape did not take back what Delete typed");
+    // A blur commits the value.
+    value->Focus();
+    value->SetValue("6");
+    f.focus_rows();
+    check(f.shown_x(36) == 6 && f.undo_steps() == 2 && form_control(f, "timeline-key-value") == value,
+        "a blur did not commit the value");
+    // Values follow undo in place; a focused field with an edit keeps it, and the playhead moving changes nothing.
+    check(f.undo.undo() && (f.settle(), value->GetValue() == "4") && form_control(f, "timeline-key-value") == value,
+        "the strip did not follow undo in place");
+    check(f.undo.redo(), "redo");
+    f.settle();
+    value->Focus();
+    value->SetValue("9");
+    f.settle();
+    check(f.actions.invoke(play_pause_action), "play");
+    for (int i = 1; i <= 3; ++i) {
+        f.now += 1.0 / 24;
+        f.draw();
+    }
+    check(f.actions.invoke(play_pause_action) && f.undo.undo(), "pause and undo");
+    f.settle();
+    check(value->GetValue() == "9" && f.undo_steps() == 1, "a focused edit was replaced");
+    f.h->context().ProcessKeyDown(Rml::Input::KI_ESCAPE, 0);
+    f.settle();
+    check(value->GetValue() == "4" && f.undo.redo(), "Escape did not show the value");
+    f.settle();
+    // A choice commits at once and builds the handles' fields.
+    interpolation->SetValue("bezier");
+    f.settle();
+    auto* left = form_control(f, "timeline-key-left-time");
+    check(left && left->GetValue() == "-12" && f.undo_steps() == 3 && form_control(f, "timeline-key-right-value"),
+        "a choice did not commit or show the handles");
+    // A clip selected shows no strip; a replace drops a draft without a commit.
+    f.click_item("clip/" + f.clip());
+    check(!f.element("timeline-key-time") && f.rows().view_size().y == rows_height, "a clip shows the strip");
+    f.click_item(f.diamond(36));
+    value = form_control(f, "timeline-key-value");
+    value->Focus();
+    value->SetValue("7");
+    Document other;
+    f.document.replace(std::move(other));
+    f.settle();
+    check(!f.element("timeline-key-value") && f.document.size() == 0 && !f.timeline.take_refusal(),
+        "a replace did not drop the draft");
+}
+
+std::vector<std::string> menu_ids(const ActionRegistry& actions, const ActionContext& context) {
+    std::vector<std::string> ids;
+    for (const auto& target : actions.capture_actions(timeline_context_surface, context)) ids.emplace_back(target.id());
+    return ids;
+}
+
+bool invoke_from_menu(ViewFixture& f, std::string_view id, const ActionContext& context) {
+    for (const auto& target : f.actions.capture_actions(timeline_context_surface, context))
+        if (target.id() == id) return f.actions.invoke(target);
+    return false;
+}
+
+void a_right_click_raises_the_context_menu() {
+    ViewFixture f;
+    f.keyed();
+    const auto right_click = [&f](CanvasPoint point) {
+        f.move_to(f.rows(), point);
+        f.h->context().ProcessMouseButtonDown(1, 0);
+        f.h->context().ProcessMouseButtonUp(1, 0);
+        f.draw();
+        const bool asked = f.requested;
+        f.settle();
+        return asked;
+    };
+    check(!f.timeline.take_menu_request(), "a request before a right click");
+    const auto diamond = f.centre(f.diamond(48));
+    const auto keys = f.keys_at(f.diamond(48));
+    check(right_click(diamond), "a right click asked for no frame");
+    auto request = f.timeline.take_menu_request();
+    check(request && request->surface == timeline_context_surface && request->context.view == timeline_view &&
+        request->context.item == keys.front() && f.selected() == keys, "a right click on an unselected diamond");
+    check(!f.timeline.take_menu_request(), "a request is taken once");
+    const auto offset = f.rows().element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+    const float scale = f.h->workbench_frame().framebuffer_scale;
+    check(std::abs(request->anchor.x - (offset.x + diamond.x * f.ratio()) / scale) <= 1 &&
+        std::abs(request->anchor.y - (offset.y + diamond.y * f.ratio()) / scale) <= 1 &&
+        request->anchor.width == 0 && request->anchor.height == 0, "the anchor is not the pointer");
+    check(menu_ids(f.actions, request->context) == std::vector<std::string>{constant_interpolation_action,
+        linear_interpolation_action, bezier_interpolation_action, delete_timeline_items_operator,
+        insert_key_here_action}, "the menu's actions");
+    // An action of the menu runs in the next tick, on the item and the selection.
+    check(invoke_from_menu(f, bezier_interpolation_action, request->context), "Bezier Interpolation");
+    f.settle();
+    check(std::get<std::string>(*f.document.get(keys.front(), interpolation_property)) == "bezier" &&
+        f.undo_steps() == 1, "Bezier Interpolation did not run once");
+    // A right click on a selected item keeps the selection.
+    f.click_item(f.diamond(0));
+    f.click_item(f.diamond(48), Rml::Input::KM_SHIFT);
+    const auto both = f.selected();
+    right_click(diamond);
+    request = f.timeline.take_menu_request();
+    check(request && f.selected() == both && both.size() == 2, "a right click on a selected item changed it");
+    // A clip is the item over it, where Insert Key Here has no row to key.
+    right_click(f.centre("clip/" + f.clip()));
+    request = f.timeline.take_menu_request();
+    check(request && request->context.item == f.clip() && f.selected() == std::vector<std::string>{f.clip()},
+        "a right click on a clip");
+    const auto refusal = f.actions.status(insert_key_here_action, request->context);
+    check(!refusal.enabled && refusal.disabled_reason == "Open the menu on an object or property row.",
+        "Insert Key Here on a track row");
+    // Over empty space of the property row at frame 30 the item is empty and the selection stays; Insert Key Here keys
+    // the row's property there in one step and selects the new key.
+    right_click({f.x_of(30), diamond.y});
+    request = f.timeline.take_menu_request();
+    check(request && request->context.item.empty() && f.selected() == std::vector<std::string>{f.clip()},
+        "a right click on empty space");
+    check(!f.actions.status(insert_key_here_action, {}).enabled, "Insert Key Here outside its menu");
+    const auto count = f.key_count();
+    const double shown = f.shown_x(30);
+    check(invoke_from_menu(f, insert_key_here_action, request->context), "Insert Key Here");
+    f.settle();
+    // Undo removes the new key, which leaves the selection, so the selection is read first.
+    check(f.key_count() == count + 1 && !f.key_at(30).empty() && f.shown_x(30) == shown &&
+        f.selected() == std::vector<std::string>{f.key_at(30)} && f.undo_steps() == 2,
+        "Insert Key Here did not key the row in one step");
+    // A replace drops a request not taken and a run of the menu not yet applied.
+    right_click(diamond);
+    request = f.timeline.take_menu_request();
+    right_click(diamond);
+    check(request && invoke_from_menu(f, linear_interpolation_action, request->context), "Linear Interpolation");
+    f.document.replace(Document());
+    f.settle();
+    check(!f.timeline.take_menu_request() && !f.timeline.take_refusal() && f.document.size() == 0,
+        "a replace kept a request or a run");
+}
+
 std::vector<TestCase> view_cases() {
     return {
         {"the_view_draws_rows_and_follows_the_playhead", the_view_draws_rows_and_follows_the_playhead},
@@ -4485,6 +4791,8 @@ std::vector<TestCase> view_cases() {
         {"a_preview_costs_the_dragged_keys", a_preview_costs_the_dragged_keys},
         {"a_marquee_over_many_keys_is_linear", a_marquee_over_many_keys_is_linear},
         {"edges_set_the_resize_cursor", edges_set_the_resize_cursor},
+        {"the_key_strip_shows_and_commits", the_key_strip_shows_and_commits},
+        {"a_right_click_raises_the_context_menu", a_right_click_raises_the_context_menu},
     };
 }
 
@@ -4548,6 +4856,8 @@ int main(int argc, char** argv) {
         {"every_timeline_operator_is_one_undoable_step", every_timeline_operator_is_one_undoable_step},
         {"operators_act_on_the_timeline_selection", operators_act_on_the_timeline_selection},
         {"set_key_time_keeps_the_keys_of_a_channel_apart", set_key_time_keeps_the_keys_of_a_channel_apart},
+        {"key_fields_show_and_commit", key_fields_show_and_commit},
+        {"key_fields_read_sequence_time", key_fields_read_sequence_time},
         {"a_context_item_of_another_type_selects_nothing", a_context_item_of_another_type_selects_nothing},
         {"delete_carries_selected_descendants", delete_carries_selected_descendants},
         {"the_selection_prunes_and_clears_on_replace", the_selection_prunes_and_clears_on_replace},

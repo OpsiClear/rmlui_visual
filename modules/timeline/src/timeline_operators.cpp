@@ -5,6 +5,8 @@
 
 #include "timeline_operators.hpp"
 
+#include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -619,6 +621,165 @@ std::vector<std::string> add_timeline_operators(ModuleContext& context, std::sha
         throw;
     }
     return added;
+}
+
+namespace {
+
+constexpr auto key_time_control = "timeline-key-time";
+constexpr auto key_value_control = "timeline-key-value";
+constexpr auto key_interpolation_control = "timeline-key-interpolation";
+constexpr auto left_time_control = "timeline-key-left-time";
+constexpr auto left_value_control = "timeline-key-left-value";
+constexpr auto right_time_control = "timeline-key-right-time";
+constexpr auto right_value_control = "timeline-key-right-value";
+
+template <typename Value>
+const Value* stored(const Document& document, std::string_view id, std::string_view property) {
+    const auto* value = document.get(id, property);
+    return value ? std::get_if<Value>(value) : nullptr;
+}
+
+// Where a key lies: its content time and value, its clip's start and offset, and the rate of its sequence, which counts
+// 24 fps when its parts are not both positive. Nothing for a key without a valid time or value, or whose clip has no
+// valid range.
+struct KeyPlace {
+    Time time, start, offset;
+    double value = 0;
+    PropertyFrameRate rate;
+};
+
+std::optional<KeyPlace> key_place(const Document& document, std::string_view key) {
+    if (!document.contains(key) || document.type(key) != key_type) return std::nullopt;
+    const auto channel = document.parent(key);
+    const auto clip = channel.empty() ? std::string_view() : document.parent(channel);
+    if (clip.empty() || document.type(clip) != clip_type) return std::nullopt;
+    const auto* time = stored<Time>(document, key, time_property);
+    const auto* value = stored<double>(document, key, value_property);
+    const auto* start = stored<Time>(document, clip, start_property);
+    const auto* duration = stored<Time>(document, clip, duration_property);
+    const auto* offset = stored<Time>(document, clip, offset_property);
+    if (!time || !value || !start || !duration || duration->flicks <= 0 || !within_time_limit(*time) ||
+            !within_time_limit(*start) || !within_time_limit(*duration) || !within_time_limit(*start + *duration) ||
+            (offset && !within_time_limit(*offset)))
+        return std::nullopt;
+    KeyPlace place{*time, *start, offset ? *offset : Time{}, *value, {}};
+    const auto track = document.parent(clip);
+    const auto sequence = track.empty() ? std::string_view() : document.parent(track);
+    if (!sequence.empty()) {
+        const auto* numerator = stored<std::int64_t>(document, sequence, frame_rate_numerator_property);
+        const auto* denominator = stored<std::int64_t>(document, sequence, frame_rate_denominator_property);
+        if (numerator && denominator && *numerator > 0 && *denominator > 0) place.rate = {*numerator, *denominator};
+    }
+    return place;
+}
+
+std::string number_draft(double value) {
+    char buffer[40];
+    const auto result = std::to_chars(buffer, buffer + sizeof buffer, value);
+    return std::string(buffer, result.ptr);
+}
+
+PropertyField key_field(const char* id, std::string label, PropertyKind kind, std::string draft,
+        PropertyFrameRate rate = {}) {
+    PropertyField field;
+    field.id = id;
+    field.label = std::move(label);
+    field.kind = kind;
+    field.draft = std::move(draft);
+    field.frame_rate = rate;
+    return field;
+}
+
+OperatorResult refused(std::string reason) {
+    OperatorResult result;
+    result.reason = std::move(reason);
+    return result;
+}
+
+}
+
+std::vector<PropertyField> key_fields(const Document& document, std::string_view key, const Translate* translate) {
+    const auto place = key_place(document, key);
+    if (!place) return {};
+    const auto text = [translate](std::string_view english) {
+        return translate && *translate ? (*translate)(english) : std::string(english);
+    };
+    const auto* name = stored<std::string>(document, key, interpolation_property);
+    const auto interpolation = name ? parse_interpolation(*name).value_or(Interpolation::Linear) :
+        Interpolation::Linear;
+    const char* chosen = interpolation == Interpolation::Constant ? "constant" :
+        interpolation == Interpolation::Bezier ? "bezier" : "linear";
+    std::vector<PropertyField> fields;
+    fields.push_back(key_field(key_time_control, text("Time"), PropertyKind::Time,
+        time_draft((place->start + place->time - place->offset).flicks, place->rate), place->rate));
+    fields.push_back(key_field(key_value_control, text("Value"), PropertyKind::Real, number_draft(place->value)));
+    auto choice = key_field(key_interpolation_control, text("Interpolation"), PropertyKind::Choice, chosen);
+    choice.choices = {{"constant", text("Constant")}, {"linear", text("Linear")}, {"bezier", text("Bezier")}};
+    fields.push_back(std::move(choice));
+    if (interpolation != Interpolation::Bezier) return fields;
+    const auto handle_time = [&](const char* property) {
+        const auto* time = stored<Time>(document, key, property);
+        return time_draft(time ? time->flicks : 0, place->rate);
+    };
+    const auto handle_value = [&](const char* property) {
+        const auto* value = stored<double>(document, key, property);
+        return number_draft(value ? *value : 0);
+    };
+    fields.push_back(key_field(left_time_control, text("Left Handle Time"), PropertyKind::Time,
+        handle_time(left_time_property), place->rate));
+    fields.push_back(key_field(left_value_control, text("Left Handle Value"), PropertyKind::Real,
+        handle_value(left_value_property)));
+    fields.push_back(key_field(right_time_control, text("Right Handle Time"), PropertyKind::Time,
+        handle_time(right_time_property), place->rate));
+    fields.push_back(key_field(right_value_control, text("Right Handle Value"), PropertyKind::Real,
+        handle_value(right_value_property)));
+    return fields;
+}
+
+OperatorResult commit_key_field(OperatorRegistry& operators, const Document& document, std::string_view key,
+        std::string_view control, std::string_view draft, const Translate* translate) {
+    const auto text = [translate](std::string_view english) {
+        return translate && *translate ? (*translate)(english) : std::string(english);
+    };
+    if (!document.contains(key) || document.type(key) != key_type) return refused(text("The key does not exist."));
+    const auto fields = key_fields(document, key);
+    const auto field = std::find_if(fields.begin(), fields.end(),
+        [&](const PropertyField& candidate) { return candidate.id == control; });
+    if (field == fields.end()) return refused(text("The field does not exist."));
+    const auto validation = validate_property(*field, draft);
+    // The panel's messages are fragments, such as "Enter a finite number"; a refusal's reason is a sentence.
+    if (!validation) return refused(text(validation.error + "."));
+    const auto place = *key_place(document, key);
+    const std::string id(key);
+    if (control == key_time_control) {
+        // The typed sequence time as the content time of the key's clip; a time beyond the limit stays beyond it, so
+        // the operator refuses it with its own sentence.
+        const Time typed{std::get<std::int64_t>(*validation.value)};
+        const auto content = within_time_limit(typed) ? typed - place.start + place.offset : Time{time_limit + 1};
+        return operators.run(set_key_time_operator, {{"key", id}, {"time", content}});
+    }
+    if (control == key_value_control)
+        return operators.run(set_key_value_operator, {{"key", id}, {"value", std::get<double>(*validation.value)}});
+    if (control == key_interpolation_control)
+        return operators.run(set_key_interpolation_operator,
+            {{"key", id}, {"interpolation", std::get<std::string>(*validation.value)}});
+    OperatorParams handles;
+    for (const auto* property : {left_time_property, right_time_property}) {
+        const auto* time = stored<Time>(document, key, property);
+        handles[property] = time ? *time : Time{};
+    }
+    for (const auto* property : {left_value_property, right_value_property}) {
+        const auto* value = stored<double>(document, key, property);
+        handles[property] = value ? *value : 0.0;
+    }
+    if (control == left_time_control || control == right_time_control)
+        handles[control == left_time_control ? left_time_property : right_time_property] =
+            Time{std::get<std::int64_t>(*validation.value)};
+    else
+        handles[control == left_value_control ? left_value_property : right_value_property] =
+            std::get<double>(*validation.value);
+    handles["key"] = id;
+    return operators.run(set_key_handles_operator, handles);
 }
 
 }

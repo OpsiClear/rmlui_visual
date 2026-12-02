@@ -41,6 +41,7 @@ constexpr const char* published_keys[] = {timeline_playing_key, timeline_loop_ke
 constexpr auto no_sequence_reason = "Add a sequence first.";
 constexpr auto inexact_rate_reason = "A frame rate must give whole flicks per frame.";
 constexpr auto select_object_reason = "Select an object to key.";
+constexpr auto no_row_reason = "Open the menu on an object or property row.";
 // What a sequence without a valid range plays: 240 frames at 24 fps from 0.
 constexpr std::int64_t fallback_frames = 240;
 constexpr FrameRate fallback_rate{24, 1};
@@ -136,6 +137,8 @@ struct TimelineModule::Impl final : TimelineViewHost {
     // The transport and key actions by ID, which the view's keys and buttons run too.
     std::map<std::string, Command, std::less<>> commands;
     std::unique_ptr<TimelineView> pane;
+    // The menu's actions, run in the next tick.
+    std::vector<std::function<void()>> menu_runs;
     bool published = false, focused = false, view_registered = false;
     const std::string none;
 
@@ -282,6 +285,92 @@ struct TimelineModule::Impl final : TimelineViewHost {
         add(key_transform_action, "Key Transform", "K", 9, [this] { key_selection(object_transform_property); },
             keyable);
         add(key_color_action, "Key Color", "", 10, [this] { key_selection(object_color_property); }, keyable);
+        if (registry) add_menu_actions(*registry, category);
+    }
+
+    void add_menu_actions(ActionRegistry& registry, const std::string& category) {
+        const auto add = [&](const char* id, const char* title, int group, int order, ActionRegistry::Handler invoke,
+                ActionRegistry::Availability status) {
+            registry.add_contextual({id, text(title), category, "", "", {{timeline_context_surface, group, order}}},
+                std::move(invoke), std::move(status));
+            actions.push_back(id);
+        };
+        const std::pair<const char*, const char*> interpolations[] = {{"constant", "Constant Interpolation"},
+            {"linear", "Linear Interpolation"}, {"bezier", "Bezier Interpolation"}};
+        const char* ids[] = {constant_interpolation_action, linear_interpolation_action, bezier_interpolation_action};
+        for (int i = 0; i < 3; ++i) {
+            const std::string name = interpolations[i].first;
+            add(ids[i], interpolations[i].second, 0, i, [this, name](const ActionContext& run) {
+                menu_runs.push_back([this, name, run] { set_interpolation(name, run); });
+            }, [this, name](const ActionContext& run) {
+                const auto polled = context->operators.poll(set_key_interpolation_operator,
+                    {{"interpolation", name}}, run);
+                return polled ? ActionStatus() : disabled(polled.reason);
+            });
+        }
+        add(insert_key_here_action, "Insert Key Here", 2, 0, [this](const ActionContext& run) {
+            const auto* target = menu_target(run);
+            if (!target) return;
+            menu_runs.push_back([this, target = *target] { insert_keys(target); });
+        }, [this](const ActionContext& run) {
+            const auto* target = menu_target(run);
+            if (!target) return disabled(text(no_row_reason));
+            for (const auto& params : key_runs(*target)) {
+                const auto polled = context->operators.poll(key_property_operator, params);
+                if (!polled) return disabled(polled.reason);
+            }
+            return ActionStatus();
+        });
+    }
+
+    // The target of the last menu request, when the run comes from that menu and its row animates something.
+    const TimelineMenuTarget* menu_target(const ActionContext& run) const {
+        const auto* target = pane ? pane->menu_target() : nullptr;
+        return target && target->context == run && !target->components.empty() ? target : nullptr;
+    }
+
+    static std::vector<OperatorParams> key_runs(const TimelineMenuTarget& target) {
+        std::vector<OperatorParams> runs;
+        for (const auto& component : target.components) {
+            OperatorParams params{{"object", component.object}, {"property", component.property},
+                {"time", target.time}};
+            if (!component.component.empty()) params["component"] = component.component;
+            runs.push_back(std::move(params));
+        }
+        return runs;
+    }
+
+    void set_interpolation(const std::string& name, const ActionContext& run) {
+        auto& operators = context->operators;
+        report(run_guarded(operators, [&] {
+            return operators.run(set_key_interpolation_operator, {{"interpolation", name}}, run);
+        }, context->translate));
+    }
+
+    // Every run is polled before the first one, so the step never holds part of the keys; the keys the runs create are
+    // then selected.
+    void insert_keys(const TimelineMenuTarget& target) {
+        auto& operators = context->operators;
+        const auto runs = key_runs(target);
+        for (const auto& params : runs) {
+            auto polled = operators.poll(key_property_operator, params);
+            if (!polled) return report(std::move(polled));
+        }
+        std::vector<std::string> created;
+        OperatorResult last;
+        {
+            std::optional<OperatorGroup> group;
+            if (runs.size() > 1) group.emplace(operators, text("Insert Key Here"));
+            for (const auto& params : runs) {
+                last = run_guarded(operators, [&] { return operators.run(key_property_operator, params); },
+                    context->translate);
+                if (!last) break;
+                for (const auto& id : last.created)
+                    if (context->document.contains(id) && context->document.type(id) == key_type) created.push_back(id);
+            }
+        }
+        if (!created.empty()) selection.replace(std::move(created));
+        report(std::move(last));
     }
 
     const std::string& current_sequence() const override { return index ? index->sequence() : none; }
@@ -403,8 +492,12 @@ void TimelineModule::attach(ModuleContext& context) {
                 const DocumentChange& change) {
             const auto current = impl.index->sequence();
             if (picks_again(document, change, current)) impl.index->set_sequence(first_sequence(document));
-            if (change.replaced) impl.selection.clear();
-            else impl.selection.prune(document, change);
+            if (change.replaced) {
+                impl.selection.clear();
+                impl.menu_runs.clear();
+            } else {
+                impl.selection.prune(document, change);
+            }
             if (!change.replaced && !impl.index->sequence().empty() && impl.index->sequence() != current)
                 impl.selection.clear();
             if (change.replaced) impl.restart();
@@ -462,6 +555,7 @@ void TimelineModule::detach(ModuleContext& context) {
         for (const auto& entry : timeline_types) impl.types->remove(entry.type);
     impl.types = nullptr;
     impl.refusals.clear();
+    impl.menu_runs.clear();
     impl.selection.clear();
     impl.transport = Transport();
     impl.context = nullptr;
@@ -470,6 +564,13 @@ void TimelineModule::detach(ModuleContext& context) {
 bool TimelineModule::tick(ModuleContext&) {
     auto& impl = *impl_;
     if (!impl.context) return false;
+    // A run that replaces the document drops the runs queued after it.
+    const bool ran = !impl.menu_runs.empty();
+    while (!impl.menu_runs.empty()) {
+        auto run = std::move(impl.menu_runs.front());
+        impl.menu_runs.erase(impl.menu_runs.begin());
+        run();
+    }
     if (impl.transport.playing()) {
         const auto before = impl.transport.playhead();
         impl.transport.advance(impl.now());
@@ -478,7 +579,7 @@ bool TimelineModule::tick(ModuleContext&) {
     }
     const bool shown_changed = impl.pane && impl.pane->tick();
     impl.publish();
-    return impl.transport.playing() || shown_changed;
+    return impl.transport.playing() || shown_changed || ran;
 }
 
 const std::string& TimelineModule::sequence() const {
@@ -492,6 +593,10 @@ const Selection& TimelineModule::selection() const { return impl_->selection; }
 const Transport& TimelineModule::transport() const { return impl_->transport; }
 
 std::optional<OperatorResult> TimelineModule::take_refusal() { return impl_->refusals.take(); }
+
+std::optional<TimelineMenuRequest> TimelineModule::take_menu_request() {
+    return impl_->pane ? impl_->pane->take_menu_request() : std::nullopt;
+}
 
 void TimelineModule::describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const {
     if (impl_->pane) impl_->pane->describe_accessibility(frame, framebuffer_scale);

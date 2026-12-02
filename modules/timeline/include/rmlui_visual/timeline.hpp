@@ -3,6 +3,7 @@
 #include <rmlui_visual/accessibility.hpp>
 #include <rmlui_visual/module.hpp>
 #include <rmlui_visual/operators.hpp>
+#include <rmlui_visual/property_panel.hpp>
 #include <rmlui_visual/transport.hpp>
 
 #include <functional>
@@ -10,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace rmlui_visual {
 
@@ -37,6 +39,10 @@ inline constexpr auto set_key_handles_operator = "key.set_handles";
 inline constexpr auto delete_timeline_items_operator = "timeline.delete";
 // The menu surface of the timeline's items, which the host opens as a menu bar menu.
 inline constexpr auto timeline_context_surface = "timeline.context";
+inline constexpr auto constant_interpolation_action = "timeline.interpolation.constant";
+inline constexpr auto linear_interpolation_action = "timeline.interpolation.linear";
+inline constexpr auto bezier_interpolation_action = "timeline.interpolation.bezier";
+inline constexpr auto insert_key_here_action = "timeline.insert_key";
 inline constexpr auto play_pause_action = "timeline.play_pause";
 inline constexpr auto stop_action = "timeline.stop";
 inline constexpr auto loop_action = "timeline.loop";
@@ -62,6 +68,35 @@ struct TimelineOptions {
     // Seconds on a monotonic clock, read only while playing. Empty: std::chrono::steady_clock.
     std::function<double()> clock;
 };
+
+// A right click on the rows canvas asks the host for the menu of timeline_context_surface. The host opens it at the
+// anchor as it opens a menu bar menu, with the actions ActionRegistry::capture_actions(surface, context) lists, and
+// invokes the one chosen with that context.
+struct TimelineMenuRequest {
+    std::string surface;
+    // The pointer, in the window's logical coordinates, as MenuBarRequest's anchor.
+    Rect anchor;
+    // The view timeline_view, and the item under the pointer: a clip's ID, the first key of a diamond, or empty over
+    // empty space.
+    ActionContext context;
+};
+
+// The key strip's fields for a key: "timeline-key-time" (Time: the key's sequence time, its clip's start plus its
+// content time minus the clip's offset, in frames of the sequence's rate), "timeline-key-value" (Real),
+// "timeline-key-interpolation" (Choice: constant, linear and bezier, labelled "Constant", "Linear" and "Bezier") and,
+// for a Bezier key, "timeline-key-left-time", "timeline-key-left-value", "timeline-key-right-time" and
+// "timeline-key-right-value" (the handles: times as Time fields of frames relative to the key, values as numbers).
+// Labels go through translate. A sequence whose rate parts are not both positive counts 24 fps. Empty for an ID that
+// is not a key, and for a key without a valid time or whose clip has no valid range.
+std::vector<PropertyField> key_fields(const Document& document, std::string_view key,
+    const Translate* translate = nullptr);
+// Commits one control of key_fields() to the key alone: the time through key.set_time with "key" and the content time
+// the typed sequence time gives, the value through key.set_value, the interpolation through key.set_interpolation, and
+// one handle number through key.set_handles with the other three as stored. Refuses an invalid draft with the field's
+// message as a sentence, an ID that is not a key with "The key does not exist.", a control the key does not show with
+// "The field does not exist.", and passes on the operator's refusals. Sentences go through translate.
+OperatorResult commit_key_field(OperatorRegistry& operators, const Document& document, std::string_view key,
+    std::string_view control, std::string_view draft, const Translate* translate = nullptr);
 
 // The timeline: it owns the animation of the document's current sequence and the operators that edit animated values.
 // On attach it:
@@ -157,6 +192,16 @@ struct TimelineOptions {
 //   of the transform or the color of the selection's spatial members, creating the sequence when there is none, and
 //   are disabled with "Select an object to key." when the selection, read when asked, holds none; a refused run waits
 //   in take_refusal().
+//   The menu actions of timeline_context_surface, beside timeline.delete (1, 0), take ActionContext from the menu:
+//   timeline.interpolation.constant, .linear, .bezier  "Constant Interpolation", "Linear Interpolation" and "Bezier
+//                            Interpolation" (timeline.context 0, 0 to 2): key.set_interpolation on the keys the
+//                            operator chooses for the context, with its poll as their status.
+//   timeline.insert_key      "Insert Key Here" (timeline.context 2, 0): at the frame of the right click that raised
+//                            the menu, the components that the row under the pointer animates (a property row's, or
+//                            every property's of an object row) are keyed through animation.key_property in one undo
+//                            step, and the keys it creates are selected. Disabled with "Open the menu on an object or
+//                            property row." for another row or a context other than the last request's.
+//   They run in the next tick(), outside the host's dispatch, and a refused run waits in take_refusal().
 // - with ModuleContext::keys, publishes timeline.playing, timeline.loop, timeline.focus and timeline.hasSequence, at
 //   once when they change and in tick().
 // The transport is view state: none of it enters the document or undo. The module keeps one playhead. Its range is the
@@ -216,6 +261,16 @@ struct TimelineOptions {
 //   first), pans the rows just enough to show the item and outlines it in focusBorder; Enter selects the focused item
 //   as a click does; Delete runs timeline.delete; Escape ends a drag or a box, else clears the timeline selection. The
 //   rows canvas is the timeline's one keyboard focus target: the ruler is no Tab stop and publishes no controls.
+// - a right click on the rows canvas selects the clip or the diamond's keys under the pointer alone, unless the
+//   timeline selection holds all of them, and raises a TimelineMenuRequest that take_menu_request() hands out; over
+//   empty space it selects nothing. A replace, a hide and detach drop a request not yet taken.
+// - the key strip below the rows: the fields of key_fields() for the timeline selection's key, the first selected
+//   key of the diamond that holds the primary when the primary is a key, else of the last key chosen; it shows nothing
+//   without one. A field commits its draft on Enter, on blur, before the strip shows another key and, for the
+//   interpolation, on a choice, through commit_key_field() for the key it showed, in the next tick; a refusal waits in
+//   take_refusal(). Only an edit commits. Escape reverts the field's draft. Values follow the document in place, and a focused field that holds an
+//   edit keeps the user's text and caret; the fields are built again only when the key or the set of fields changes.
+//   A replace drops the drafts. The fields are Tab stops; keys typed in them never reach the rows canvas.
 // - the ruler: a press or a drag seeks to the nearest frame, or to the time under the pointer with Alt or at a rate
 //   that is not exact, and a press gives the rows canvas keyboard focus; its wheel acts on the rows.
 // - the header column: a wheel pans the rows; a disclosure ("Collapse <label>" or "Expand <label>") collapses or
@@ -253,6 +308,8 @@ public:
     const Transport& transport() const;
     // The next refused or failed run of the timeline's own input, once, oldest first.
     std::optional<OperatorResult> take_refusal();
+    // The menu the last right click asked for, once.
+    std::optional<TimelineMenuRequest> take_menu_request();
     // The accessibility controls of the rows canvas while the view shows; the host passes the frame on to
     // Workbench::publish_accessibility().
     void describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const;
