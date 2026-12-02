@@ -104,6 +104,17 @@ ViewLayout sample_views() {
 
 void verify_models() {
     {
+        QuickPick pick;
+        std::vector<CommandContribution> commands{{"A", "A"}, {"B", "B"}};
+        pick.update("", commands);
+        commands.pop_back();
+        pick.move(1, commands);
+        check(pick.selected() == 0, "quick_pick_navigation_survives_a_shrinking_snapshot: selected a removed row");
+        commands.clear();
+        pick.move(-1, commands);
+        check(!pick.selected(), "quick pick retained a selection after all rows disappeared");
+    }
+    {
         for (const auto position : {SideBarPosition::Left, SideBarPosition::Right}) {
             WorkbenchLayout layout({0, 0, 1000, 800});
             layout.sidebar_position = position;

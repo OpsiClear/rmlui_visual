@@ -112,11 +112,13 @@ void QuickPick::move(int direction, const std::vector<CommandContribution>& comm
     for (std::size_t tried = 0; tried < count; ++tried) {
         position = direction > 0 ? (position + 1) % count : (position + count - 1) % count;
         const auto candidate = results_[position];
-        if (!commands[candidate].enabled) continue;
+        if (candidate >= commands.size() || !commands[candidate].enabled) continue;
         selected_ = candidate;
         selection_ = commands[candidate].id;
         return;
     }
+    selected_.reset();
+    selection_.clear();
 }
 
 }
