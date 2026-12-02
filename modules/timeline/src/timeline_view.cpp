@@ -279,6 +279,7 @@ TimelineView::~TimelineView() {
         pane->RemoveEventListener("click", this);
         pane->RemoveEventListener("change", this);
         pane->RemoveEventListener("mousescroll", this);
+        if (auto* headers = pane->GetElementById("timeline-headers")) headers->RemoveEventListener("keydown", this);
         if (auto* strip = pane->GetElementById("timeline-strip")) {
             strip->RemoveEventListener("change", this);
             strip->RemoveEventListener("blur", this, true);
@@ -373,6 +374,7 @@ void TimelineView::build() {
     pane_->AddEventListener("click", this);
     pane_->AddEventListener("change", this);
     pane_->AddEventListener("mousescroll", this);
+    headers_->AddEventListener("keydown", this);
     // A field's blur reaches only the field, and a text field's keys stop there, so the strip hears both on the way
     // down.
     strip_->AddEventListener("change", this);
@@ -481,6 +483,15 @@ void TimelineView::lay_out() {
 void TimelineView::ProcessEvent(Rml::Event& event) {
     if (updating_) return;
     if (strip_ && event.GetCurrentElement() == strip_) return strip_event(event);
+    if (event.GetType() == "keydown") {
+        // Delete on a focused header row deletes the timeline selection, as on the rows canvas.
+        if (event.GetParameter<int>("key_identifier", 0) != Rml::Input::KI_DELETE) return;
+        Command queued;
+        queued.name = "delete";
+        commands_.push_back(std::move(queued));
+        event.StopPropagation();
+        return;
+    }
     if (event.GetType() == "mousescroll") {
         // A wheel over the header column pans the rows, which the column follows.
         for (auto* element = event.GetTargetElement(); element && element != pane_; element = element->GetParentNode())
@@ -534,6 +545,10 @@ void TimelineView::apply(const Command& command) {
     }
     if (command.name == "wheel") {
         if (!command.ctrl) view_.origin.y += command.wheel * navigation_.wheel_step / view_.scale_y;
+        return;
+    }
+    if (command.name == "delete") {
+        run(delete_timeline_items_operator, {}, false);
         return;
     }
     if (command.name == "strip") {
@@ -1324,7 +1339,10 @@ void TimelineView::sync_headers() {
         } else {
             markup += "<span class=\"timeline-disclosure\"></span>";
         }
-        markup += "<span class=\"timeline-row-label\">" + escaped(row.label) + "</span>";
+        // The label is the row's Tab stop: Enter or Space selects as a click on the row does, and Delete deletes.
+        const auto label = escaped(row.label);
+        markup += "<button class=\"timeline-row-label\" data-command=\"row\" data-row=\"" + id + "\" aria-label=\"" +
+            label + "\">" + label + "</button>";
         if (row.kind == TimelineRowKind::Track) {
             const auto* mute = stored<bool>(document, row.track, mute_property);
             const bool muted = mute && *mute;

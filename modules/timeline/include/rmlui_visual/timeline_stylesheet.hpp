@@ -61,7 +61,7 @@ inline constexpr char timeline_stylesheet[] = R"rcss(
     color: var(--vscode-icon-foreground); }
 .timeline-mute.checked { color: var(--vscode-disabledForeground); }
 .timeline-row-label { display: block; flex: 1 1 auto; overflow: hidden; margin-left: var(--space-1);
-    line-height: var(--line-row); }
+    line-height: var(--line-row); text-align: left; white-space: nowrap; }
 .timeline-ruler { display: block; position: absolute; top: 0; right: 0; box-sizing: border-box;
     border-bottom: var(--border-width) var(--vscode-panel-border); }
 .timeline-rows { display: block; position: absolute; right: 0; bottom: 0; }
@@ -104,6 +104,8 @@ inline constexpr char timeline_stylesheet[] = R"rcss(
 .timeline .timeline-disclosure:focus-visible, .timeline .timeline-text-button:focus-visible,
 .timeline .timeline-sequence:focus-visible, .timeline-strip .property input:focus-visible,
 .timeline-strip .property select:focus-visible { border-color: var(--vscode-focusBorder); }
+/* A header row's label is its Tab stop. Its focus ring weighs more than the row's hover and high-contrast rules. */
+.timeline .timeline-header-rows .timeline-row-label:focus-visible { border-color: var(--vscode-focusBorder); }
 )rcss";
 
 }

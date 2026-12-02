@@ -2112,6 +2112,8 @@ Add Sequence button. Append `timeline_stylesheet` from
   `property/<track>/<object>/<property>`. A disclosure collapses a row, a
   mute toggle runs `track.set_mute`, a track's header selects the track and an
   object's or property's header selects the object in the object selection.
+  Each row's label is a button named by the label and a Tab stop: Enter or
+  Space selects as a click does, and Delete runs `timeline.delete`.
 - Items: `clip/<clip>` and its `label/<clip>`, `keys/<property row>/<flicks>`
   (a diamond for the keys of a property row at one sequence time, named "Key
   at frame <n>") and `summary/<object row>/<flicks>` ("Keys at frame <n>"),

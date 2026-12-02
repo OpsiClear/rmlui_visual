@@ -306,7 +306,9 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 //   that is not exact, and a press gives the rows canvas keyboard focus; its wheel acts on the rows.
 // - the header column: a wheel pans the rows; a disclosure ("Collapse <label>" or "Expand <label>") collapses or
 //   expands a row, the mute toggle runs track.set_mute, a track's row selects the track in the timeline selection and
-//   an object's or a property's row selects the object in the object selection.
+//   an object's or a property's row selects the object in the object selection. Each row's label is a button named
+//   by the label and a Tab stop, outlined in focusBorder under keyboard focus: Enter or Space acts as a click on the
+//   row, and Delete runs timeline.delete. The arrows there do nothing; they move item focus only on the rows canvas.
 // - Add Sequence, Add Track and Add Clip (on the last selected track, else the top one, from the playhead to the
 //   range's end) run their operators and select the tracks, clips and keys they created; Add Sequence's sequence
 //   becomes current. Refused runs wait in take_refusal().

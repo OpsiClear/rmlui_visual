@@ -3950,7 +3950,7 @@ void high_contrast_and_keyboard_focus_show() {
         f.settle();
         check(f.h->context().GetFocusElement() == loop, "Tab did not reach the loop button");
         check(near_rgb(left_border(f, *loop), ring), "a focused checked button has no focus outline");
-        f.button("Collapse Track 1")->Focus();
+        f.button("Track 1")->Focus();
         f.settle();
         f.h->context().ProcessKeyDown(Rml::Input::KI_TAB, 0);
         f.settle();
@@ -3958,6 +3958,61 @@ void high_contrast_and_keyboard_focus_show() {
         check(near_rgb(left_border(f, *mute), ring), "a focused muted track's button has no focus outline");
     }
     check(f.h->log.empty(), "RmlUi logged an error or a warning");
+}
+
+// A header row's label is a Tab stop named by the row: Tab reaches the second track's row, Enter selects the track as a
+// click does, and Delete deletes it in one undo step. Its focus ring is focusBorder, also under high contrast, and the
+// arrows that step the playhead on the rows canvas do nothing there.
+void header_rows_take_the_keyboard() {
+    ViewFixture f;
+    f.keyed();
+    f.click_button("Add Track");
+    const auto tracks = f.all(track_type);
+    check(tracks.size() == 2, "Add Track");
+    const auto& first = tracks.front();
+    f.timeline.selection().clear();
+    f.h->context().ProcessMouseMove(1, 1, 0);
+    f.settle();
+    auto* row = f.button("Track 1");
+    check(row && row->GetAttribute<Rml::String>("aria-label", "") == "Track 1" &&
+        row->GetAttribute<Rml::String>("data-command", "") == "row", "the track row has no named Tab stop");
+    // Track 2, added last, is the top row, so Track 1's row is the second.
+    auto* top = f.find([](Rml::Element& e) { return e.GetTagName() == "button" && e.GetParentNode() &&
+        e.GetParentNode()->IsClassSet("timeline-row"); });
+    check(top && top != row, "the top row's first button");
+    top->Focus();
+    f.settle();
+    for (int tabs = 0; tabs < 8 && f.h->context().GetFocusElement() != row; ++tabs) {
+        f.h->context().ProcessKeyDown(Rml::Input::KI_TAB, 0);
+        f.settle();
+    }
+    check(f.h->context().GetFocusElement() == row, "Tab did not reach the second track's row");
+    for (const auto theme : {BuiltinTheme::Dark2026, BuiltinTheme::HighContrastDark}) {
+        f.h->set_theme(theme);
+        f.settle();
+        check(near_rgb(left_border(f, *row), over(f.h->theme_color("focusBorder"), f.h->theme_color("panel.background"))),
+            "a focused header row has no focus outline");
+    }
+    // Under the pointer, whose hover outlines a button in contrastActiveBorder, the focus ring still shows.
+    const auto at = row->GetAbsoluteOffset(Rml::BoxArea::Border) + row->GetBox().GetSize(Rml::BoxArea::Border) / 2.f;
+    f.h->context().ProcessMouseMove(static_cast<int>(at.x), static_cast<int>(at.y), 0);
+    f.settle();
+    check(row->IsPseudoClassSet("hover") && same_rgb(left_border(f, *row), f.h->theme_color("focusBorder")),
+        "a hovered focused header row has no focus outline");
+    f.h->context().ProcessMouseMove(1, 1, 0);
+    f.h->set_theme(BuiltinTheme::Dark2026);
+    const auto playhead = f.timeline.transport().playhead();
+    f.key_press(Rml::Input::KI_RIGHT);
+    check(f.timeline.transport().playhead() == playhead && f.h->context().GetFocusElement() == row,
+        "an arrow on a header row moved the playhead or the focus");
+    f.key_press(Rml::Input::KI_RETURN);
+    check(f.selected() == std::vector<std::string>{first}, "Enter on the row did not select its track");
+    const auto steps = f.undo_steps();
+    f.key_press(Rml::Input::KI_DELETE);
+    check(!f.document.contains(first) && f.document.contains(tracks.back()), "Delete did not delete the track");
+    check(f.undo_steps() == steps + 1 && f.undo.undo() && f.document.contains(first),
+        "the track did not go in one undo step");
+    check_that(f.h->log.empty(), "RmlUi logged: " + (f.h->log.empty() ? std::string() : f.h->log.front()));
 }
 
 // A document whose one diamond stands for the given number of keys: as many channels of cube-1's translation.x, each
@@ -5600,6 +5655,7 @@ std::vector<TestCase> view_cases() {
         {"later_tracks_draw_on_top", later_tracks_draw_on_top},
         {"accessibility_changes_the_timeline_selection", accessibility_changes_the_timeline_selection},
         {"header_rows_mute_collapse_and_select_objects", header_rows_mute_collapse_and_select_objects},
+        {"header_rows_take_the_keyboard", header_rows_take_the_keyboard},
         {"the_picker_chooses_the_sequence", the_picker_chooses_the_sequence},
         {"replace_resets_the_timeline", replace_resets_the_timeline},
         {"the_view_idles_and_follows_layout_and_theme", the_view_idles_and_follows_layout_and_theme},
