@@ -2917,9 +2917,9 @@ void layers_rebuild_what_changed() {
     ++expected.keys;
     check(same(layers.builds(), expected), "a key edit rebuilds only the keys layer");
     check(layers.scene().keys != keys, "the keys layer is new");
-    // A value edit draws the same items, so it replaces no layer.
+    // A value edit draws the same items, so it affects nothing the timeline draws.
     s.document.apply(Change().set("x-48", value_property, 2.0));
-    check(layers.affected_by(s.document, last), "a value edit affects the timeline");
+    check(!layers.affected_by(s.document, last), "a value edit affects the timeline");
     layers.update(s.document, "seq", {});
     check(same(layers.builds(), expected), "an unchanged layer keeps its pointer");
     // Muting changes the clips' and the keys' colors.
@@ -2962,6 +2962,74 @@ void clips_name_their_labels() {
     check(find_item(scene.clips, label->second) && find_item(scene.clips, label->second)->shape == CanvasShape::Text,
         "the label item is not in the clips layer");
     check(scene.labels.size() == 1 && !scene.labels.count("clip/plain"), "a left-out clip names a label");
+}
+
+// The scene reads a key's time and whether its values are finite, so an edit of a key's value, handles or
+// interpolation that keeps them finite affects nothing it draws, and every other edit under the sequence does: a value
+// that becomes non-finite or finite again, a time, a key created, removed or moved to another channel, and an edit of
+// its channel, clip or track.
+void value_edits_leave_the_scene_alone() {
+    SceneDocument s;
+    s.clip("track-1", "clip-1", frame(0), frame(240));
+    s.channel("clip-1", "x", "cube-1", object_transform_property, "translation.x");
+    s.channel("clip-1", "y", "cube-1", object_transform_property, "translation.y");
+    s.key("x", "x-24", frame(24));
+    s.key("x", "x-48", frame(48));
+    DocumentChange last;
+    const auto token = s.document.subscribe([&](const DocumentChange& change) { last = change; });
+    TimelineLayers layers;
+    layers.update(s.document, "seq", {});
+    const auto diamond = "keys/property/track-1/cube-1/transform/" + std::to_string(frame(48).flicks);
+    check(find_item(layers.scene().keys, diamond) != nullptr, "the diamond at frame 48");
+    const auto apply = [&](const Change& change) {
+        s.document.apply(change);
+        return layers.affected_by(s.document, last);
+    };
+    const auto refresh = [&] { layers.update(s.document, "seq", {}); };
+    const double infinity = std::numeric_limits<double>::infinity();
+    check(!apply(Change().set("x-48", value_property, 7.0)) &&
+        !apply(Change().set("x-48", interpolation_property, std::string("bezier"))) &&
+        !apply(Change().set("x-48", left_time_property, Time{-frame(4).flicks})
+            .set("x-48", right_time_property, frame(4)).set("x-48", left_value_property, 1.0)
+            .set("x-48", right_value_property, -1.0)) &&
+        !apply(Change().unset("x-48", interpolation_property)), "a finite value edit affected the scene");
+    check(apply(Change().set("x-48", value_property, std::nan(""))), "a value that became NaN did not affect it");
+    refresh();
+    check(!find_item(layers.scene().keys, diamond), "a key with a NaN value is drawn");
+    check(!apply(Change().set("x-48", value_property, infinity)), "a key that stayed non-finite affected it");
+    check(apply(Change().set("x-48", value_property, 3.0)), "a value that became finite again did not affect it");
+    refresh();
+    check(find_item(layers.scene().keys, diamond) != nullptr, "the key that became finite is not drawn");
+    check(apply(Change().set("x-48", right_value_property, infinity)), "a non-finite handle value did not affect it");
+    refresh();
+    check(!find_item(layers.scene().keys, diamond), "a key with a non-finite handle value is drawn");
+    check(apply(Change().unset("x-48", right_value_property)), "a finite handle value again did not affect it");
+    refresh();
+    check(apply(Change().unset("x-48", value_property)), "a removed value did not affect it");
+    refresh();
+    check(!find_item(layers.scene().keys, diamond), "a key without a value is drawn");
+    check(apply(Change().set("x-48", value_property, 1.0)), "a value set again did not affect it");
+    refresh();
+    check(apply(Change().set("x-48", time_property, frame(60))), "a key's time did not affect it");
+    refresh();
+    check(apply(Change().set("x-48", time_property, frame(48)).set("x-48", value_property, 5.0)),
+        "a time and a value together did not affect it");
+    refresh();
+    check(apply(Change().create_child("x", "x-96", key_type, {{time_property, frame(96)}, {value_property, 1.0}})),
+        "a new key did not affect it");
+    refresh();
+    check(apply(Change().remove("x-96")), "a removed key did not affect it");
+    refresh();
+    check(apply(Change().move("x-48", "y")), "a key moved to another channel did not affect it");
+    refresh();
+    check(apply(Change().set("y", component_property, std::string("translation.z"))), "a channel edit");
+    refresh();
+    check(apply(Change().set("clip-1", start_property, frame(1))), "a clip edit did not affect it");
+    refresh();
+    check(apply(Change().set("track-1", mute_property, true)), "a track edit did not affect it");
+    refresh();
+    check(!apply(Change().set("x-24", value_property, 9.0)), "a value edit after the others affected the scene");
+    s.document.unsubscribe(token);
 }
 
 void scene_ids_escape_document_ids() {
@@ -4677,7 +4745,7 @@ void a_change_during_a_drag_cancels_it_once() {
     ViewFixture f;
     f.keyed();
     const auto first = f.keys_at(f.diamond(0)).front();
-    check(bool(f.operators.run(set_key_value_operator, {{"key", first}, {"value", 2.0}})), "a step to undo");
+    check(bool(f.operators.run(set_key_time_operator, {{"key", first}, {"time", f.frame(2)}})), "a step to undo");
     f.settle();
     for (const std::string how : {"undo", "edit"}) {
         const auto steps = f.undo_steps();
@@ -4685,7 +4753,7 @@ void a_change_during_a_drag_cancels_it_once() {
         f.drag_by(from, 6, 0, false);
         check_that(f.rows().item_bounds("drag/" + f.diamond(48)).has_value(), how + ": no preview");
         if (how == "undo") check(f.undo.undo(), "undo during the drag");
-        else check(bool(f.operators.run(set_key_value_operator, {{"key", first}, {"value", 3.0}})), "an edit");
+        else check(bool(f.operators.run(set_key_time_operator, {{"key", first}, {"time", f.frame(4)}})), "an edit");
         const auto bytes = f.bytes();
         f.draw();
         f.move_to(f.rows(), {from.x + 12 * f.rows().view().scale_x, from.y});
@@ -4700,6 +4768,16 @@ void a_change_during_a_drag_cancels_it_once() {
         check_that(f.rows().item_bounds(f.diamond(48)) && !f.rows().item_bounds("drag/" + f.diamond(48)),
             how + ": the items did not come back");
     }
+    // A value edit changes nothing the timeline draws, so the drag goes on and commits on its release.
+    const auto steps = f.undo_steps();
+    const auto from = f.centre(f.diamond(48));
+    f.drag_by(from, 6, 0, false);
+    check(bool(f.operators.run(set_key_value_operator, {{"key", first}, {"value", 3.0}})), "a value edit");
+    f.draw();
+    f.h->context().ProcessMouseButtonUp(0, 0);
+    f.settle();
+    check(!f.timeline.take_refusal() && f.rows().item_bounds(f.diamond(54)) && f.undo_steps() == steps + 2,
+        "a value edit during a drag cancelled it");
 }
 
 // Escape on a press that has not moved yet clears the selection and disarms the press.
@@ -5116,6 +5194,86 @@ void a_pause_from_input_stops_on_the_frame_shown() {
 
 // The frame whose tick applies a change draws it, so a click, a zoom or a time step asks for no second frame; a right
 // click asks for one, for a host that takes the menu request before its ticks.
+// A value edit of a shown key leaves the scene as it is, while the strip, the strip's key and the diamond's accessible
+// name follow the document; a value that becomes non-finite takes the diamond away and a finite one brings it back.
+void a_value_edit_keeps_the_view_current() {
+    ViewFixture f;
+    f.keyed();
+    const auto diamond = f.diamond(48);
+    const auto key = f.keys_at(diamond).front();
+    f.click_item(diamond);
+    const auto name = [&] {
+        AccessibilityFrame frame;
+        f.timeline.describe_accessibility(frame, 1);
+        for (const auto& control : frame.controls)
+            if (control.id == "host/canvas/timeline/item/" + diamond) return control.name;
+        return std::string();
+    };
+    const auto value = [&] {
+        auto* field = f.element("timeline-key-value");
+        auto* control = dynamic_cast<Rml::ElementFormControl*>(field);
+        return control ? std::string(control->GetValue()) : std::string();
+    };
+    const auto named = name();
+    check(f.selected() == std::vector<std::string>{key} && value() == "4" && !named.empty(),
+        "the strip does not show the clicked key");
+    for (int i = 1; i <= 3; ++i) {
+        check(bool(f.operators.run(set_key_value_operator, {{"key", key}, {"value", double(10 * i)},
+            {"gesture", std::int64_t(7)}})), "the value edit was refused");
+        f.draw();
+        check(!f.requested && value() == std::to_string(10 * i) && name() == named &&
+            f.selected() == std::vector<std::string>{key} && f.rows().item_bounds(diamond).has_value(),
+            "a value edit left the strip, the selection or the diamond behind");
+    }
+    f.document.apply(Change().set(key, value_property, std::nan("")));
+    f.settle();
+    check(!f.rows().item_bounds(diamond), "a key with a NaN value is still drawn");
+    f.document.apply(Change().set(key, value_property, 2.0));
+    f.settle();
+    check(f.rows().item_bounds(diamond).has_value() && name() == named, "the key that became finite is not drawn");
+}
+
+// A recording drag commits a value edit at each move: 50 gesture commits that edit one key's value cost the same
+// beside 2,000 and 16,000 other keys, whose scene the commits never build again.
+void value_edits_cost_no_scene() {
+    ViewFixture f;
+    const auto show = [&f](int others) {
+        SceneDocument s;
+        s.clip("track-1", "clip-1", frame(0), frame(240));
+        s.channel("clip-1", "m", "cube-1", object_transform_property, "translation.x");
+        s.key("m", "m-0", frame(0), 0);
+        s.key("m", "m-48", frame(48), 4);
+        // The other keys lie far beyond the range, so no frame draws them.
+        Change change;
+        change.create_child("track-1", "far", clip_type, {{start_property, frame(100000)},
+            {duration_property, frame(others + 1)}});
+        change.create_child("far", "o", channel_type, {{target_property, Ref{"cube-2"}},
+            {channel_property_property, std::string(object_transform_property)},
+            {component_property, std::string("translation.x")}});
+        for (int k = 0; k < others; ++k)
+            change.create_child("o", "o-" + std::to_string(k), key_type, {{time_property, frame(k)},
+                {value_property, double(k)}});
+        s.document.apply(change);
+        f.document.replace(std::move(s.document));
+        f.settle();
+        // The index builds itself again on its first read after the replace, which is not what a commit costs.
+        f.shown("cube-1", frame(0));
+    };
+    std::int64_t gesture = 0;
+    const auto commits = [&] {
+        ++gesture;
+        for (int i = 1; i <= 50; ++i) {
+            Transform moved;
+            moved.translation.x = double(i);
+            check(bool(f.commit("cube-1", moved, frame(0), gesture)), "a commit was refused");
+            check(!f.timeline.tick(f.context), "a commit asked for another frame");
+        }
+    };
+    const auto small = timed([&] { show(2000); }, commits), large = timed([&] { show(16000); }, commits);
+    const auto ratio = cost_ratio(small, large, constant_runs);
+    check_that(ratio < constant_bound, "a value edit grows with the other keys: " + std::to_string(ratio));
+}
+
 void a_change_asks_for_no_second_frame() {
     ViewFixture f;
     f.keyed();
@@ -5474,6 +5632,8 @@ std::vector<TestCase> view_cases() {
         {"the_release_commits_the_shown_delta", the_release_commits_the_shown_delta},
         {"overlapping_clips_stop_a_drag_and_refuse_once", overlapping_clips_stop_a_drag_and_refuse_once},
         {"a_refused_release_asks_for_a_frame", a_refused_release_asks_for_a_frame},
+        {"a_value_edit_keeps_the_view_current", a_value_edit_keeps_the_view_current},
+        {"value_edits_cost_no_scene", value_edits_cost_no_scene},
         {"a_change_during_a_drag_cancels_it_once", a_change_during_a_drag_cancels_it_once},
         {"escape_disarms_an_unmoved_press", escape_disarms_an_unmoved_press},
         {"a_key_dropped_onto_another_replaces_it_until_undo", a_key_dropped_onto_another_replaces_it_until_undo},
@@ -5612,6 +5772,7 @@ int main(int argc, char** argv) {
         {"the_ruler_labels_frames_and_keeps_tick_ids", the_ruler_labels_frames_and_keeps_tick_ids},
         {"scene_items_use_theme_colors_and_one_text_size", scene_items_use_theme_colors_and_one_text_size},
         {"layers_rebuild_what_changed", layers_rebuild_what_changed},
+        {"value_edits_leave_the_scene_alone", value_edits_leave_the_scene_alone},
         {"scene_ids_escape_document_ids", scene_ids_escape_document_ids},
         {"clips_name_their_labels", clips_name_their_labels},
         {"scene_text_goes_through_translate", scene_text_goes_through_translate},

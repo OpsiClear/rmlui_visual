@@ -2169,7 +2169,12 @@ Invoke activates.
 build the rows and canvas layers from a document, for a host that draws its
 own timeline. `TimelineScene::members` maps an item to the document objects it
 stands for and `labels` a clip's item to its label's item, and
-`timeline_property_label()` gives a property row's label. `TimeAxis` in
+`timeline_property_label()` gives a property row's label.
+`TimelineLayers::affected_by()` says whether a change can alter what the last
+`update()` built. It does not count an edit of a key's value, handles or
+interpolation that leaves the key's values finite, or not finite, because the
+scene reads only a key's time and whether its values are finite, so the
+commits of a recording drag build no scene. `TimeAxis` in
 `rmlui_visual/time_axis.hpp`, part of the installed `model`, maps frames to dp
 with `first_frame` and `frames_per_dp`, zooms about a point and scrolls.
 `ticks(min_spacing_dp, frames_per_second)` returns `TimeTick`s at the first

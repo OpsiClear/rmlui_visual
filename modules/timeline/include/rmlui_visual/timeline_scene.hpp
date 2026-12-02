@@ -122,7 +122,8 @@ CanvasLayer playhead_layer(double frame, double height);
 // - update() builds the rows and the scene again and replaces a layer only when its items differ: the keys layers when
 //   a diamond comes, goes or moves (a key's sequence time, a clip's range or offset, rows above it) or a mute changes
 //   its color; the clips layers when a clip's range or name or a mute changes; the rows layer when rows come or go or
-//   the sequence's range changes. A key's value and a target's name replace no layer.
+//   the sequence's range changes. A key's value and a target's name replace no layer, and affected_by() does not
+//   count a key's value, handles or interpolation, so a recording drag's commits build no scene.
 // - set_ruler() replaces the ruler when the axis or the rate differs, and set_playhead() the playhead when the frame
 //   or the height differs. Neither reads the document, so a time change replaces the playhead alone.
 // - A selection replaces no layer: the canvas draws selected looks from Canvas::set_selection(selected_items()).
@@ -137,8 +138,9 @@ private:
     TimelineScene scene_;
     CanvasLayer ruler_, playhead_;
     std::string sequence_;
-    // The sequence's descendants and the channels' targets as of the last update().
-    std::unordered_set<std::string> descendants_, targets_;
+    // The sequence's descendants, the channels' targets and the keys with a time and finite values as of the last
+    // update().
+    std::unordered_set<std::string> descendants_, targets_, placed_keys_;
     TimeAxis axis_;
     double frames_per_second_ = 0, frame_ = 0, height_ = 0;
     Builds builds_;
@@ -147,8 +149,9 @@ public:
     void update(const Document& document, std::string_view sequence, const std::unordered_set<std::string>& collapsed,
         const std::unordered_set<std::string>& left_out = {}, const Translate* translate = nullptr);
     // Whether a change can alter what the last update() built: a replace, or a change that touches the sequence, an
-    // object under it before or after the change, or the name of a channel's target, or that removes a target. Costs
-    // the change.
+    // object under it before or after the change, or the name of a channel's target, or that removes a target. An
+    // edit of a key's value, handles or interpolation alone does not count while the key's time and values stay
+    // finite or stay not, because the scene reads only the time and whether the values are finite. Costs the change.
     bool affected_by(const Document& document, const DocumentChange& change) const;
     void set_ruler(const TimeAxis& axis, double frames_per_second);
     void set_playhead(double frame, double height);

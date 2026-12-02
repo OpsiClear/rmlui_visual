@@ -530,6 +530,7 @@ void TimelineLayers::update(const Document& document, std::string_view sequence,
     sequence_ = std::string(sequence);
     descendants_.clear();
     targets_.clear();
+    placed_keys_.clear();
     if (!is_sequence(document, sequence_)) return;
     std::vector<std::string> pending{sequence_};
     while (!pending.empty()) {
@@ -538,6 +539,7 @@ void TimelineLayers::update(const Document& document, std::string_view sequence,
         for (const auto& child : document.children(parent)) {
             descendants_.insert(child);
             pending.push_back(child);
+            if (document.type(child) == key_type && key_time(document, child)) placed_keys_.insert(child);
             if (document.type(child) != channel_type) continue;
             if (const auto* target = stored<Ref>(document, child, target_property)) targets_.insert(target->id);
         }
@@ -546,8 +548,24 @@ void TimelineLayers::update(const Document& document, std::string_view sequence,
 
 bool TimelineLayers::affected_by(const Document& document, const DocumentChange& change) const {
     if (change.replaced) return true;
+    // The scene reads a key's time and whether its values are finite, so an edit of its values, handles or
+    // interpolation that leaves the key placed as it was, or unplaced, draws nothing new.
+    const auto value_only = [&](const ObjectChange& touched) {
+        if (touched.created || touched.removed || touched.moved || !document.contains(touched.id) ||
+                document.type(touched.id) != key_type)
+            return false;
+        for (const auto& property : touched.properties)
+            if (property != value_property && property != left_value_property && property != right_value_property &&
+                    property != left_time_property && property != right_time_property &&
+                    property != interpolation_property)
+                return false;
+        return key_time(document, touched.id).has_value() == (placed_keys_.count(touched.id) > 0);
+    };
     for (const auto& touched : change.changes) {
-        if (touched.id == sequence_ || descendants_.count(touched.id)) return true;
+        if (touched.id == sequence_ || descendants_.count(touched.id)) {
+            if (value_only(touched)) continue;
+            return true;
+        }
         if (targets_.count(touched.id) && (touched.created || touched.removed ||
                 std::find(touched.properties.begin(), touched.properties.end(), "name") != touched.properties.end()))
             return true;
