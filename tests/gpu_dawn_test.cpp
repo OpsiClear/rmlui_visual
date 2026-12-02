@@ -253,6 +253,37 @@ int main(int argc, char** argv) {
         return 1;
     }
     return run_cases(__FILE__, {
+        {"read_pixels_resolves_multisampled_color", [] {
+            WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
+            descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+            descriptor.dimension = WGPUTextureDimension_2D;
+            descriptor.size = {4, 4, 1};
+            descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+            descriptor.sampleCount = 4;
+            const auto texture = wgpuDeviceCreateTexture(gpu().device(), &descriptor);
+            const auto view = wgpuTextureCreateView(texture, nullptr);
+            WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+            color.view = view;
+            color.loadOp = WGPULoadOp_Clear;
+            color.storeOp = WGPUStoreOp_Store;
+            color.clearValue = {1, 0, 0, 1};
+            WGPURenderPassDescriptor pass = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+            pass.colorAttachmentCount = 1;
+            pass.colorAttachments = &color;
+            const auto encoder = wgpuDeviceCreateCommandEncoder(gpu().device(), nullptr);
+            const auto clear = wgpuCommandEncoderBeginRenderPass(encoder, &pass);
+            wgpuRenderPassEncoderEnd(clear);
+            const auto commands = wgpuCommandEncoderFinish(encoder, nullptr);
+            wgpuQueueSubmit(gpu().queue(), 1, &commands);
+            const auto pixels = gpu().read_pixels(texture, 1, 2, 1, 1);
+            wgpuCommandBufferRelease(commands);
+            wgpuRenderPassEncoderRelease(clear);
+            wgpuCommandEncoderRelease(encoder);
+            wgpuTextureViewRelease(view);
+            wgpuTextureRelease(texture);
+            check(pixels == std::vector<std::uint8_t>{255, 0, 0, 255}, "Multisampled pixels were not resolved");
+            check_no_device_errors();
+        }},
         {"offscreen_frame_clears", [] {
             check(gpu().begin_frame(64, 32, {0.2f, 0.4f, 0.6f, 1}) && gpu().frame().width == 64, "No offscreen frame");
             gpu().end_frame();

@@ -297,6 +297,22 @@ std::vector<std::uint8_t> GpuDevice::read_pixels(WGPUTexture texture, int x, int
     to.layout.rowsPerImage = static_cast<std::uint32_t>(height);
     const wgpu::Extent3D size{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 1};
     const auto encoder = impl.device.CreateCommandEncoder();
+    if (source.GetSampleCount() > 1) {
+        wgpu::TextureDescriptor resolved;
+        resolved.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc;
+        resolved.size = {source.GetWidth(), source.GetHeight(), 1};
+        resolved.format = format;
+        from.texture = impl.device.CreateTexture(&resolved);
+        wgpu::RenderPassColorAttachment color;
+        color.view = source.CreateView();
+        color.resolveTarget = from.texture.CreateView();
+        color.loadOp = wgpu::LoadOp::Load;
+        color.storeOp = wgpu::StoreOp::Store;
+        wgpu::RenderPassDescriptor pass;
+        pass.colorAttachmentCount = 1;
+        pass.colorAttachments = &color;
+        encoder.BeginRenderPass(&pass).End();
+    }
     encoder.CopyTextureToBuffer(&from, &to, &size);
     const auto commands = encoder.Finish();
     impl.queue.Submit(1, &commands);
