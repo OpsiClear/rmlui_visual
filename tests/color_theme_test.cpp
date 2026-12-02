@@ -26,6 +26,22 @@ std::string resolved(const ResolvedColors& colors, const char* id) {
 int main(int argc, char** argv) {
     if (argc > 1) color_ids_path = argv[1];
     return run_cases("color_theme_test", {
+        {"transforms_cannot_resolve_a_reference_cycle", [] {
+            ColorRegistry registry;
+            const auto white = literal(hex("#ffffff"));
+            registry.add("a", same(mix(reference("a"), white, .5)));
+            registry.add("b", same(mix(reference("c"), white, .5)));
+            registry.add("c", same(reference("b")));
+            registry.add("choice", same(one_of({reference("choice"), white})));
+            registry.add("independent", same(mix(reference("missing"), white, .5)));
+            const auto colors = resolve_colors(registry, {});
+            check(!colors.count("a") && !colors.count("b") && !colors.count("c") && !colors.count("choice"),
+                "a transform supplied a color for a cyclic ID");
+            check(resolved(colors, "independent") == "#7f7f7f80", "an ordinary missing operand changed");
+            ColorTheme theme;
+            theme.colors["a"] = hex("#ffffff");
+            check(resolved(resolve_colors(registry, theme), "a") == "#ffffffff", "a theme could not break the cycle");
+        }},
         {"parses_vscode_hex_forms", [] {
             check(parse_theme_color("#abc") == ThemeColor{170, 187, 204, 1}, "#RGB");
             check(css_color(*parse_theme_color("#AABBCCDD")) == "#aabbccdd", "#RRGGBBAA round trip");

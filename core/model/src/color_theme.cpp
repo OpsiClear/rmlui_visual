@@ -174,6 +174,8 @@ class Resolver {
     const ColorCustomizations& customizations_;
     std::map<std::string, std::optional<Color>, std::less<>> memo_;
     std::set<std::string, std::less<>> active_;
+    std::vector<std::string> path_;
+    std::set<std::string, std::less<>> cyclic_;
 
     bool defines(std::string_view id) const {
         if (auto found = customizations_.find(id); found != customizations_.end()) return found->second.has_value();
@@ -245,7 +247,12 @@ public:
             if (auto found = theme_.colors.find(id); found != theme_.colors.end()) return to_color(found->second);
         if (auto found = memo_.find(id); found != memo_.end()) return found->second;
         const auto* defaults = registry_.find(id);
-        if (!defaults || active_.count(id)) return std::nullopt;
+        if (!defaults) return std::nullopt;
+        if (active_.count(id)) {
+            const auto first = std::find(path_.begin(), path_.end(), id);
+            cyclic_.insert(first, path_.end());
+            return std::nullopt;
+        }
         const ColorValue* chosen = &defaults->dark;
         switch (theme_.type) {
         case ColorThemeType::Dark: break;
@@ -254,8 +261,11 @@ public:
         case ColorThemeType::HighContrastLight: chosen = &defaults->high_contrast_light; break;
         }
         active_.emplace(id);
+        path_.emplace_back(id);
         auto result = evaluate(*chosen);
+        path_.pop_back();
         active_.erase(std::string(id));
+        if (cyclic_.count(id)) result.reset();
         memo_[std::string(id)] = result;
         return result;
     }
