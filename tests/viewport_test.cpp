@@ -503,6 +503,40 @@ int main() {
             content.context->Update();
             check_no_device_errors();
         }},
+        {"drag_does_not_move_a_recreated_id", [] {
+            Fixture f;
+            check(bool(f.operators.run(add_object_operator)), "cube-2 was not added");
+            f.selection.replace({"cube-1", "cube-2"});
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            auto& element = *view.element();
+            Rml::Dictionary parameters;
+            parameters["ctrl_key"] = 1;
+            parameters["mouse_x"] = 60;
+            parameters["mouse_y"] = 60;
+            dispatch(element, "dragstart", parameters);
+            parameters["mouse_x"] = 70;
+            dispatch(element, "drag", parameters);
+            const auto survivor = f.transform("cube-2");
+            Transform replacement;
+            replacement.translation.x = 50;
+            f.operators.add(ActionDefinition{"test.replace_cube", "Replace Cube", "Test"},
+                [&](const Document&, const OperatorParams&, const ActionContext&) {
+                return Change().remove("cube-1").create("cube-1", "cube",
+                    {{object_transform_property, replacement}});
+            });
+            check(bool(f.operators.run("test.replace_cube")), "The cube was not replaced");
+            parameters["mouse_x"] = 90;
+            dispatch(element, "drag", parameters);
+            dispatch(element, "dragend", parameters);
+            check(f.transform("cube-1") == replacement, "The drag moved a replacement object");
+            check(f.transform("cube-2") != survivor, "The surviving object left the drag");
+            viewport.detach(f.context);
+            check_no_device_errors();
+        }},
         {"camera_centers_its_target", [] {
             ViewportCamera camera;
             camera.yaw_degrees = 0;

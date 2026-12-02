@@ -187,6 +187,7 @@ class ViewportModule final : public Module {
         std::array<double, 9> to_parent{};
         std::string commit;
         bool driven = false;
+        bool retired = false;
         // For a driven transform, the pose and time this drag last sent: first the pose the view showed when the drag
         // began, at that time.
         Transform sent;

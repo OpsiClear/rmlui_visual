@@ -51,6 +51,10 @@ void ViewportModule::attach(ModuleContext& context) {
     // event moves an object of the new document that reuses an ID.
     subscription_ = context.document.subscribe([this](const DocumentChange& change) {
         for (const auto& entry : views_) entry.view->invalidate();
+        for (const auto& object : change.changes)
+            if (object.removed)
+                for (auto& start : starts_)
+                    if (start.object == object.id) start.retired = true;
         if (!change.replaced) return;
         end_drag();
         for (const auto& entry : views_) entry.view->end_object_drag();
@@ -350,7 +354,7 @@ void ViewportModule::move_objects(ViewportView& view, const Vec3& offset, bool f
     const auto now = shown.time();
     // An object that disappears leaves the drag, so a new object that reuses its ID stays put.
     starts_.erase(std::remove_if(starts_.begin(), starts_.end(),
-        [&](const DragStart& start) { return !document.contains(start.object); }), starts_.end());
+        [&](const DragStart& start) { return start.retired || !document.contains(start.object); }), starts_.end());
     struct Run {
         std::string id;
         OperatorParams params;
@@ -417,6 +421,7 @@ void ViewportModule::move_objects(ViewportView& view, const Vec3& offset, bool f
                 "viewport.drag:" + std::to_string(gesture_));
             OperatorResult ran;
             for (const auto& run : runs) {
+                if (run.start >= starts_.size() || starts_[run.start].retired) continue;
                 ran = operators.run(run.id, run.params);
                 if (!ran) break;
             }
@@ -425,7 +430,7 @@ void ViewportModule::move_objects(ViewportView& view, const Vec3& offset, bool f
         if (!result) return refuse(std::move(result));
         // A listener may have ended the drag meanwhile.
         for (const auto& run : runs)
-            if (run.start < starts_.size()) {
+            if (run.start < starts_.size() && !starts_[run.start].retired) {
                 starts_[run.start].sent = run.moved;
                 starts_[run.start].sent_time = now;
             }
