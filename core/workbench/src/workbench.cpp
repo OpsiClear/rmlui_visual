@@ -1172,7 +1172,7 @@ struct Workbench::Impl final : Rml::EventListener {
     std::string error;
     unsigned generation = 0;
     bool claimed = false, initialized = false;
-    bool focused = false, keyboard_navigation = false, toolbar_visible = true;
+    bool focused = false, keyboard_navigation = false, toolbar_visible = true, rail_visible = true;
 
     Rect place_choices(const std::vector<CommandContribution>& items, const Rect& limits,
             std::optional<Rect> anchor = {}) {
@@ -2066,6 +2066,7 @@ bool Workbench::reload() {
         rail->SetClass("right", p.activity_position == ActivityBarPosition::Side && p.sidebar_position == SideBarPosition::Right);
         rail->SetClass("hidden", p.activity_position == ActivityBarPosition::Hidden);
         place(rail, p.rail, p.frame.framebuffer_scale);
+        if (!p.rail_visible) rail->SetProperty("display", "none");
         place(toolbar, p.toolbar, p.frame.framebuffer_scale);
         if (!p.toolbar_visible) toolbar->SetProperty("display", "none");
         for (const char* event : {"click", "mousedown", "mouseover", "mouseout", "focus", "blur"})
@@ -2214,6 +2215,8 @@ void Workbench::set_activity_position(ActivityBarPosition position, SideBarPosit
     p.rail_element->SetClass("hidden", position == ActivityBarPosition::Hidden);
     p.rail_element->RemoveProperty("width");
     p.rail_element->RemoveProperty("height");
+    p.rail_element->RemoveProperty("display");
+    p.rail_visible = true;
     p.rail = {};
     p.rail_placed_scale = 0;
     p.context->Update();
@@ -2266,12 +2269,16 @@ void Workbench::place_rail(const Rect& bounds) {
     if (same_rect(p.rail, bounds) && p.rail_placed_scale == scale) return;
     p.rail = bounds;
     if (bounds.width <= 0.f && bounds.height <= 0.f) {
+        p.rail_visible = false;
+        p.rail_element->SetProperty("display", "none");
         p.rail_element->RemoveProperty("width");
         p.rail_element->RemoveProperty("height");
         p.rail_placed_scale = scale;
         p.context->Update();
         return;
     }
+    p.rail_visible = true;
+    p.rail_element->RemoveProperty("display");
     if (p.activity_position == ActivityBarPosition::Side) {
         place(p.rail_element, {bounds.x, bounds.y, 0.f, bounds.height}, scale);
         p.rail_element->RemoveProperty("width");

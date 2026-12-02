@@ -3276,6 +3276,23 @@ void verify_clipped_activity(GLFWwindow* window, const std::vector<unsigned char
     check_no_messages();
 }
 
+void verify_empty_rail(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    Workbench workbench(window, check_options(font));
+    workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
+    workbench.place_rail(0, 35, 565);
+    const float side_width = workbench.rail_width();
+    workbench.set_activity_position(ActivityBarPosition::Top, SideBarPosition::Left);
+    workbench.place_rail({});
+    const auto rail = [] { return Rml::GetContext("rmlui-visual-workbench")->GetDocument(0)->GetElementById("activity"); };
+    check(!rail()->IsVisible(true) && workbench.rail_width() == 0, "An empty top activity allocation still draws a rail");
+    check(workbench.reload() && !rail()->IsVisible(true), "Reload revealed an empty rail");
+    workbench.set_activity_position(ActivityBarPosition::Side, SideBarPosition::Left);
+    check(rail()->IsVisible(true) && workbench.rail_width() == side_width, "Returning to Side lost the natural rail width");
+    workbench.place_rail(0, 35, 565);
+    check(rail()->IsVisible(true) && workbench.rail_width() == side_width, "The side rail did not return after placement");
+    check_no_messages();
+}
+
 void verify_sash_pointer(GLFWwindow* window, const std::vector<unsigned char>& font) {
     Workbench workbench(window, check_options(font));
     workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
@@ -4742,6 +4759,7 @@ int main(int argc, char** argv) {
             verify_menu_identity(window.get(), font);
             verify_menu_collapse_focus(window.get(), font);
             verify_clipped_activity(window.get(), font);
+            verify_empty_rail(window.get(), font);
             verify_popup_shadows(window.get(), font);
             verify_lists_and_breadcrumbs(window.get(), font);
             verify_icons(window.get(), font);
