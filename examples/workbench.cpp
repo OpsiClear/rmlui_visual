@@ -3083,6 +3083,15 @@ void verify_menu_bar(GLFWwindow* window, const std::vector<unsigned char>& font)
 #endif
 
 void verify_custom_backend(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    for (bool custom : {false, true}) {
+        std::string error;
+        try {
+            if (custom) Workbench(nullptr, check_options(font),
+                std::make_unique<RecordingBackend>(std::make_shared<BackendCounts>()));
+            else Workbench(nullptr, check_options(font));
+        } catch (const std::invalid_argument& e) { error = e.what(); }
+        check(error == "A GLFW window is required", "A null window was not rejected before native setup");
+    }
     std::string rejected;
     try { Workbench(window, check_options(font), nullptr); }
     catch (const std::invalid_argument& error) { rejected = error.what(); }

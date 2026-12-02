@@ -1301,6 +1301,11 @@ struct Workbench::Impl final : Rml::EventListener {
         use_theme(frame);
     }
 
+    static std::unique_ptr<Impl> create(GLFWwindow* window, Options options) {
+        if (!window) throw std::invalid_argument("A GLFW window is required");
+        return std::make_unique<Impl>(window, std::move(options));
+    }
+
     ~Impl() {
         // Restoring the native frame resizes the window, and GLFW's size callbacks must not reach a half-destroyed
         // workbench.
@@ -1900,17 +1905,15 @@ struct Workbench::Impl final : Rml::EventListener {
 };
 
 Workbench::Workbench(GLFWwindow* window, Options options)
-    : impl_(std::make_unique<Impl>(window, std::move(options))) {
+    : impl_(Impl::create(window, std::move(options))) {
     auto& p = *impl_;
     validate_options(p.options);
-    if (!window) throw std::invalid_argument("A GLFW window is required");
     start(nullptr);
 }
 
 Workbench::Workbench(GLFWwindow* window, Options options, std::unique_ptr<RenderBackend> backend)
-    : impl_(std::make_unique<Impl>(window, std::move(options))) {
+    : impl_(Impl::create(window, std::move(options))) {
     validate_options(impl_->options);
-    if (!window) throw std::invalid_argument("A GLFW window is required");
     if (!backend) throw std::invalid_argument("A render backend is required");
     start(std::move(backend));
 }
