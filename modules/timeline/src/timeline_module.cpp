@@ -61,6 +61,7 @@ struct TimelineModule::Impl {
     std::vector<std::string> operators;
     std::size_t subscription = 0;
     RefusalQueue refusals;
+    Selection selection;
     const std::string none;
 };
 
@@ -106,11 +107,13 @@ void TimelineModule::attach(ModuleContext& context) {
         }
         view->add_provider(std::move(provider));
         impl.view = view;
-        impl.operators = add_timeline_operators(context, impl.index);
+        impl.operators = add_timeline_operators(context, impl.index, impl.selection);
         impl.subscription = context.document.subscribe([&impl, &document = context.document](
                 const DocumentChange& change) {
             if (picks_again(document, change, impl.index->sequence()))
                 impl.index->set_sequence(first_sequence(document));
+            if (change.replaced) impl.selection.clear();
+            else impl.selection.prune(document, change);
         });
     } catch (...) {
         for (const auto& id : impl.operators) context.operators.remove(id);
@@ -140,6 +143,7 @@ void TimelineModule::detach(ModuleContext& context) {
         for (const auto& entry : timeline_types) impl.types->remove(entry.type);
     impl.types = nullptr;
     impl.refusals.clear();
+    impl.selection.clear();
     impl.context = nullptr;
 }
 
@@ -148,6 +152,10 @@ bool TimelineModule::tick(ModuleContext&) { return false; }
 const std::string& TimelineModule::sequence() const {
     return impl_->index ? impl_->index->sequence() : impl_->none;
 }
+
+Selection& TimelineModule::selection() { return impl_->selection; }
+
+const Selection& TimelineModule::selection() const { return impl_->selection; }
 
 std::optional<OperatorResult> TimelineModule::take_refusal() { return impl_->refusals.take(); }
 

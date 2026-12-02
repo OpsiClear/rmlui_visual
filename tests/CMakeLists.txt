@@ -64,7 +64,7 @@ if(RMLUI_VISUAL_BUILD_MODULES)
   add_test(NAME animation COMMAND animation_test)
 
   add_executable(timeline_test timeline_test.cpp)
-  target_link_libraries(timeline_test PRIVATE rmlui_visual::timeline rmlui_visual::inspector)
+  target_link_libraries(timeline_test PRIVATE rmlui_visual::timeline rmlui_visual::inspector rmlui_visual::project)
   add_test(NAME timeline COMMAND timeline_test)
 endif()
 

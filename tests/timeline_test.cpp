@@ -1,6 +1,8 @@
 #include <rmlui_visual/timeline.hpp>
 #include <rmlui_visual/animation.hpp>
+#include <rmlui_visual/animation_edits.hpp>
 #include <rmlui_visual/inspector.hpp>
+#include <rmlui_visual/project.hpp>
 #include <rmlui_visual/scene.hpp>
 
 #include "check.hpp"
@@ -10,7 +12,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -24,6 +28,17 @@ namespace {
 using namespace rmlui_visual;
 
 Time frame(std::int64_t number) { return Time{number * (flicks_per_second / 24)}; }
+
+// Every operator the module registers, sorted as OperatorRegistry::list() sorts them.
+std::vector<std::string> timeline_operator_ids() {
+    std::vector<std::string> ids{key_property_operator, animated_transform_operator, animated_color_operator,
+        add_sequence_operator, set_sequence_range_operator, set_sequence_rate_operator, add_track_operator,
+        set_track_mute_operator, add_clip_operator, set_clip_range_operator, move_clips_operator, split_clip_operator,
+        insert_key_operator, set_key_time_operator, move_keys_operator, set_key_value_operator,
+        set_key_interpolation_operator, set_key_handles_operator, delete_timeline_items_operator};
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
 
 // Every object with its type, parent, children and properties, in pre-order.
 using Snapshot = std::vector<std::tuple<std::string, std::string, std::string, std::vector<std::string>, Properties>>;
@@ -41,9 +56,9 @@ struct Fixture {
     UndoStack undo{document};
     ActionRegistry actions;
     OperatorRegistry operators{document, undo, actions};
-    ContextKeyService keys;
+    ContextKeyService context_keys;
     ViewLayout layout{{}};
-    WorkbenchController views{layout, actions, keys};
+    WorkbenchController views{layout, actions, context_keys};
     Selection selection;
     ObjectTypes types;
     EvaluatedView view{document};
@@ -130,6 +145,30 @@ struct Fixture {
     std::vector<std::string> operator_ids() const {
         std::vector<std::string> ids;
         for (const auto& described : operators.list()) ids.push_back(described.id);
+        return ids;
+    }
+    // The objects of the type, in pre-order.
+    std::vector<std::string> all(std::string_view type) const {
+        std::vector<std::string> found;
+        for (const auto& id : document.preorder())
+            if (document.type(id) == type) found.push_back(id);
+        return found;
+    }
+    std::string first(std::string_view type) const {
+        const auto found = all(type);
+        return found.empty() ? std::string() : found.front();
+    }
+    std::vector<std::string> keys() const { return all(key_type); }
+    std::vector<double> key_values() const {
+        std::vector<double> values;
+        for (const auto& key : keys()) values.push_back(std::get<double>(*document.get(key, value_property)));
+        return values;
+    }
+    // The document as a project file, which holds every object, property and child order exactly.
+    std::string bytes() const { return write_project(document); }
+    std::vector<std::string> placed(std::string_view surface) const {
+        std::vector<std::string> ids;
+        for (const auto& action : actions.actions_at(surface)) ids.push_back(action.definition.id);
         return ids;
     }
 };
@@ -555,15 +594,25 @@ void attach_and_detach_leave_nothing_behind() {
     Fixture f;
     f.timeline.detach(f.context);
     const auto operators = f.operator_ids();
+    const auto palette = f.placed("palette"), menu = f.placed(timeline_context_surface);
     const auto listeners = f.document.listener_count();
     for (int round = 0; round < 2; ++round) {
         const auto revision = f.types.revision();
         f.timeline.attach(f.context);
-        check(f.types.revision() != revision && f.operator_ids().size() == operators.size() + 3 &&
+        auto added = f.operator_ids();
+        added.erase(std::remove_if(added.begin(), added.end(), [&](const std::string& id) {
+            return std::find(operators.begin(), operators.end(), id) != operators.end();
+        }), added.end());
+        check(f.types.revision() != revision && added == timeline_operator_ids() &&
             f.document.listener_count() > listeners, "attach registered nothing");
+        check(f.placed("palette").size() == palette.size() + 4 && f.placed(timeline_context_surface).size() ==
+            menu.size() + 1, "attach placed other actions");
+        f.timeline.selection().replace({f.document.roots().empty() ? "x" : f.document.roots().front()});
         f.timeline.detach(f.context);
         check(f.operator_ids() == operators && f.document.listener_count() == listeners &&
             !f.view.remove_provider("animation") && !f.view.keying(), "detach left an operator, listener or provider");
+        check(f.placed("palette") == palette && f.placed(timeline_context_surface) == menu &&
+            f.timeline.selection().empty(), "detach left a placement or a selected item");
         for (const char* type : {"sequence", "track", "clip", "channel", "key"})
             check(!f.types.find(type), "detach left a type");
     }
@@ -597,7 +646,8 @@ void attach_and_detach_leave_nothing_behind() {
         f.document.listener_count() == listeners, "a failed attach left something behind the provider");
     f.view.remove_provider("animation");
     f.timeline.attach(f.context);
-    check(f.view.keying() && f.operator_ids().size() == operators.size() + 3, "attach after a failure");
+    check(f.view.keying() && f.operator_ids().size() == operators.size() + timeline_operator_ids().size(),
+        "attach after a failure");
 
     // A lent view of another document is refused before anything is registered.
     f.timeline.detach(f.context);
@@ -774,6 +824,557 @@ void a_group_of_commits_over_one_clip_costs_its_runs() {
     check(ratio < linear_bound, "a group of commits over one clip grows faster than its runs");
 }
 
+void check_that(bool condition, const std::string& message) { check(condition, message.c_str()); }
+
+// cube-1's x keyed 1 at frame 0 and 5 at frame 48 in one channel, so the index shows 3 at frame 24; the stored x is 1.
+struct Keyed : Fixture {
+    std::string sequence, track, clip, channel, first_key, second_key;
+    explicit Keyed(const Translate* translate = nullptr) : Fixture(true, translate) {
+        add_cube_keyed_at({0, 1}, {48, 5});
+        sequence = first(sequence_type);
+        track = first(track_type);
+        clip = first(clip_type);
+        channel = first(channel_type);
+        for (const auto& key : keys())
+            (std::get<Time>(*document.get(key, time_property)) == frame(0) ? first_key : second_key) = key;
+        check(all(channel_type).size() == 1 && !first_key.empty() && !second_key.empty(), "the keyed fixture");
+    }
+    Time stored_time(std::string_view id, std::string_view property) const {
+        return std::get<Time>(*document.get(id, property));
+    }
+};
+
+void every_timeline_operator_is_one_undoable_step() {
+    struct Case {
+        const char* id;
+        const char* title;
+        std::function<OperatorParams(const Keyed&)> params;
+        // What the index shows after the run, read through the lent view.
+        std::function<bool(Keyed&)> shows;
+        std::function<void(Keyed&)> prepare;
+    };
+    const std::vector<Case> cases{
+        {add_sequence_operator, "Add Sequence", [](const Keyed&) { return OperatorParams(); },
+            [](Keyed& f) { return f.sequences() == 2 && f.timeline.sequence() == f.sequence && f.shown_x(24) == 3; }},
+        {set_sequence_range_operator, "Set Sequence Range", [](const Keyed&) {
+                return OperatorParams{{"start", frame(-12)}, {"duration", frame(100)}};
+            },
+            [](Keyed& f) {
+                return f.stored_time(f.sequence, start_property) == frame(-12) &&
+                    f.stored_time(f.sequence, duration_property) == frame(100) && f.shown_x(24) == 3;
+            }},
+        {set_sequence_rate_operator, "Set Frame Rate", [](const Keyed&) {
+                return OperatorParams{{"numerator", std::int64_t(25)}, {"denominator", std::int64_t(1)}};
+            },
+            [](Keyed& f) {
+                return std::get<std::int64_t>(*f.document.get(f.sequence, frame_rate_numerator_property)) == 25 &&
+                    f.shown_x(24) == 3;
+            }},
+        {add_track_operator, "Add Track", [](const Keyed& f) { return OperatorParams{{"sequence", f.sequence}}; },
+            [](Keyed& f) {
+                return f.count(track_type) == 2 && f.document.children(f.sequence).back() != f.track &&
+                    f.shown_x(24) == 3;
+            }},
+        {set_track_mute_operator, "Mute Track", [](const Keyed& f) {
+                return OperatorParams{{"track", f.track}, {"mute", true}};
+            },
+            [](Keyed& f) { return f.shown_x(24) == 1 && f.shown_x(48) == 1; }},
+        {add_clip_operator, "Add Clip", [](const Keyed& f) {
+                return OperatorParams{{"track", f.track}, {"start", frame(300)}, {"duration", frame(10)}};
+            },
+            [](Keyed& f) { return f.count(clip_type) == 2 && f.shown_x(305) == 1 && f.shown_x(24) == 3; }},
+        {set_clip_range_operator, "Set Clip Range", [](const Keyed& f) {
+                return OperatorParams{{"clip", f.clip}, {"start", frame(24)}, {"duration", frame(240)}};
+            },
+            [](Keyed& f) { return f.shown_x(12) == 1 && f.shown_x(48) == 3 && f.shown_x(72) == 5; }},
+        {move_clips_operator, "Move Clips", [](const Keyed& f) {
+                return OperatorParams{{"clip", f.clip}, {"delta", frame(24)}};
+            },
+            [](Keyed& f) { return f.shown_x(12) == 1 && f.shown_x(48) == 3 && f.shown_x(72) == 5; }},
+        {split_clip_operator, "Split Clip", [](const Keyed& f) {
+                return OperatorParams{{"clip", f.clip}, {"time", frame(24)}};
+            },
+            [](Keyed& f) {
+                return f.count(clip_type) == 2 && f.shown_x(12) == 2 && f.shown_x(24) == 3 && f.shown_x(36) == 4 &&
+                    f.shown_x(48) == 5;
+            }},
+        {insert_key_operator, "Insert Key", [](const Keyed& f) {
+                return OperatorParams{{"channel", f.channel}, {"time", frame(24)}, {"value", 9.0}};
+            },
+            [](Keyed& f) { return f.key_count() == 3 && f.shown_x(24) == 9 && f.shown_x(36) == 7; }},
+        {set_key_time_operator, "Set Key Time", [](const Keyed& f) {
+                return OperatorParams{{"key", f.second_key}, {"time", frame(24)}};
+            },
+            [](Keyed& f) { return f.shown_x(12) == 3 && f.shown_x(24) == 5; }},
+        {move_keys_operator, "Move Keys", [](const Keyed& f) {
+                return OperatorParams{{"key", f.second_key}, {"delta", Time{-frame(24).flicks}}};
+            },
+            [](Keyed& f) { return f.shown_x(12) == 3 && f.shown_x(24) == 5; }},
+        {set_key_value_operator, "Set Key Value", [](const Keyed& f) {
+                return OperatorParams{{"key", f.second_key}, {"value", 9.0}};
+            },
+            [](Keyed& f) { return f.shown_x(24) == 5 && f.shown_x(48) == 9; }},
+        {set_key_interpolation_operator, "Set Interpolation", [](const Keyed& f) {
+                return OperatorParams{{"key", f.first_key}, {"interpolation", std::string("constant")}};
+            },
+            [](Keyed& f) { return f.shown_x(24) == 1 && f.shown_x(47) == 1 && f.shown_x(48) == 5; }},
+        // Bezier keys with flat third handles show 3 at the middle; a right handle pulled up lifts it.
+        {set_key_handles_operator, "Set Key Handles", [](const Keyed& f) {
+                return OperatorParams{{"key", f.first_key}, {"left_time", Time{}}, {"right_time", frame(16)},
+                    {"left_value", 0.0}, {"right_value", 4.0}};
+            },
+            [](Keyed& f) { return f.shown_x(24) > 3 && f.shown_x(24) < 5 && f.shown_x(48) == 5; },
+            [](Keyed& f) {
+                f.document.apply(set_key_interpolation(f.document, {f.first_key}, Interpolation::Bezier).change);
+                check(f.shown_x(24) == 3, "flat handles do not show 3 at the middle");
+            }},
+        {delete_timeline_items_operator, "Delete Timeline Items", [](const Keyed& f) {
+                return OperatorParams{{"item", f.second_key}};
+            },
+            [](Keyed& f) { return f.key_count() == 1 && f.shown_x(48) == 1 && f.shown_x(0) == 1; }},
+    };
+    std::vector<std::string> covered{key_property_operator, animated_transform_operator, animated_color_operator};
+    for (const auto& run : cases) {
+        Keyed f;
+        if (run.prepare) {
+            run.prepare(f);
+            f.undo.clear();
+        }
+        const auto before = f.bytes();
+        const auto result = f.operators.run(run.id, run.params(f));
+        check_that(bool(result), std::string(run.id) + " was refused: " + result.reason);
+        check_that(f.undo_steps() == 1 && f.undo.undo_label() == run.title,
+            std::string(run.id) + " is not one step with its title");
+        check_that(run.shows(f), std::string(run.id) + " does not show its effect");
+        const auto after = f.bytes();
+        check_that(after != before, std::string(run.id) + " changed nothing");
+        check_that(f.undo.undo() && f.bytes() == before, std::string(run.id) + " did not undo exactly");
+        check_that(f.undo.redo() && f.bytes() == after && run.shows(f),
+            std::string(run.id) + " did not redo exactly");
+        covered.push_back(run.id);
+    }
+    std::sort(covered.begin(), covered.end());
+    check(covered == timeline_operator_ids(), "an operator has no case");
+}
+
+void operators_act_on_the_timeline_selection() {
+    Fixture f;
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    f.timeline.selection().replace(f.keys());
+    check(bool(f.operators.run("key.set_value", {{"value", 7.0}})) && f.key_values() == std::vector<double>{7, 7},
+        "set_value on the selection");
+    f.timeline.selection().clear();
+    check(f.operators.run("key.set_value", {{"value", 1.0}}).reason == "Select a key.", "empty selection");
+    ActionContext item;
+    item.item = f.keys()[0];
+    check(bool(f.operators.run("key.set_value", {{"value", 2.0}}, item)) && f.key_values()[1] == 7, "context item");
+    check(f.key_values()[0] == 2, "the context item was not set");
+
+    // Each operator takes the members of its own type; a selected context item leaves the selection in charge.
+    const auto clip = f.first(clip_type), track = f.first(track_type);
+    f.timeline.selection().replace({clip, f.keys()[1], track});
+    check(bool(f.operators.run(set_key_value_operator, {{"value", 3.0}}, item)) &&
+        f.key_values() == std::vector<double>{3, 7}, "an unselected context item did not act alone");
+    item.item = f.keys()[1];
+    check(bool(f.operators.run(set_key_value_operator, {{"value", 5.0}}, item)) &&
+        f.key_values() == std::vector<double>{3, 5}, "a selected context item did not leave the selection in charge");
+    check(bool(f.operators.run(move_clips_operator, {{"delta", frame(10)}})) &&
+        f.stored(object_transform_property).translation.x == 0 && f.shown_x(10) == 3 && f.shown_x(58) == 5,
+        "Move Clips did not take the selected clip");
+    check(bool(f.operators.run(set_track_mute_operator, {{"mute", true}})) && f.shown_x(58) == 0,
+        "Mute Track did not take the selected track");
+    f.timeline.selection().replace({clip});
+    check(f.operators.run(set_track_mute_operator, {{"mute", false}}).reason == "Select a track." &&
+        f.operators.run(set_key_time_operator, {{"time", frame(1)}}).reason == "Select a key." &&
+        f.operators.run(split_clip_operator, {{"time", frame(5)}}).reason ==
+            "The time must lie inside the clip.", "an operator took a member of another type");
+    f.timeline.selection().replace(f.keys());
+    check(f.operators.run(split_clip_operator, {{"time", frame(20)}}).reason == "Select a clip.", "keys alone");
+
+    // The scene's selection is never read by a timeline operator.
+    f.timeline.selection().clear();
+    f.selection.replace({f.keys().front(), clip});
+    check(f.operators.run(delete_timeline_items_operator).reason == "Select a key, clip or track.",
+        "Delete read the object selection");
+}
+
+void delete_carries_selected_descendants() {
+    Keyed f;
+    const auto before = f.bytes();
+    f.timeline.selection().replace({f.first_key, f.clip, f.second_key});
+    check(bool(f.operators.run(delete_timeline_items_operator)), "Delete was refused");
+    check(f.count(clip_type) == 0 && f.count(channel_type) == 0 && f.key_count() == 0 && f.count(track_type) == 1 &&
+        f.undo_steps() == 1 && f.shown_x(24) == 1, "the clip was not removed once with its keys");
+    check(f.undo.undo() && f.bytes() == before, "undo was not exact");
+
+    // A channel left without keys goes, and its clip stays; an unselected context item acts alone.
+    f.timeline.selection().replace({f.first_key, f.second_key});
+    check(bool(f.operators.run(delete_timeline_items_operator)) && f.count(channel_type) == 0 &&
+        f.count(clip_type) == 1 && f.undo_steps() == 1, "a channel without keys stayed");
+    f.undo.undo();
+    ActionContext item;
+    item.item = f.track;
+    check(bool(f.operators.run(delete_timeline_items_operator, {}, item)) && f.count(track_type) == 0 &&
+        f.key_count() == 0 && f.sequences() == 1, "the context item did not act alone");
+    f.undo.undo();
+    check(f.bytes() == before, "undo was not exact");
+}
+
+void the_selection_prunes_and_clears_on_replace() {
+    Keyed f;
+    auto& selection = f.timeline.selection();
+    selection.replace({f.first_key, f.second_key, f.clip});
+    auto revision = selection.revision();
+    check(bool(f.operators.run(delete_timeline_items_operator, {{"item", f.second_key}})), "Delete");
+    check(selection.objects() == std::vector<std::string>{f.first_key, f.clip} && selection.revision() != revision,
+        "a deleted key stayed selected");
+    // A change that removes nothing leaves the selection, and its revision, alone.
+    revision = selection.revision();
+    check(bool(f.operators.run(set_key_value_operator, {{"value", 2.0}})) && selection.revision() == revision,
+        "a value change touched the selection");
+    // Undo brings the key back but not its selection, as a view would show it.
+    check(f.undo.undo() && f.undo.undo() && f.key_count() == 2 && selection.size() == 2, "undo reselected");
+    // The scene's Delete takes the cube with its channel, and so its keys leave the timeline selection.
+    selection.replace({f.first_key, f.second_key, f.track});
+    check(bool(f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}})) &&
+        selection.objects() == std::vector<std::string>{f.track}, "a key removed with its target stayed selected");
+    f.document.replace(Document());
+    check(selection.empty(), "a replace left the selection");
+    // A replace by a document that holds the same IDs still clears it.
+    Keyed g;
+    g.timeline.selection().replace({g.first_key, g.clip});
+    g.document.replace(Document(g.document));
+    check(g.timeline.selection().empty(), "a replace with the same IDs kept the selection");
+}
+
+void selections_stay_apart() {
+    Keyed f;
+    f.selection.replace({"cube-1"});
+    f.timeline.selection().replace({f.first_key});
+    const auto objects = f.selection.revision(), items = f.timeline.selection().revision();
+    for (const auto& [id, params] : std::vector<std::pair<const char*, OperatorParams>>{
+             {set_key_value_operator, {{"value", 2.0}}}, {move_keys_operator, {{"delta", frame(1)}}},
+             {add_track_operator, {{"sequence", f.sequence}}}, {set_track_mute_operator, {{"track", f.track},
+                 {"mute", true}}}, {add_sequence_operator, {}}})
+        check_that(bool(f.operators.run(id, params)), std::string(id) + " was refused");
+    check(f.selection.revision() == objects && f.selection.objects() == std::vector<std::string>{"cube-1"},
+        "a timeline operator changed the object selection");
+    check(f.timeline.selection().revision() == items, "a timeline operator selected what it made");
+    check(bool(f.operators.run(set_color_operator, {{"color", DocumentColor{1, 0, 0, 1}}})) &&
+        bool(f.operators.run(add_object_operator)), "the scene's operators");
+    f.actions.invoke(select_all_action);
+    f.actions.invoke(clear_selection_action);
+    check(f.timeline.selection().revision() == items && f.timeline.selection().objects() ==
+        std::vector<std::string>{f.first_key}, "a scene action changed the timeline selection");
+}
+
+void timeline_operators_declare_what_they_read() {
+    Fixture f;
+    struct Declared {
+        const char* name;
+        ParameterType type;
+        bool required;
+        std::vector<std::string> choices = {};
+        std::optional<DocumentValue> initial = {};
+    };
+    const std::vector<std::string> interpolations{"constant", "linear", "bezier"};
+    const auto time = ParameterType::Time;
+    const auto text = ParameterType::String;
+    const auto real = ParameterType::Real;
+    const std::vector<std::tuple<const char*, const char*, std::vector<Declared>, std::vector<ActionPlacement>>>
+        expected{
+            {add_sequence_operator, "Add Sequence", {{"name", text, false}}, {{"palette", 5, 0}}},
+            {set_sequence_range_operator, "Set Sequence Range", {{"sequence", text, false}, {"start", time, true},
+                {"duration", time, true}}, {}},
+            {set_sequence_rate_operator, "Set Frame Rate", {{"sequence", text, false},
+                {"numerator", ParameterType::Integer, true}, {"denominator", ParameterType::Integer, true}}, {}},
+            {add_track_operator, "Add Track", {{"sequence", text, true}, {"name", text, false}}, {}},
+            {set_track_mute_operator, "Mute Track", {{"track", text, false}, {"mute", ParameterType::Bool, true}},
+                {}},
+            {add_clip_operator, "Add Clip", {{"track", text, true}, {"start", time, true}, {"duration", time, true}},
+                {}},
+            {set_clip_range_operator, "Set Clip Range", {{"clip", text, false}, {"start", time, true},
+                {"duration", time, true}, {"offset", time, false}, {"gesture", ParameterType::Integer, false}}, {}},
+            {move_clips_operator, "Move Clips", {{"clip", text, false}, {"delta", time, true},
+                {"gesture", ParameterType::Integer, false}}, {}},
+            {split_clip_operator, "Split Clip", {{"clip", text, false}, {"time", time, true}}, {}},
+            {insert_key_operator, "Insert Key", {{"channel", text, true}, {"time", time, true}, {"value", real, true},
+                {"interpolation", text, false, interpolations, DocumentValue(std::string("linear"))}}, {}},
+            {set_key_time_operator, "Set Key Time", {{"key", text, false}, {"time", time, true},
+                {"gesture", ParameterType::Integer, false}}, {}},
+            {move_keys_operator, "Move Keys", {{"key", text, false}, {"delta", time, true},
+                {"gesture", ParameterType::Integer, false}}, {}},
+            {set_key_value_operator, "Set Key Value", {{"key", text, false}, {"value", real, true},
+                {"gesture", ParameterType::Integer, false}}, {{"palette", 5, 1}}},
+            {set_key_interpolation_operator, "Set Interpolation", {{"key", text, false},
+                {"interpolation", text, true, interpolations}}, {{"palette", 5, 2}}},
+            {set_key_handles_operator, "Set Key Handles", {{"key", text, false}, {"left_time", time, true},
+                {"right_time", time, true}, {"left_value", real, true}, {"right_value", real, true}}, {}},
+            {delete_timeline_items_operator, "Delete Timeline Items", {{"item", text, false}},
+                {{"palette", 5, 3}, {timeline_context_surface, 1, 0}}},
+        };
+    for (const auto& [id, title, parameters, placements] : expected) {
+        const std::string name(id);
+        const auto described = f.operators.describe(id);
+        check_that(described && described->declared && described->title == title &&
+            described->category == "Timeline", name + " is not declared with its title and category");
+        check_that(described->description.size() > 1 && described->description.back() == '.',
+            name + "'s description is not a sentence");
+        check_that(described->parameters.size() == parameters.size(), name + " declares other parameters");
+        for (std::size_t i = 0; i < parameters.size(); ++i) {
+            const auto& parameter = described->parameters[i];
+            check_that(parameter.name == parameters[i].name && parameter.type == parameters[i].type &&
+                parameter.required == parameters[i].required && parameter.choices == parameters[i].choices &&
+                parameter.initial == parameters[i].initial, name + "'s parameter " + parameters[i].name +
+                " has the wrong name, type, flag, choices or initial value");
+            check_that(parameter.description.size() > 1 && parameter.description.back() == '.',
+                name + "'s parameter " + parameter.name + " has no sentence");
+        }
+        const auto action = f.actions.describe(id);
+        check_that(action && action->definition.placements.size() == placements.size(), name + "'s placements");
+        for (std::size_t i = 0; i < placements.size(); ++i) {
+            const auto& placed = action->definition.placements[i];
+            check_that(placed.surface == placements[i].surface && placed.group == placements[i].group &&
+                placed.order == placements[i].order, name + " is placed elsewhere");
+        }
+    }
+
+    // The optional parameters change what a run does.
+    Keyed k;
+    check(bool(k.operators.run(add_sequence_operator, {{"name", std::string(" Intro ")}})) &&
+        std::get<std::string>(*k.document.get(k.document.roots().back(), "name")) == "Intro", "the sequence's name");
+    const auto other = k.document.roots().back();
+    check(bool(k.operators.run(add_track_operator, {{"sequence", other}, {"name", std::string("Lights")}})) &&
+        std::get<std::string>(*k.document.get(k.document.children(other).back(), "name")) == "Lights",
+        "the track's sequence or name");
+    check(bool(k.operators.run(set_sequence_range_operator, {{"sequence", other}, {"start", frame(5)},
+        {"duration", frame(6)}})) && k.stored_time(other, start_property) == frame(5) &&
+        k.stored_time(k.sequence, start_property) == Time{}, "the range's sequence");
+    check(bool(k.operators.run(set_sequence_rate_operator, {{"sequence", other}, {"numerator", std::int64_t(30)},
+        {"denominator", std::int64_t(1)}})) &&
+        std::get<std::int64_t>(*k.document.get(k.sequence, frame_rate_numerator_property)) == 24,
+        "the rate's sequence");
+    check(bool(k.operators.run(set_clip_range_operator, {{"clip", k.clip}, {"start", Time{}}, {"duration", frame(240)},
+        {"offset", frame(24)}})) && k.shown_x(0) == 3 && k.shown_x(24) == 5, "the clip's offset");
+    check(bool(k.operators.run(insert_key_operator, {{"channel", k.channel}, {"time", frame(96)}, {"value", 9.0},
+        {"interpolation", std::string("constant")}})), "the key's interpolation");
+    const auto inserted = k.keys().back();
+    check(std::get<std::string>(*k.document.get(inserted, interpolation_property)) == "constant", "a constant key");
+    check(bool(k.operators.run(insert_key_operator, {{"channel", k.channel}, {"time", frame(120)}, {"value", 9.0}})) &&
+        std::get<std::string>(*k.document.get(k.keys().back(), interpolation_property)) == "linear",
+        "a key without an interpolation is not linear");
+
+    // A shared gesture merges the commits of a drag into one step; another gesture starts a new one.
+    const auto steps = k.undo_steps();
+    for (const auto& [id, params] : std::vector<std::pair<const char*, OperatorParams>>{
+             {set_key_value_operator, {{"key", k.first_key}, {"value", 2.0}}},
+             {set_key_time_operator, {{"key", k.first_key}, {"time", frame(2)}}},
+             {move_keys_operator, {{"key", k.first_key}, {"delta", frame(1)}}},
+             {set_clip_range_operator, {{"clip", k.clip}, {"start", frame(1)}, {"duration", frame(240)}}},
+             {move_clips_operator, {{"clip", k.clip}, {"delta", frame(1)}}}}) {
+        auto first = params, second = params;
+        first["gesture"] = std::int64_t(4);
+        second["gesture"] = std::int64_t(4);
+        if (second.count("value")) second["value"] = 3.0;
+        if (second.count("time")) second["time"] = frame(3);
+        if (second.count("start")) second["start"] = frame(2);
+        const auto before = k.undo_steps();
+        check_that(bool(k.operators.run(id, first)) && bool(k.operators.run(id, second)) &&
+            k.undo_steps() == before + 1, std::string(id) + " did not merge a gesture");
+        second["gesture"] = std::int64_t(5);
+        if (second.count("value")) second["value"] = 4.0;
+        if (second.count("time")) second["time"] = frame(4);
+        if (second.count("start")) second["start"] = frame(3);
+        check_that(bool(k.operators.run(id, second)) && k.undo_steps() == before + 2,
+            std::string(id) + " merged another gesture");
+    }
+    check(k.undo_steps() == steps + 10, "the gestures");
+}
+
+void timeline_operators_refuse_with_the_builders_reasons() {
+    const Translate translate = [](std::string_view english) { return "T:" + std::string(english); };
+    {
+        // Without a sequence, the sequence operators have nothing to act on.
+        Fixture f(true, &translate);
+        const auto refused = f.operators.run(set_sequence_range_operator, {{"start", Time{}}, {"duration", frame(1)}});
+        check(!refused && refused.reason == "T:Add a sequence first." &&
+            f.operators.run(set_sequence_rate_operator, {{"numerator", std::int64_t(24)},
+                {"denominator", std::int64_t(1)}}).reason == "T:Add a sequence first.", "no sequence");
+        check(f.actions.status(set_key_value_operator).disabled_reason == "T:Select a key." &&
+            f.actions.status(set_key_interpolation_operator).disabled_reason == "T:Select a key." &&
+            f.actions.status(delete_timeline_items_operator).disabled_reason == "T:Select a key, clip or track." &&
+            f.actions.status(add_sequence_operator).enabled, "the palette's status");
+    }
+    Keyed f(&translate);
+    const auto before = f.bytes();
+    const auto beyond = "T:A time must lie within about 74 days of zero.";
+    const Time far{time_limit + 1}, near{-time_limit - 1};
+    std::vector<std::tuple<const char*, OperatorParams, std::string>> runs{
+        {set_sequence_range_operator, {{"sequence", std::string("cube-1")}, {"start", Time{}}, {"duration", frame(1)}},
+            "T:The sequence does not exist."},
+        {set_sequence_range_operator, {{"start", Time{}}, {"duration", Time{}}},
+            "T:A duration must be longer than zero."},
+        {set_sequence_rate_operator, {{"numerator", std::int64_t(11)}, {"denominator", std::int64_t(1)}},
+            "T:A frame rate must give whole flicks per frame."},
+        {add_track_operator, {{"sequence", f.track}}, "T:The sequence does not exist."},
+        {set_track_mute_operator, {{"track", f.clip}, {"mute", true}}, "T:The track does not exist."},
+        {set_track_mute_operator, {{"mute", true}}, "T:Select a track."},
+        {add_clip_operator, {{"track", f.track}, {"start", frame(200)}, {"duration", frame(100)}},
+            "T:Clips on one track cannot overlap."},
+        {add_clip_operator, {{"track", f.sequence}, {"start", frame(300)}, {"duration", frame(1)}},
+            "T:The track does not exist."},
+        {set_clip_range_operator, {{"clip", f.first_key}, {"start", Time{}},
+            {"duration", frame(1)}}, "T:The clip does not exist."},
+        {set_clip_range_operator, {{"start", Time{}}, {"duration", frame(1)}}, "T:Select a clip."},
+        {move_clips_operator, {{"delta", frame(1)}}, "T:Select a clip."},
+        {split_clip_operator, {{"clip", f.clip}, {"time", Time{}}}, "T:The time must lie inside the clip."},
+        {split_clip_operator, {{"time", frame(10)}}, "T:Select a clip."},
+        {insert_key_operator, {{"channel", f.clip}, {"time", Time{}}, {"value", 1.0}},
+            "T:The channel does not exist."},
+        {insert_key_operator, {{"channel", f.channel}, {"time", Time{}}, {"value", std::nan("")}},
+            "T:A value must be a finite number."},
+        {set_key_time_operator, {{"key", f.clip}, {"time", Time{}}}, "T:The key does not exist."},
+        {set_key_time_operator, {{"time", Time{}}}, "T:Select a key."},
+        {move_keys_operator, {{"delta", Time{}}}, "T:Select a key."},
+        {set_key_value_operator, {{"key", f.first_key}, {"value", std::numeric_limits<double>::infinity()}},
+            "T:A value must be a finite number."},
+        {set_key_interpolation_operator, {{"interpolation", std::string("linear")}}, "T:Select a key."},
+        {set_key_handles_operator, {{"key", f.first_key}, {"left_time", frame(1)}, {"right_time", Time{}},
+            {"left_value", 0.0}, {"right_value", 0.0}},
+            "T:The left handle must lie before its key and the right handle after it."},
+        {delete_timeline_items_operator, {{"item", std::string("cube-1")}}, "T:The item does not exist."},
+        {delete_timeline_items_operator, {}, "T:Select a key, clip or track."},
+    };
+    // Every time a run takes, beyond time_limit on either side, is refused with the one sentence.
+    for (const Time time : {far, near}) {
+        runs.push_back({set_sequence_range_operator, {{"start", time}, {"duration", frame(1)}}, beyond});
+        runs.push_back({set_sequence_range_operator, {{"start", Time{}}, {"duration", time}}, beyond});
+        runs.push_back({add_clip_operator, {{"track", f.track}, {"start", time}, {"duration", frame(1)}}, beyond});
+        runs.push_back({add_clip_operator, {{"track", f.track}, {"start", frame(400)}, {"duration", time}}, beyond});
+        runs.push_back({set_clip_range_operator, {{"clip", f.clip}, {"start", time}, {"duration", frame(1)}}, beyond});
+        runs.push_back({set_clip_range_operator, {{"clip", f.clip}, {"start", Time{}}, {"duration", time}}, beyond});
+        runs.push_back({set_clip_range_operator, {{"clip", f.clip}, {"start", Time{}}, {"duration", frame(1)},
+            {"offset", time}}, beyond});
+        runs.push_back({move_clips_operator, {{"clip", f.clip}, {"delta", time}}, beyond});
+        runs.push_back({split_clip_operator, {{"clip", f.clip}, {"time", time}}, beyond});
+        runs.push_back({insert_key_operator, {{"channel", f.channel}, {"time", time}, {"value", 1.0}}, beyond});
+        runs.push_back({set_key_time_operator, {{"key", f.first_key}, {"time", time}}, beyond});
+        runs.push_back({move_keys_operator, {{"key", f.first_key}, {"delta", time}}, beyond});
+        runs.push_back({set_key_handles_operator, {{"key", f.first_key}, {"left_time", time.flicks < 0 ? time : Time{}},
+            {"right_time", time.flicks > 0 ? time : Time{}}, {"left_value", 0.0}, {"right_value", 0.0}}, beyond});
+    }
+    // time_limit itself is accepted.
+    check(bool(f.operators.poll(set_key_time_operator, {{"key", f.first_key}, {"time", Time{time_limit}}})) &&
+        bool(f.operators.poll(insert_key_operator, {{"channel", f.channel}, {"time", Time{-time_limit}},
+            {"value", 1.0}})), "time_limit was refused");
+    for (const auto& [id, params, reason] : runs) {
+        const auto polled = f.operators.poll(id, params);
+        const auto ran = f.operators.run(id, params);
+        check_that(!polled && polled.reason == reason && !ran && ran.reason == reason,
+            std::string(id) + " gave \"" + ran.reason + "\" instead of \"" + reason + "\"");
+    }
+    check(f.bytes() == before && !f.undo.can_undo(), "a refused run changed the document");
+}
+
+void polls_follow_the_selection_the_document_and_the_item() {
+    Keyed f;
+    const auto status = [&](const char* id, const ActionContext& context = {}) {
+        return f.actions.status(id, context);
+    };
+    check(status(delete_timeline_items_operator).disabled_reason == "Select a key, clip or track.", "nothing");
+    f.timeline.selection().replace({f.second_key});
+    check(status(delete_timeline_items_operator).enabled, "a selected key");
+    // Without a prompt the registry names the missing value once the poll finds a key.
+    check(status(set_key_value_operator).disabled_reason == "The parameter value is required.", "the value");
+    // A document change that removes the selected key, through the scene, is seen at once.
+    check(bool(f.operators.run(delete_object_operator, {{"object", std::string("cube-1")}})), "the scene's Delete");
+    check(status(delete_timeline_items_operator).disabled_reason == "Select a key, clip or track.",
+        "a pruned selection still enabled Delete");
+    f.undo.undo();
+    ActionContext item;
+    item.item = f.clip;
+    check(status(delete_timeline_items_operator, item).enabled, "an unselected context item");
+    item.item = "cube-1";
+    check(status(delete_timeline_items_operator, item).disabled_reason == "The item does not exist.",
+        "a context item that is not a timeline item");
+    check(status(delete_timeline_items_operator).disabled_reason == "Select a key, clip or track.", "item back");
+    // A document change that removes nothing but makes an item a timeline item is seen too.
+    f.timeline.selection().replace({"key-x"});
+    check(status(delete_timeline_items_operator).disabled_reason == "Select a key, clip or track.",
+        "an ID the document lacks");
+    f.document.apply(Change().create_child(f.channel, "key-x", key_type, {{time_property, frame(2)},
+        {value_property, 1.0}}));
+    check(status(delete_timeline_items_operator).enabled, "a document change was not seen");
+}
+
+// One Move Clips run moves every selected clip of a track with one build, so its cost follows the clips.
+void moving_clips_is_one_build() {
+    struct Sized {
+        Fixture f;
+        std::int64_t sign = 1;
+        explicit Sized(int clips) {
+            Change change;
+            change.create("sequence-1", sequence_type).create_child("sequence-1", "track-1", track_type);
+            std::vector<std::string> ids;
+            for (int i = 0; i < clips; ++i) {
+                ids.push_back("clip-" + std::to_string(i));
+                change.create_child("track-1", ids.back(), clip_type, {{start_property, frame(2 * i)},
+                    {duration_property, frame(1)}});
+            }
+            f.document.apply(change);
+            f.timeline.selection().replace(ids);
+        }
+        Seconds run() {
+            const auto steps = f.undo_steps();
+            const auto start = std::chrono::steady_clock::now();
+            check(bool(f.operators.run(move_clips_operator, {{"delta", frame(sign)}})), "a move was refused");
+            const Seconds taken(std::chrono::steady_clock::now() - start);
+            check(f.undo_steps() == steps + 1, "a move is not one step");
+            sign = -sign;
+            return taken;
+        }
+    };
+    constexpr int clips = 2000;
+    Sized small(clips), large(8 * clips);
+    auto fastest_small = Seconds::max();
+    const auto ratio = cost_ratio([&] {
+        const auto taken = small.run();
+        fastest_small = std::min(fastest_small, taken);
+        return taken;
+    }, [&] { return large.run(); }, linear_runs);
+    check(fastest_small.count() >= 0.002, "the small run is too short to time");
+    check(ratio < linear_bound, "moving clips grows faster than the clips");
+    const auto moved = small.sign < 0 ? frame(1) : Time{};
+    check(std::get<Time>(*small.f.document.get("clip-0", start_property)) == moved &&
+        std::get<Time>(*small.f.document.get("clip-1999", start_property)) == frame(3998) + moved,
+        "the clips did not move");
+}
+
+void repeated_polls_are_memoized() {
+    Fixture f;
+    Change change;
+    change.create("sequence-1", sequence_type).create_child("sequence-1", "track-1", track_type)
+        .create_child("track-1", "clip-1", clip_type, {{start_property, Time{}}, {duration_property, frame(240)}})
+        .create_child("clip-1", "channel-1", channel_type, {{target_property, Ref{"sequence-1"}},
+            {channel_property_property, std::string("transform")}});
+    std::vector<std::string> keys;
+    for (int i = 0; i < 10000; ++i) {
+        keys.push_back("key-" + std::to_string(i));
+        change.create_child("channel-1", keys.back(), key_type, {{time_property, Time{i}}, {value_property, 1.0}});
+    }
+    f.document.apply(change);
+    // Each run starts from a new selection revision, so its first poll computes.
+    const auto renew = [&] {
+        f.timeline.selection().clear();
+        f.timeline.selection().replace(keys);
+    };
+    const auto one = timed(renew, [&] { f.actions.status(delete_timeline_items_operator); });
+    const auto many = timed(renew, [&] {
+        for (int i = 0; i < 1000; ++i) f.actions.status(delete_timeline_items_operator);
+    });
+    check(cost_ratio(one, many) < 4, "a thousand polls cost more than a few computations");
+}
+
 }
 
 int main() {
@@ -796,5 +1397,15 @@ int main() {
         {"properties_commits_two_driven_cubes_in_one_step", properties_commits_two_driven_cubes_in_one_step},
         {"a_drag_over_driven_and_undriven_cubes_is_one_step", a_drag_over_driven_and_undriven_cubes_is_one_step},
         {"a_group_of_commits_over_one_clip_costs_its_runs", a_group_of_commits_over_one_clip_costs_its_runs},
+        {"every_timeline_operator_is_one_undoable_step", every_timeline_operator_is_one_undoable_step},
+        {"operators_act_on_the_timeline_selection", operators_act_on_the_timeline_selection},
+        {"delete_carries_selected_descendants", delete_carries_selected_descendants},
+        {"the_selection_prunes_and_clears_on_replace", the_selection_prunes_and_clears_on_replace},
+        {"selections_stay_apart", selections_stay_apart},
+        {"timeline_operators_declare_what_they_read", timeline_operators_declare_what_they_read},
+        {"timeline_operators_refuse_with_the_builders_reasons", timeline_operators_refuse_with_the_builders_reasons},
+        {"polls_follow_the_selection_the_document_and_the_item", polls_follow_the_selection_the_document_and_the_item},
+        {"moving_clips_is_one_build", moving_clips_is_one_build},
+        {"repeated_polls_are_memoized", repeated_polls_are_memoized},
     });
 }

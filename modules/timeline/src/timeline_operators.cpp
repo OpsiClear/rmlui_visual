@@ -1,4 +1,5 @@
 #include <rmlui_visual/animation.hpp>
+#include <rmlui_visual/animation_edits.hpp>
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/timeline.hpp>
 
@@ -9,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -115,9 +117,382 @@ std::string transform_merge_key(const OperatorParams& params, const ActionContex
     return std::string(animated_transform_operator) + ":" + std::to_string(*gesture);
 }
 
+constexpr auto no_sequence_reason = "Add a sequence first.";
+
+template <typename Value>
+const Value* value_of(const OperatorParams& params, std::string_view name) {
+    const auto found = params.find(name);
+    return found == params.end() ? nullptr : std::get_if<Value>(&found->second);
 }
 
-std::vector<std::string> add_timeline_operators(ModuleContext& context, std::shared_ptr<const AnimationIndex> index) {
+// A stored time, or zero for a missing object or property, which the builders then judge.
+Time stored_time(const Document& document, std::string_view id, std::string_view property) {
+    if (!document.contains(id)) return {};
+    const auto* value = document.get(id, property);
+    const auto* time = value ? std::get_if<Time>(value) : nullptr;
+    return time ? *time : Time{};
+}
+
+// The time moved by the delta. When either lies beyond time_limit, a time beyond it, which the builders refuse, so the
+// sum never overflows.
+Time shifted(Time time, Time delta) {
+    if (!within_time_limit(time) || !within_time_limit(delta)) return Time{time_limit + 1};
+    return Time{time.flicks + delta.flicks};
+}
+
+bool timeline_item(std::string_view type) {
+    return type == sequence_type || type == track_type || type == clip_type || type == channel_type ||
+        type == key_type;
+}
+
+// The items without an ancestor among them. Costs the items' ancestors.
+std::vector<std::string> carried(const Document& document, std::vector<std::string> items) {
+    if (items.size() < 2) return items;
+    const std::unordered_set<std::string_view> among(items.begin(), items.end());
+    std::vector<std::string> kept;
+    for (const auto& item : items) {
+        auto at = document.contains(item) ? document.parent(item) : std::string_view();
+        while (!at.empty() && !among.count(at)) at = document.parent(at);
+        if (at.empty()) kept.push_back(item);
+    }
+    return kept;
+}
+
+// The items a run acts on: the ID parameter's item; else ActionContext::item alone when the timeline selection does not
+// hold it; else the selection's members of the type, or every timeline item for a null type, in the order chosen. An
+// item whose ancestor is also acted on is carried by it. It reads the selection and the items' ancestors only.
+std::vector<std::string> targets(const Document& document, const OperatorParams& params, const ActionContext& context,
+        const Selection& selection, std::string_view parameter, const char* type) {
+    if (const auto* named = string_parameter(params, parameter)) return {*named};
+    if (!context.item.empty() && !selection.contains(context.item)) return {context.item};
+    std::vector<std::string> chosen;
+    for (const auto& id : selection.objects()) {
+        if (!document.contains(id)) continue;
+        const auto found = document.type(id);
+        if (type ? found == type : timeline_item(found)) chosen.push_back(id);
+    }
+    return carried(document, std::move(chosen));
+}
+
+// What a run acts on, or the reason it has nothing to act on.
+struct Chosen {
+    std::vector<std::string> ids;
+    std::string none;
+};
+using Choose = std::function<Chosen(const Document&, const OperatorParams&, const ActionContext&)>;
+// The edit of a run for the chosen items, or nothing when a required parameter is missing, which only an action's
+// status leaves out: the registry refuses such a run before it polls.
+using Build = std::function<std::optional<AnimationEdit>(const Document&, const OperatorParams&,
+    const std::vector<std::string>&)>;
+
+// The reason a run would be refused, untranslated, or empty. It runs the builder once.
+std::string refusal_of(const Choose& choose, const Build& build, const Document& document,
+        const OperatorParams& params, const ActionContext& context) {
+    auto chosen = choose(document, params, context);
+    if (!chosen.none.empty()) return std::move(chosen.none);
+    auto edit = build(document, params, chosen.ids);
+    return edit ? std::move(edit->refusal) : std::string();
+}
+
+// A poll without parameters, remembered for the revisions, the context item and the current sequence it found it at,
+// because a palette or a menu asks every frame and equal revisions imply equal contents.
+struct PollMemo {
+    std::uint64_t document = 0, selection = 0;
+    std::string item, sequence;
+    std::string refusal;
+    bool valid = false;
+};
+
+std::string gesture_key(std::string_view id, const OperatorParams& params) {
+    const auto* gesture = value_of<std::int64_t>(params, "gesture");
+    return gesture ? std::string(id) + ":" + std::to_string(*gesture) : std::string();
+}
+
+// Registers one timeline edit: its ID, title and placements, a one-sentence description, its schema, what it acts on,
+// what it builds and whether a shared "gesture" merges its runs.
+using AddEdit = std::function<void(ActionDefinition, const char*, std::vector<OperatorParameter>, Choose, Build,
+    bool)>;
+
+std::optional<AnimationEdit> split_clips(const Document& document, const std::vector<std::string>& clips, Time time);
+
+std::vector<ClipRange> moved_clips(const Document& document, const std::vector<std::string>& clips, Time delta) {
+    std::vector<ClipRange> ranges;
+    ranges.reserve(clips.size());
+    for (const auto& clip : clips)
+        ranges.push_back({clip, shifted(stored_time(document, clip, start_property), delta),
+            stored_time(document, clip, duration_property), std::nullopt});
+    return ranges;
+}
+
+std::vector<KeyTime> moved_keys(const Document& document, const std::vector<std::string>& keys, Time delta) {
+    std::vector<KeyTime> times;
+    times.reserve(keys.size());
+    for (const auto& key : keys) times.push_back({key, shifted(stored_time(document, key, time_property), delta)});
+    return times;
+}
+
+void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
+        std::shared_ptr<const AnimationIndex> index) {
+    using Type = ParameterType;
+    const auto category = text("Timeline");
+    const std::vector<std::string> interpolations{"constant", "linear", "bezier"};
+    // The members of the timeline selection of one type, with the builder's sentence for an empty list.
+    const auto members = [&selection](const char* parameter, const char* type,
+            std::string (*none)(const Document&)) -> Choose {
+        return [&selection, parameter, type, none](const Document& document, const OperatorParams& params,
+                const ActionContext& context) {
+            Chosen chosen;
+            chosen.ids = targets(document, params, context, selection, parameter, type);
+            if (chosen.ids.empty()) chosen.none = none(document);
+            return chosen;
+        };
+    };
+    const auto tracks = members("track", track_type, [](const Document& document) {
+        return set_tracks_mute(document, {}, true).refusal;
+    });
+    const auto clips = members("clip", clip_type, [](const Document& document) {
+        return set_clip_ranges(document, {}).refusal;
+    });
+    const auto keys = members("key", key_type, [](const Document& document) {
+        return set_key_values(document, {}, 0).refusal;
+    });
+    const auto items = members("item", nullptr, [](const Document& document) {
+        return delete_items(document, {}).refusal;
+    });
+    // The "sequence" parameter, or the current sequence.
+    const Choose sequence = [index](const Document&, const OperatorParams& params, const ActionContext&) {
+        Chosen chosen;
+        if (const auto* named = string_parameter(params, "sequence")) chosen.ids.push_back(*named);
+        else if (!index->sequence().empty()) chosen.ids.push_back(index->sequence());
+        else chosen.none = no_sequence_reason;
+        return chosen;
+    };
+    // An operator whose required parameter names where it adds.
+    const Choose named = [](const Document&, const OperatorParams&, const ActionContext&) { return Chosen(); };
+    const auto with_choices = [](OperatorParameter declared, std::vector<std::string> choices,
+            std::optional<DocumentValue> initial = std::nullopt) {
+        declared.choices = std::move(choices);
+        declared.initial = std::move(initial);
+        return declared;
+    };
+
+    add({add_sequence_operator, text("Add Sequence"), category, "", "", {{"palette", 5, 0}}},
+        "Adds a root sequence of 24 fps and 240 frames from 0 with one animation track.",
+        {parameter("name", "The new sequence's name; when omitted or blank, Sequence N.", Type::String)}, named,
+        [](const Document& document, const OperatorParams& params, const std::vector<std::string>&) {
+            const auto* name = string_parameter(params, "name");
+            return std::optional<AnimationEdit>(add_sequence(document, name ? *name : std::string_view()));
+        }, false);
+    add({set_sequence_range_operator, text("Set Sequence Range"), category},
+        "Sets the range of a sequence, whose clips and keys keep their times.",
+        {parameter("sequence", "The sequence to change; when omitted, the current sequence.", Type::String),
+            parameter("start", "The time the range starts at.", Type::Time, true),
+            parameter("duration", "The length of the range, longer than zero.", Type::Time, true)}, sequence,
+        [](const Document& document, const OperatorParams& params, const std::vector<std::string>& ids) {
+            const auto* start = value_of<Time>(params, "start");
+            const auto* duration = value_of<Time>(params, "duration");
+            if (!start || !duration) return std::optional<AnimationEdit>();
+            return std::optional<AnimationEdit>(set_sequence_range(document, ids.front(), *start, *duration));
+        }, false);
+    add({set_sequence_rate_operator, text("Set Frame Rate"), category},
+        "Sets the frame rate of a sequence, keeping every time in flicks.",
+        {parameter("sequence", "The sequence to change; when omitted, the current sequence.", Type::String),
+            parameter("numerator", "The frames per second times the denominator.", Type::Integer, true),
+            parameter("denominator", "The denominator of the frames per second, such as 1001.", Type::Integer,
+                true)}, sequence,
+        [](const Document& document, const OperatorParams& params, const std::vector<std::string>& ids) {
+            const auto* numerator = value_of<std::int64_t>(params, "numerator");
+            const auto* denominator = value_of<std::int64_t>(params, "denominator");
+            if (!numerator || !denominator) return std::optional<AnimationEdit>();
+            return std::optional<AnimationEdit>(set_sequence_rate(document, ids.front(),
+                FrameRate{*numerator, *denominator}));
+        }, false);
+    add({add_track_operator, text("Add Track"), category},
+        "Appends an unmuted animation track to a sequence.",
+        {parameter("sequence", "The sequence to add the track to.", Type::String, true),
+            parameter("name", "The new track's name; when omitted or blank, Track N.", Type::String)}, named,
+        [](const Document& document, const OperatorParams& params, const std::vector<std::string>&) {
+            const auto* sequence_id = string_parameter(params, "sequence");
+            const auto* name = string_parameter(params, "name");
+            if (!sequence_id) return std::optional<AnimationEdit>();
+            return std::optional<AnimationEdit>(add_track(document, *sequence_id, name ? *name : std::string_view()));
+        }, false);
+    add({set_track_mute_operator, text("Mute Track"), category},
+        "Mutes or unmutes tracks, whose clips then drive nothing or drive again.",
+        {parameter("track", "The track to change; when omitted, the selected tracks, or the context item alone when "
+            "that item is not selected.", Type::String),
+            parameter("mute", "Whether the tracks are muted.", Type::Bool, true)}, tracks,
+        [](const Document& document, const OperatorParams& params, const std::vector<std::string>& ids) {
+            const auto* mute = value_of<bool>(params, "mute");
+            if (!mute) return std::optional<AnimationEdit>();
+            return std::optional<AnimationEdit>(set_tracks_mute(document, ids, *mute));
+        }, false);
+    add({add_clip_operator, text("Add Clip"), category},
+        "Appends a clip to a track where it overlaps no clip of the track.",
+        {parameter("track", "The track to add the clip to.", Type::String, true),
+            parameter("start", "The sequence time the clip starts at.", Type::Time, true),
+            parameter("duration", "The length of the clip, longer than zero.", Type::Time, true)}, named,
+        [](const Document& document, const OperatorParams& params, const std::vector<std::string>&) {
+            const auto* track = string_parameter(params, "track");
+            const auto* start = value_of<Time>(params, "start");
+            const auto* duration = value_of<Time>(params, "duration");
+            if (!track || !start || !duration) return std::optional<AnimationEdit>();
+            return std::optional<AnimationEdit>(add_clip(document, *track, *start, *duration));
+        }, false);
+    add({set_clip_range_operator, text("Set Clip Range"), category},
+        "Moves or trims clips, whose keys keep their content times unless a new offset is given.",
+        {parameter("clip", "The clip to change; when omitted, the selected clips, or the context item alone when that "
+            "item is not selected.", Type::String),
+            parameter("start", "The sequence time the clip starts at.", Type::Time, true),
+            parameter("duration", "The length of the clip, longer than zero.", Type::Time, true),
+            parameter("offset", "The content time at the clip's start; when omitted, the clip keeps its offset.",
+                Type::Time),
+            parameter("gesture", "A drag's number, so the commits that share it merge into one undo step.",
+                Type::Integer)}, clips,
+        [](const Document& document, const OperatorParams& params, const std::vector<std::string>& ids) {
+            const auto* start = value_of<Time>(params, "start");
+            const auto* duration = value_of<Time>(params, "duration");
+            if (!start || !duration) return std::optional<AnimationEdit>();
+            std::optional<Time> offset;
+            if (const auto* given = value_of<Time>(params, "offset")) offset = *given;
+            std::vector<ClipRange> ranges;
+            for (const auto& clip : ids) ranges.push_back({clip, *start, *duration, offset});
+            return std::optional<AnimationEdit>(set_clip_ranges(document, ranges));
+        }, true);
+    add({move_clips_operator, text("Move Clips"), category},
+        "Moves clips by one time with their keys, judging overlaps where the clips end up.",
+        {parameter("clip", "The clip to move; when omitted, the selected clips, or the context item alone when that "
+            "item is not selected.", Type::String),
+            parameter("delta", "The time each clip moves by, negative to move it earlier.", Type::Time, true),
+            parameter("gesture", "A drag's number, so the commits that share it merge into one undo step.",
+                Type::Integer)}, clips,
+        [](const Document& document, const OperatorParams& params, const std::vector<std::string>& ids) {
+            const auto* delta = value_of<Time>(params, "delta");
+            if (!delta) return std::optional<AnimationEdit>();
+            return std::optional<AnimationEdit>(set_clip_ranges(document, moved_clips(document, ids, *delta)));
+        }, true);
+    add({split_clip_operator, text("Split Clip"), category},
+        "Splits clips at a sequence time into two clips that show exactly what the clip showed.",
+        {parameter("clip", "The clip to split; when omitted, the selected clips, or the context item alone when that "
+            "item is not selected.", Type::String),
+            parameter("time", "The sequence time to split at, strictly inside each clip.", Type::Time, true)}, clips,
+        [](const Document& document, const OperatorParams& params, const std::vector<std::string>& ids) {
+            const auto* time = value_of<Time>(params, "time");
+            if (!time) return std::optional<AnimationEdit>();
+            return split_clips(document, ids, *time);
+        }, false);
+    add({insert_key_operator, text("Insert Key"), category},
+        "Inserts a key into a channel, or gives a key at the same time the value.",
+        {parameter("channel", "The channel to key.", Type::String, true),
+            parameter("time", "The key's content time in its clip.", Type::Time, true),
+            parameter("value", "The key's value.", Type::Real, true),
+            with_choices(parameter("interpolation", "How the segment after a new key moves.", Type::String),
+                interpolations, DocumentValue(std::string("linear")))}, named,
+        [](const Document& document, const OperatorParams& params, const std::vector<std::string>&) {
+            const auto* channel = string_parameter(params, "channel");
+            const auto* time = value_of<Time>(params, "time");
+            const auto* value = value_of<double>(params, "value");
+            if (!channel || !time || !value) return std::optional<AnimationEdit>();
+            const auto* name = string_parameter(params, "interpolation");
+            const auto interpolation = name ? parse_interpolation(*name) : std::nullopt;
+            return std::optional<AnimationEdit>(insert_key(document, *channel, *time, *value,
+                interpolation.value_or(Interpolation::Linear)));
+        }, false);
+    add({set_key_time_operator, text("Set Key Time"), category},
+        "Moves keys to a content time, where a key dropped onto another key replaces it.",
+        {parameter("key", "The key to move; when omitted, the selected keys, or the context item alone when that "
+            "item is not selected.", Type::String),
+            parameter("time", "The new content time in the key's clip.", Type::Time, true),
+            parameter("gesture", "A drag's number, so the commits that share it merge into one undo step.",
+                Type::Integer)}, keys,
+        [](const Document& document, const OperatorParams& params, const std::vector<std::string>& ids) {
+            const auto* time = value_of<Time>(params, "time");
+            if (!time) return std::optional<AnimationEdit>();
+            std::vector<KeyTime> times;
+            for (const auto& key : ids) times.push_back({key, *time});
+            return std::optional<AnimationEdit>(set_key_times(document, times));
+        }, true);
+    add({move_keys_operator, text("Move Keys"), category},
+        "Moves keys by one time, where a key dropped onto another key replaces it.",
+        {parameter("key", "The key to move; when omitted, the selected keys, or the context item alone when that "
+            "item is not selected.", Type::String),
+            parameter("delta", "The time each key moves by, negative to move it earlier.", Type::Time, true),
+            parameter("gesture", "A drag's number, so the commits that share it merge into one undo step.",
+                Type::Integer)}, keys,
+        [](const Document& document, const OperatorParams& params, const std::vector<std::string>& ids) {
+            const auto* delta = value_of<Time>(params, "delta");
+            if (!delta) return std::optional<AnimationEdit>();
+            return std::optional<AnimationEdit>(set_key_times(document, moved_keys(document, ids, *delta)));
+        }, true);
+    add({set_key_value_operator, text("Set Key Value"), category, "", "", {{"palette", 5, 1}}},
+        "Sets the value of keys.",
+        {parameter("key", "The key to change; when omitted, the selected keys, or the context item alone when that "
+            "item is not selected.", Type::String),
+            parameter("value", "The new value, a finite number.", Type::Real, true),
+            parameter("gesture", "A drag's number, so the commits that share it merge into one undo step.",
+                Type::Integer)}, keys,
+        [](const Document& document, const OperatorParams& params, const std::vector<std::string>& ids) {
+            const auto* value = value_of<double>(params, "value");
+            if (!value) return std::optional<AnimationEdit>();
+            return std::optional<AnimationEdit>(set_key_values(document, ids, *value));
+        }, true);
+    add({set_key_interpolation_operator, text("Set Interpolation"), category, "", "", {{"palette", 5, 2}}},
+        "Sets how the segment after each key moves, giving Bezier keys flat handles a third of a segment long.",
+        {parameter("key", "The key to change; when omitted, the selected keys, or the context item alone when that "
+            "item is not selected.", Type::String),
+            with_choices(parameter("interpolation", "How the segment after the key moves.", Type::String, true),
+                interpolations)}, keys,
+        [](const Document& document, const OperatorParams& params, const std::vector<std::string>& ids) {
+            const auto* name = string_parameter(params, "interpolation");
+            const auto interpolation = name ? parse_interpolation(*name) : std::nullopt;
+            if (!interpolation) return std::optional<AnimationEdit>();
+            return std::optional<AnimationEdit>(set_key_interpolation(document, ids, *interpolation));
+        }, false);
+    add({set_key_handles_operator, text("Set Key Handles"), category},
+        "Sets the Bezier handles of keys, relative to each key.",
+        {parameter("key", "The key to change; when omitted, the selected keys, or the context item alone when that "
+            "item is not selected.", Type::String),
+            parameter("left_time", "The left handle's time before the key, zero or negative.", Type::Time, true),
+            parameter("right_time", "The right handle's time after the key, zero or positive.", Type::Time, true),
+            parameter("left_value", "The left handle's value relative to the key's.", Type::Real, true),
+            parameter("right_value", "The right handle's value relative to the key's.", Type::Real, true)}, keys,
+        [](const Document& document, const OperatorParams& params, const std::vector<std::string>& ids) {
+            const auto* left_time = value_of<Time>(params, "left_time");
+            const auto* right_time = value_of<Time>(params, "right_time");
+            const auto* left_value = value_of<double>(params, "left_value");
+            const auto* right_value = value_of<double>(params, "right_value");
+            if (!left_time || !right_time || !left_value || !right_value) return std::optional<AnimationEdit>();
+            return std::optional<AnimationEdit>(set_key_handles(document, ids, *left_time, *right_time, *left_value,
+                *right_value));
+        }, false);
+    add({delete_timeline_items_operator, text("Delete Timeline Items"), category, "", "",
+            {{"palette", 5, 3}, {timeline_context_surface, 1, 0}}},
+        "Deletes keys, clips and tracks with their descendants and the channels left without keys.",
+        {parameter("item", "The item to delete; when omitted, the selected keys, clips and tracks, or the context "
+            "item alone when that item is not selected.", Type::String)}, items,
+        [](const Document& document, const OperatorParams&, const std::vector<std::string>& ids) {
+            return std::optional<AnimationEdit>(delete_items(document, ids));
+        }, false);
+}
+
+std::optional<AnimationEdit> split_clips(const Document& document, const std::vector<std::string>& clips, Time time) {
+    if (clips.size() == 1) return split_clip(document, clips.front(), time);
+    // The new IDs count from the document's size, so each split is built on the earlier ones.
+    Document working(document);
+    AnimationEdit total;
+    for (const auto& clip : clips) {
+        auto edit = split_clip(working, clip, time);
+        if (!edit.refusal.empty()) return AnimationEdit{Change(), std::move(edit.refusal)};
+        working.apply(edit.change);
+        total.change.append(edit.change);
+    }
+    return total;
+}
+
+}
+
+std::vector<std::string> add_timeline_operators(ModuleContext& context, std::shared_ptr<const AnimationIndex> index,
+        const Selection& selection) {
     const Text text = [&context](std::string_view english) {
         return context.translate && *context.translate ? (*context.translate)(english) : std::string(english);
     };
@@ -177,6 +552,43 @@ std::vector<std::string> add_timeline_operators(ModuleContext& context, std::sha
                 parameter("color", "The whole color to show at the time.", ParameterType::Color, true),
                 parameter("time", "The sequence time the color is shown at.", ParameterType::Time, true)},
             commit(object_color_property), poll(object_color_property));
+        add_edits([&](ActionDefinition action, const char* description, std::vector<OperatorParameter> parameters,
+                Choose choose, Build build, bool gesture) {
+            const std::string id = action.id;
+            auto execute = [choose, build](const Document& document, const OperatorParams& params,
+                    const ActionContext& run) {
+                const auto chosen = choose(document, params, run);
+                if (!chosen.none.empty()) return Change();
+                auto edit = build(document, params, chosen.ids);
+                return edit && edit->refusal.empty() ? std::move(edit->change) : Change();
+            };
+            auto poll = [choose, build, text, index, &selection, memo = std::make_shared<PollMemo>()](
+                    const Document& document, const OperatorParams& params, const ActionContext& run) {
+                if (!params.empty()) {
+                    const auto refusal = refusal_of(choose, build, document, params, run);
+                    return refusal.empty() ? ActionStatus() : disabled(text(refusal));
+                }
+                if (!memo->valid || memo->document != document.revision() || memo->selection != selection.revision() ||
+                        memo->item != run.item || memo->sequence != index->sequence()) {
+                    // A throw leaves the memo invalid rather than half computed.
+                    memo->valid = false;
+                    memo->refusal = refusal_of(choose, build, document, params, run);
+                    memo->document = document.revision();
+                    memo->selection = selection.revision();
+                    memo->item = run.item;
+                    memo->sequence = index->sequence();
+                    memo->valid = true;
+                }
+                return memo->refusal.empty() ? ActionStatus() : disabled(text(memo->refusal));
+            };
+            OperatorRegistry::MergeKey merge_key;
+            if (gesture)
+                merge_key = [id](const OperatorParams& params, const ActionContext&) {
+                    return gesture_key(id, params);
+                };
+            add(std::move(action), description, std::move(parameters), std::move(execute), std::move(poll),
+                std::move(merge_key));
+        }, text, selection, index);
     } catch (...) {
         for (const auto& id : added) operators.remove(id);
         throw;

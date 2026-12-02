@@ -15,6 +15,24 @@ inline constexpr auto timeline_module_id = "timeline";
 inline constexpr auto key_property_operator = "animation.key_property";
 inline constexpr auto animated_transform_operator = "animation.set_transform";
 inline constexpr auto animated_color_operator = "animation.set_color";
+inline constexpr auto add_sequence_operator = "sequence.add";
+inline constexpr auto set_sequence_range_operator = "sequence.set_range";
+inline constexpr auto set_sequence_rate_operator = "sequence.set_rate";
+inline constexpr auto add_track_operator = "track.add";
+inline constexpr auto set_track_mute_operator = "track.set_mute";
+inline constexpr auto add_clip_operator = "clip.add";
+inline constexpr auto set_clip_range_operator = "clip.set_range";
+inline constexpr auto move_clips_operator = "clip.move";
+inline constexpr auto split_clip_operator = "clip.split";
+inline constexpr auto insert_key_operator = "key.insert";
+inline constexpr auto set_key_time_operator = "key.set_time";
+inline constexpr auto move_keys_operator = "key.move";
+inline constexpr auto set_key_value_operator = "key.set_value";
+inline constexpr auto set_key_interpolation_operator = "key.set_interpolation";
+inline constexpr auto set_key_handles_operator = "key.set_handles";
+inline constexpr auto delete_timeline_items_operator = "timeline.delete";
+// The menu surface of the timeline's items, which the host opens as a menu bar menu.
+inline constexpr auto timeline_context_surface = "timeline.context";
 
 struct TimelineOptions {
     // Seconds on a monotonic clock. Empty: std::chrono::steady_clock.
@@ -50,8 +68,46 @@ struct TimelineOptions {
 //   commit_value() through ModuleContext::translate, so a key at time_limit or beyond is refused while a stored-only
 //   commit at time_limit is accepted. A poll depends only on its own parameters and the document, so the runs of a
 //   group can all be polled before the first one runs.
+// - registers the timeline's operators in the category "Timeline", each with a declared schema, a title that names its
+//   undo step and a poll that refuses with the reason of the builder of animation_edits.hpp it wraps, through
+//   ModuleContext::translate; a time beyond time_limit is refused with the builder's sentence:
+//   sequence.add           "Add Sequence" (palette 5, 0). "name". add_sequence().
+//   sequence.set_range     "Set Sequence Range". "sequence", and "start" and "duration" (required).
+//                          set_sequence_range().
+//   sequence.set_rate      "Set Frame Rate". "sequence", and "numerator" and "denominator" (required).
+//                          set_sequence_rate().
+//   track.add              "Add Track". "sequence" (required) and "name". add_track().
+//   track.set_mute         "Mute Track". "track" and "mute" (required). set_tracks_mute().
+//   clip.add               "Add Clip". "track", "start" and "duration", all required. add_clip().
+//   clip.set_range         "Set Clip Range". "clip", "start" and "duration" (required), "offset" and "gesture".
+//                          set_clip_ranges().
+//   clip.move              "Move Clips". "clip", "delta" (required) and "gesture". Every clip it acts on moves by the
+//                          delta with its keys, in one set_clip_ranges() judged on the end state, so a drag of many
+//                          clips is one run and one sort of each track.
+//   clip.split             "Split Clip". "clip" and "time" (required). split_clip(); several clips are each split
+//                          against a copy of the document with the earlier splits applied.
+//   key.insert             "Insert Key". "channel", "time" (a content time of the clip) and "value", all required,
+//                          and "interpolation" (constant, linear or bezier; linear when omitted). insert_key().
+//   key.set_time           "Set Key Time". "key", "time" (required, a content time) and "gesture". set_key_times().
+//   key.move               "Move Keys". "key", "delta" (required) and "gesture". Every key it acts on moves by the
+//                          delta in one set_key_times(), where a key dropped onto another replaces it.
+//   key.set_value          "Set Key Value" (palette 5, 1). "key", "value" (required) and "gesture". set_key_values().
+//   key.set_interpolation  "Set Interpolation" (palette 5, 2). "key" and "interpolation" (required: constant, linear
+//                          or bezier). set_key_interpolation().
+//   key.set_handles        "Set Key Handles". "key", and "left_time", "right_time", "left_value" and "right_value"
+//                          (required). set_key_handles().
+//   timeline.delete        "Delete Timeline Items" (palette 5, 3; timeline.context 1, 0). "item". delete_items().
+//   An operator with a "track", "clip", "key" or "item" parameter acts on the item it names. Without it, it acts on
+//   ActionContext::item alone when the timeline selection does not hold that item, or else on the members of the
+//   timeline selection of its type (any sequence, track, clip, channel or key for timeline.delete) in the order they
+//   were chosen; an item whose ancestor is also acted on is carried by it. With nothing to act on it refuses with the
+//   builder's "Select a track.", "Select a clip.", "Select a key." or "Select a key, clip or track." The sequence
+//   operators act on the current sequence without "sequence" and refuse with "Add a sequence first." without one.
+//   Runs that share a "gesture" merge into one undo step. No timeline operator changes the object selection or selects
+//   what it creates. A poll without parameters is remembered until the document, the timeline selection, the context
+//   item or the current sequence changes, so a palette that asks every frame pays for one poll.
 // A throwing attach registers nothing. Detach removes the types from the registry attach used, the provider from the
-// view attach used, the operators and the document listener.
+// view attach used, the operators and the document listener, and clears the timeline selection.
 // The current sequence is the document's first root of type "sequence", chosen again when a change creates, removes or
 // moves a root sequence or the current one, or replaces the document; other changes cost a look at what they touched.
 // The rule follows the first root sequence only. Once a user can choose another sequence, a create or move of a root
@@ -71,6 +127,10 @@ public:
     bool tick(ModuleContext& context) override;
     // The current sequence; empty without one, and while the module is detached.
     const std::string& sequence() const;
+    // Keys, clips and tracks chosen in the timeline: view state, pruned from each change and cleared on a replace and
+    // on detach. Its revision tells a view when to draw it again.
+    Selection& selection();
+    const Selection& selection() const;
     // The next refused or failed run of the timeline's own input, once, oldest first.
     std::optional<OperatorResult> take_refusal();
 };
