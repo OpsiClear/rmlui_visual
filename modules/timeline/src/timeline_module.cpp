@@ -282,7 +282,7 @@ struct TimelineModule::Impl final : TimelineViewHost {
         const auto keyable = [this] {
             return keyable_selection() ? ActionStatus() : disabled(text(select_object_reason));
         };
-        add(key_transform_action, "Key Transform", "K", 9, [this] { key_selection(object_transform_property); },
+        add(key_transform_action, "Key Transform", "I", 9, [this] { key_selection(object_transform_property); },
             keyable);
         add(key_color_action, "Key Color", "", 10, [this] { key_selection(object_color_property); }, keyable);
         if (registry) add_menu_actions(*registry, category);

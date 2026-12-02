@@ -349,7 +349,7 @@ carried by it.
   | `timeline.next_frame`, `timeline.previous_frame` | Right, Left | `timeline.focus` |
   | `timeline.first_frame`, `timeline.last_frame` | Home, End | `timeline.focus` |
   | `timeline.next_key`, `timeline.previous_key` | Up, Down | `timeline.focus` |
-  | `timeline.key_transform`, `timeline.key_color` | K, — | `scene.selectionCount > 0` |
+  | `timeline.key_transform`, `timeline.key_color` | I, — | `scene.selectionCount > 0` |
 
   The context keys are `timeline.playing`, `timeline.loop`, `timeline.focus` and
   `timeline.hasSequence`. The key actions run `animation.key_property` at the playhead, filling the
@@ -465,7 +465,7 @@ can resize and hide. Cost if wrong: the Animation page arrives a phase later.
   documents stay empty; the first Insert Key creates a sequence (24 fps, 240 frames), a track, a
   clip and a channel in that key's step. The timeline is in the bottom panel, open by default, and
   the View menu gains "Timeline". The context menu uses the existing menu path.
-- **Done when** `rmlui_visual_studio --check`: with cube-1 selected, K at frame 0 keys x = 0, and
+- **Done when** `rmlui_visual_studio --check`: with cube-1 selected, I at frame 0 keys x = 0, and
   at frame 48 a Ctrl+drag to x = 4 keys through the commit operator; play draws each frame and pause
   idles (`idles()`) on a pixel-stable frame; seeking to 0, 24 and 48 puts the cube, read from
   pixels, at x = 0, 2 and 4; loop wraps; Save and Open restore the sequence, references, times and

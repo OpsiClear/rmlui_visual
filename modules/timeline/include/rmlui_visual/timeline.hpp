@@ -190,7 +190,7 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 //   timeline.last_frame      "Last Frame" (palette 4, 6; "End")
 //   timeline.next_key        "Next Key" (palette 4, 7; "Up")
 //   timeline.previous_key    "Previous Key" (palette 4, 8; "Down")
-//   timeline.key_transform   "Key Transform" (palette 4, 9; "K")
+//   timeline.key_transform   "Key Transform" (palette 4, 9; "I")
 //   timeline.key_color       "Key Color" (palette 4, 10)
 //   The first nine are disabled with "Add a sequence first." without a current sequence; at a rate that is not exact,
 //   Play/Pause, the frame steps and First and Last Frame are disabled with "A frame rate must give whole flicks per

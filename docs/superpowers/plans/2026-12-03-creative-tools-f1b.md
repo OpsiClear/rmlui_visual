@@ -111,8 +111,8 @@ decision marked "(open to the owner)" is a product call the owner may reverse; i
 13. **The key actions read the selection, not the key.** `timeline.key_transform` keys all nine transform components
     and `timeline.key_color` all four color components of every spatial selected object at the playhead. Their status
     reads the object selection directly, so `scene.selectionCount`, published one frame late in the scene's tick, stays
-    as it is. The studio maps a plain K to `timeline.key_transform` unless a form field or the workbench holds keyboard
-    input.
+    as it is. The studio maps a plain I (Blender's Insert Keyframe; K is Stop in Resolve's J-K-L shuttle) to
+    `timeline.key_transform` unless a form field or the workbench holds keyboard input.
 14. **Keys while the timeline has focus.** The canvas reports keys only while it has focus, so the module maps them
     itself: Space, Left, Right, Home, End, Up and Down run the spec's transport actions; Ctrl with an arrow, Home or
     End moves item focus with `Canvas::neighbor()`; Enter's `Activate` selects the focused item (Shift adds, Ctrl
@@ -266,7 +266,7 @@ decision marked "(open to the owner)" is a product call the owner may reverse; i
 | `timeline.next_frame`, `timeline.previous_frame` | Next Frame, Previous Frame | Timeline | `palette` 4, 3 and 4; "Right", "Left" |
 | `timeline.first_frame`, `timeline.last_frame` | First Frame, Last Frame | Timeline | `palette` 4, 5 and 6; "Home", "End" |
 | `timeline.next_key`, `timeline.previous_key` | Next Key, Previous Key | Timeline | `palette` 4, 7 and 8; "Up", "Down" |
-| `timeline.key_transform` | Key Transform | Timeline | `palette` 4, 9; "K" |
+| `timeline.key_transform` | Key Transform | Timeline | `palette` 4, 9; "I" |
 | `timeline.key_color` | Key Color | Timeline | `palette` 4, 10 |
 | `timeline.interpolation.constant`, `.linear`, `.bezier` | Constant, Linear, Bezier Interpolation | Timeline | `timeline.context` 0, 0–2 |
 | `timeline.insert_key` | Insert Key Here | Timeline | `timeline.context` 2, 0 |
@@ -1764,14 +1764,14 @@ void a_right_click_raises_the_context_menu() {
     `canvas_diagnostics_action` are gone.
   - `inline constexpr auto timeline_action = "studio.timeline";` reveals the timeline view, expands the panel and
     requests focus; in the View menu and the palette (table in "Decisions").
-  - `Studio::shortcut()` maps plain K to `key_transform_action` (Decision 13).
+  - `Studio::shortcut()` maps plain I to `key_transform_action` (Decision 13).
   - The content sheet is `theme sheet + studio_stylesheet + timeline_stylesheet`, in `content_markup()` and
     `follow_theme()`.
   - `take_menu_request()` opens through the menu path with the request's surface, anchor and captured context;
     `take_refusal()` joins the alert path; `describe_accessibility()` and `route_accessibility()` go to the timeline.
   - `StudioShown::editors` (Decision 37), compared in `same()`.
 - The studio check changes:
-  - "Animation" keys with `timeline.key_transform` (K through the window's key callback) at frames 0 and 48 instead of
+  - "Animation" keys with `timeline.key_transform` (I through the window's key callback) at frames 0 and 48 instead of
     `check.key`, sets times through the timeline's actions, and expects a driven Properties edit and a driven Ctrl+drag
     to key through the commit operators instead of being refused; `check.key` and its removal are gone.
   - The version 2 fixture step expects `studio.timeline.sequence() == "sequence-1"`, and for `key-1`, `channel-1`,
@@ -1801,7 +1801,7 @@ void a_right_click_raises_the_context_menu() {
 - Consumes: Task 16's studio; `tint_centroid()`, `shows_at()`, `expect_idle()`, `idle_frame_is_stable()`,
   `ctrl_drag()`, `finish_file_job()`.
 - Produces: the spec's done-when, in this order, on an empty document with cube-1 added and selected:
-  1. K at frame 0 keys x = 0: one step that creates `Sequence 1` (24 fps, 240 frames), one track, one clip and nine
+  1. I at frame 0 keys x = 0: one step that creates `Sequence 1` (24 fps, 240 frames), one track, one clip and nine
      channels; the Outliner shows cube-1 and the sequence.
   2. At frame 48 (`timeline.next_frame` 48 times through Right on the focused canvas), a Ctrl+drag to x = 4 keys
      through `animation.set_transform`: one step.
@@ -1842,7 +1842,7 @@ void a_right_click_raises_the_context_menu() {
     accessibility, and what a host does each frame.
   - Property panel: `PropertyKind::Time`, `PropertyFrameRate`, `time_draft()`, `PropertyKeyState` and the button IDs
     and classes; `TimeAxis` beside `TimelineAxis`.
-  - "Studio": the timeline, K, the View menu's Timeline, the clock option; the Canvas Diagnostics view is gone.
+  - "Studio": the timeline, I, the View menu's Timeline, the clock option; the Canvas Diagnostics view is gone.
   - "Migrating from earlier releases": one bullet for each row of Global Constraints' "Source changes for hosts" whose
     Bullet column says yes, in that order, saying what a host does about it (add the `PropertyKind::Time` case,
     rebuild against `property_panel.hpp`, escape a `$(` that should stay text, and so on). Step 2 checks the list
@@ -1894,7 +1894,7 @@ void a_right_click_raises_the_context_menu() {
 | §6 one commit operator per property type; `gesture` merging | 1, 8 |
 | §6 refusal sentences | 1, 2, 3 (every listed sentence is a test value) |
 | §7 view state, nothing persists, the first sequence at its start on open | 9 (Decision 9), 10, 13, 17 |
-| §7 transport actions, keys, context keys, key actions at the playhead | 10, 13 (keys), 16 (K) |
+| §7 transport actions, keys, context keys, key actions at the playhead | 10, 13 (keys), 16 (I) |
 | §7 the clock, frame flooring, loop, stop on the last frame, `tick()` true only while playing, `set_time` on every change | 10, 17 |
 | §8 panel view, header, ruler on `TimeAxis`, track names, canvas | 5, 12, 13 |
 | §8 rows, collapse state | 12, 13 |

@@ -2200,7 +2200,7 @@ void transport_actions_and_their_states() {
         {loop_action, "Loop Playback", ""}, {next_frame_action, "Next Frame", "Right"},
         {previous_frame_action, "Previous Frame", "Left"}, {first_frame_action, "First Frame", "Home"},
         {last_frame_action, "Last Frame", "End"}, {next_key_action, "Next Key", "Up"},
-        {previous_key_action, "Previous Key", "Down"}, {key_transform_action, "Key Transform", "K"},
+        {previous_key_action, "Previous Key", "Down"}, {key_transform_action, "Key Transform", "I"},
         {key_color_action, "Key Color", ""}};
     for (std::size_t i = 0; i < expected.size(); ++i) {
         const auto described = f.actions.describe(expected[i].id);
