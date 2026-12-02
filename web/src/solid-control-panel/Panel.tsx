@@ -12,18 +12,13 @@
 import { type Component, createSignal, type JSX, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import HoverTooltip from "../solid-components/HoverTooltip.tsx";
-import { toolbarButton } from "../solid-components/ComponentStyles.css.ts";
 import { useUiDebugLabel } from "../solid-components/uiDebugLabel.ts";
 import {
   collapsedTitle,
   collapsedTitleText,
   panel,
   panelContent,
-  panelDivider,
-  panelHeader,
   panelHeaderCollapsed,
-  panelTitle,
-  panelToolbar,
 } from "../layout/AppLayout.css.ts";
 
 export interface PanelProps {
@@ -189,7 +184,7 @@ function ResizeHandle(props: {
 const Panel: Component<PanelProps> = (props) => {
   const debug = useUiDebugLabel();
   return (
-    <div class={panel} style={props.style}>
+    <div class={panel + " workbench-sidebar"} style={props.style}>
       {/* Resize handle */}
       <Show when={props.expanded && props.resizeEdge && props.onResize}>
         <ResizeHandle
@@ -203,13 +198,13 @@ const Panel: Component<PanelProps> = (props) => {
       {/* Header */}
       <HoverTooltip text={props.hoverInfo}>
         <div
-          class={`${panelHeader}${
+          class={`workbench-sidebar-header${
             !props.expanded ? ` ${panelHeaderCollapsed}` : ""
           }`}
         >
           {/* Title (expanded only) */}
           <Show when={props.expanded && props.title}>
-            <div class={panelTitle}>{props.title}</div>
+            <div class="workbench-sidebar-title">{props.title}</div>
           </Show>
 
           {/* Collapse / expand toggle */}
@@ -221,20 +216,9 @@ const Panel: Component<PanelProps> = (props) => {
             >
               <button
                 type="button"
-                class={toolbarButton}
+                class="workbench-icon-button"
                 aria-label={props.expanded ? "Collapse" : "Expand"}
                 aria-expanded={props.expanded}
-                style={{
-                  cursor: "pointer",
-                  padding: "var(--viser-component-toolbar-buttonPadding)",
-                  display: "flex",
-                  "align-items": "center",
-                  "justify-content": "center",
-                  color: "var(--vscode-foreground)",
-                  "border-radius": "var(--viser-radius-xs)",
-                  background: "none",
-                  border: "none",
-                }}
                 onClick={props.onToggle}
               >
                 <div class="toolbar-button-icon">
@@ -248,13 +232,10 @@ const Panel: Component<PanelProps> = (props) => {
 
           {/* Toolbar area (expanded only) */}
           <Show when={props.expanded && props.toolbar}>
-            <div class={panelToolbar}>{props.toolbar}</div>
+            <div class="workbench-header-actions">{props.toolbar}</div>
           </Show>
         </div>
       </HoverTooltip>
-
-      {/* Divider */}
-      <div class={panelDivider} />
 
       {/* Content (expanded only) */}
       <Show when={props.expanded}>

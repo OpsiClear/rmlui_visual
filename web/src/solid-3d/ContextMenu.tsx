@@ -68,20 +68,12 @@ export default function ContextMenu(props: {
       <Portal>
         <div
           ref={ref}
-          class="viser-context-menu"
+          class="workbench-menu viser-context-menu"
           style={{
             position: "fixed",
             top: `${clampedY()}px`,
             left: `${clampedX()}px`,
             "z-index": "var(--viser-zIndex-dropdown)",
-            "min-width": "var(--viser-component-contextMenu-minWidth)",
-            padding: "var(--viser-spacing-sm)",
-            "border-width": "1px",
-            "border-style": "solid",
-            "border-color": "var(--vscode-editorWidget-border)",
-            "border-radius": "var(--viser-radius-sm)",
-            "background-color": "var(--vscode-editor-background)",
-            "box-shadow": "var(--viser-shadow-dropdown)",
           }}
         >
           <div

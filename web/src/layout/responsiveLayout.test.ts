@@ -1,6 +1,7 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 
 import {
+  resolveActivityBarWidthPx,
   resolveResponsiveShellLayout,
   resolveThemePanelWidthPx,
   shouldStartRightPanelExpanded,
@@ -97,9 +98,17 @@ Deno.test("mobile: right panel docked, left collapses to activity bar", () => {
   );
   assertEquals(result.viewportMode, "mobile");
   assertEquals(result.leftPanelMode, "activity-bar");
+  assertEquals(result.leftPanelWidthPx, 48);
   assertEquals(result.rightPanelMode, "docked");
-  // Right panel fits in remaining space after activity bar
-  assertEquals(result.rightPanelWidthPx > 0, true);
+  assertEquals(result.rightPanelWidthPx, 212.48);
+});
+
+Deno.test("activity bar uses a fixed rail width across root font sizes", () => {
+  assertEquals(resolveActivityBarWidthPx(13.28), 48);
+  assertEquals(resolveActivityBarWidthPx(20), 48);
+  const result = resolveResponsiveShellLayout(createInput(500, 13.28, true));
+  assertEquals(result.leftPanelWidthPx, 48);
+  assertEquals(result.rightPanelWidthPx, 132);
 });
 
 Deno.test("mobile: panels mutually exclusive — expanded left hides right", () => {

@@ -7,7 +7,6 @@
 
 // Component styles: Kobalte overrides, VS Code menu styles, form elements
 import "./component-styles.css";
-import { toolbarButton } from "./solid-components/ComponentStyles.css.ts";
 import HoverTooltip from "./solid-components/HoverTooltip.tsx";
 import { useUiDebugLabel } from "./solid-components/uiDebugLabel.ts";
 import MiniAppModalHost from "./mini-apps/hosts/MiniAppModalHost.tsx";
@@ -42,7 +41,9 @@ import { WebsocketMessageProducer } from "./SolidWebsocketInterface.tsx";
 import { FrameSynchronizedMessageHandler } from "./SolidMessageHandler.tsx";
 
 // UI Components
-import LeftPanel from "./solid-control-panel/LeftPanel.tsx";
+import LeftPanel, {
+  useLeftPanelActivityTitle,
+} from "./solid-control-panel/LeftPanel.tsx";
 import RightPanel from "./solid-control-panel/RightPanel.tsx";
 import { TopPanel } from "./solid-control-panel/TopPanel.tsx";
 import { ToolbarPanel } from "./solid-control-panel/ToolbarPanel.tsx";
@@ -96,7 +97,15 @@ import { LogCategory, logger } from "./utils/logger.ts";
 import type { Message } from "./WebsocketMessages.ts";
 
 // Icons
-import { LucideIcon } from "./utils/LucideIcon.tsx";
+import { WorkbenchIcon } from "./icons/WorkbenchIcon.tsx";
+import {
+  WorkbenchActivityBar,
+  WorkbenchEditorArea,
+  WorkbenchPanelArea,
+  WorkbenchQuickPick,
+} from "./workbench/components/index.ts";
+import GeneratedGuiContainer from "./solid-control-panel/Generated.tsx";
+import { ACTIVITY_BAR_WIDTH_PX } from "./layout/responsiveLayout.ts";
 
 // Styles
 import "./App.css.ts";
@@ -592,35 +601,93 @@ const ViewerContents: Component<{ children?: JSX.Element }> = (props) => {
   // Panel expanded state
   // =========================================================================
 
-  // Left panel expansion is controlled by ControlPanelApp client state
-  const leftPanelExpanded = () =>
-    controlPanelClientState()?.leftPanelVisible ?? true;
-  const setLeftPanelExpanded = (value: boolean) =>
-    controlPanelClientActions.setLeftPanelVisible(value);
-
-  // Check if activity bar has items
-  const hasActivityBar = createMemo(() => {
+  const workbench = viewer.workbenchStore;
+  const showPanel = () =>
+    workbench.containersInArea("Panel").length > 0 &&
+    !workbench.panelCollapsed();
+  const leftPanelTitle = useLeftPanelActivityTitle();
+  const primaryViews = createMemo(() =>
+    workbench.containersInArea("PrimarySideBar").length > 0
+  );
+  const secondaryViews = createMemo(() =>
+    workbench.containersInArea("SecondarySideBar").length > 0
+  );
+  const hasViserActivity = createMemo(() => {
     const state = controlPanelServerState();
-    if (!state) return false;
-    // Track container version for reactivity
-    // deno-lint-ignore no-unused-vars
+    if (
+      !state || viewer.messageSource !== "websocket" ||
+      !leftPanelVisibleFromStore()
+    ) return false;
+    // Read the container version so adding or removing Python items updates the rail.
     const _version = state.containerVersion["activity_bar"] ?? 0;
     const idSet = state.guiUuidSetFromContainerUuid["activity_bar"];
     return idSet !== undefined && Object.keys(idSet).length > 0;
   });
+  const hasWorkbenchActivity = () =>
+    workbench.activityDestinations().length > 0 || primaryViews() ||
+    secondaryViews();
+  const hasSideRail = () =>
+    workbench.activityBarPosition() === "Side" &&
+    (hasViserActivity() || hasWorkbenchActivity());
+  const showViserLeft = () =>
+    viewer.messageSource === "websocket" && leftPanelVisibleFromStore() &&
+    leftPanelHasContent();
+  const leftPanelExpanded = () =>
+    !workbench.primarySideBarCollapsed() &&
+    (!!workbench.selectedContainer("PrimarySideBar") ||
+      (showViserLeft() &&
+        (controlPanelClientState()?.leftPanelVisible ?? true)));
+  const setLeftPanelExpanded = (visible: boolean) => {
+    if (primaryViews() || (visible && workbench.primarySideBarCollapsed())) {
+      workbench.setAreaCollapsed("PrimarySideBar", !visible);
+    }
+    controlPanelClientActions.setLeftPanelVisible(visible);
+  };
 
   const shellLayout = useShellLayoutState({
-    messageSource: () => viewer.messageSource,
+    messageSource: () =>
+      primaryViews() || secondaryViews() || hasWorkbenchActivity()
+        ? "websocket"
+        : viewer.messageSource,
     leftPanelVisibleFromTheme: () =>
-      leftPanelVisibleFromStore() && leftPanelHasContent(),
+      hasSideRail() ||
+      (!workbench.primarySideBarCollapsed() &&
+        (primaryViews() || showViserLeft())),
     leftPanelExpanded,
     setLeftPanelExpanded,
     leftPanelWidth: leftPanelWidthString,
-    hasActivityBar,
-    rightPanelVisibleFromTheme: rightPanelVisibleFromStore,
+    hasActivityBar: hasSideRail,
+    rightPanelVisibleFromTheme: () =>
+      !workbench.secondarySideBarCollapsed() && (secondaryViews() ||
+        (viewer.messageSource === "websocket" && rightPanelVisibleFromStore())),
     rightPanelLayout,
     rightPanelWidth: rightPanelWidthString,
   });
+  const showActivityBar = () => {
+    const position = workbench.activityBarPosition();
+    return position !== "Hidden" &&
+      (hasViserActivity() || hasWorkbenchActivity()) &&
+      (position === "Top" || shellLayout.showLeftPanel());
+  };
+  const showLeftPanel = () =>
+    shellLayout.showLeftPanel() &&
+    shellLayout.state().presentation.leftPanelMode !== "activity-bar";
+  const leftPanelWidth = () => {
+    if (!showLeftPanel()) return "0px";
+    return hasSideRail()
+      ? `max(0px, calc(${shellLayout.leftPanelWidth()} - var(--size-rail)))`
+      : shellLayout.leftPanelWidth();
+  };
+  const resizeLeftPanel = (width: number) =>
+    shellLayout.resizeLeftPanel(
+      width + (hasSideRail() ? ACTIVITY_BAR_WIDTH_PX : 0),
+    );
+  const showStatus = () =>
+    workbench.statusBarItems().length > 0 ||
+    shouldRenderApp(
+      viewer.appRegistry.getApp("core.status-bar"),
+      viewer.websocketConnected(),
+    );
 
   // Check if toolbar panel has items (for positioning the expand button)
   const hasToolbarPanelItems = createMemo(() => {
@@ -713,58 +780,101 @@ const ViewerContents: Component<{ children?: JSX.Element }> = (props) => {
 
       {/* CSS Grid-based app layout */}
       <AppShell
-        leftPanelWidth={shellLayout.leftPanelWidth()}
+        leftPanelWidth={leftPanelWidth()}
         rightPanelWidth={shellLayout.rightPanelWidth()}
-        topBarHeight={viewer.messageSource === "websocket" ? "auto" : "0px"}
         toolbarPanelHeight={viewer.messageSource === "websocket"
           ? "auto"
           : "0px"}
-        statusBarHeight={shouldRenderApp(
-            viewer.appRegistry.getApp("core.status-bar"),
-            viewer.websocketConnected(),
-          )
-          ? "auto"
-          : "0px"}
-        topBar={
-          <Show when={viewer.messageSource === "websocket"}>
-            <TopPanel />
+        statusBarHeight={showStatus() ? "var(--size-row)" : "0px"}
+        topBar={<TopPanel />}
+        activityBarPosition={workbench.activityBarPosition()}
+        sideBarPosition={workbench.sideBarPosition()}
+        activityBar={
+          <Show when={showActivityBar()}>
+            <WorkbenchActivityBar
+              store={workbench}
+              onReveal={(area) => {
+                if (area === "SecondarySideBar") shellLayout.openRightPanel();
+                else if (
+                  area === "PrimarySideBar" &&
+                  shellLayout.state().presentation.viewportMode === "mobile"
+                ) {
+                  shellLayout.closeRightPanel();
+                }
+              }}
+            >
+              <Show when={hasViserActivity()}>
+                <GeneratedGuiContainer
+                  containerUuid="activity_bar"
+                  orientation={workbench.activityBarPosition() === "Top"
+                    ? "horizontal"
+                    : "vertical"}
+                  activityBar={{
+                    isPanelVisible: shellLayout.leftPanelDocked,
+                    setPanelVisible: (visible) => {
+                      if (
+                        visible &&
+                        shellLayout.state().presentation.viewportMode ===
+                          "mobile"
+                      ) shellLayout.closeRightPanel();
+                      setLeftPanelExpanded(visible);
+                    },
+                  }}
+                />
+              </Show>
+            </WorkbenchActivityBar>
           </Show>
         }
+        panel={
+          <Show when={showPanel()}>
+            <WorkbenchPanelArea store={workbench} />
+          </Show>
+        }
+        panelSize={showPanel()
+          ? `${workbench.panelExtent().fraction * 100}%`
+          : "0px"}
+        panelPosition={workbench.panelPosition()}
+        panelAlignment={workbench.panelAlignment()}
+        panelMaximized={workbench.panelExtent().maximized}
         toolbarPanel={
           <Show when={viewer.messageSource === "websocket"}>
             <ToolbarPanel />
           </Show>
         }
         leftPanel={
-          <Show when={shellLayout.showLeftPanel()}>
+          <Show when={showLeftPanel()}>
             <LeftPanel
               expanded={shellLayout.leftPanelDocked()}
               onToggle={shellLayout.toggleLeftPanel}
-              onResize={shellLayout.resizeLeftPanel}
+              title={leftPanelTitle()}
+              onResize={resizeLeftPanel}
             />
           </Show>
         }
-        canvas={canvasContent}
+        canvas={
+          <WorkbenchEditorArea
+            store={workbench}
+            viewport={canvasContent}
+            onViewportContextMenu={handleContextMenu}
+          />
+        }
         rightPanel={
           <Show when={shellLayout.showRightPanel()}>
             <RightPanel
               width={shellLayout.rightPanelBaseWidth()}
-              onToggle={shellLayout.toggleRightPanel}
+              onToggle={() => {
+                if (secondaryViews()) workbench.toggleArea("SecondarySideBar");
+                else shellLayout.toggleRightPanel();
+              }}
               onResize={shellLayout.resizeRightPanel}
             />
           </Show>
         }
         statusBar={
-          <Show
-            when={shouldRenderApp(
-              viewer.appRegistry.getApp("core.status-bar"),
-              viewer.websocketConnected(),
-            )}
-          >
+          <Show when={showStatus()}>
             <StatusPanel />
           </Show>
         }
-        onCanvasContextMenu={handleContextMenu}
         canvasBackground="var(--vscode-editor-background)"
       />
 
@@ -775,19 +885,18 @@ const ViewerContents: Component<{ children?: JSX.Element }> = (props) => {
             type="button"
             onClick={shellLayout.openRightPanel}
             aria-label="Expand panel"
-            class={toolbarButton}
+            class="workbench-icon-button"
             style={{
               position: "fixed",
               top: hasToolbarPanelItems()
-                ? "calc(var(--viser-component-topPanel-height) + var(--viser-component-toolbarPanel-height) + var(--viser-spacing-sm))"
-                : "calc(var(--viser-component-topPanel-height) + var(--viser-spacing-sm))",
-              right: "var(--viser-spacing-sm)",
+                ? "calc(var(--size-header) + var(--viser-component-toolbarPanel-height) + var(--viser-spacing-sm))"
+                : "calc(var(--size-header) + var(--viser-spacing-sm))",
+              [workbench.sideBarPosition() === "Left" ? "right" : "left"]:
+                "var(--space-3)",
               "z-index": "100",
             }}
           >
-            <div class="toolbar-button-icon">
-              <LucideIcon name="panel-right-open" stroke-width={2} />
-            </div>
+            <WorkbenchIcon name="dock_to_right" />
           </button>
         </HoverTooltip>
       </Show>
@@ -799,6 +908,8 @@ const ViewerContents: Component<{ children?: JSX.Element }> = (props) => {
         y={contextMenu().y}
         onClose={closeContextMenu}
       />
+
+      <WorkbenchQuickPick store={workbench} />
 
       {/* Notification container */}
       <NotificationContainer />

@@ -1,32 +1,27 @@
-/**
- * AppShell - CSS Grid-based layout container for viser client.
- *
- * Provides a robust three-column layout with:
- * - Top bar (optional)
- * - Left panel (collapsible)
- * - Central canvas area
- * - Right panel (collapsible)
- * - Status bar (optional)
- *
- * Uses CSS Grid for predictable layout - no spacer + absolute hacks.
- */
-
-import { type Component, createMemo, type JSX, onMount } from "solid-js";
+import { type Component, createMemo, type JSX, onMount, Show } from "solid-js";
 import { assignInlineVars } from "@vanilla-extract/dynamic";
+import type {
+  ActivityBarPosition,
+  PanelAlignment,
+  PanelPosition,
+  SideBarPosition,
+} from "../workbench/types.ts";
 import {
+  activityBarArea,
   appShell,
   canvasArea,
   leftPanelArea,
-  leftPanelWidthVar,
   rightPanelArea,
-  rightPanelWidthVar,
   statusBarArea,
   statusBarHeightVar,
   toolbarPanelArea,
   toolbarPanelHeightVar,
   topBarArea,
   topBarHeightVar,
+  workbenchPanelArea,
+  workspaceArea,
 } from "./AppLayout.css.ts";
+import { resolveWorkspaceGrid } from "./shellLayoutState.ts";
 
 // ============================================================================
 // Types
@@ -53,6 +48,15 @@ export interface AppShellProps {
   canvas: JSX.Element;
   /** Right panel content */
   rightPanel?: JSX.Element;
+  activityBar?: JSX.Element;
+  activityBarPosition?: ActivityBarPosition;
+  sideBarPosition?: SideBarPosition;
+  panel?: JSX.Element;
+  panelPosition?: PanelPosition;
+  panelAlignment?: PanelAlignment;
+  /** CSS length or percentage for the panel's width or height. */
+  panelSize?: string;
+  panelMaximized?: boolean;
   /** Status bar content */
   statusBar?: JSX.Element;
   /** Additional class name */
@@ -68,16 +72,40 @@ export interface AppShellProps {
 // ============================================================================
 
 const AppShell: Component<AppShellProps> = (props) => {
-  let shellRef: HTMLDivElement | undefined;
+  let workspaceRef: HTMLDivElement | undefined;
 
   // Compute CSS custom properties for dynamic sizing
   const cssVars = createMemo(() =>
     assignInlineVars({
-      [leftPanelWidthVar]: props.leftPanelWidth,
-      [rightPanelWidthVar]: props.rightPanelWidth,
       [topBarHeightVar]: props.topBarHeight ?? "auto",
       [toolbarPanelHeightVar]: props.toolbarPanelHeight ?? "auto",
       [statusBarHeightVar]: props.statusBarHeight ?? "auto",
+    })
+  );
+  // Slot ownership changes only when visibility or content changes. Resizing
+  // or moving a region should keep its component instances mounted.
+  const showActivityBar = createMemo(() =>
+    props.activityBarPosition !== "Hidden"
+  );
+  const showPanel = createMemo(() =>
+    !!props.panelSize && props.panelSize !== "0px"
+  );
+  const activityBar = createMemo(() =>
+    showActivityBar() ? props.activityBar : undefined
+  );
+  const panelContent = createMemo(() => showPanel() ? props.panel : undefined);
+  const workspaceGrid = createMemo(() =>
+    resolveWorkspaceGrid({
+      leftPanelWidth: props.leftPanelWidth,
+      rightPanelWidth: props.rightPanelWidth,
+      activityBarPosition: activityBar()
+        ? props.activityBarPosition ?? "Side"
+        : "Hidden",
+      sideBarPosition: props.sideBarPosition ?? "Left",
+      panelPosition: props.panelPosition ?? "Bottom",
+      panelAlignment: props.panelAlignment ?? "FullWidth",
+      panelSize: panelContent() ? props.panelSize ?? "0px" : "0px",
+      panelMaximized: props.panelMaximized ?? false,
     })
   );
 
@@ -86,8 +114,8 @@ const AppShell: Component<AppShellProps> = (props) => {
   onMount(() => {
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        if (shellRef) {
-          shellRef.style.transition =
+        if (workspaceRef) {
+          workspaceRef.style.transition =
             "grid-template-columns 0.25s cubic-bezier(0.4, 0, 0.2, 1)";
         }
       });
@@ -96,7 +124,6 @@ const AppShell: Component<AppShellProps> = (props) => {
 
   return (
     <div
-      ref={shellRef}
       class={`${appShell}${props.class ? ` ${props.class}` : ""}`}
       style={cssVars()}
     >
@@ -110,25 +137,30 @@ const AppShell: Component<AppShellProps> = (props) => {
         {props.toolbarPanel}
       </div>
 
-      {/* Left Panel */}
-      <div class={leftPanelArea}>
-        {props.leftPanel}
-      </div>
-
-      {/* Central Canvas */}
       <div
-        class={canvasArea}
-        onContextMenu={props.onCanvasContextMenu}
+        ref={workspaceRef}
+        class={workspaceArea}
         style={{
-          "background-color": props.canvasBackground,
+          "grid-template-columns": workspaceGrid().columns,
+          "grid-template-rows": workspaceGrid().rows,
+          "grid-template-areas": workspaceGrid().areas,
         }}
       >
-        {props.canvas}
-      </div>
-
-      {/* Right Panel */}
-      <div class={rightPanelArea}>
-        {props.rightPanel}
+        <Show when={activityBar()}>
+          <div class={activityBarArea}>{activityBar()}</div>
+        </Show>
+        <div class={leftPanelArea}>{props.leftPanel}</div>
+        <div
+          class={canvasArea}
+          onContextMenu={props.onCanvasContextMenu}
+          style={{ "background-color": props.canvasBackground }}
+        >
+          {props.canvas}
+        </div>
+        <div class={rightPanelArea}>{props.rightPanel}</div>
+        <Show when={panelContent()}>
+          <div class={workbenchPanelArea}>{panelContent()}</div>
+        </Show>
       </div>
 
       {/* Status Bar */}

@@ -1,33 +1,9 @@
-/**
- * AppLayout - CSS Grid-based layout system for viser client.
- *
- * Architecture:
- * - Uses CSS Grid for predictable, robust panel layout
- * - No spacer + absolute hacks - panels are real grid children
- * - CSS custom properties for dynamic sizing with smooth transitions
- * - VS Code-inspired but with refined, professional aesthetics
- *
- * Grid Structure:
- * +------------------------------------------+
- * |               top-bar                    |
- * +------------------------------------------+
- * |            toolbar-panel                 |
- * +--------+--------------------+------------+
- * |  left  |      canvas        |   right    |
- * | panel  |                    |   panel    |
- * +--------+--------------------+------------+
- * |              status-bar                  |
- * +------------------------------------------+
- */
-
 import { createVar, globalStyle, style } from "@vanilla-extract/css";
 
 // ============================================================================
 // CSS Custom Properties (reactive sizing)
 // ============================================================================
 
-export const leftPanelWidthVar = createVar();
-export const rightPanelWidthVar = createVar();
 export const topBarHeightVar = createVar();
 export const toolbarPanelHeightVar = createVar();
 export const statusBarHeightVar = createVar();
@@ -38,22 +14,36 @@ export const statusBarHeightVar = createVar();
 
 export const appShell = style({
   display: "grid",
-  gridTemplateAreas: `
-    "top-bar       top-bar   top-bar"
-    "toolbar-panel toolbar-panel toolbar-panel"
-    "left-panel    canvas    right-panel"
-    "status-bar    status-bar status-bar"
-  `,
-  gridTemplateColumns: `${leftPanelWidthVar} 1fr ${rightPanelWidthVar}`,
+  gridTemplateAreas: '"top-bar" "toolbar-panel" "workspace" "status-bar"',
+  gridTemplateColumns: "minmax(0, 1fr)",
   gridTemplateRows:
-    `${topBarHeightVar} ${toolbarPanelHeightVar} 1fr ${statusBarHeightVar}`,
+    `${topBarHeightVar} ${toolbarPanelHeightVar} minmax(0, 1fr) ${statusBarHeightVar}`,
   width: "100%",
   height: "100%",
   overflow: "hidden",
   backgroundColor: "var(--vscode-editor-background)",
   color: "var(--vscode-editor-foreground)",
-  // Grid transition is added dynamically after first layout to prevent
-  // visible shrink on initial load (default width → server theme width).
+});
+
+export const workspaceArea = style({
+  display: "grid",
+  gridArea: "workspace",
+  overflow: "hidden",
+});
+
+export const activityBarArea = style({
+  gridArea: "activity-bar",
+  minWidth: 0,
+  minHeight: 0,
+  overflow: "hidden",
+});
+
+export const workbenchPanelArea = style({
+  gridArea: "panel",
+  minWidth: 0,
+  minHeight: 0,
+  overflow: "hidden",
+  backgroundColor: "var(--vscode-panel-background)",
 });
 
 // ============================================================================
@@ -63,7 +53,6 @@ export const appShell = style({
 export const topBarArea = style({
   gridArea: "top-bar",
   minHeight: 0,
-  overflow: "hidden",
 });
 
 export const toolbarPanelArea = style({
@@ -101,7 +90,6 @@ export const rightPanelArea = style({
   overflow: "hidden",
   backgroundColor: "var(--vscode-sideBar-background)",
   color: "var(--vscode-sideBar-foreground)",
-  borderLeft: "1px solid var(--vscode-sideBar-border, transparent)",
 });
 
 export const statusBarArea = style({

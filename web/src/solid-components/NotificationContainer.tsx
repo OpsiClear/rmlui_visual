@@ -1,204 +1,107 @@
-import { For, onCleanup, onMount, Show } from "solid-js";
-import { LucideIcon } from "../utils/LucideIcon.tsx";
+import { createEffect, For, onCleanup, Show } from "solid-js";
+import { WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
 import HoverTooltip from "./HoverTooltip.tsx";
 import {
   type Notification,
   useNotifications,
 } from "../stores/NotificationProvider.tsx";
-import {
-  COLORS,
-  INTERACTIVE_STYLES,
-  SIZES,
-  SPACING,
-} from "./StyleConstants.ts";
 
-// Color mapping from notification colors to CSS colors
-const colorMap: Record<Notification["color"], string> = {
-  dark: COLORS.gray9,
-  gray: COLORS.gray6,
-  red: COLORS.red6,
-  pink: COLORS.pink6,
-  grape: COLORS.grape6,
-  violet: COLORS.violet6,
-  indigo: COLORS.indigo6,
-  blue: COLORS.blue6,
-  cyan: COLORS.cyan6,
-  green: COLORS.green6,
-  yellow: COLORS.yellow6,
-  lime: COLORS.lime6,
-  orange: COLORS.orange6,
-  teal: COLORS.teal6,
+const severityIcon = {
+  info: "info",
+  warning: "warning",
+  error: "error",
+  success: "check_circle",
 };
+
+function severity(color: Notification["color"]): keyof typeof severityIcon {
+  switch (color) {
+    case "red":
+      return "error";
+    case "yellow":
+    case "orange":
+      return "warning";
+    case "green":
+    case "lime":
+    case "teal":
+      return "success";
+    default:
+      return "info";
+  }
+}
 
 function NotificationItem(props: {
   notification: Notification;
   onHide: (id: string) => void;
 }) {
-  let timeout: number | undefined;
-
-  onMount(() => {
-    // Handle auto-close
-    if (props.notification.autoClose !== false) {
-      const elapsed = Date.now() - props.notification.createdAt;
-      const remaining = props.notification.autoClose - elapsed;
-      if (remaining > 0) {
-        timeout = globalThis.setTimeout(() => {
-          props.onHide(props.notification.id);
-        }, remaining);
-      }
-    }
+  const kind = () => severity(props.notification.color);
+  createEffect(() => {
+    const { autoClose, createdAt, id } = props.notification;
+    if (autoClose === false) return;
+    const timeout = globalThis.setTimeout(
+      () => props.onHide(id),
+      Math.max(0, autoClose - (Date.now() - createdAt)),
+    );
+    onCleanup(() => clearTimeout(timeout));
   });
-
-  onCleanup(() => {
-    if (timeout !== undefined) {
-      clearTimeout(timeout);
-    }
-  });
-
-  const handleClose = () => {
-    props.onHide(props.notification.id);
-  };
-
-  const accentColor = () => colorMap[props.notification.color] || COLORS.blue6;
 
   return (
-    <div
-      style={{
-        display: "flex",
-        "flex-direction": "column",
-        gap: SIZES.spacingSm,
-        padding: SIZES.spacingMd,
-        "background-color": COLORS.gray8,
-        border: `1px solid ${COLORS.gray7}`,
-        "border-left": `4px solid ${accentColor()}`,
-        "border-radius": SIZES.radiusMd,
-        "box-shadow": "var(--viser-shadow-notification)",
-        "min-width": "18rem",
-        "max-width": "25rem",
-        animation: `${INTERACTIVE_STYLES.animationSlideIn} 0.3s ease-out`,
-      }}
+    <article
+      class="workbench-toast"
+      role={kind() === "error" ? "alert" : "status"}
+      aria-busy={props.notification.loading}
     >
-      <div
-        style={{
-          display: "flex",
-          "justify-content": "space-between",
-          "align-items": "flex-start",
-          gap: SIZES.spacingSm,
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            gap: SIZES.spacingSm,
-            "align-items": "center",
-            "flex-grow": "1",
-          }}
-        >
-          <Show when={props.notification.loading}>
-            <div
-              style={{
-                width: SIZES.iconSizeMd,
-                height: SIZES.iconSizeMd,
-                border: `2px solid ${COLORS.gray6}`,
-                "border-top-color": accentColor(),
-                "border-radius": SIZES.radiusCircle,
-                animation:
-                  `${INTERACTIVE_STYLES.animationSpin} 0.6s linear infinite`,
-              }}
-            />
-          </Show>
-          <div style={{ "flex-grow": "1" }}>
-            <div
-              style={{
-                "font-weight": SIZES.fontWeightBold,
-                color: COLORS.text,
-                "font-size": SIZES.fontMd,
-                "line-height": SIZES.lineHeightNormal,
-              }}
-            >
-              {props.notification.title}
-            </div>
-            <Show when={props.notification.message}>
-              <div
-                style={{
-                  color: COLORS.textDimmed,
-                  "font-size": SIZES.fontSm,
-                  "line-height": SIZES.lineHeightNormal,
-                  "margin-top": SIZES.spacingXs,
-                }}
-              >
-                {props.notification.message}
-              </div>
-            </Show>
-            <Show when={props.notification.action}>
-              <button
-                type="button"
-                onClick={() => {
-                  props.notification.action!.onClick();
-                  props.onHide(props.notification.id);
-                }}
-                style={{
-                  padding: `${SIZES.spacingXs} ${SIZES.spacingSm}`,
-                  "border-radius": SIZES.radiusSm,
-                  cursor: "pointer",
-                  "font-size": SIZES.fontSm,
-                  "font-weight": SIZES.fontWeightBold,
-                  "margin-top": SIZES.spacingXs,
-                  width: "100%",
-                  display: "flex",
-                  "align-items": "center",
-                  "justify-content": "center",
-                  gap: SIZES.spacingXs,
-                  border: props.notification.action!.variant === "outline"
-                    ? `1px solid ${accentColor()}`
-                    : "none",
-                  "background-color":
-                    props.notification.action!.variant === "filled"
-                      ? accentColor()
-                      : props.notification.action!.variant === "outline"
-                      ? "transparent"
-                      : `${accentColor()}20`,
-                  color: props.notification.action!.variant === "filled"
-                    ? COLORS.white
-                    : accentColor(),
-                }}
-              >
-                <LucideIcon
-                  name="download"
-                  size={SIZES.iconSizeSm}
-                  stroke-width={SIZES.strokeWidthNormal}
-                />
-                {props.notification.action!.label}
-              </button>
-            </Show>
-          </div>
-        </div>
+      <div class="workbench-toast-header">
+        <WorkbenchIcon
+          name={severityIcon[kind()]}
+          size="toast"
+          class={`workbench-toast-icon--${kind()}`}
+        />
+        <Show when={props.notification.loading}>
+          <span
+            class="workbench-toast-spinner"
+            aria-label="Loading"
+            role="progressbar"
+          />
+        </Show>
+        <strong class="workbench-toast-title">
+          {props.notification.title}
+        </strong>
         <Show when={props.notification.withCloseButton}>
           <HoverTooltip text="Close notification" popup>
             <button
               type="button"
-              onClick={handleClose}
-              style={{
-                background: "none",
-                border: "none",
-                cursor: "pointer",
-                color: COLORS.gray5,
-                padding: "0",
-                display: "flex",
-                "align-items": "center",
-                "justify-content": "center",
-                width: SIZES.iconSizeSm,
-                height: SIZES.iconSizeSm,
-                "flex-shrink": "0",
-              }}
+              class="workbench-icon-button"
               aria-label="Close notification"
+              onClick={() => props.onHide(props.notification.id)}
             >
-              <LucideIcon name="x" size={SIZES.iconSizeSm} stroke-width={SIZES.strokeWidthNormal} />
+              <WorkbenchIcon name="close" />
             </button>
           </HoverTooltip>
         </Show>
       </div>
-    </div>
+      <Show when={props.notification.message}>
+        <div class="workbench-toast-message">{props.notification.message}</div>
+      </Show>
+      <Show when={props.notification.action}>
+        {(action) => (
+          <button
+            type="button"
+            class="workbench-toast-action"
+            classList={{
+              primary: action().variant === "filled",
+              outline: action().variant === "outline",
+            }}
+            onClick={() => {
+              action().onClick();
+              props.onHide(props.notification.id);
+            }}
+          >
+            <WorkbenchIcon name="download" />
+            {action().label}
+          </button>
+        )}
+      </Show>
+    </article>
   );
 }
 
@@ -206,23 +109,10 @@ export function NotificationContainer() {
   const { notifications, hide } = useNotifications();
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        top: SPACING.notificationTop,
-        right: SPACING.notificationRight,
-        "z-index": "var(--viser-zIndex-notification)",
-        display: "flex",
-        "flex-direction": "column",
-        gap: SIZES.spacingMd,
-        "pointer-events": "none",
-      }}
-    >
+    <div class="workbench-toast-stack">
       <For each={notifications}>
         {(notification) => (
-          <div style={{ "pointer-events": "auto" }}>
-            <NotificationItem notification={notification} onHide={hide} />
-          </div>
+          <NotificationItem notification={notification} onHide={hide} />
         )}
       </For>
     </div>

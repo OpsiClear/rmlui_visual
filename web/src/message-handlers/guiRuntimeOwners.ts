@@ -8,7 +8,6 @@ import type {
   GuiToolbarButtonMessage,
   GuiUpdateMessage,
 } from "../WebsocketMessages.ts";
-import { iconNameToSvg } from "../utils/iconResolver.ts";
 import type { MessageHandlerContext } from "./types.ts";
 
 type LegacyGuiAuxRuntimeOwnerContext = Pick<
@@ -54,7 +53,6 @@ export function createLegacyGuiAuxRuntimeOwner(
       toolbarActions.setButtonActive(message.uuid, message.value);
 
       const iconName = message.props._icon_name ?? null;
-      const iconHtml = iconName ? iconNameToSvg(iconName) : null;
       const linkedContainerUuid = message.props.linked_container_uuid ??
         undefined;
       const panelTitle = message.props.panel_title ?? undefined;
@@ -71,7 +69,8 @@ export function createLegacyGuiAuxRuntimeOwner(
 
       toolbarActions.register({
         id: message.uuid,
-        icon: iconHtml,
+        icon: null,
+        iconName: iconName ?? undefined,
         tooltip: message.props.hint ?? message.props.label ?? "",
         onClick: () => {
           const newValue = !toolbarActions.getButtonActive(message.uuid);

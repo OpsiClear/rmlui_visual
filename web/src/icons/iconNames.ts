@@ -1,16 +1,19 @@
-import { MATERIAL_SYMBOL_CODEPOINTS } from "./materialSymbols.generated.ts";
+import {
+  MATERIAL_SYMBOL_CODEPOINTS,
+  type MaterialSymbolName,
+} from "./materialSymbols.generated.ts";
 
 export interface IconSegment {
   text: string;
   icon: string;
 }
 
+export function isValidIconName(name: string): name is MaterialSymbolName {
+  return Object.hasOwn(MATERIAL_SYMBOL_CODEPOINTS, name);
+}
+
 export function iconCodepoint(name: string): number | undefined {
-  return Object.hasOwn(MATERIAL_SYMBOL_CODEPOINTS, name)
-    ? MATERIAL_SYMBOL_CODEPOINTS[
-      name as keyof typeof MATERIAL_SYMBOL_CODEPOINTS
-    ]
-    : undefined;
+  return isValidIconName(name) ? MATERIAL_SYMBOL_CODEPOINTS[name] : undefined;
 }
 
 export function iconGlyph(name: string): string | undefined {

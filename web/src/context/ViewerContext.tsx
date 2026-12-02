@@ -58,6 +58,10 @@ import {
 import { ImageViewerApp } from "../apps/imageViewer/index.ts";
 import type { Message } from "../WebsocketMessages.ts";
 import {
+  createWorkbenchStore,
+  type WorkbenchStore,
+} from "../workbench/index.ts";
+import {
   createViewerMutable,
   createViewerSceneRuntime,
   type ViewerAnimationMutable,
@@ -89,6 +93,7 @@ export interface ViewerContextValue {
   animationStore: AnimationStore;
   animationEditorStore: AnimationEditorStore;
   timelineStore: TimelineStore;
+  workbenchStore: WorkbenchStore;
 
   // Module system
   moduleRegistry: ModuleRegistry;
@@ -150,6 +155,10 @@ export interface ViewerContextValue {
 
 // Create the context with undefined default
 const ViewerContext = createContext<ViewerContextValue>();
+
+export function useWorkbenchStore(): WorkbenchStore {
+  return useViewer().workbenchStore;
+}
 
 /**
  * Hook to access the viewer context.
@@ -399,6 +408,18 @@ export function ViewerProvider(props: ViewerProviderProps) {
     setTimelineOverlayControllerSourceRaw(() => source);
   };
   const [timelinePanelOpen, setTimelinePanelOpen] = createSignal(true);
+  const workbenchStore = createWorkbenchStore();
+  workbenchStore.setAreaCollapsed("Panel", true);
+  if (props.messageSource === "file_playback") {
+    workbenchStore.setTitleBar({
+      visible: true,
+      appIcon: "",
+      title: "",
+      commandCenter: false,
+      layoutControls: false,
+      menus: [],
+    });
+  }
 
   const value: ViewerContextValue = {
     messageSource: props.messageSource ?? "websocket",
@@ -412,6 +433,7 @@ export function ViewerProvider(props: ViewerProviderProps) {
     animationStore,
     animationEditorStore,
     timelineStore,
+    workbenchStore,
     moduleRegistry,
     appRegistry,
     miniAppRegistry,

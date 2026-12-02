@@ -39,6 +39,7 @@ export interface ToolbarButtonConfig {
   id: string;
   /** Icon element to display (JSX), HTML string, or null for no icon */
   icon: JSX.Element | string | null;
+  iconName?: string;
   /** Tooltip text shown on hover */
   tooltip: string;
   /** Click handler */

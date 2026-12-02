@@ -1,7 +1,8 @@
 import { Component, Show, useContext } from "solid-js";
 import { GuiActivityBarItemMessage } from "../WebsocketMessages.ts";
 import { GuiComponentContext } from "../solid-control-panel/GuiComponentContext.tsx";
-import { activityBarIcon, interactiveBase } from "./ComponentStyles.css.ts";
+import { WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
+import { isValidIconName } from "../icons/iconNames.ts";
 import { useGuiActions, useGuiConfig } from "./hooks/index.ts";
 import { iconNameToSvg } from "../utils/iconResolver.ts";
 import HoverTooltip from "./HoverTooltip.tsx";
@@ -13,10 +14,7 @@ const ActivityBarItemComponent: Component<{ uuid: string }> = (props) => {
   >(props.uuid);
   const { sendMessage } = useGuiActions();
 
-  const iconHtml = () => {
-    const name = config()?.props?._icon_name;
-    return name ? iconNameToSvg(name) : null;
-  };
+  const iconName = () => config()?.props?._icon_name ?? "";
   const active = () => config()?.props?.active;
   const linkedContainerUuid = () => config()?.props?.linked_container_uuid;
   // Determine if this item is active.
@@ -52,36 +50,34 @@ const ActivityBarItemComponent: Component<{ uuid: string }> = (props) => {
     }
   };
 
-  const buttonContent = (
-    <HoverTooltip text={hint() ?? ""} popup>
-      <div class="activity-bar-item-wrapper">
-        {/* Active indicator bar on the left */}
-        <div
-          class={`activity-bar-indicator ${isActive() ? "active" : ""}`}
-        />
+  return (
+    <Show when={visible()}>
+      <HoverTooltip text={hint() ?? ""} popup>
         <button
           type="button"
           id={props.uuid}
-          class={`activity-bar-button ${
-            isActive() ? "active" : ""
-          } ${interactiveBase}`}
+          class="workbench-activity-item"
+          classList={{ active: isActive() }}
           disabled={disabled()}
           onClick={handleClick}
           aria-label={hint() ?? undefined}
           aria-pressed={isActive()}
         >
-          <div
-            class={`activity-bar-icon ${activityBarIcon}`}
-            innerHTML={iconHtml() ?? undefined}
-          />
+          <span class="workbench-activity-indicator" />
+          <Show
+            when={isValidIconName(iconName())}
+            fallback={
+              <span
+                class="workbench-activity-svg"
+                aria-hidden="true"
+                innerHTML={iconNameToSvg(iconName()) ?? ""}
+              />
+            }
+          >
+            <WorkbenchIcon name={iconName()} size="lg" />
+          </Show>
         </button>
-      </div>
-    </HoverTooltip>
-  );
-
-  return (
-    <Show when={visible()}>
-      {buttonContent}
+      </HoverTooltip>
     </Show>
   );
 };

@@ -34,105 +34,12 @@ button {
    VS CODE ACTIVITY BAR STYLES
    ================================================ */
 
-/* Activity bar container - the entire left bar */
 .activity-bar-container {
-  width: var(--viser-component-activityBar-width);
-  min-width: var(--viser-component-activityBar-width);
   display: flex;
   flex-direction: column;
-  align-items: center;
-  padding-top: 4px;
+  width: var(--size-rail);
   background-color: var(--vscode-activityBar-background);
-  color: var(--vscode-activityBar-foreground);
-  border-right: 1px solid var(--vscode-activityBar-border);
-  box-sizing: border-box;
-}
-
-/* Reset padding inside activity bar container from GuiContainer */
-.activity-bar-container > div {
-  padding-top: 0 !important;
-}
-
-/* Activity bar item wrapper - contains indicator + button */
-.activity-bar-item-wrapper {
-  position: relative;
-  width: var(--viser-component-activityBar-itemSize);
-  height: var(--viser-component-activityBar-itemSize);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-}
-
-/* Tooltip trigger wrapper - inherit size from parent */
-.activity-bar-tooltip-trigger {
-  display: contents;
-}
-
-/* Activity bar button - VS Code style (compact) */
-.activity-bar-button {
-  width: calc(var(--viser-component-activityBar-itemSize) - 8px);
-  height: calc(var(--viser-component-activityBar-itemSize) - 8px);
-  background-color: transparent;
-  border: none;
-  outline: none;
-  padding: 0;
-  margin: 0;
-  border-radius: var(--viser-radius-sm);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background-color 0.15s ease, color 0.15s ease;
-  /* Prevent hover background from bleeding outside button bounds */
-  overflow: hidden;
-}
-
-.activity-bar-button:hover:not(:disabled) {
-  background-color: var(--vscode-activityBar-hoverBackground);
-}
-
-.activity-bar-button:focus-visible {
-  outline: 1px solid var(--vscode-focusBorder);
-  outline-offset: -1px;
-}
-
-.activity-bar-button:disabled {
-  opacity: var(--viser-opacity-disabled, 0.5);
-  cursor: not-allowed;
-  pointer-events: none;
-}
-
-/* Activity bar icon - sizing and colors */
-.activity-bar-button .activity-bar-icon {
-  width: var(--viser-component-activityBar-iconSize);
-  height: var(--viser-component-activityBar-iconSize);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--vscode-activityBar-inactiveForeground);
-  transition: color 0.15s ease;
-}
-
-.activity-bar-button:hover:not(:disabled) .activity-bar-icon {
-  color: var(--vscode-activityBar-hoverForeground);
-}
-
-.activity-bar-button.active .activity-bar-icon {
-  color: var(--vscode-activityBar-foreground);
-}
-
-/* Active state - background highlight instead of vertical bar */
-.activity-bar-button.active {
-  background-color: var(
-    --vscode-activityBar-activeBackground,
-    rgba(255, 255, 255, 0.1)
-  );
-}
-
-/* Hide the indicator bar (no longer used) */
-.activity-bar-indicator {
-  display: none;
+  border-right: var(--border-width) solid var(--vscode-activityBar-border);
 }
 
 /* ================================================
@@ -835,21 +742,24 @@ td.cell-selected {
    ================================================ */
 
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: var(--size-scrollbar);
+  height: var(--size-scrollbar);
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--vscode-scrollbarSlider-background);
-  border-radius: var(--viser-radius-sm);
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--vscode-scrollbarSlider-hoverBackground);
-  border-radius: var(--viser-radius-sm);
+  background: var(--vscode-scrollbarSlider-background);
+  border-radius: 0;
 }
 
 ::-webkit-scrollbar-thumb:hover {
+  background: var(--vscode-scrollbarSlider-hoverBackground);
+}
+
+::-webkit-scrollbar-thumb:active {
   background: var(--vscode-scrollbarSlider-activeBackground);
 }
 

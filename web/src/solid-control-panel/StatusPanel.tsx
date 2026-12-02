@@ -1,73 +1,78 @@
-import { Show } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 import { useViewer } from "../context/ViewerContext.tsx";
+import { IconLabel } from "../icons/WorkbenchIcon.tsx";
+import type { StatusBarItem } from "../workbench/types.ts";
+import type { WorkbenchStore } from "../workbench/workbenchStore.ts";
 import { ConnectionStatus } from "./ConnectionStatus.tsx";
 import GeneratedGuiContainer from "./Generated.tsx";
-import { useHoverText } from "../solid-components/HoverTooltip.tsx";
-import { STATUS_BAR } from "../solid-components/StyleConstants.ts";
+import HoverTooltip, {
+  useHoverText,
+} from "../solid-components/HoverTooltip.tsx";
+
+function StatusItem(props: { item: StatusBarItem; store: WorkbenchStore }) {
+  return (
+    <HoverTooltip text={props.item.tooltip} popup>
+      <Show
+        when={props.item.command}
+        fallback={
+          <span
+            class="workbench-status-item"
+            classList={{ warning: props.item.warning }}
+          >
+            <IconLabel text={props.item.text} />
+          </span>
+        }
+      >
+        {(command) => (
+          <button
+            type="button"
+            class="workbench-status-item"
+            classList={{ warning: props.item.warning }}
+            onClick={() => props.store.invokeAction(command())}
+          >
+            <IconLabel text={props.item.text} />
+          </button>
+        )}
+      </Show>
+    </HoverTooltip>
+  );
+}
 
 export function StatusPanel() {
-  const viewer = useViewer();
+  const store = useViewer().workbenchStore;
   const hoverText = useHoverText();
+  const ordered = createMemo(() =>
+    [...store.statusBarItems()].sort((a, b) =>
+      (b.priority ?? 0) - (a.priority ?? 0)
+    )
+  );
+  const left = createMemo(() =>
+    ordered().filter((item) => item.alignment === "left")
+  );
+  const right = createMemo(() =>
+    ordered().filter((item) => item.alignment === "right")
+  );
 
   return (
-    <div
-      style={{
-        height: STATUS_BAR.height,
-        margin: 0,
-        border: "0",
-        "z-index": 10,
-        "flex-shrink": 0,
-      }}
-    >
-      <div
-        style={{
-          height: "100%",
-          "background-color": "var(--vscode-statusBar-background)",
-          color: "var(--vscode-statusBar-foreground)",
-          display: "flex",
-          "align-items": "center",
-          "padding-left": "var(--viser-spacing-sm)",
-          "padding-right": "var(--viser-spacing-sm)",
-          "font-size": "var(--viser-typography-fontSize-sm)",
-          "border-radius": "0",
-          "border-top": "1px solid var(--vscode-statusBar-border)",
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            "align-items": "center",
-            "margin-right": "var(--viser-spacing-lg)",
-            position: "relative",
-          }}
-        >
-          <ConnectionStatus />
-        </div>
-        <GeneratedGuiContainer
-          containerUuid="status_bar"
-          orientation="horizontal"
-          controlSize="compact-sm"
-          controlVariant="subtle"
-          controlColor="white"
-        />
-
-        {/* Hover info — pushed to the right end of the status bar */}
-        <Show when={hoverText()}>
-          <div
-            style={{
-              "margin-left": "auto",
-              "white-space": "nowrap",
-              overflow: "hidden",
-              "text-overflow": "ellipsis",
-              "max-width": "50%",
-              opacity: "0.8",
-              "font-size": "var(--viser-typography-fontSize-xs)",
-            }}
-          >
-            {hoverText()}
-          </div>
-        </Show>
-      </div>
-    </div>
+    <footer class="workbench-status-bar">
+      <ConnectionStatus />
+      <GeneratedGuiContainer
+        containerUuid="status_bar"
+        orientation="horizontal"
+        controlSize="compact-sm"
+        controlVariant="subtle"
+        controlColor="white"
+      />
+      <For each={left()}>
+        {(item) => <StatusItem item={item} store={store} />}
+      </For>
+      <span class="workbench-status-spacer" />
+      <For each={right()}>
+        {(item) => <StatusItem item={item} store={store} />}
+      </For>
+      <Show when={hoverText()}>
+        <span class="workbench-status-hover">{hoverText()}</span>
+      </Show>
+    </footer>
   );
 }

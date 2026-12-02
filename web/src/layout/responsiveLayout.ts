@@ -3,7 +3,7 @@ export const MIN_CANVAS_WIDTH_PX = 400;
 export const MIN_CANVAS_WIDTH_MOBILE_PX = 320;
 
 export const COLLAPSED_PANEL_WIDTH_EM = 3.5;
-export const ACTIVITY_BAR_WIDTH_EM = 2.25;
+export const ACTIVITY_BAR_WIDTH_PX = 48;
 
 export type ViewportMode = "desktop" | "mobile";
 export type ResponsiveLeftPanelMode =
@@ -60,8 +60,8 @@ export function resolveCollapsedPanelWidthPx(rootFontSizePx: number): number {
   return roundPixels(COLLAPSED_PANEL_WIDTH_EM * rootFontSizePx);
 }
 
-export function resolveActivityBarWidthPx(rootFontSizePx: number): number {
-  return roundPixels(ACTIVITY_BAR_WIDTH_EM * rootFontSizePx);
+export function resolveActivityBarWidthPx(_rootFontSizePx: number): number {
+  return ACTIVITY_BAR_WIDTH_PX;
 }
 
 export function toCssPixels(widthPx: number): string {

@@ -4,7 +4,6 @@ import type { ControlPanelChromeConfig } from "../apps/core/controlPanelModel.ts
 import { useTheme } from "../theme/ThemeProvider.tsx";
 import GeneratedGuiContainer from "./Generated.tsx";
 import HoverTooltip from "../solid-components/HoverTooltip.tsx";
-import { toolbarButton } from "../solid-components/ComponentStyles.css.ts";
 import { LABEL_FONT_STYLE } from "../solid-components/StyleConstants.ts";
 import { useUiDebugLabel } from "../solid-components/uiDebugLabel.ts";
 import {
@@ -16,7 +15,8 @@ import {
   onMount,
   Show,
 } from "solid-js";
-import { LucideIcon } from "../utils/LucideIcon.tsx";
+import { WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
+import { WorkbenchTitleBar } from "../workbench/components/index.ts";
 import ShareModal from "../solid-components/ShareModal.tsx";
 import ViserDialog from "../solid-components/ViserDialog.tsx";
 import { DevSettingsPanel } from "./DevSettingsPanel.tsx";
@@ -41,9 +41,9 @@ function getIconName(
     case null:
       return null;
     case "GitHub":
-      return "github";
+      return "open_in_new";
     case "Description":
-      return "file-text";
+      return "description";
     case "Keyboard":
       return "keyboard";
     default:
@@ -76,7 +76,7 @@ export const TitlebarButton: Component<TitlebarButtonProps> = (props) => {
       }}
     >
       <Show when={iconName()}>
-        {(name) => <LucideIcon name={name()} size={16} stroke-width={2} />}
+        {(name) => <WorkbenchIcon name={name()} />}
       </Show>
       {props.text}
     </a>
@@ -93,15 +93,15 @@ export const MobileTitlebarButton: Component<
       target="_blank"
       onClick={() => props.onClickClose?.()}
       role="menuitem"
-      class="vscode-menu-item"
+      class="workbench-menu-item"
       style={{
         "text-decoration": "none",
       }}
     >
       <Show when={iconName()}>
         {(name) => (
-          <span class="vscode-menu-item-icon">
-            <LucideIcon name={name()} size={16} stroke-width={2} />
+          <span class="workbench-menu-check">
+            <WorkbenchIcon name={name()} />
           </span>
         )}
       </Show>
@@ -164,16 +164,13 @@ function ToolbarIconButton(props: ToolbarIconButtonProps) {
     <HoverTooltip text={debug.appendClientSuffix(props.title)} popup>
       <button
         type="button"
-        class={toolbarButton}
-        data-active={props.active || undefined}
+        class="workbench-icon-button"
+        classList={{ selected: props.active }}
         onClick={props.onClick}
         disabled={props.disabled}
         aria-label={props.title}
-        style={{ color: "var(--vscode-titleBar-activeForeground)" }}
       >
-        <div class="toolbar-button-icon">
-          <LucideIcon name={props.icon} size={16} stroke-width={2} />
-        </div>
+        <WorkbenchIcon name={props.icon} />
       </button>
     </HoverTooltip>
   );
@@ -217,7 +214,7 @@ function HelpButton() {
   const { miniAppRegistry } = useViewer();
   return (
     <ToolbarIconButton
-      icon="circle-question-mark"
+      icon="info"
       title="Help (Shift + /)"
       onClick={() => miniAppRegistry.toggle("core.help")}
     />
@@ -249,15 +246,15 @@ function MobileToolbarButton(props: MobileToolbarButtonProps) {
       onClick={handleClick}
       disabled={props.disabled}
       role="menuitem"
-      class="vscode-menu-item"
+      class="workbench-menu-item"
       style={{
         "background-color": props.active
           ? "var(--vscode-menu-selectionBackground)"
           : undefined,
       }}
     >
-      <span class="vscode-menu-item-icon">
-        <LucideIcon name={props.icon} size={16} stroke-width={2} />
+      <span class="workbench-menu-check">
+        <WorkbenchIcon name={props.icon} />
       </span>
       <span class="vscode-menu-item-label">{props.text}</span>
     </button>
@@ -290,7 +287,7 @@ function MobileHelpButton() {
   const { miniAppRegistry } = useViewer();
   return (
     <MobileToolbarButton
-      icon="circle-question-mark"
+      icon="info"
       text="Help"
       onClick={() => miniAppRegistry.toggle("core.help")}
     />
@@ -305,11 +302,18 @@ export function TopPanel() {
   const viewer = useViewer();
   const themeProvider = useTheme();
   const controlPanelState = useControlPanelServerState();
-  const debug = useUiDebugLabel();
   const chrome = () => controlPanelState()?.chrome;
   const content = () => chrome()?.titlebarContent;
   const topPanelVisible = () => chrome()?.topPanelVisible ?? false;
-  const showShareButton = () => chrome()?.showShareButton !== false;
+  const showViserChrome = () => viewer.messageSource === "websocket";
+  const showShareButton = () =>
+    showViserChrome() && chrome()?.showShareButton !== false;
+  const hasWorkbenchTitleBar = () => {
+    const tb = viewer.workbenchStore.titleBar();
+    return tb.visible &&
+      (tb.commandCenter || tb.layoutControls || tb.menus.length > 0 ||
+        tb.appIcon.length > 0 || tb.title.length > 0);
+  };
   const colorScheme = () => themeProvider.resolvedMode();
 
   // Register modal mini-apps
@@ -452,158 +456,84 @@ export function TopPanel() {
 
   return (
     <Show
-      when={content() != null || topPanelVisible() || showShareButton()}
+      when={(showViserChrome() &&
+        (content() != null || topPanelVisible() || showShareButton())) ||
+        hasWorkbenchTitleBar()}
     >
-      <HoverTooltip text={debug.appendClientSuffix("Top Bar")}>
-        <div
-          style={{
-            height: "var(--viser-component-topPanel-height)",
-            margin: 0,
-            border: "0",
-            "z-index": "1",
-          }}
-        >
-          <div
-            style={{
-              height: "100%",
-              "background-color": "var(--vscode-titleBar-activeBackground)",
-              "color": "var(--vscode-titleBar-activeForeground)",
-              "border-radius": "0",
-            }}
-          >
-            <div
-              style={{
-                height: "100%",
-                display: "flex",
-                "align-items": "center",
-                padding: "0 var(--viser-spacing-md)",
-              }}
-            >
-              <div
-                style={{
-                  display: "flex",
-                  gap: "var(--viser-spacing-sm)",
-                  "margin-right": "auto",
-                  "flex-wrap": "nowrap",
-                }}
-              >
-                <Show when={imageData()}>
-                  <TitlebarImage
-                    {...imageData()!}
-                    colorScheme={colorScheme()}
-                  />
-                </Show>
-                <Show when={topPanelVisible()}>
-                  <GeneratedGuiContainer
-                    containerUuid="top_panel_left"
-                    orientation="horizontal"
-                  />
-                </Show>
-              </div>
-              <div
-                style={{
-                  display: "flex",
-                  gap: "var(--viser-spacing-sm)",
-                  "flex-wrap": "nowrap",
-                  "overflow-x": "scroll",
-                  "-ms-overflow-style": "none",
-                  "scrollbar-width": "none",
-                }}
-                class="hidden-mobile"
-              >
-                <Show when={topPanelVisible()}>
-                  <GeneratedGuiContainer
-                    containerUuid="top_panel_right"
-                    orientation="horizontal"
-                  />
-                </Show>
-                <For each={buttons() ?? []}>
-                  {(btn) => <TitlebarButton {...btn} />}
-                </For>
-                {/* Toolbar buttons — viewer-specific buttons (save, reset, crosshair) moved to ViewerToolbar */}
-                <HelpButton />
-                <SettingsButton />
-                <ThemeButton />
-                <ShareButton />
-              </div>
-              <button
-                type="button"
-                ref={burgerButtonRef}
-                onClick={() => setBurgerOpen(!burgerOpen())}
-                aria-expanded={burgerOpen()}
-                aria-controls="mobile-navigation-menu"
-                aria-label={burgerOpen()
-                  ? "Close navigation menu"
-                  : "Open navigation menu"}
-                style={{
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  padding: "var(--viser-component-toolbar-buttonPadding)",
-                  display: "flex",
-                  "align-items": "center",
-                  "justify-content": "center",
-                  width: "var(--viser-component-toolbar-buttonSize)",
-                  height: "var(--viser-component-toolbar-buttonSize)",
-                  color: "var(--vscode-titleBar-activeForeground)",
-                }}
-                class="show-mobile"
-              >
-                {burgerOpen()
-                  ? <LucideIcon name="x" size={16} stroke-width={2} />
-                  : <LucideIcon name="menu" size={16} stroke-width={2} />}
-              </button>
+      <WorkbenchTitleBar
+        store={viewer.workbenchStore}
+        leftSlot={
+          <div class="workbench-titlebar-slot">
+            <Show when={imageData()} keyed>
+              {(image) => (
+                <TitlebarImage {...image} colorScheme={colorScheme()} />
+              )}
+            </Show>
+            <Show when={topPanelVisible()}>
+              <GeneratedGuiContainer
+                containerUuid="top_panel_left"
+                orientation="horizontal"
+              />
+            </Show>
+          </div>
+        }
+        rightSlot={
+          <Show when={showViserChrome()}>
+            <div class="workbench-titlebar-slot hidden-mobile">
+              <Show when={topPanelVisible()}>
+                <GeneratedGuiContainer
+                  containerUuid="top_panel_right"
+                  orientation="horizontal"
+                />
+              </Show>
+              <For each={buttons() ?? []}>
+                {(button) => <TitlebarButton {...button} />}
+              </For>
+              <HelpButton />
+              <SettingsButton />
+              <ThemeButton />
+              <ShareButton />
             </div>
-            <Show
-              when={burgerOpen()}
+            <button
+              ref={burgerButtonRef}
+              type="button"
+              class="workbench-icon-button show-mobile"
+              aria-expanded={burgerOpen()}
+              aria-controls="mobile-navigation-menu"
+              aria-label={burgerOpen()
+                ? "Close navigation menu"
+                : "Open navigation menu"}
+              onClick={() => setBurgerOpen(!burgerOpen())}
             >
+              <WorkbenchIcon name={burgerOpen() ? "close" : "menu"} />
+            </button>
+            <Show when={burgerOpen()}>
               <div
                 ref={menuRef}
                 id="mobile-navigation-menu"
                 role="menu"
                 aria-label="Navigation menu"
-                style={{
-                  display: "flex",
-                  "flex-direction": "column",
-                  position: "absolute",
-                  top: "var(--viser-component-topPanel-height)",
-                  right: "var(--viser-spacing-xs)",
-                  "z-index": "var(--viser-zIndex-modal)",
-                  "max-height":
-                    "calc(100vh - var(--viser-component-topPanel-height) - var(--viser-spacing-md))",
-                  "min-width": "10rem",
-                  overflow: "auto",
-                  padding: "var(--viser-spacing-xs)",
-                  "background-color":
-                    "var(--vscode-menu-background, var(--vscode-editorWidget-background))",
-                  "color":
-                    "var(--vscode-menu-foreground, var(--vscode-foreground))",
-                  border:
-                    "1px solid var(--vscode-menu-border, var(--vscode-editorWidget-border))",
-                  "border-radius": "var(--viser-radius-sm)",
-                  "box-shadow":
-                    "var(--viser-shadow-dropdown, 0 4px 12px rgba(0, 0, 0, 0.15))",
+                class="workbench-menu workbench-mobile-menu show-mobile"
+                onClick={(event) => {
+                  if (
+                    (event.target as Element).closest(
+                      '[role="menuitem"]:not(:disabled)',
+                    )
+                  ) closeMobileMenu();
                 }}
-                class="show-mobile"
               >
                 <For each={buttons() ?? []}>
-                  {(btn) => (
-                    <MobileTitlebarButton
-                      {...btn}
-                      onClickClose={closeMobileMenu}
-                    />
-                  )}
+                  {(button) => <MobileTitlebarButton {...button} />}
                 </For>
-                {/* Mobile toolbar buttons — viewer buttons moved to ViewerToolbar */}
                 <MobileHelpButton />
                 <MobileSettingsButton />
                 <MobileThemeButton />
                 <MobileShareButton />
               </div>
             </Show>
-          </div>
-        </div>
-      </HoverTooltip>
+          </Show>
+        }
+      />
     </Show>
   );
 }
@@ -618,7 +548,7 @@ function ShareButton() {
   return (
     <Show when={chrome()?.showShareButton !== false}>
       <ToolbarIconButton
-        icon="share-2"
+        icon="open_in_new"
         title="Share"
         onClick={() => viewer.miniAppRegistry.toggle("core.share")}
         disabled={!connected()}
@@ -637,7 +567,7 @@ function MobileShareButton() {
   return (
     <Show when={chrome()?.showShareButton !== false}>
       <MobileToolbarButton
-        icon="share-2"
+        icon="open_in_new"
         text="Share"
         onClick={() => viewer.miniAppRegistry.toggle("core.share")}
         disabled={!connected()}

@@ -26,24 +26,9 @@ export function useHoverText() {
   return hoverText;
 }
 
-// Tooltip colors derive from `editorHoverWidget.*` first, then fall through
-// to `editorWidget.*` and finally to the editor's own foreground/background.
-// This guarantees a valid bg/fg pair on every theme — including light themes
-// that omit the hover tokens — without baking in any dark-mode constants.
 const TOOLTIP_STYLE: JSX.CSSProperties = {
   position: "fixed",
   "z-index": "10000",
-  padding: "3px 8px",
-  "font-size": "12px",
-  "font-family": "var(--vscode-font-family, sans-serif)",
-  "background-color":
-    "var(--vscode-editorHoverWidget-background, var(--vscode-editorWidget-background, var(--vscode-editor-background)))",
-  color:
-    "var(--vscode-editorHoverWidget-foreground, var(--vscode-editorWidget-foreground, var(--vscode-editor-foreground)))",
-  border:
-    "1px solid var(--vscode-editorHoverWidget-border, var(--vscode-editorWidget-border, transparent))",
-  "border-radius": "var(--viser-radius-xs, 4px)",
-  "box-shadow": "var(--viser-shadow-dropdown, 0 2px 8px rgba(0,0,0,0.18))",
   "pointer-events": "none",
   "white-space": "nowrap",
   "max-width": "300px",
@@ -119,6 +104,8 @@ const HoverTooltip: Component<{
       <Show when={showPopup() && props.text}>
         <Portal>
           <div
+            class="workbench-tooltip"
+            role="tooltip"
             style={{
               ...TOOLTIP_STYLE,
               left: `${pos().x}px`,

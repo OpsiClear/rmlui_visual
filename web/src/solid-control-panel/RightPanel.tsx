@@ -8,15 +8,15 @@
  * One button = one panel.  Click active button = fold the entire panel.
  */
 
-import { createMemo, For, onCleanup, onMount, Show } from "solid-js";
-import { LucideIcon } from "../utils/LucideIcon.tsx";
+import { createMemo, For, type JSX, onCleanup, onMount, Show } from "solid-js";
+import { WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
+import { WorkbenchViewContainer } from "../workbench/components/index.ts";
 import Panel from "./Panel.tsx";
 import GeneratedGuiContainer from "./Generated.tsx";
 import { ToolbarButton } from "./ToolbarButton.tsx";
 import { useViewer } from "../context/ViewerContext.tsx";
 import { useUiDebugLabel } from "../solid-components/uiDebugLabel.ts";
 import { useControlPanelState } from "../apps/hooks/index.ts";
-import type { MiniAppDefinition } from "../mini-apps/types.ts";
 
 const ROOT_CONTAINER_ID = "root";
 
@@ -27,14 +27,15 @@ const ROOT_CONTAINER_ID = "root";
 /** Unified button descriptor for the toolbar. */
 interface ToolbarItem {
   id: string;
-  icon: any;
+  icon: JSX.Element;
+  iconName?: string;
   tooltip: string;
   visible: () => boolean;
   disabled: () => boolean;
   active: () => boolean;
   onClick: (e: MouseEvent) => void;
   priority: number;
-  style?: any;
+  style?: JSX.CSSProperties;
 }
 
 function RightPanelToolbar(props: { onFold?: () => void }) {
@@ -69,6 +70,7 @@ function RightPanelToolbar(props: { onFold?: () => void }) {
     return viewer.toolbarStore.actions.getSortedButtons().map((button) => ({
       id: button.id,
       icon: button.icon,
+      iconName: button.iconName,
       tooltip: button.tooltip,
       visible: button.visible ?? (() => true),
       disabled: button.disabled ?? (() => false),
@@ -106,6 +108,7 @@ function RightPanelToolbar(props: { onFold?: () => void }) {
         <Show when={item.visible()}>
           <ToolbarButton
             icon={item.icon}
+            iconName={item.iconName}
             tooltip={item.tooltip}
             widgetId={item.id}
             onClick={(e) => item.onClick(e)}
@@ -206,7 +209,7 @@ export default function RightPanel(props: RightPanelProps) {
     const unregister = viewer.miniAppRegistry.register({
       id: "core.controls",
       displayName: "Controls",
-      icon: <LucideIcon name="sliders-horizontal" stroke-width={2} />,
+      icon: <WorkbenchIcon name="tune" />,
       renderTarget: "right-panel",
       priority: 200,
       visible: () => showGenerated(),
@@ -217,17 +220,27 @@ export default function RightPanel(props: RightPanelProps) {
     onCleanup(unregister);
   });
 
+  const store = viewer.workbenchStore;
+  const container = () => store.selectedContainer("SecondarySideBar");
+  const edge = () => store.sideBarPosition() === "Left" ? "left" : "right";
+
   return (
     <Panel
+      title={store.viewLayout().containerTitle(container()) || "Controls"}
       expanded={props.expanded ?? true}
       onToggle={props.onToggle}
-      collapseIcon={<LucideIcon name="panel-right-close" stroke-width={2} />}
-      expandIcon={<LucideIcon name="panel-right-open" stroke-width={2} />}
+      collapseIcon={<WorkbenchIcon name="dock_to_right" />}
+      expandIcon={<WorkbenchIcon name="dock_to_right" />}
       hoverInfo={debug.appendClientSuffix("Right Panel")}
-      resizeEdge="left"
+      resizeEdge={edge()}
+      style={{
+        ["border-" + edge()]:
+          "var(--border-width) solid var(--vscode-sideBar-border)",
+      }}
       onResize={props.onResize}
       toolbar={<RightPanelToolbar onFold={props.onToggle} />}
     >
+      <WorkbenchViewContainer store={store} containerId={container()} />
       <PanelContentInner showGenerated={showGenerated} />
     </Panel>
   );

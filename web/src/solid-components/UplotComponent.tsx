@@ -148,14 +148,14 @@ const PlotComponent: Component<PlotComponentProps> = (props) => {
   // Build uPlot options from the props.
   const plotOptions = createMemo(() => {
     // Process axes to add theme-aware defaults if not specified by user.
-    let processedAxes = props.props.axes as any;
+    let processedAxes = props.props.axes;
     if (processedAxes === undefined || processedAxes === null) {
       processedAxes = [
         { stroke: textColor(), grid: { stroke: gridColor(), show: true } },
         { stroke: textColor(), grid: { stroke: gridColor(), show: true } },
       ];
     } else {
-      processedAxes = processedAxes.map((axis: any) => {
+      processedAxes = processedAxes.map((axis) => {
         if (axis === undefined || axis === null) return axis;
 
         const result = { ...axis };
@@ -183,18 +183,18 @@ const PlotComponent: Component<PlotComponentProps> = (props) => {
     const width = containerWidth();
     return {
       width: width,
-      height: (width / props.props.aspect) as any,
+      height: width / props.props.aspect,
       title: props.props.title || undefined,
       mode: props.props.mode || undefined,
-      series: (props.props.series as any) || [],
-      cursor: (props.props.cursor as any) || undefined,
+      series: props.props.series || [],
+      cursor: props.props.cursor || undefined,
       bands: props.props.bands || undefined,
       scales: props.props.scales || undefined,
       axes: processedAxes,
-      legend: (props.props.legend as any) || undefined,
+      legend: props.props.legend || undefined,
       focus: props.props.focus || undefined,
       padding: [0, 24, 0, 0] as [number, number, number, number],
-    } as uPlot.Options;
+    } as unknown as uPlot.Options;
   });
 
   const plotOptionsKey = createMemo(() => {

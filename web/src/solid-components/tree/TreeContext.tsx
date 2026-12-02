@@ -88,7 +88,8 @@ export interface TreeContextValue<TExtra = unknown> {
   rowLineHeight?: string;
 }
 
-const TreeContext = createContext<TreeContextValue<any>>();
+// Each provider owns its slot and node types. The consumer supplies that type.
+const TreeContext = createContext<unknown>();
 
 /**
  * Provider component for tree context.

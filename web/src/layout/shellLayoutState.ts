@@ -1,4 +1,10 @@
 import type { ControlPanelChromeConfig } from "../apps/core/controlPanelModel.ts";
+import type {
+  ActivityBarPosition,
+  PanelAlignment,
+  PanelPosition,
+  SideBarPosition,
+} from "../workbench/types.ts";
 import {
   resolveResponsiveShellLayout,
   resolveThemePanelWidthPx,
@@ -6,6 +12,83 @@ import {
   shouldStartRightPanelExpanded,
   toCssPixels,
 } from "./responsiveLayout.ts";
+
+export interface WorkspaceGridInput {
+  leftPanelWidth: string;
+  rightPanelWidth: string;
+  activityBarPosition: ActivityBarPosition;
+  sideBarPosition: SideBarPosition;
+  panelPosition: PanelPosition;
+  panelAlignment: PanelAlignment;
+  panelSize: string;
+  panelMaximized: boolean;
+}
+
+/** Compose the workspace tracks around the primary and secondary sidebar slots. */
+export function resolveWorkspaceGrid(input: WorkspaceGridInput) {
+  const swapped = input.sideBarPosition === "Right";
+  const [left, right] = swapped
+    ? ["right-panel", "left-panel"]
+    : ["left-panel", "right-panel"];
+  const [leftWidth, rightWidth] = swapped
+    ? [input.rightPanelWidth, input.leftPanelWidth]
+    : [input.leftPanelWidth, input.rightPanelWidth];
+  const hasPanel = input.panelSize !== "0px";
+  const bottomPanel = hasPanel && input.panelPosition === "Bottom";
+  const sidePanel = hasPanel && !bottomPanel;
+  const maximized = hasPanel && input.panelMaximized;
+  const flexible = "minmax(0, 1fr)";
+  const compactEditor = "min(52px, 50%)";
+  const columns = [
+    leftWidth,
+    maximized && sidePanel ? compactEditor : flexible,
+    rightWidth,
+  ];
+  const rows = [maximized && bottomPanel ? compactEditor : flexible];
+  const areas = [[left, "canvas", right]];
+
+  if (bottomPanel) {
+    rows.push(maximized ? flexible : `min(${input.panelSize}, 100%)`);
+    areas.push([
+      input.panelAlignment === "FullWidth" || input.panelAlignment === "Left"
+        ? "panel"
+        : left,
+      "panel",
+      input.panelAlignment === "FullWidth" || input.panelAlignment === "Right"
+        ? "panel"
+        : right,
+    ]);
+  } else if (sidePanel) {
+    const size = maximized ? flexible : `min(${input.panelSize}, 100%)`;
+    if (input.panelPosition === "Left") {
+      columns.unshift(size);
+      areas[0].unshift("panel");
+    } else {
+      columns.push(size);
+      areas[0].push("panel");
+    }
+  }
+
+  if (input.activityBarPosition === "Side") {
+    const size = "var(--size-rail, 48px)";
+    if (swapped) {
+      columns.push(size);
+      for (const row of areas) row.push("activity-bar");
+    } else {
+      columns.unshift(size);
+      for (const row of areas) row.unshift("activity-bar");
+    }
+  } else if (input.activityBarPosition === "Top") {
+    rows.unshift("auto");
+    areas.unshift(columns.map(() => "activity-bar"));
+  }
+
+  return {
+    columns: columns.join(" "),
+    rows: rows.join(" "),
+    areas: areas.map((row) => `"${row.join(" ")}"`).join(" "),
+  };
+}
 
 export interface ViewportLayoutMetrics {
   width: number;

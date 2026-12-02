@@ -10,7 +10,7 @@
 
 export const componentTokens = {
   activityBar: {
-    width: "36px",
+    width: "var(--size-rail, 48px)",
     itemSize: "36px",
     iconSize: "16px",
     indicatorWidth: "2px",

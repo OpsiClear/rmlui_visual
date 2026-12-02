@@ -5,6 +5,8 @@ import {
 
 export const STRICT_WORKBENCH_SHEETS: readonly string[] = [
   "src/icons/workbenchIcon.css",
+  "src/workbench/workbenchChrome.css",
+  "src/workbench/workbenchContrast.css",
 ];
 
 function mask(source: string): string {
@@ -53,7 +55,7 @@ export function lintDesignTokenSource(
   report(css, /\b(?:rgba?|hsla?)\(/gi, "literal color function");
   report(
     css,
-    /(^|[\n,{}\s])\.light(?![a-zA-Z0-9_-])/g,
+    /\.light(?![a-zA-Z0-9_-])/g,
     "legacy .light selector",
   );
   report(

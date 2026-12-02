@@ -43,6 +43,10 @@ import HoverTooltip from "../solid-components/HoverTooltip.tsx";
 export default function GeneratedGuiContainer(props: {
   containerUuid: string;
   orientation?: "vertical" | "horizontal";
+  activityBar?: {
+    isPanelVisible: () => boolean;
+    setPanelVisible: (visible: boolean) => void;
+  };
   controlSize?: string;
   controlVariant?:
     | "filled"
@@ -70,7 +74,9 @@ export default function GeneratedGuiContainer(props: {
   const leftPanelActiveContainerUuid = () =>
     clientState()?.leftPanelActiveContainerUuid ?? null;
   const leftPanelAutoHide = () => clientState()?.leftPanelAutoHide ?? false;
-  const leftPanelVisible = () => clientState()?.leftPanelVisible ?? true;
+  const leftPanelVisible = () =>
+    props.activityBar?.isPanelVisible() ?? clientState()?.leftPanelVisible ??
+      true;
 
   function setValue(uuid: string, value: unknown) {
     serverActions.updateGuiProps(uuid, { value: value });
@@ -97,8 +103,13 @@ export default function GeneratedGuiContainer(props: {
         leftPanelAutoHide: leftPanelAutoHide,
         setLeftPanelAutoHide: clientActions.setLeftPanelAutoHide,
         leftPanelVisible: leftPanelVisible,
-        setLeftPanelVisible: clientActions.setLeftPanelVisible,
-        orientation: props.orientation ?? parentContext?.orientation,
+        setLeftPanelVisible: (visible) => {
+          if (props.activityBar) props.activityBar.setPanelVisible(visible);
+          else clientActions.setLeftPanelVisible(visible);
+        },
+        get orientation() {
+          return props.orientation ?? parentContext?.orientation;
+        },
         controlSize: props.controlSize ?? parentContext?.controlSize,
         controlVariant: props.controlVariant ?? parentContext?.controlVariant,
         controlColor: props.controlColor ?? parentContext?.controlColor,
@@ -170,17 +181,19 @@ function GuiContainer(props: {
   return (
     <div
       style={{
-        "padding-top":
-          (props.orientation === "horizontal" || isInsideDropdown ||
-              isInsideFolder)
-            ? "0"
-            : "var(--viser-component-guiContainer-paddingTop)",
+        "padding-top": (props.containerUuid === "activity_bar" ||
+            props.orientation === "horizontal" || isInsideDropdown ||
+            isInsideFolder)
+          ? "0"
+          : "var(--viser-component-guiContainer-paddingTop)",
         ...(props.orientation === "horizontal"
           ? {
             display: "flex",
             "flex-direction": "row",
             "align-items": "center",
-            gap: "var(--viser-spacing-xs)",
+            gap: props.containerUuid === "activity_bar"
+              ? "0"
+              : "var(--viser-spacing-xs)",
             height: "100%",
           }
           : {}),

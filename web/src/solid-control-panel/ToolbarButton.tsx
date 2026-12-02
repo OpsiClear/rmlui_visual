@@ -5,13 +5,16 @@
  */
 
 import { JSX, Show } from "solid-js";
-import { toolbarButton } from "../solid-components/ComponentStyles.css.ts";
+import { WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
+import { isValidIconName } from "../icons/iconNames.ts";
+import { iconNameToSvg } from "../utils/iconResolver.ts";
 import HoverTooltip from "../solid-components/HoverTooltip.tsx";
 import { useUiDebugLabel } from "../solid-components/uiDebugLabel.ts";
 
 export interface ToolbarButtonProps {
   /** Icon element to display, HTML string, or null for no icon */
   icon: JSX.Element | string | null;
+  iconName?: string;
   /** Tooltip text shown on hover */
   tooltip: string;
   /** Click handler */
@@ -41,24 +44,44 @@ export function ToolbarButton(props: ToolbarButtonProps) {
     <HoverTooltip text={tooltipText()} popup>
       <button
         type="button"
-        class={toolbarButton}
-        data-active={props.active || undefined}
+        class="workbench-icon-button"
+        classList={{ selected: props.active }}
         disabled={props.disabled}
         onClick={(evt) => {
           evt.stopPropagation();
           props.onClick(evt);
         }}
         aria-label={props.tooltip}
-        style={{
-          color: "var(--vscode-foreground)",
-          ...props.style,
-        }}
+        style={props.style}
       >
         <Show
-          when={typeof props.icon === "string"}
-          fallback={<div class="toolbar-button-icon">{props.icon}</div>}
+          when={props.iconName}
+          fallback={
+            <Show
+              when={typeof props.icon === "string"}
+              fallback={<div class="toolbar-button-icon">{props.icon}</div>}
+            >
+              <div
+                class="toolbar-button-icon"
+                innerHTML={props.icon as string}
+              />
+            </Show>
+          }
         >
-          <div class="toolbar-button-icon" innerHTML={props.icon as string} />
+          {(name) => (
+            <Show
+              when={isValidIconName(name())}
+              fallback={
+                <span
+                  class="toolbar-button-icon"
+                  aria-hidden="true"
+                  innerHTML={iconNameToSvg(name()) ?? ""}
+                />
+              }
+            >
+              <WorkbenchIcon name={name()} />
+            </Show>
+          )}
         </Show>
       </button>
     </HoverTooltip>

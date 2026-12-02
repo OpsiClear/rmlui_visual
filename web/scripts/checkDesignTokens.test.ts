@@ -55,7 +55,14 @@ for (const fn of ["rgb", "rgba", "hsl", "hsla", "RGBA"]) {
 
 Deno.test("rejects .light selectors at supported boundaries", () => {
   for (
-    const selector of [".light", "a, .light", ".host .light", "\n.light:hover"]
+    const selector of [
+      ".light",
+      "a, .light",
+      ".host .light",
+      "\n.light:hover",
+      ":root.light",
+      ":is(.light, .contrast)",
+    ]
   ) {
     check(`${selector} { color: var(--vscode-foreground); }`, 1);
   }
