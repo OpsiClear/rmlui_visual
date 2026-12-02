@@ -155,6 +155,8 @@ struct Studio {
     // The modules register their object types here on attach, and the Outliner and Select All follow it.
     ObjectTypes types;
     Frame frame;
+    // Window frames follow the monitor's pixels per dp. Offscreen frames keep the caller's frame.scale.
+    std::optional<float> window_content_scale;
     // The editor area below the toolbar, where the last frame placed the editor groups, in logical coordinates.
     Rect view_bounds;
     // The title bar's height in the last frame, in logical coordinates.

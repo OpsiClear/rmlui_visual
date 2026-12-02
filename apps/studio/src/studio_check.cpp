@@ -5977,6 +5977,28 @@ public:
     }
 };
 
+void check_window_density(GLFWwindow* window, const std::vector<unsigned char>& font, std::vector<std::string>& logged) {
+    StudioOptions options;
+    options.log = [&logged](std::string_view message) { logged.emplace_back(message); };
+    Studio studio(window, font, std::move(options));
+    draw_once(studio);
+    const auto scale = installed(window, glfwSetWindowContentScaleCallback);
+    scale(window, 1.5f, 1.5f);
+    draw_once(studio);
+    const auto ratio = [&] {
+        return studio.content->GetDensityIndependentPixelRatio() == 1.5f &&
+            workbench_document().GetContext()->GetDensityIndependentPixelRatio() == 1.5f;
+    };
+    check(ratio() && std::abs(studio.title_height -
+        design_metric(content_document(studio), "--size-header") * 1.5f) < .5f,
+        "Window density: content scale did not enlarge token-sized controls with equal framebuffer and window sizes");
+    draw_once(studio, check_width, check_height, 2);
+    check(ratio() && studio.frame.scale == .75f,
+        "Window density: framebuffer scale counted the monitor density twice");
+    const auto errors = studio.gpu.take_errors();
+    check(errors.empty(), "Window density: the device reported an error");
+}
+
 }
 
 int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font) {
@@ -5988,6 +6010,7 @@ int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font)
     // Watches the studio's teardown, so it outlives the studio.
     TeardownProbe teardown;
     try {
+        check_window_density(window, font, logged);
         StudioOptions options;
         options.offscreen = true;
         options.log = [&logged](std::string_view message) { logged.emplace_back(message); };

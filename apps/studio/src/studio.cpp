@@ -165,6 +165,14 @@ void wake_on(GLFWwindow* window, Args... args) {
     if (const auto previous = found->second.*Previous) previous(window, args...);
 }
 
+void content_scale_changed(GLFWwindow* window, float x, float y) {
+    const auto found = window_wakes().find(window);
+    if (found == window_wakes().end()) return;
+    auto& scale = found->second.studio->window_content_scale;
+    if (scale && std::isfinite(x) && x > 0) scale = x;
+    wake_on<&WindowWake::scale>(window, x, y);
+}
+
 // Installed before the input router, which calls the focus callback it replaces.
 void install_window_wakes(Studio& studio) {
     auto* window = studio.window;
@@ -174,7 +182,7 @@ void install_window_wakes(Studio& studio) {
     wake.refresh = glfwSetWindowRefreshCallback(window, wake_on<&WindowWake::refresh>);
     wake.size = glfwSetWindowSizeCallback(window, wake_on<&WindowWake::size, int, int>);
     wake.framebuffer = glfwSetFramebufferSizeCallback(window, wake_on<&WindowWake::framebuffer, int, int>);
-    wake.scale = glfwSetWindowContentScaleCallback(window, wake_on<&WindowWake::scale, float, float>);
+    wake.scale = glfwSetWindowContentScaleCallback(window, content_scale_changed);
     wake.focus = glfwSetWindowFocusCallback(window, wake_on<&WindowWake::focus, int>);
     // A close request that Windows sends as a message does not end a wait by itself.
     wake.close = glfwSetWindowCloseCallback(window, close_requested);
@@ -988,6 +996,11 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
     : window(window), gpu(GpuDeviceOptions{options.offscreen ? nullptr : window}),
       workbench(window, workbench_options(font, std::move(options.log)), dawn_backend(gpu, backend)),
       timeline(TimelineOptions{std::move(options.clock)}) {
+    if (!options.offscreen) {
+        float x = 1, y = 1;
+        glfwGetWindowContentScale(window, &x, &y);
+        if (std::isfinite(x) && x > 0) window_content_scale = x;
+    }
     jobs.set_wake([this] {
         woken = true;
         glfwPostEmptyEvent();
@@ -1043,6 +1056,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     frame.width = width;
     frame.height = height;
     frame.framebuffer_scale = static_cast<float>(framebuffer_width) / static_cast<float>(width);
+    if (window_content_scale) frame.scale = *window_content_scale / frame.framebuffer_scale;
     content->SetDimensions({framebuffer_width, framebuffer_height});
     // Like the workbench, the content document is in framebuffer pixels, so a dp is the scale times the framebuffer
     // scale.
