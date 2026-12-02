@@ -1550,6 +1550,60 @@ int main() {
             check(*evaluate_keys({{Time{-time_limit}, 0}, {Time{time_limit}, 1}}, Time{0}) == 0.5, "the far midpoint");
             check(*evaluate_keys({{Time{-time_limit}, 5}, {Time{time_limit}, 5}}, Time{12345}) == 5, "a flat segment");
         }},
+        {"a_clamped_handle_scales_its_value", [] {
+            // A handle time beyond its segment is clamped into it, and its value offset scales by the same factor,
+            // as Blender corrects a handle, so the handle keeps its direction: a right handle of 30 frames and 3
+            // over a segment of 10 frames acts as one of 10 frames and 1, and a left one of -30 frames and -3 as one
+            // of -10 frames and -1.
+            const auto f = [](std::int64_t number) { return frame(number); };
+            const Key a{Time{0}, 0, Interpolation::Bezier, Time{0}, f(30), 0, 3};
+            const Key b{f(10), 1, Interpolation::Linear, Time{-f(30).flicks}, Time{0}, -3, 0};
+            const Key a_in{Time{0}, 0, Interpolation::Bezier, Time{0}, f(10), 0, 1};
+            const Key b_in{f(10), 1, Interpolation::Linear, Time{-f(10).flicks}, Time{0}, -1, 0};
+            for (std::int64_t t = 0; t <= f(10).flicks; t += f(10).flicks / 500)
+                check(std::abs(*evaluate_keys({a, b}, Time{t}) - *evaluate_keys({a_in, b_in}, Time{t})) < 1e-12,
+                        "a clamped handle did not scale its value");
+            check(same_bits(*evaluate_keys({a, b}, Time{0}), 0) && same_bits(*evaluate_keys({a, b}, f(10)), 1),
+                    "a key's own value changed");
+            // A flat handle beyond its segment still keeps the curve between the two values.
+            const Key flat{Time{0}, 0, Interpolation::Bezier, Time{0}, f(30), 0, 0};
+            for (std::int64_t t = 0; t <= f(10).flicks; t += f(10).flicks / 500) {
+                const auto value = *evaluate_keys({flat, {f(10), 1}}, Time{t});
+                check(value >= 0 && value <= 1, "a flat handle beyond its segment left the two values");
+            }
+            // A handle inside its segment evaluates as it always did, to the bit.
+            const Key c{Time{0}, 1, Interpolation::Bezier, Time{0}, Time{900}, 0, 2.5};
+            const Key d{Time{3000}, -1, Interpolation::Linear, Time{-1200}, Time{0}, 0.75, 0};
+            const std::pair<std::int64_t, double> recorded[] = {{100, 0x1.40a35f5516bb4p+0},
+                {777, 0x1.d416d3a289090p+0}, {1500, 0x1.0c19ed15e0eafp+0}, {2999, -0x1.ffadfbb9ad9d8p-1}};
+            for (const auto& [t, value] : recorded)
+                check(same_bits(*evaluate_keys({c, d}, Time{t}), value), "a handle inside its segment changed");
+
+            // The scaling happens when the curve is evaluated: a key moved closer leaves the stored handle as it is, so
+            // the segment eases without overshooting its next key, and undoing the move gives the curve back exactly.
+            KeyedChannel setup;
+            auto& document = setup.document;
+            AnimationIndex index(document, setup.sequence);
+            document.apply(Change().set(setup.k0, interpolation_property, std::string("bezier")));
+            round_trip(document, set_key_times(document, {{setup.k1, f(30)}}));
+            round_trip(document, set_key_handles(document, {setup.k0}, Time{0}, f(30), 0, 3));
+            const auto before = shown_x(index, 0, 30);
+            const auto moved = set_key_times(document, {{setup.k1, f(10)}});
+            check(moved.refusal.empty(), "the move was refused");
+            const auto undo = document.apply(moved.change);
+            check(time_of(document, setup.k0, right_time_property) == f(30) &&
+                    double_of(document, setup.k0, right_value_property) == 3, "the move changed the stored handle");
+            for (std::int64_t t = 0; t <= f(10).flicks; t += f(10).flicks / 240) {
+                const auto value = shown(index, Time{t}).translation.x;
+                check(value >= 0 && value <= 1 + 1e-12, "the segment overshot its next key");
+                check(std::abs(value - *evaluate_keys({a_in, {f(10), 1}}, Time{t})) < 1e-12,
+                        "the segment does not follow the scaled handle");
+            }
+            document.apply(undo);
+            const auto after = shown_x(index, 0, 30);
+            for (std::size_t i = 0; i < before.size(); ++i)
+                check(same_bits(after[i], before[i]), "undoing the move did not give the curve back exactly");
+        }},
         {"bezier_follows_its_handles", [] {
             // Handles a third of the way along a straight line reproduce the line.
             Key a{Time{0}, 2, Interpolation::Bezier, Time{0}, Time{100}, 0, 1};

@@ -120,7 +120,9 @@ AnimationEdit set_key_values(const Document& document, const std::vector<std::st
 AnimationEdit set_key_interpolation(const Document& document, const std::vector<std::string>& keys,
         Interpolation interpolation);
 // Sets the four handle numbers of every listed key; the times are relative to the key, left_time <= 0 <= right_time,
-// and a handle beyond its segment is clamped when evaluated. The interpolation stays. Costs the listed keys.
+// and a handle beyond its segment is clamped, with its value offset scaled by the same factor, when evaluated, so a
+// later move of a neighbour that shortens the segment keeps the handle's direction and leaves the stored handle as it
+// is. The interpolation stays. Costs the listed keys.
 AnimationEdit set_key_handles(const Document& document, const std::vector<std::string>& keys, Time left_time,
         Time right_time, double left_value, double right_value);
 

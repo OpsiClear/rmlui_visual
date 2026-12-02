@@ -1150,7 +1150,9 @@ by binary search. Before the first key the value is the first key's, and from
 the last key on it is the last key's. Between two keys the earlier key's
 interpolation applies, and keys at one time step to the last of them. A handle
 time beyond its segment is clamped into it, so time stays monotonic along the
-curve. A Bezier segment whose handle values are 0, the flat handles new keys
+curve, and its value offset scales by the same factor, as Blender corrects a
+handle, so the handle keeps its direction. The stored handle stays as it is,
+so undoing the move of a neighbour gives the curve back exactly. A Bezier segment whose handle values are 0, the flat handles new keys
 get, stays between its two values and moves monotonically from one to the
 other. Keys beyond `time_limit` are left out, and a time beyond it, or a list
 with no key inside it, gives nothing.

@@ -75,7 +75,9 @@ struct Key {
     // How the segment from this key to the next one moves.
     Interpolation interpolation = Interpolation::Linear;
     // Bezier handles relative to the key: left <= 0 <= right. A handle time beyond its segment, or on the wrong side
-    // of its key, is clamped into the segment when used, so time stays monotonic along the curve.
+    // of its key, is clamped into the segment when used, so time stays monotonic along the curve, and its value
+    // offset scales by the same factor, as Blender corrects a handle, so the handle keeps its direction (one on the
+    // wrong side collapses onto its key). The stored handle stays as it is.
     Time left_time, right_time;
     double left_value = 0, right_value = 0;
 };

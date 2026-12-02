@@ -200,9 +200,14 @@ double linear(double from, double to, double fraction) {
 double bezier(double t0, double v0, double right_dt, double right_dv, double t1, double v1, double left_dt,
         double left_dv, double t) {
     const double span = t1 - t0;
-    // Handle times clamped into the segment, so time is monotonic in s.
-    const double x1 = std::clamp(right_dt, 0.0, span), x2 = span + std::clamp(left_dt, -span, 0.0);
-    const double y0 = v0, y1 = v0 + right_dv, y2 = v1 + left_dv, y3 = v1;
+    // Handle times clamped into the segment, so time is monotonic in s. A clamped handle's value offset scales by the
+    // same factor, as Blender corrects a handle, so the handle keeps its direction; one on the wrong side of its key
+    // collapses onto it. A handle inside the segment is used as it is.
+    const double right = std::clamp(right_dt, 0.0, span), left = std::clamp(left_dt, -span, 0.0);
+    const double right_v = right == right_dt ? right_dv : right_dv * (right / right_dt);
+    const double left_v = left == left_dt ? left_dv : left_dv * (left / left_dt);
+    const double x1 = right, x2 = span + left;
+    const double y0 = v0, y1 = v0 + right_v, y2 = v1 + left_v, y3 = v1;
     const double target = t - t0;
     const auto x = [&](double s) {
         const double r = 1 - s;
