@@ -314,7 +314,7 @@ public:
         if (!std::includes(seen.begin(), seen.end(), pins.begin(), pins.end())) return false;
         for (const auto& leaf : next_grid.leaves()) {
             const auto idx = parse_group_index(leaf);
-            if (!idx || *idx >= groups.size()) return false;
+            if (!idx || *idx >= groups.size() || leaf != std::to_string(*idx)) return false;
         }
         while (groups.size() > count && groups.back().tabs.empty() &&
                !next_grid.contains(std::to_string(groups.size() - 1))) {

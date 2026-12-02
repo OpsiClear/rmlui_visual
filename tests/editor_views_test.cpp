@@ -57,6 +57,18 @@ bool holds(const EditorGroups<std::string>& editors, std::size_t group, const st
 
 int main() {
     return run_cases("editor_views_test.cpp", {
+        {"restore_rejects_aliases_of_group_ids", [] {
+            EditorGroups<std::string> editors;
+            editors.open("A");
+            const auto before = editors.grid().serialize();
+            Grid grid("0");
+            check(grid.split("0", SplitDirection::Right, "00"), "alias grid setup");
+            std::vector<EditorGroups<std::string>::Group> groups{{{"A"}, "A"}, {}};
+            check(!editors.restore_grid(groups, 0, {}, grid.serialize()), "aliased group IDs were accepted");
+            check(editors.grid().serialize() == before && editors.group_count() == 2 &&
+                editors.focused() == 0 && editors.active() == "A" && editors.group(0).tabs == std::vector<std::string>{"A"},
+                "a refused restore changed the editors");
+        }},
         {"bulk_close_accepts_borrowed_ids", [] {
             for (const bool others : {false, true}) {
                 EditorGroups<CheckedId> editors;
