@@ -46,12 +46,14 @@
         "typecheck:react": "deno check src/App.tsx",
         "lint": "deno lint",
         "fmt": "deno fmt",
-        "test": "deno test --allow-read --allow-env src/",
-        "test:watch": "deno test --allow-read --allow-env --watch src/"
+        "check:tokens": "deno run --allow-read scripts/checkDesignTokens.ts",
+        "test": "deno test --allow-read --allow-env src/ scripts/",
+        "test:watch": "deno test --allow-read --allow-env --watch src/ scripts/"
     },
     "lint": {
         "include": [
-            "src/"
+            "src/",
+            "scripts/"
         ],
         "exclude": [
             "node_modules/",
@@ -71,7 +73,8 @@
     },
     "fmt": {
         "include": [
-            "src/"
+            "src/",
+            "scripts/"
         ],
         "exclude": [
             "node_modules/",
