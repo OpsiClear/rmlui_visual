@@ -26,6 +26,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/Input.h>
+#include <RmlUi/Core/Plugin.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #define GLFW_INCLUDE_NONE
@@ -4473,6 +4474,734 @@ void check_strip_drafts(Studio& studio, GLFWwindow* window) {
     expect_settles(studio, "Strip drafts: the studio did not idle after the step");
 }
 
+// Where a world point projects in a view's texture, in texels from its top-left corner, unrounded.
+std::array<double, 2> projected(ViewportView& view, const Vec3& point) {
+    const double width = view.texture_width(), height = view.texture_height();
+    const auto m = view.camera().view_projection(width / height);
+    double clip[4];
+    for (int row = 0; row < 4; ++row)
+        clip[row] = m[row] * point.x + m[4 + row] * point.y + m[8 + row] * point.z + m[12 + row];
+    return {(clip[0] / clip[3] + 1) / 2 * width, (1 - clip[1] / clip[3]) / 2 * height};
+}
+
+// The content's pointer as GlfwInput routes the window's pointer over the content: a press clears the workbench's
+// focus, and the modifiers go with every move and button.
+void content_press(Studio& studio, const Position& at, int modifiers = 0) {
+    studio.content->ProcessMouseMove(at[0], at[1], modifiers);
+    studio.workbench.clear_focus();
+    studio.content->ProcessMouseButtonDown(0, modifiers);
+}
+void content_move(Studio& studio, const Position& at, int modifiers = 0) {
+    studio.content->ProcessMouseMove(at[0], at[1], modifiers);
+}
+void content_release(Studio& studio, int modifiers = 0) { studio.content->ProcessMouseButtonUp(0, modifiers); }
+
+// What the modules' ticks change comes after the frame placed the Properties pane and the workbench parts that read
+// context keys: the input the timeline applies in its tick (a key on its rows, a ruler click, a drag), playback, and
+// the keys a tick publishes, such as the scene's selection count. Those parts follow in the next frame, as after an
+// Outliner click, and the studio then idles.
+void expect_pane_follows(Studio& studio, const char* failure) {
+    if (studio.frame_needed()) draw(studio);
+    expect_idle(studio, failure);
+}
+
+// The objects of a type, in document order.
+std::vector<std::string> objects_of(const Document& document, std::string_view type) {
+    std::vector<std::string> found;
+    for (const auto& id : document.objects())
+        if (document.type(id) == type) found.push_back(id);
+    return found;
+}
+
+// The sequence times of the keys of cube-1's channel for a component, in frames of 24 fps, sorted.
+std::vector<double> key_frames(const Document& document, std::string_view component) {
+    std::vector<double> frames;
+    for (const auto& channel : objects_of(document, channel_type)) {
+        const auto* named = document.get(channel, component_property);
+        if (!named || std::get<std::string>(*named) != component) continue;
+        const auto clip = document.parent(channel);
+        const auto* start = document.get(clip, start_property);
+        const auto* offset = document.get(clip, offset_property);
+        for (const auto& key : document.children(channel)) {
+            const auto* time = document.get(key, time_property);
+            if (!time || !start) continue;
+            const auto at = std::get<Time>(*time) + std::get<Time>(*start) -
+                (offset ? std::get<Time>(*offset) : Time{});
+            frames.push_back(frame_at(at, {24, 1}));
+        }
+    }
+    std::sort(frames.begin(), frames.end());
+    return frames;
+}
+
+// The timeline's published item controls, as "<item>\t<name>" in the order the frame published them.
+std::vector<std::string> timeline_items(const AccessibilityFrame& frame) {
+    const std::string prefix = std::string("host/canvas/") + timeline_canvas_id + "/item/";
+    std::vector<std::string> items;
+    for (const auto& control : frame.controls)
+        if (control.id.compare(0, prefix.size(), prefix) == 0)
+            items.push_back(control.id.substr(prefix.size()) + "\t" + control.name);
+    return items;
+}
+
+// Timeline. The spec's done-when, on an empty document with cube-1 added and selected, through the window's keys, the
+// content's pointer and the timeline's canvases, with the clock the check lends: I at frame 1 keys x = 0 and makes
+// Sequence 1; at frame 49, reached with Right on the focused rows, a Ctrl+drag to x = 4 keys through the commit
+// operator; a Ctrl+drag during playback records each frame it moves at from the curve it began with, and Escape takes
+// one back; play draws every frame and pause idles on a stable frame; ruler clicks seek to frames 1, 25 and 49, where
+// the cube's tint lies where the cube stored at x = 0, 2 and 4 draws it; loop wraps and Loop off stops; playback moves
+// the cube with the panel collapsed; a key drag and a clip drag are one step each; the rows publish every clip and
+// diamond and take their requests; Delete takes cube-1's channels in its step; and every edit undoes to the empty
+// document and redoes, byte for byte. Each change shows in the first frame drawn after it, and the studio then idles,
+// except while it plays. Expected poses come from the view the drag began with, never from numbers written here.
+void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
+    auto& actions = studio.actions;
+    auto& timeline = studio.timeline;
+    auto& workbench = studio.workbench;
+    const auto& document = studio.document;
+    const auto& undo = studio.undo;
+    const auto& evaluated = studio.evaluated;
+    const auto& transport = timeline.transport();
+    constexpr double frame_seconds = 1.0 / 24;
+    constexpr int ctrl = Rml::Input::KM_CTRL;
+    const auto playhead_at = [&](std::int64_t number) {
+        return transport.playhead() == frame_at_24(number) && evaluated.time() == frame_at_24(number);
+    };
+    const auto shown_pose = [&](std::string_view object) {
+        const auto* value = evaluated.get(object, object_transform_property);
+        check(value && std::holds_alternative<Transform>(*value), "Timeline: cube-1 shows no transform");
+        return std::get<Transform>(*value);
+    };
+
+    // An empty document, paused on frame 1, and the document at each edit the scenario keeps, for the undo and redo
+    // at the end.
+    studio.document.replace(Document());
+    studio.selection.clear();
+    studio.alert.clear();
+    studio.layout.set_collapsed(ViewArea::Panel, false);
+    check(!undo.can_undo() && !undo.can_redo() && timeline.sequence().empty() && !transport.playing() &&
+        transport.loop() && playhead_at(1), "Timeline: the empty document does not rest paused on frame 1");
+    std::vector<std::string> points{write_project(document)};
+    const auto keep = [&] { points.push_back(write_project(document)); };
+    check(actions.invoke(add_object_operator) && document.objects() == std::vector<std::string>{"cube-1"},
+        "Timeline: Add Cube did not add cube-1");
+    keep();
+    studio.selection.select("cube-1");
+
+    // The camera looks along -z from in front, so its right axis is x and a horizontal Ctrl+drag moves x alone, and it
+    // backs off, so x = 4 stays in view. The cube stored at x = 0, 2 and 4 gives the tint centroids that the animated cube must match.
+    auto* view = studio.viewport.view();
+    check(view && view->element(), "Timeline: the viewport has no view");
+    const auto camera = view->camera();
+    view->camera().yaw_degrees = 0;
+    view->camera().zoom(-6);
+    draw(studio);
+    std::map<int, std::array<double, 2>> stored_at;
+    for (const int x : {0, 2, 4}) {
+        if (x != 0)
+            check(bool(studio.operators.run(set_transform_operator, {{"object", std::string("cube-1")},
+                {"transform", Transform{{double(x), 0, 0}}}})), "Timeline: cube-1 did not move for a reference");
+        draw(studio);
+        const auto centroid = tint_centroid(studio, *view);
+        check(centroid && inside(*view, project(*view, {double(x), 0, 0})),
+            "Timeline: the selected cube-1 is not drawn in the view");
+        stored_at[x] = *centroid;
+        if (x != 0) check(actions.invoke("edit.undo"), "Timeline: the reference move was not undone");
+    }
+    draw(studio);
+    expect_idle(studio, "Timeline: the studio did not idle before the first key");
+    check(write_project(document) == points.back(), "Timeline: the references changed the document");
+    const auto shows_at = [&](int x) {
+        const auto centroid = tint_centroid(studio, *view);
+        const auto& expected = stored_at.at(x);
+        return centroid && std::abs((*centroid)[0] - expected[0]) <= 1 && std::abs((*centroid)[1] - expected[1]) <= 1;
+    };
+
+    // 1. I at frame 1 keys every component of cube-1's transform in one undo step, which makes Sequence 1 (24 fps,
+    // frames 1 to 250) with one track, one clip and nine channels, each holding one Bezier key. The frame after it
+    // shows the clip in the rows and the cube and the sequence in the Outliner, and the studio idles.
+    studio.workbench.clear_focus();
+    press_key(window, GLFW_KEY_I);
+    const auto sequence = timeline.sequence();
+    const auto rate_part = [&](const char* property) {
+        const auto* value = document.get(sequence, property);
+        return value && std::holds_alternative<std::int64_t>(*value) ? std::get<std::int64_t>(*value) : 0;
+    };
+    const auto time_of = [&](std::string_view object, const char* property) {
+        const auto* value = document.get(object, property);
+        return value && std::holds_alternative<Time>(*value) ? std::get<Time>(*value) : Time{-1};
+    };
+    const auto tracks = objects_of(document, track_type), clips = objects_of(document, clip_type);
+    const auto channels = objects_of(document, channel_type), keys = objects_of(document, key_type);
+    check(undo.undo_label() == "Key Property" && !sequence.empty() && document.type(sequence) == sequence_type &&
+        name_of(studio, sequence) == "Sequence 1" && rate_part(frame_rate_numerator_property) == 24 &&
+        rate_part(frame_rate_denominator_property) == 1 && time_of(sequence, start_property) == frame_at_24(1) &&
+        time_of(sequence, duration_property) == frame_at_24(250),
+        "Timeline: I at frame 1 did not make Sequence 1 at 24 fps over frames 1 to 250");
+    check(tracks.size() == 1 && clips.size() == 1 && channels.size() == 9 && keys.size() == 9 &&
+        std::all_of(channels.begin(), channels.end(), [&](const std::string& channel) {
+            const auto* target = document.get(channel, target_property);
+            return target && std::get<Ref>(*target) == Ref{"cube-1"} && document.children(channel).size() == 1;
+        }) && std::all_of(keys.begin(), keys.end(), [&](const std::string& key) {
+            const auto* interpolation = document.get(key, interpolation_property);
+            return interpolation && std::get<std::string>(*interpolation) == "bezier";
+        }), "Timeline: I at frame 1 did not make one track, one clip and nine channels of one Bezier key each");
+    check(shown_component(studio, "translation.x") == 0 && key_frames(document, "translation.x") ==
+        std::vector<double>{1}, "Timeline: I at frame 1 did not key x = 0 there");
+    check(actions.invoke("edit.undo") && write_project(document) == points.back() && timeline.sequence().empty() &&
+        actions.invoke("edit.redo") && timeline.sequence() == sequence, "Timeline: the first key was not one step");
+    keep();
+    const auto clip = clips.front(), track = tracks.front();
+    draw(studio);
+    auto* rows = timeline.canvas();
+    check(rows && rows->item_bounds("clip/" + clip) && outliner_labels().size() == 2 &&
+        outliner_bounds(studio, "cube-1").height > 0 && outliner_bounds(studio, sequence.c_str()).height > 0,
+        "Timeline: the frame after the first key does not show its clip and the Outliner's cube and sequence");
+    expect_idle(studio, "Timeline: the frame after the first key left another frame to draw");
+
+    // 2. A click on empty space focuses the rows, where Right steps one frame, each shown in the frame after it, 48
+    // times. At frame 49 a Ctrl+drag of cube-1 to x = 4, through the content's pointer, keys x there through the
+    // commit operator in one undo step: the pointer moves by the pixels between x = 0 and x = 4, so x lands within
+    // half a pixel's width of 4, and y and z stay.
+    const double ratio = studio.frame.scale * studio.frame.framebuffer_scale;
+    const auto size_of = [&](Canvas& canvas) {
+        const auto size = canvas.element()->GetBox().GetSize(Rml::BoxArea::Content);
+        return CanvasPoint{size.x / ratio, size.y / ratio};
+    };
+    const auto empty_point = [&] {
+        auto& canvas = *timeline.canvas();
+        check(size_of(canvas).y > timeline_track_height + 2 * timeline_row_height + 8,
+            "Timeline: the rows canvas has no room below the rows");
+        return CanvasPoint{size_of(canvas).x / 2 + 0.5, size_of(canvas).y - 3};
+    };
+    canvas_click(studio, *rows, empty_point());
+    draw(studio);
+    check(focused(studio, rows->element()) && studio.keys.get(timeline_focus_key) == ContextValue{true},
+        "Timeline: a click on empty space did not focus the rows");
+    expect_pane_follows(studio, "Timeline: the studio did not idle with the rows focused");
+    for (std::int64_t number = 2; number <= 49; ++number) {
+        const auto before = rows->item_bounds("playhead");
+        press_key(window, GLFW_KEY_RIGHT);
+        draw(studio);
+        const auto after = rows->item_bounds("playhead");
+        check(playhead_at(number) && before && after && after->x > before->x,
+            "Timeline: Right on the focused rows did not step one frame in the frame after it");
+        expect_pane_follows(studio, "Timeline: a frame step left frames to draw");
+    }
+    const auto origin = projected(*view, {}), four = projected(*view, {4, 0, 0});
+    check(std::abs(four[1] - origin[1]) < 0.01 && four[0] > origin[0] + 40,
+        "Timeline: x = 0 and x = 4 do not lie on one row of the view, far enough apart");
+    const double world_per_pixel = 4 / (four[0] - origin[0]);
+    const int distance = static_cast<int>(std::lround(four[0] - origin[0]));
+    const auto press_at = composited(*view, project(*view, {}));
+    const auto unmoved = shown_pose("cube-1");
+    content_press(studio, press_at, ctrl);
+    content_move(studio, {press_at[0] + distance * 2 / 3, press_at[1]}, ctrl);
+    draw(studio);
+    content_move(studio, {press_at[0] + distance, press_at[1]}, ctrl);
+    draw(studio);
+    content_release(studio, ctrl);
+    draw(studio);
+    expect_idle(studio, "Timeline: the studio did not idle after the Ctrl+drag");
+    auto pose = shown_pose("cube-1");
+    check(undo.undo_label() == "Set Transform at Time" && std::abs(pose.translation.x - 4) <= world_per_pixel / 2 &&
+        pose.translation.y == unmoved.translation.y && pose.translation.z == unmoved.translation.z &&
+        evaluated.state("cube-1", object_transform_property, "translation.x") == PropertyState::Keyed &&
+        evaluated.state("cube-1", object_transform_property, "translation.y") != PropertyState::Keyed &&
+        key_frames(document, "translation.x") == std::vector<double>{1, 49} && shows_at(4),
+        "Timeline: a Ctrl+drag at frame 49 did not key x = 4 there alone through the commit operator");
+    check(actions.invoke("edit.undo") && write_project(document) == points.back() && actions.invoke("edit.redo"),
+        "Timeline: the Ctrl+drag at frame 49 was not one step");
+    keep();
+    const double x_at_49 = pose.translation.x;
+    draw(studio);
+    expect_idle(studio, "Timeline: the studio did not idle after the redo of the Ctrl+drag");
+
+    // 2b. A Ctrl+drag while playing records. It begins at frame 13 and moves there, then the clock passes two frames
+    // under a still pointer and the pointer moves again: frames 13 and 15 are keyed, each with the pose the animation
+    // showed there when the drag began plus the drag's offset, which puts the cube where the pointer is, and with the
+    // untouched components as the animation showed them. Playback goes on through it all, the drag is one undo step
+    // and the studio idles after a pause.
+    check(actions.invoke(first_frame_action) && playhead_at(1), "Timeline: First Frame did not go to frame 1");
+    draw(studio);
+    expect_idle(studio, "Timeline: the studio did not idle on frame 1");
+    check(actions.invoke(play_pause_action) && transport.playing(), "Timeline: Play/Pause did not play");
+    draw(studio);
+    for (std::int64_t number = 2; number <= 13; ++number) {
+        seconds += frame_seconds;
+        draw(studio);
+        check(playhead_at(number) && transport.playing(), "Timeline: playback did not reach frame 13");
+    }
+    const Document began(document);
+    const auto base = evaluated.bound_to(began);
+    const auto base_pose = [&](std::int64_t number) {
+        base->set_time(frame_at_24(number));
+        const auto* value = base->get("cube-1", object_transform_property);
+        check(value && std::holds_alternative<Transform>(*value), "Timeline: the drag's base shows no transform");
+        return std::get<Transform>(*value);
+    };
+    // Where the pointer put the cube: the pose's projection lies a number of pixels right of the base pose's, on the
+    // same row, and every other component is the base's.
+    const auto recorded = [&](std::int64_t number, double pixels) {
+        const auto at = base_pose(number);
+        const auto& moved = shown_pose("cube-1");
+        const auto from = projected(*view, at.translation), to = projected(*view, moved.translation);
+        auto rest = moved;
+        rest.translation.x = at.translation.x;
+        return playhead_at(number) && std::abs(to[0] - from[0] - pixels) < 0.05 && std::abs(to[1] - from[1]) < 0.05 &&
+            rest == at;
+    };
+    const auto before_recording = write_project(document);
+    const auto recording_state = undo.state();
+    const auto start_at = composited(*view, project(*view, base_pose(13).translation));
+    content_press(studio, start_at, ctrl);
+    content_move(studio, {start_at[0] + 40, start_at[1]}, ctrl);
+    check(recorded(13, 40) && undo.undo_label() == "Set Transform at Time",
+        "Timeline: the first move of a Ctrl+drag at frame 13 while playing did not key the pointer's place there");
+    draw(studio);
+    check(transport.playing(), "Timeline: the Ctrl+drag stopped playback");
+    seconds += 2 * frame_seconds;
+    draw(studio);
+    check(playhead_at(15) && transport.playing() && recorded(15, 40),
+        "Timeline: a still pointer did not key the frame that playback showed");
+    content_move(studio, {start_at[0] + 60, start_at[1]}, ctrl);
+    check(recorded(15, 60), "Timeline: the second move at frame 15 did not key the pointer's place there");
+    draw(studio);
+    content_release(studio, ctrl);
+    draw(studio);
+    seconds += frame_seconds;
+    draw(studio);
+    const auto recorded_text = write_project(document);
+    check(playhead_at(16) && transport.playing() && key_frames(document, "translation.x") ==
+        std::vector<double>{1, 13, 15, 49}, "Timeline: the recording drag did not key frames 13 and 15 alone, or "
+        "playback did not go on after it");
+    check(actions.invoke(play_pause_action) && !transport.playing(), "Timeline: Play/Pause did not pause");
+    draw(studio);
+    expect_idle(studio, "Timeline: the studio did not idle after a pause");
+    go_to_frame(studio, 13);
+    draw(studio);
+    check(recorded(13, 40), "Timeline: frame 13 does not show the recorded pose after the drag");
+    check(actions.invoke("edit.undo") && undo.state() == recording_state && write_project(document) ==
+        before_recording && actions.invoke("edit.redo") && write_project(document) == recorded_text &&
+        actions.invoke("edit.undo"), "Timeline: the recording drag was not one undo step");
+    draw(studio);
+    expect_idle(studio, "Timeline: the studio did not idle after the recording drag's undo");
+
+    // Opening the palette and the Properties pane while playing asks for the commit operator, which leaves playback
+    // running.
+    check(actions.invoke(play_pause_action) && transport.playing(), "Timeline: Play/Pause did not play again");
+    draw(studio);
+    auto playing_frame = frame_at(transport.playhead(), {24, 1});
+    const auto plays_on = [&](const char* failure) {
+        seconds += frame_seconds;
+        draw(studio);
+        const auto now = frame_at(transport.playhead(), {24, 1});
+        check(transport.playing() && now == playing_frame + 1, failure);
+        playing_frame = now;
+    };
+    check(studio.shortcut(GLFW_KEY_P, GLFW_PRESS, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT) && workbench.quick_pick_open(),
+        "Timeline: Ctrl+Shift+P did not open the palette while playing");
+    plays_on("Timeline: the palette opened while playing stopped playback");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    plays_on("Timeline: closing the palette stopped playback");
+    studio.layout.set_collapsed(ViewArea::SecondarySideBar, true);
+    plays_on("Timeline: hiding Properties stopped playback");
+    studio.layout.set_collapsed(ViewArea::SecondarySideBar, false);
+    plays_on("Timeline: showing Properties stopped playback");
+    plays_on("Timeline: Properties shown while playing stopped playback");
+    auto* shown_x = field(studio, "inspector-location-x");
+    check(shown_x && shown_x->IsVisible(true), "Timeline: Properties shown while playing shows no Location X");
+
+    // Escape during a Ctrl+drag while playing takes back everything the drag recorded and leaves no undo or redo step.
+    // The drag's first commit dropped the redo step of the recording drag's undo, as any edit does.
+    const auto cancel_text = write_project(document);
+    const auto cancel_state = undo.state();
+    const auto cancel_at = composited(*view, project(*view, shown_pose("cube-1").translation));
+    content_press(studio, cancel_at, ctrl);
+    content_move(studio, {cancel_at[0] + 40, cancel_at[1]}, ctrl);
+    plays_on("Timeline: the Ctrl+drag to cancel stopped playback");
+    check(write_project(document) != cancel_text, "Timeline: the Ctrl+drag to cancel recorded nothing");
+    press_key(window, GLFW_KEY_ESCAPE, GLFW_MOD_CONTROL);
+    check(write_project(document) == cancel_text && undo.state() == cancel_state && !undo.can_redo(),
+        "Timeline: Escape during a Ctrl+drag did not take back what it recorded without a trace");
+    plays_on("Timeline: Escape during a Ctrl+drag stopped playback");
+    content_move(studio, {cancel_at[0] + 60, cancel_at[1]}, ctrl);
+    content_release(studio, ctrl);
+    plays_on("Timeline: the release after Escape stopped playback");
+    check(write_project(document) == cancel_text && undo.state() == cancel_state,
+        "Timeline: the moves after Escape changed the document");
+    check(actions.invoke(play_pause_action) && !transport.playing(), "Timeline: Play/Pause did not pause again");
+    draw(studio);
+    expect_idle(studio, "Timeline: the studio did not idle after the cancelled drag");
+    check(visible_field(studio, "inspector-location-x", draft_of(studio, "cube-1", "inspector-location-x")),
+        "Timeline: Properties does not show cube-1's Location X at the frame playback paused on");
+
+    // 3. Play from frame 1 on the lent clock: each of 24 frames asks for itself, shows the playhead one frame
+    // further and renders the viewport once, and a frame drawn before the clock reaches the next frame still asks for
+    // one. Pause idles on a frame that a fresh draw repeats.
+    check(actions.invoke(first_frame_action), "Timeline: First Frame did not run");
+    draw(studio);
+    expect_idle(studio, "Timeline: the studio did not idle on frame 1 before playing");
+    check(actions.invoke(play_pause_action) && transport.playing(), "Timeline: Play/Pause did not play from frame 1");
+    draw(studio);
+    check(studio.frame_needed(), "Timeline: playback did not ask for a frame");
+    auto renders = studio.viewport.renderer()->render_count();
+    const double played = seconds;
+    for (std::int64_t number = 2; number <= 25; ++number) {
+        seconds = played + double(number - 1) * frame_seconds;
+        check(studio.frame_needed(), "Timeline: playback did not ask for a frame");
+        draw(studio);
+        check(playhead_at(number) && studio.viewport.renderer()->render_count() == renders + 1,
+            "Timeline: a played frame did not show the playhead one frame further, or did not render the viewport once");
+        renders = studio.viewport.renderer()->render_count();
+        seconds = played + (double(number - 1) + 0.5) * frame_seconds;
+        draw(studio);
+        check(studio.frame_needed() && playhead_at(number) && studio.viewport.renderer()->render_count() == renders,
+            "Timeline: playback did not ask for a frame");
+    }
+    check(actions.invoke(play_pause_action) && !transport.playing() && playhead_at(25),
+        "Timeline: Play/Pause did not pause on frame 25");
+    draw(studio);
+    expect_idle(studio, "Timeline: the paused studio did not idle on a stable frame");
+    seconds += frame_seconds;
+    check(idles(studio) && playhead_at(25), "Timeline: the clock moved a paused timeline");
+
+    // 4. A click on the ruler seeks to the frame under it, shown in the frame after it with the cube where the stored
+    // cube at x = 0, 2 and 4 is drawn, and the studio then idles.
+    auto& ruler = *timeline.ruler();
+    for (const auto& [number, x] : {std::pair<std::int64_t, int>{1, 0}, {25, 2}, {49, 4}}) {
+        canvas_click(studio, ruler, {(double(number) - ruler.view().origin.x) * ruler.view().scale_x,
+            timeline_ruler_height / 2});
+        draw(studio);
+        check(playhead_at(number) && shows_at(x), number == 1 ? "Timeline: a ruler click at frame 1 does not show "
+            "the cube at x = 0" : number == 25 ? "Timeline: a ruler click at frame 25 does not show the cube at x = 2" :
+            "Timeline: a ruler click at frame 49 does not show the cube at x = 4");
+        expect_pane_follows(studio, "Timeline: a seek left frames to draw");
+    }
+    check(shown_component(studio, "translation.x") == x_at_49, "Timeline: frame 49 does not show the key's x");
+
+    // 5. Loop: one more frame of clock after frame 250 shows frame 1, still playing. With Loop off, playback stops on
+    // frame 250 and the studio idles.
+    check(actions.invoke(last_frame_action) && playhead_at(250), "Timeline: Last Frame did not go to frame 250");
+    draw(studio);
+    check(actions.invoke(play_pause_action) && transport.playing(), "Timeline: Play/Pause did not play from 250");
+    draw(studio);
+    seconds += frame_seconds;
+    draw(studio);
+    check(playhead_at(1) && transport.playing() && shows_at(0),
+        "Timeline: one frame after frame 250 did not loop to frame 1");
+    check(actions.invoke(play_pause_action) && actions.invoke(loop_action) && !transport.loop(),
+        "Timeline: Loop Playback did not turn the loop off");
+    check(actions.invoke(last_frame_action) && actions.invoke(previous_frame_action) &&
+        actions.invoke(previous_frame_action) && playhead_at(248), "Timeline: the frame steps did not reach 248");
+    draw(studio);
+    check(actions.invoke(play_pause_action) && transport.playing(), "Timeline: Play/Pause did not play from 248");
+    draw(studio);
+    for (std::int64_t number = 249; number <= 250; ++number) {
+        seconds += frame_seconds;
+        draw(studio);
+        check(playhead_at(number), "Timeline: playback without a loop did not reach frame 250");
+    }
+    seconds += frame_seconds;
+    draw(studio);
+    check(playhead_at(250) && !transport.playing(), "Timeline: playback without a loop did not stop on frame 250");
+    expect_pane_follows(studio, "Timeline: the studio did not idle after playback stopped on frame 250");
+    check(actions.invoke(loop_action) && transport.loop(), "Timeline: Loop Playback did not turn the loop on again");
+    draw(studio);
+    expect_idle(studio, "Timeline: the studio did not idle with the loop on again");
+
+    // 6. With the panel collapsed, the timeline shows nothing and playback still moves the cube: each played frame
+    // renders the viewport, which is larger now, and from frame 1 to 25 the cube's tint moves as far as its evaluated
+    // position projects.
+    studio.layout.set_collapsed(ViewArea::Panel, true);
+    check(actions.invoke(first_frame_action), "Timeline: First Frame did not run with the panel collapsed");
+    draw(studio);
+    check(!timeline.canvas() || !timeline.canvas()->element()->IsVisible(true),
+        "Timeline: the collapsed panel shows the timeline");
+    expect_idle(studio, "Timeline: the studio did not idle with the panel collapsed");
+    const auto tint_at_1 = tint_centroid(studio, *view);
+    const auto projected_at_1 = projected(*view, shown_pose("cube-1").translation);
+    check(actions.invoke(play_pause_action) && transport.playing(),
+        "Timeline: Play/Pause did not play with the panel collapsed");
+    draw(studio);
+    renders = studio.viewport.renderer()->render_count();
+    for (std::int64_t number = 2; number <= 25; ++number) {
+        seconds += frame_seconds;
+        draw(studio);
+        check(playhead_at(number) && studio.frame_needed() &&
+            studio.viewport.renderer()->render_count() == renders + 1,
+            "Timeline: playback with the panel collapsed did not render each frame");
+        renders = studio.viewport.renderer()->render_count();
+    }
+    const auto tint_at_25 = tint_centroid(studio, *view);
+    const auto projected_at_25 = projected(*view, shown_pose("cube-1").translation);
+    check(tint_at_1 && tint_at_25 && (*tint_at_25)[0] > (*tint_at_1)[0] + 10 &&
+        std::abs((*tint_at_25)[0] - (*tint_at_1)[0] - (projected_at_25[0] - projected_at_1[0])) <= 1 &&
+        std::abs((*tint_at_25)[1] - (*tint_at_1)[1] - (projected_at_25[1] - projected_at_1[1])) <= 1,
+        "Timeline: playback with the panel collapsed did not move the cube as far as its pose projects");
+    check(actions.invoke(play_pause_action), "Timeline: Play/Pause did not pause with the panel collapsed");
+    draw(studio);
+    expect_idle(studio, "Timeline: the studio did not idle after playback with the panel collapsed");
+    studio.layout.set_collapsed(ViewArea::Panel, false);
+    draw(studio);
+    rows = timeline.canvas();
+    check(rows && rows->element()->IsVisible(true), "Timeline: the panel did not show the timeline again");
+    expect_idle(studio, "Timeline: the studio did not idle with the panel back");
+
+    // 7. A key drag from frame 49 to 61 and a clip drag by 12 frames on the rows, through the content's pointer: each
+    // previews while it moves, changes the document once on release, in one undo step, shown in the frame after it.
+    const auto x_row = [&](double frame) { return (frame - rows->view().origin.x) * rows->view().scale_x; };
+    const auto rows_drag = [&](CanvasPoint from, double frames) {
+        const auto item = rows->hit(from);
+        check(item.has_value(), "Timeline: a drag starts on no item");
+        content_press(studio, canvas_pixel(studio, *rows, from));
+        for (int step = 1; step <= 3; ++step) {
+            content_move(studio, canvas_pixel(studio, *rows, {from.x + x_row(frames * step / 3) - x_row(0), from.y}));
+            draw(studio);
+            check(rows->item_bounds("drag/" + *item) && !rows->item_bounds(*item) &&
+                write_project(document) == points.back(),
+                "Timeline: a drag on the rows did not preview its item without changing the document");
+        }
+        content_release(studio);
+        draw(studio);
+    };
+    const auto diamond = "keys/property/" + track + "/cube-1/transform/" + std::to_string(frame_at_24(49).flicks);
+    const auto diamond_bounds = rows->item_bounds(diamond);
+    check(diamond_bounds.has_value(), "Timeline: the transform's row shows no diamond at frame 49");
+    rows_drag({diamond_bounds->x + diamond_bounds->width / 2, diamond_bounds->y + diamond_bounds->height / 2}, 12);
+    check(undo.undo_label() == "Move Keys" && key_frames(document, "translation.x") == std::vector<double>{1, 61} &&
+        rows->item_bounds("keys/property/" + track + "/cube-1/transform/" + std::to_string(frame_at_24(61).flicks)) &&
+        !rows->item_bounds(diamond), "Timeline: a key drag from frame 49 to 61 did not move the key and show it there");
+    expect_pane_follows(studio, "Timeline: the studio did not idle after the key drag");
+    check(actions.invoke("edit.undo") && write_project(document) == points.back() && actions.invoke("edit.redo"),
+        "Timeline: the key drag was not one undo step");
+    keep();
+    draw(studio);
+    expect_idle(studio, "Timeline: the studio did not idle after the key drag's redo");
+    const auto clip_start = time_of(clip, start_property);
+    const auto clip_bounds = rows->item_bounds("clip/" + clip);
+    check(clip_bounds.has_value(), "Timeline: the rows show no clip");
+    const double clip_left = std::max<double>(clip_bounds->x, 0), clip_right = std::min<double>(clip_bounds->x +
+        clip_bounds->width, size_of(*rows).x);
+    rows_drag({(clip_left + clip_right) / 2, clip_bounds->y + clip_bounds->height / 2}, 12);
+    check(undo.undo_label() == "Move Clips" && time_of(clip, start_property) == clip_start + frame_at_24(12) -
+        frame_at_24(0) && key_frames(document, "translation.x") == std::vector<double>{13, 73},
+        "Timeline: a clip drag by 12 frames did not move the clip with its keys");
+    expect_pane_follows(studio, "Timeline: the studio did not idle after the clip drag");
+    check(actions.invoke("edit.undo") && write_project(document) == points.back() && actions.invoke("edit.redo"),
+        "Timeline: the clip drag was not one undo step");
+    keep();
+    draw(studio);
+    expect_idle(studio, "Timeline: the studio did not idle after the clip drag's redo");
+
+    // The rows publish the clip and every diamond under their accessible names, and the studio routes their requests
+    // to the timeline: Select selects a diamond's keys, and Focus moves item focus to the clip.
+    const auto published = timeline_items(studio.accessibility);
+    const auto listed = [&](const std::string& item, const std::string& name) {
+        return std::find(published.begin(), published.end(), item + "\t" + name) != published.end();
+    };
+    const auto key_item = "keys/property/" + track + "/cube-1/transform/" + std::to_string(frame_at_24(73).flicks);
+    check(listed("clip/" + clip, name_of(studio, clip)) && listed(key_item, "Key at frame 73"),
+        "Timeline: the rows do not publish the clip and the diamond at frame 73 under their names");
+    const std::string item_prefix = std::string("host/canvas/") + timeline_canvas_id + "/item/";
+    check(studio.route_accessibility({AccessibleAction::Select, item_prefix + key_item, ""}),
+        "Timeline: the studio did not route Select on a diamond to the timeline");
+    draw(studio);
+    const auto selected = timeline.selection().objects();
+    check(!selected.empty() && std::all_of(selected.begin(), selected.end(), [&](const std::string& id) {
+            return document.type(id) == key_type;
+        }) && rows->focused_item() == key_item, "Timeline: Select on a diamond did not select its keys");
+    check(studio.route_accessibility({AccessibleAction::Focus, item_prefix + "clip/" + clip, ""}),
+        "Timeline: the studio did not route Focus on the clip to the timeline");
+    draw(studio);
+    check(rows->focused_item() == "clip/" + clip && studio.accessibility.focused == item_prefix + "clip/" + clip,
+        "Timeline: Focus on the clip did not move item focus to it");
+    timeline.selection().clear();
+    draw(studio);
+    expect_settles(studio, "Timeline: the studio did not idle after the requests");
+
+    // 10. Delete cube-1 takes its channels and keys in the same undo step, and undo brings them back with the frame
+    // at 49 as it was.
+    go_to_frame(studio, 49);
+    draw(studio);
+    const auto before_delete = shown_pixels(studio, *view);
+    check(actions.invoke(delete_object_operator) && !document.contains("cube-1") &&
+        objects_of(document, channel_type).empty() && objects_of(document, key_type).empty() &&
+        document.contains(clip) && undo.undo_label() == "Delete Object",
+        "Timeline: Delete did not take cube-1 with its channels and keys in one step");
+    const auto deleted_text = write_project(document);
+    draw(studio);
+    expect_pane_follows(studio, "Timeline: the studio did not idle after the delete");
+    check(actions.invoke("edit.undo") && write_project(document) == points.back(),
+        "Timeline: undo did not bring cube-1 and its channels back");
+    studio.selection.select("cube-1");
+    draw(studio);
+    check(shown_pixels(studio, *view) == before_delete, "Timeline: undo did not bring frame 49's pixels back");
+    expect_pane_follows(studio, "Timeline: the studio did not idle after the delete's undo");
+
+    // 11. Undo walks back through every kept edit to the empty document, and redo forward again, each document byte
+    // for byte as it was, each shown in the frame after it; the delete is redone last and undone. The undo that takes
+    // cube-1 away drops it from the selection, whose count the scene's tick publishes.
+    for (auto at = points.size() - 1; at > 0; --at) {
+        const auto selected = studio.selection.revision();
+        check(actions.invoke("edit.undo") && write_project(document) == points[at - 1],
+            "Timeline: undo did not return to the document before an edit");
+        draw(studio);
+        if (studio.selection.revision() != selected) expect_pane_follows(studio, "Timeline: an undo left frames to draw");
+        else expect_idle(studio, "Timeline: an undo left another frame to draw");
+    }
+    check(!undo.can_undo() && document.objects().empty() && timeline.sequence().empty(),
+        "Timeline: undo did not reach the empty document");
+    for (std::size_t at = 1; at < points.size(); ++at) {
+        check(actions.invoke("edit.redo") && write_project(document) == points[at],
+            "Timeline: redo did not return to the document after an edit");
+        draw(studio);
+        expect_idle(studio, "Timeline: a redo left another frame to draw");
+    }
+    check(timeline.sequence() == sequence && actions.invoke("edit.redo") && write_project(document) == deleted_text &&
+        !undo.can_redo() && actions.invoke("edit.undo") && write_project(document) == points.back(),
+        "Timeline: redo did not reach the delete, or its undo the last edit");
+    studio.selection.select("cube-1");
+    view->camera() = camera;
+    draw(studio);
+    expect_pane_follows(studio, "Timeline: the studio did not idle after the step");
+}
+
+// Timeline files. The scenario's document saves, through Ctrl+S's question, as format 2 with the sequence, its
+// references and its times, and Ctrl+O's question opens it again while the timeline plays: the same bytes, the same
+// poses at the same frames, the same clips and keys in the rows and the same pixels at frame 25, with the timeline on
+// the first sequence at its start, paused. The title's unsaved mark follows each step. New while the timeline plays,
+// holds a selection and drags a clip leaves no sequence, "No sequence yet.", a paused timeline, an empty timeline
+// selection, no undo step and an idle studio.
+void check_timeline_files(Studio& studio, GLFWwindow* window, double& seconds) {
+    auto& actions = studio.actions;
+    auto& timeline = studio.timeline;
+    const auto& document = studio.document;
+    const auto& undo = studio.undo;
+    const auto& evaluated = studio.evaluated;
+    const auto& transport = timeline.transport();
+    constexpr int ctrl = GLFW_MOD_CONTROL;
+    TemporaryDirectory directory(studio);
+    const WorkingDirectory working(directory.path);
+    const auto sequence = timeline.sequence();
+    auto* view = studio.viewport.view();
+    check(!sequence.empty() && view && studio.path.empty() && undo.modified() &&
+        shows_title(studio, window, std::string(unsaved_marker) + "Untitled"),
+        "Timeline files: the scenario's document is not an unsaved, untitled one with a sequence");
+
+    // What the document shows: poses at frames across the keys and the clip's ends, the rows' published items and
+    // the viewport's pixels at frame 25.
+    const auto poses = [&] {
+        std::vector<Transform> found;
+        for (const std::int64_t number : {1, 13, 25, 49, 61, 73, 100, 250}) {
+            go_to_frame(studio, number);
+            const auto* value = evaluated.get("cube-1", object_transform_property);
+            check(value && std::holds_alternative<Transform>(*value), "Timeline files: cube-1 shows no transform");
+            found.push_back(std::get<Transform>(*value));
+        }
+        return found;
+    };
+    const auto picture = [&] {
+        studio.selection.select("cube-1");
+        go_to_frame(studio, 25);
+        draw(studio);
+        expect_pane_follows(studio, "Timeline files: the studio did not idle on frame 25");
+        return std::make_pair(timeline_items(studio.accessibility), shown_pixels(studio, *view));
+    };
+    const auto saved_poses = poses();
+    const auto saved_picture = picture();
+    const auto saved_text = write_project(document);
+
+    // Ctrl+S on an untitled document asks for a path, and the answer saves format 2 with references and times.
+    ask_with(studio, GLFW_KEY_S, ctrl, "Timeline files: Ctrl+S did not ask for a path");
+    retype(studio, U"timeline");
+    finish_file_job(studio, "Timeline files: the save did not complete");
+    const auto file = directory.path / "timeline.rvis-project";
+    std::ifstream stream(file, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    stream.close();
+    check(text == saved_text && text.find("\"version\": 2") != std::string::npos &&
+        text.find("\"ref\"") != std::string::npos && text.find("\"time\"") != std::string::npos,
+        "Timeline files: the saved file does not hold the document in format 2 with references and times");
+    draw(studio);
+    check(!undo.modified() && studio.path == file && shows_title(studio, window, "timeline"),
+        "Timeline files: the title after the save does not show the file without the unsaved mark");
+    expect_idle(studio, "Timeline files: the studio did not idle after the save");
+
+    // An edit marks the title, and its undo takes the mark away.
+    check(bool(studio.operators.run(rename_object_operator, {{"object", sequence}, {"name", std::string("Shot")}})),
+        "Timeline files: the sequence was not renamed");
+    draw(studio);
+    check(shows_title(studio, window, std::string(unsaved_marker) + "timeline"),
+        "Timeline files: an edit did not put the unsaved mark in the title");
+    check(actions.invoke("edit.undo"), "Timeline files: undo did not run");
+    draw(studio);
+    check(shows_title(studio, window, "timeline"), "Timeline files: undo did not take the unsaved mark away");
+
+    // Ctrl+O while the timeline plays opens the file: the same document, on the first sequence at its start, paused.
+    check(actions.invoke(play_pause_action) && transport.playing(), "Timeline files: Play/Pause did not play");
+    draw(studio);
+    seconds += 1.0 / 24;
+    draw(studio);
+    ask_with(studio, GLFW_KEY_O, ctrl, "Timeline files: Ctrl+O did not ask for a path");
+    retype(studio, U"timeline.rvis-project");
+    finish_file_job(studio, "Timeline files: the load did not complete");
+    check(write_project(document) == saved_text && studio.path == file && !undo.can_undo() && !undo.modified() &&
+        timeline.sequence() == sequence && !transport.playing() &&
+        transport.playhead() == frame_at_24(1) && evaluated.time() == frame_at_24(1) && timeline.selection().empty(),
+        "Timeline files: the opened file is not the saved document on its first sequence's start, paused");
+    draw(studio);
+    check(shows_title(studio, window, "timeline"), "Timeline files: the opened file's title is not its name");
+    expect_settles(studio, "Timeline files: the studio did not idle after the load");
+    check(poses() == saved_poses, "Timeline files: the opened file does not show the saved poses at the same frames");
+    const auto opened_picture = picture();
+    check(opened_picture.first == saved_picture.first,
+        "Timeline files: the rows of the opened file do not show the saved clips and keys");
+    check(opened_picture.second == saved_picture.second,
+        "Timeline files: the opened file does not draw frame 25 as the saved document did");
+
+    // New while the timeline plays, with the clip selected and dragged: the empty document, without a sequence.
+    auto* rows = timeline.canvas();
+    check(rows != nullptr, "Timeline files: the timeline shows no rows");
+    std::string clip;
+    for (const auto& id : document.objects())
+        if (document.type(id) == clip_type) clip = id;
+    const auto clip_bounds = rows->item_bounds("clip/" + clip);
+    check(clip_bounds.has_value(), "Timeline files: the rows show no clip");
+    const CanvasPoint on_clip{std::max<double>(clip_bounds->x, 0) + 40, clip_bounds->y + clip_bounds->height / 2};
+    check(actions.invoke(play_pause_action) && transport.playing(), "Timeline files: Play/Pause did not play");
+    draw(studio);
+    canvas_click(studio, *rows, on_clip);
+    seconds += 1.0 / 24;
+    draw(studio);
+    check(timeline.selection().objects() == std::vector<std::string>{clip} && transport.playing(),
+        "Timeline files: a click on the clip did not select it while playing");
+    content_press(studio, canvas_pixel(studio, *rows, on_clip));
+    for (const double moved : {10.0, 30.0}) {
+        content_move(studio, canvas_pixel(studio, *rows, {on_clip.x + moved, on_clip.y}));
+        seconds += 1.0 / 24;
+        draw(studio);
+    }
+    const auto dragged = rows->item_bounds("drag/clip/" + clip);
+    check(dragged && dragged->x > clip_bounds->x + 20 && !rows->item_bounds("clip/" + clip) &&
+        write_project(document) == saved_text && transport.playing(),
+        "Timeline files: the clip drag did not preview its move without a change while playing");
+    check(studio.shortcut(GLFW_KEY_N, GLFW_PRESS, ctrl) && document.objects().empty() && studio.path.empty(),
+        "Timeline files: Ctrl+N on the saved document did not empty it");
+    content_release(studio);
+    draw(studio);
+    auto* empty = content_document(studio).GetElementById("timeline-empty");
+    check(timeline.sequence().empty() && !transport.playing() && timeline.selection().empty() && !undo.can_undo() &&
+        transport.playhead() == frame_at_24(1) && empty && empty->IsVisible(true) &&
+        shown_text(*empty).find("No sequence yet.") != std::string::npos,
+        "Timeline files: New while playing, selecting and dragging left a sequence, playback, a selection or a step");
+    check(shows_title(studio, window, "Untitled"), "Timeline files: New did not show Untitled");
+    expect_settles(studio, "Timeline files: the studio did not idle after New");
+    seconds += 1.0 / 24;
+    check(idles(studio), "Timeline files: the clock moved the new document's timeline");
+    studio.selection.clear();
+}
+
 void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& logged, double& seconds) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
@@ -4897,6 +5626,8 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     check_toolbar_keys(studio);
     check_detached_refusals(studio);
     check_animation(studio, window, logged);
+    check_timeline(studio, window, seconds);
+    check_timeline_files(studio, window, seconds);
     check_key_buttons(studio, window, logged);
     check_key_pane(studio, logged);
     check_select_all_drag(studio);
@@ -4910,6 +5641,55 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     if (!errors.empty()) throw std::runtime_error("Errors: the device reported " + errors.front());
 }
 
+// Records, for a check after the studio is gone, the order in which its teardown destroys the panes that its modules
+// put in the content and the content context itself. Each module's detach removes its pane while the content it
+// borrows still exists, and the modules go in the reverse order of their ticks.
+class TeardownProbe final : public Rml::Plugin {
+    std::map<const Rml::Element*, std::string> panes_;
+    const Rml::Context* content_ = nullptr;
+
+public:
+    std::vector<std::string> destroyed;
+
+    ~TeardownProbe() override { Rml::UnregisterPlugin(this); }
+
+    // Watches the children of the content element that hold the viewport's view, the timeline and the Properties
+    // pane, and the content context.
+    void watch(Studio& studio) {
+        auto* content = studio.context.content;
+        auto* view = studio.viewport.view();
+        check(content && view && view->element(), "Teardown: the studio has no content or no viewport");
+        auto& document = *content->GetOwnerDocument();
+        const auto pane_of = [&](Rml::Element* inside) -> Rml::Element* {
+            for (auto* at = inside; at; at = at->GetParentNode())
+                if (at->GetParentNode() == content) return at;
+            return nullptr;
+        };
+        Rml::ElementList empty;
+        document.GetElementsByClassName(empty, "properties-empty");
+        auto* properties = document.GetElementById("inspector-name");
+        if (!properties && !empty.empty()) properties = empty.front();
+        for (const auto& [name, inside] : {std::pair<const char*, Rml::Element*>{"viewport", view->element()},
+                {"timeline", document.GetElementById("timeline-empty")}, {"inspector", properties}}) {
+            auto* pane = inside ? pane_of(inside) : nullptr;
+            check(pane && !panes_.count(pane), "Teardown: a module's pane is not a child of the content element");
+            panes_[pane] = name;
+        }
+        content_ = studio.content;
+    }
+
+    int GetEventClasses() override { return EVT_BASIC | EVT_ELEMENT; }
+    void OnContextDestroy(Rml::Context* context) override {
+        if (context == content_) destroyed.emplace_back("content");
+    }
+    void OnElementDestroy(Rml::Element* element) override {
+        const auto found = panes_.find(element);
+        if (found == panes_.end()) return;
+        destroyed.push_back(found->second);
+        panes_.erase(found);
+    }
+};
+
 }
 
 int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font) {
@@ -4918,6 +5698,8 @@ int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font)
     std::vector<std::string> logged;
     // The studio's clock, which the check moves by hand, so playback is exact.
     double seconds = 0;
+    // Watches the studio's teardown, so it outlives the studio.
+    TeardownProbe teardown;
     try {
         StudioOptions options;
         options.offscreen = true;
@@ -4925,6 +5707,8 @@ int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font)
         options.clock = [&seconds] { return seconds; };
         Studio studio(window, font, std::move(options));
         run_steps(studio, window, logged, seconds);
+        teardown.watch(studio);
+        Rml::RegisterPlugin(&teardown);
     } catch (const GpuUnavailable& error) {
         std::cout << "rmlui_visual_studio: skipped: " << error.what() << '\n';
         return 77;
@@ -4935,6 +5719,13 @@ int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font)
     }
     if (!logged.empty()) {
         std::cerr << "RmlUi logged an unexpected message: " << logged.front() << '\n';
+        return 1;
+    }
+    const std::vector<std::string> order{"viewport", "timeline", "inspector", "content"};
+    if (teardown.destroyed != order) {
+        std::cerr << "Teardown: the modules did not remove their panes in reverse order before the content went:";
+        for (const auto& part : teardown.destroyed) std::cerr << ' ' << part;
+        std::cerr << '\n';
         return 1;
     }
     std::cout << "Studio check passed\n";
