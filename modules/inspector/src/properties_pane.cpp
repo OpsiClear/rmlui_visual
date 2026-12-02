@@ -41,11 +41,48 @@ std::vector<Control> controls_of(const std::vector<PropertyField>& fields) {
     return controls;
 }
 
-// What a refresh cannot change in place: the fields and whether each one is enabled.
+// One key button of the form, "<control>-key", and the state it shows.
+struct KeyButton {
+    std::string id;
+    PropertyKeyState state = PropertyKeyState::None;
+};
+
+std::vector<KeyButton> key_buttons_of(const std::vector<PropertyField>& fields) {
+    std::vector<KeyButton> buttons;
+    for (const auto& field : fields) {
+        if (field.kind != PropertyKind::Vector) {
+            if (field.key != PropertyKeyState::None) buttons.push_back({field.id + "-key", field.key});
+            continue;
+        }
+        for (const auto& component : field.components)
+            if (component.key != PropertyKeyState::None)
+                buttons.push_back({field.id + "-" + component.suffix + "-key", component.key});
+    }
+    return buttons;
+}
+
+// What a refresh cannot change in place: the fields, whether each one is enabled and which controls have a key
+// button. A button's state changes in place.
 std::string form_of(const std::vector<PropertyField>& fields) {
     std::string form;
     for (const auto& field : fields) form += field.id + (field.enabled ? "+" : "-");
+    for (const auto& button : key_buttons_of(fields)) form += "|" + button.id;
     return form;
+}
+
+void show_key(Rml::Element& button, PropertyKeyState state) {
+    button.SetClass("property-animated", state == PropertyKeyState::Animated);
+    button.SetClass("property-keyed", state == PropertyKeyState::Keyed);
+}
+
+// Puts the input's selection back after its text changed from before: a selection of the whole text, as select-all
+// leaves it, stays whole, and another range or the caret stays put.
+void keep_selection(Rml::ElementFormControlInput& input, const Rml::String& before, int start, int end) {
+    const auto after = input.GetValue();
+    const auto length = static_cast<int>(Rml::StringUtilities::LengthUTF8(before));
+    const auto now = static_cast<int>(Rml::StringUtilities::LengthUTF8(after));
+    if (after != before && length > 0 && start == 0 && end == length) input.SetSelectionRange(0, now);
+    else input.SetSelectionRange(std::min(start, now), std::min(end, now));
 }
 
 std::string swatch_of(const std::vector<PropertyField>& fields) {
@@ -65,6 +102,7 @@ InspectorModule::PropertiesPane::PropertiesPane(ModuleContext& context, std::uni
     panes_.set_visible(pane_id, false);
     element_->AddEventListener("change", this, true);
     element_->AddEventListener("blur", this, true);
+    element_->AddEventListener("click", this);
 }
 
 InspectorModule::PropertiesPane::~PropertiesPane() { clear(); }
@@ -159,8 +197,10 @@ void InspectorModule::PropertiesPane::rebuild() {
 
 void InspectorModule::PropertiesPane::refresh_values() {
     const auto shown_fields = fields(rendered_);
-    // The objects stopped existing or the form changed shape, so show the form again from scratch.
-    if (shown_fields.empty() || form_of(shown_fields) != form_) return rebuild();
+    // The objects stopped existing or the form changed shape, as when a key button appears or goes, so show the form
+    // again from scratch. A form for the same objects keeps the focused control and its edit.
+    if (shown_fields.empty()) return rebuild();
+    if (form_of(shown_fields) != form_) return rebuild_keeping_focus();
     const auto* focused = element_->GetContext() ? element_->GetContext()->GetFocusElement() : nullptr;
     updating_ = true;
     for (const auto& control : controls_of(shown_fields)) {
@@ -177,18 +217,42 @@ void InspectorModule::PropertiesPane::refresh_values() {
         input->GetSelection(&start, &end, nullptr);
         const auto before = input->GetValue();
         show(*found, control.id, control.draft, control.placeholder);
-        const auto after = input->GetValue();
-        if (after == before) continue;
-        // A selection of the whole text, as select-all leaves it, stays whole. Another range or the caret stays put.
-        const auto length = static_cast<int>(Rml::StringUtilities::LengthUTF8(before));
-        const auto now = static_cast<int>(Rml::StringUtilities::LengthUTF8(after));
-        if (length > 0 && start == 0 && end == length) input->SetSelectionRange(0, now);
-        else input->SetSelectionRange(std::min(start, now), std::min(end, now));
+        if (input->GetValue() != before) keep_selection(*input, before, start, end);
     }
+    for (const auto& button : key_buttons_of(shown_fields))
+        if (auto* found = element_->GetElementById(button.id)) show_key(*found, button.state);
     const auto color = swatch_of(shown_fields);
     if (color != swatch_) show_swatch(color);
     updating_ = false;
     remember_view();
+}
+
+void InspectorModule::PropertiesPane::rebuild_keeping_focus() {
+    auto* context = element_->GetContext();
+    auto* focused = context ? context->GetFocusElement() : nullptr;
+    const auto inside = [this](Rml::Element* element) {
+        for (; element; element = element->GetParentNode())
+            if (element == element_) return true;
+        return false;
+    };
+    if (!focused || focused == element_ || focused->GetId().empty() || !inside(focused)) return rebuild();
+    const auto id = focused->GetId();
+    auto* control = control_of(focused);
+    const auto value = control ? control->GetValue() : Rml::String();
+    const auto shown = shown_.find(id);
+    const bool edited = control && shown != shown_.end() && shown->second != value;
+    int start = 0, end = 0;
+    if (auto* input = dynamic_cast<Rml::ElementFormControlInput*>(control)) input->GetSelection(&start, &end, nullptr);
+    rebuild();
+    auto* replacement = element_->GetElementById(id);
+    if (!replacement) return;
+    updating_ = true;
+    // The edit stays an edit: shown_ holds the new form's text, so the draft still commits when it differs.
+    auto* replaced = control_of(replacement);
+    if (edited && replaced) replaced->SetValue(value);
+    replacement->Focus();
+    if (auto* input = dynamic_cast<Rml::ElementFormControlInput*>(replaced)) keep_selection(*input, value, start, end);
+    updating_ = false;
 }
 
 void InspectorModule::PropertiesPane::show(Rml::ElementFormControl& control, const std::string& id,
@@ -224,11 +288,33 @@ bool InspectorModule::PropertiesPane::commit_focused() {
 void InspectorModule::PropertiesPane::ProcessEvent(Rml::Event& event) {
     if (updating_) return;
     const auto& type = event.GetType();
+    if (type == "click") return press(event.GetTargetElement());
     auto* control = control_of(event.GetTargetElement());
     if (!control || control->GetId().empty()) return;
     const bool enter = type == "change" && event.GetParameter<bool>("linebreak", false);
     if (type != "blur" && !enter) return;
     commit(control->GetId(), enter ? event.GetParameter<Rml::String>("value", "") : control->GetValue());
+}
+
+void InspectorModule::PropertiesPane::press(Rml::Element* target) {
+    // A click on the glyph targets its button, because the library's sheet lets the pointer through the glyph. The
+    // walk still finds the button when a host sheet changes that.
+    for (; target && target != element_; target = target->GetParentNode()) {
+        if (target->GetTagName() != "button") continue;
+        if (target->IsClassSet("property-key") && !target->HasAttribute("disabled") && !target->GetId().empty())
+            key(target->GetId());
+        return;
+    }
+}
+
+void InspectorModule::PropertiesPane::key(const std::string& id) {
+    dirty_ = true;
+    // The click comes from RmlUi's input processing, which an exception must not cross.
+    auto result = run_guarded(context_.operators, [&] {
+        return key_property_field(context_.operators, view(), rendered_, id, context_.translate, context_.types);
+    }, context_.translate);
+    if (result) refusals_.applied();
+    else refusals_.push(std::move(result));
 }
 
 bool InspectorModule::PropertiesPane::commit(const std::string& id, const std::string& draft) {

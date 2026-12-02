@@ -97,6 +97,11 @@ void select_outliner_row(Selection& selection, std::string& anchor, const Collec
 // ModuleContext::evaluated shows at its time, or that the module's own pass-through view shows without one; its
 // transform and color fields cover the objects of the types that ModuleContext::types holds spatial, and follow a
 // change of the registry in the next frame.
+// While the view has a keying provider, Properties shows the key buttons of property_fields() and follows their states
+// in place; a button that appears or goes builds the form again, keeping the focused field's edit and caret. A click
+// on a button, or Enter or Space on a focused one, runs key_property_field() for the objects the form shows. Pressing
+// the button takes the focus from a field first, which commits its edit as leaving the field does. The host's sheet
+// sizes and colors the buttons, and gives them a tab index to reach them from the keyboard.
 class InspectorModule final : public Module {
     class PropertiesPane;
 
@@ -137,7 +142,7 @@ public:
     // since the pane was placed, as after a time change that came after the side bars, and not again until the next
     // move, so an idle host stays idle.
     bool tick(ModuleContext& context) override;
-    // The next refused or failed Properties commit, or else the Outliner's next refused or failed Add Cube, once,
+    // The next refused or failed Properties commit or key, else the Outliner's next refused or failed Add Cube, once,
     // in the order they happened. Each call takes one, so a host that takes one per frame shows each in turn, and
     // nothing when every refusal was taken. A commit that applies drops the earlier commit refusals that carry no
     // error, whose reasons it outdates, and keeps those whose error the log must see. Its reason is a full sentence,

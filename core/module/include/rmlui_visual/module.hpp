@@ -57,8 +57,9 @@ struct ModuleContext {
 };
 
 // The context's view, or else fallback, created over context.document on first use. A module keeps fallback as a
-// member and resets it on detach. Throws std::logic_error when the lent view reads another document. Called from an
-// RmlUi event handler, that exception would cross RmlUi's event dispatch, so such a handler guards the call.
+// member and resets it on detach. Throws std::logic_error when the lent view reads another document. Modules call it
+// from RmlUi event handlers, where that exception would cross RmlUi's event dispatch and reach the host, so such a
+// handler guards the call.
 inline const EvaluatedView& evaluated_view(const ModuleContext& context, std::unique_ptr<EvaluatedView>& fallback) {
     if (context.evaluated) {
         if (&context.evaluated->document() != &context.document)
