@@ -54,7 +54,7 @@ export interface HoverState {
   instanceId: number | null;
 }
 
-// SolidJS context for hover state - consumed by OutlinesIfHovered, BatchedMeshHoverOutlines, etc.
+// Shares scene node hover and clickability state with descendants.
 export const HoverableContext = createContext<
   {
     state: { current: HoverState };

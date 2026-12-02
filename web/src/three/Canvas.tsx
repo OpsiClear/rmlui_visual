@@ -2,7 +2,6 @@
 import { createSignal, type JSX, onCleanup, onMount, Show } from "solid-js";
 import * as THREE from "three";
 import { ThreeContext, type ThreeState } from "./ThreeContext.tsx";
-import { Object3DContext } from "./Object3DContext.tsx";
 import { executeFrameCallbacks } from "./useFrame.ts";
 import { createFrameLoop } from "./frameLoop.ts";
 import { disposeObject3DResources } from "./disposal.ts";
@@ -259,9 +258,7 @@ export function Canvas(props: CanvasProps) {
       <Show when={state()}>
         {(threeState) => (
           <ThreeContext.Provider value={threeState()}>
-            <Object3DContext.Provider value={threeState().scene}>
-              {props.children}
-            </Object3DContext.Provider>
+            {props.children}
           </ThreeContext.Provider>
         )}
       </Show>

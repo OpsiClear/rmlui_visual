@@ -4,11 +4,8 @@ This directory contains the SolidJS 3D scene components used by the Viser client
 
 ## Overview
 
-Some modules originated during the earlier React-to-Solid migration, but the
-patterns below describe the current SolidJS runtime structure and conventions.
-The canonical viewer runtime now flows through `SceneTree.tsx` and the
-extracted factory/lifecycle modules under `solid-3d/factories/` rather than the
-older wrapper-style component experiments in this folder.
+The viewer runtime uses `SceneTree.tsx` and delegates object creation and
+lifecycle management to modules under `factories/` and scene node lifecycle helpers.
 
 ### Key SolidJS Patterns
 
@@ -23,7 +20,7 @@ older wrapper-style component experiments in this folder.
 2. **Three.js Integration**:
    - `useFrame` from `@react-three/fiber` -> `useFrame` from `../three/useFrame.ts`
    - `useThree` from `@react-three/fiber` -> `useThree` from `../three/useThree.ts`
-   - active viewer rendering favors imperative object lifecycle helpers and extracted factories over JSX-style scene wrappers
+   - Use imperative lifecycle helpers and factories to manage scene objects
 
 3. **Component List Rendering**:
    - `{array.map()}` -> `<For each={array}>`
@@ -31,32 +28,7 @@ older wrapper-style component experiments in this folder.
 
 ## Key Modules
 
-### 1. Line.tsx
-
-- Custom line rendering component using `three-stdlib`
-- Supports vertex colors and line segments
-- Handles typed array inputs (Float32Array, Uint8Array)
-
-### 2. Billboard.tsx
-
-- Makes child objects always face the camera
-- Supports axis locking (X, Y, Z)
-- Uses `useFrame` for per-frame updates
-
-### 3. Outlines.tsx
-
-- Renders outlines around 3D objects
-- Custom shader material implementation
-- Supports skinned meshes and instanced meshes
-- Configurable thickness, color, opacity
-
-### 4. OutlinesIfHovered.tsx
-
-- Conditionally renders outlines when object is hovered
-- Uses HoverableContext for hover state tracking
-- Optional unmount behavior for performance
-
-### 5. CameraControls.tsx
+### CameraControls.tsx
 
 - Complex runtime component with many dependencies
 - Camera synchronization with server
@@ -64,33 +36,31 @@ older wrapper-style component experiments in this folder.
 - Keyboard controls (WASD) - IMPLEMENTED via useKeyboardControls hook
 - Pointer lock controls are implemented in the runtime drag path
 
-### 5b. OrbitOriginTool.tsx
+### OrbitOriginTool.tsx
 
 - Visual indicator at camera orbit target point
 - RGB axis crosshair with center sphere
 - Auto-scales based on camera distance for consistent screen size
 - Toggle via toolbar button (Crosshair icon)
 
-### 6. BatchedCameraFrustums.tsx
+### BatchedCameraFrustums.tsx
 
 - Renders camera frustum batches for viewer/runtime overlays
 - Shares geometry/material setup across frustum instances
-- Works with the extracted scene runtime rather than standalone JSX wrappers
 
-### 7. TimelineBar.tsx and timeline runtime helpers
+### TimelineBar.tsx and timeline runtime helpers
 
 - Drives playback and authoring UI for timeline-enabled sessions
 - Connects to extracted helpers such as `timelineControllerBridge.ts` and
   `createLiveTimelineController.ts`
 - Keeps timeline display logic separate from the main scene tree
 
-### 8. SceneTree.tsx
+### SceneTree.tsx
 
 - Main scene runtime composition layer
 - Recursive scene graph rendering
 - Click and hover event handling
 - Delegates object creation and lifecycle work to extracted factory and runtime helpers
-- This is the canonical viewer scene path, not a migration-only wrapper
 
 ## Implementation Notes
 
@@ -208,18 +178,14 @@ onMount(() => {
 
 ### Current Limitations
 
-1. **Legacy wrapper components**: Some older wrapper-style experiments in this
-   folder still document JSX-style Three.js composition, but they are not the
-   primary checked runtime path for the current viewer.
-
-2. **Context Bridging**: The earlier React version used `ContextBridge` from
+1. **Context Bridging**: The earlier React version used `ContextBridge` from
    `its-fine` to pass context into portaled Three.js scenes. SolidJS
    equivalents still need to stay explicit.
 
-3. **Html Component**: The `Html` component from `@react-three/drei` still
+2. **Html Component**: The `Html` component from `@react-three/drei` still
    needs a SolidJS equivalent for rendering DOM elements in 3D space.
 
-4. **Helper Components**: Some drei-style helpers still need SolidJS-native
+3. **Helper Components**: Some drei-style helpers still need SolidJS-native
    equivalents where the current viewer runtime does not already use extracted
    imperative helpers.
 
@@ -238,8 +204,6 @@ These components depend on:
 
 ## Future Work
 
-Target the current runtime seams rather than reviving older wrapper experiments:
-
 1. Continue tightening extracted factory and lifecycle ownership in `SceneTree.tsx`.
 2. Keep imperative Three.js object lifecycle management explicit and testable.
 3. Fill remaining helper gaps only where the active viewer runtime still needs them.
@@ -252,9 +216,6 @@ Prefer the active viewer runtime entry points:
 - `SceneTree.tsx`
 - `solid-3d/factories/*`
 - extracted lifecycle helpers such as `sceneNodeObjectLifecycle.ts` and related modules
-
-Treat the older wrapper-style examples in this folder as historical migration
-context unless they are reintroduced into the checked runtime path.
 
 ## Testing
 

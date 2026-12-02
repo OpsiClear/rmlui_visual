@@ -1,5 +1,4 @@
 /// <reference path="./vite-env.d.ts" />
-/// <reference path="./types/await-lock.d.ts" />
 /**
  * SolidApp - Comprehensive SolidJS application for viser client
  *
