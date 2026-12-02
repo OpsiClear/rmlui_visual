@@ -17,7 +17,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <variant>
@@ -45,7 +47,11 @@ constexpr auto add_glyph = "$(add)";
 
 constexpr auto focus_layer = "focus";
 constexpr auto marquee_layer = "marquee";
-constexpr int focus_order = 5, marquee_order = 6;
+constexpr auto drag_layer = "drag";
+constexpr int drag_order = 4, focus_order = 5, marquee_order = 6;
+constexpr auto drag_prefix = "drag/";
+// A bound beyond any delta between times within time_limit, for a drag that nothing stops.
+constexpr Time unbounded{4 * time_limit};
 constexpr float focus_inset = 2;   // dp
 constexpr FrameRate fallback_rate{24, 1};
 
@@ -173,6 +179,37 @@ bool stale_press(const CanvasEvent& event, bool& stale) {
 
 bool timeline_item_type(std::string_view type) { return type == track_type || type == clip_type || type == key_type; }
 
+// A clip's window in sequence time and its offset, or nothing for a clip the scene does not draw.
+struct ClipSpan {
+    Time start, end, offset;
+};
+
+std::optional<ClipSpan> clip_span(const Document& document, std::string_view clip) {
+    if (clip.empty() || !document.contains(clip)) return std::nullopt;
+    const auto* start = stored<Time>(document, clip, start_property);
+    const auto* duration = stored<Time>(document, clip, duration_property);
+    if (!start || !duration || duration->flicks <= 0 || !within_time_limit(*start) || !within_time_limit(*duration))
+        return std::nullopt;
+    const auto* offset = stored<Time>(document, clip, offset_property);
+    const ClipSpan span{*start, *start + *duration, offset ? *offset : Time{}};
+    if (!within_time_limit(span.end) || !within_time_limit(span.offset)) return std::nullopt;
+    return span;
+}
+
+std::string_view clip_of_key(const Document& document, std::string_view key) {
+    if (!document.contains(key)) return {};
+    const auto channel = document.parent(key);
+    return channel.empty() ? std::string_view() : document.parent(channel);
+}
+
+// A key's sequence time, with its clip's window, or nothing for a key the scene does not draw where it lies.
+std::optional<std::pair<Time, ClipSpan>> key_place(const Document& document, std::string_view key) {
+    const auto span = clip_span(document, clip_of_key(document, key));
+    const auto* time = span ? stored<Time>(document, key, time_property) : nullptr;
+    if (!time || !within_time_limit(*time)) return std::nullopt;
+    return std::make_pair(span->start + *time - span->offset, *span);
+}
+
 }
 
 TimelineView::TimelineView(ModuleContext& context, TimelineViewHost& host) : context_(context), host_(host) {
@@ -288,6 +325,11 @@ void TimelineView::create_canvases() {
 
 void TimelineView::destroy_canvases() {
     marquee_ = {};
+    // The main layers were built without the dragged items, and the next canvases get them back.
+    if (drag_.active) scene_dirty_ = true;
+    drag_ = {};
+    pointer_.reset();
+    resize_cursor_ = false;
     rows_.reset();
     ruler_.reset();
     navigation_ = {};
@@ -615,8 +657,326 @@ void TimelineView::key(const CanvasEvent& event) {
     if (event.key == CanvasKey::Delete) {
         run(delete_timeline_items_operator, {}, false);
     } else if (event.key == CanvasKey::Escape) {
-        if (marquee_.active) cancel_marquee();
+        if (drag_.active) end_drag();
+        else if (marquee_.active) cancel_marquee();
         else host_.timeline_selection().clear();
+    }
+}
+
+std::optional<TimelineView::DragKind> TimelineView::clip_edge(std::string_view item, CanvasPoint view) const {
+    const auto& members = layers_.scene().members;
+    const auto found = members.find(std::string(item));
+    if (found == members.end() || found->second.size() != 1) return std::nullopt;
+    const auto& document = context_.document;
+    const auto& clip = found->second.front();
+    if (!document.contains(clip) || document.type(clip) != clip_type) return std::nullopt;
+    const auto bounds = rows_->item_bounds(item);
+    if (!bounds) return std::nullopt;
+    const double left = view.x - bounds->x, right = bounds->x + bounds->width - view.x;
+    if (std::min(left, right) > timeline_clip_edge) return std::nullopt;
+    return left <= right ? DragKind::Start : DragKind::End;
+}
+
+void TimelineView::update_cursor(const std::string& item) {
+    set_resize_cursor(pointer_ && !item.empty() && clip_edge(item, *pointer_).has_value());
+    cursor_view_ = view_;
+    const auto& builds = layers_.builds();
+    cursor_layers_ = builds.clips + builds.clips_outside;
+}
+
+void TimelineView::set_resize_cursor(bool resize) {
+    if (resize == resize_cursor_ || !rows_ || !rows_->element()) return;
+    if (resize) rows_->element()->SetProperty("cursor", "ew-resize");
+    else rows_->element()->RemoveProperty(Rml::PropertyId::Cursor);
+    resize_cursor_ = resize;
+}
+
+void TimelineView::arm_drag(const CanvasEvent& event) {
+    const auto& members = layers_.scene().members;
+    const auto found = members.find(event.item);
+    if (found == members.end() || found->second.empty()) return;
+    const auto& document = context_.document;
+    const auto& first = found->second.front();
+    if (!document.contains(first)) return;
+    drag_ = {};
+    if (document.type(first) == clip_type) {
+        drag_.clip = first;
+        drag_.kind = clip_edge(event.item, event.view).value_or(DragKind::Clips);
+    } else if (document.type(first) == key_type) {
+        drag_.kind = DragKind::Keys;
+    } else {
+        return;
+    }
+    drag_.item = event.item;
+    drag_.down = event.content;
+    drag_.armed = true;
+}
+
+bool TimelineView::start_drag() {
+    const auto& document = context_.document;
+    auto& selection = host_.timeline_selection();
+    // A drag on an item that is not wholly selected selects it alone first.
+    std::vector<std::string> members;
+    const auto& scene_members = layers_.scene().members;
+    if (const auto found = scene_members.find(drag_.item); found != scene_members.end())
+        for (const auto& id : found->second)
+            if (document.contains(id)) members.push_back(id);
+    if (members.empty()) {
+        drag_ = {};
+        return false;
+    }
+    if (!std::all_of(members.begin(), members.end(), [&](const std::string& id) { return selection.contains(id); }))
+        selection.replace(members);
+    const bool keys = drag_.kind == DragKind::Keys, body = drag_.kind == DragKind::Clips;
+    if (keys || body) {
+        const char* type = keys ? key_type : clip_type;
+        for (const auto& id : selection.objects())
+            if (document.contains(id) && document.type(id) == type) drag_.left_out.insert(id);
+    } else {
+        drag_.left_out.insert(drag_.clip);
+    }
+    drag_.low = Time{} - unbounded;
+    drag_.high = unbounded;
+    const auto rate = view_rate(host_.playback());
+    if (keys) {
+        const auto pressed = key_place(document, members.front());
+        if (!pressed) {
+            drag_ = {};
+            return false;
+        }
+        drag_.anchors = {pressed->first};
+        // Every dragged key stays inside its clip's window.
+        for (const auto& key : drag_.left_out) {
+            const auto place = key_place(document, key);
+            if (!place || place->first < place->second.start || place->first >= place->second.end) continue;
+            drag_.low = std::max(drag_.low, place->second.start - place->first);
+            drag_.high = std::min(drag_.high, place->second.end - Time{1} - place->first);
+        }
+    } else {
+        const auto pressed = clip_span(document, drag_.clip);
+        if (!pressed) {
+            drag_ = {};
+            return false;
+        }
+        drag_.start = pressed->start;
+        drag_.end = pressed->end;
+        drag_.offset = pressed->offset;
+        drag_.anchors = drag_.kind == DragKind::Clips ? std::vector<Time>{pressed->start, pressed->end} :
+            std::vector<Time>{drag_.kind == DragKind::Start ? pressed->start : pressed->end};
+    }
+    // The edges of the clips that stay, which a drag snaps to, and per track of a dragged clip the windows of the
+    // clips that stay, which stop it.
+    std::unordered_map<std::string, std::vector<std::pair<Time, Time>>> stays;
+    for (const auto& track : document.children(host_.current_sequence())) {
+        if (document.type(track) != track_type) continue;
+        for (const auto& clip : document.children(track)) {
+            if (document.type(clip) != clip_type || drag_.left_out.count(clip)) continue;
+            const auto span = clip_span(document, clip);
+            if (!span) continue;
+            drag_.edges.push_back(span->start);
+            drag_.edges.push_back(span->end);
+            if (!keys) stays[track].emplace_back(span->start, span->end);
+        }
+    }
+    std::sort(drag_.edges.begin(), drag_.edges.end());
+    for (auto& [track, windows] : stays) std::sort(windows.begin(), windows.end());
+    if (!keys) {
+        // The free time before and after each dragged clip on its track.
+        const auto gaps = [&](const std::string& clip, const ClipSpan& span) {
+            std::pair<Time, Time> gap{Time{} - unbounded, unbounded};
+            const auto found = stays.find(std::string(document.parent(clip)));
+            if (found == stays.end()) return gap;
+            const auto& windows = found->second;
+            const auto by_start = [](const std::pair<Time, Time>& window, Time time) { return window.first < time; };
+            const auto next = std::lower_bound(windows.begin(), windows.end(), span.end, by_start);
+            if (next != windows.end()) gap.second = next->first - span.end;
+            auto previous = std::lower_bound(windows.begin(), windows.end(), span.start, by_start);
+            if (previous != windows.begin() && (--previous)->second <= span.start)
+                gap.first = previous->second - span.start;
+            return gap;
+        };
+        if (body) {
+            for (const auto& clip : drag_.left_out)
+                if (const auto span = clip_span(document, clip)) {
+                    const auto gap = gaps(clip, *span);
+                    drag_.low = std::max(drag_.low, gap.first);
+                    drag_.high = std::min(drag_.high, gap.second);
+                }
+        } else {
+            // A trimmed clip keeps at least a frame, or its own length when shorter.
+            const auto frame = exact(rate) ? frame_time(1, rate) : std::nullopt;
+            const auto shortest = std::min(frame.value_or(Time{1}), drag_.end - drag_.start);
+            const auto gap = gaps(drag_.clip, {drag_.start, drag_.end, drag_.offset});
+            if (drag_.kind == DragKind::Start) {
+                drag_.low = gap.first;
+                drag_.high = drag_.end - shortest - drag_.start;
+            } else {
+                drag_.low = drag_.start + shortest - drag_.end;
+                drag_.high = gap.second;
+            }
+        }
+    }
+    if (drag_.low > drag_.high) drag_.low = drag_.high = Time{};
+    collect_drag_items();
+    drag_.active = true;
+    scene_dirty_ = true;
+    return true;
+}
+
+void TimelineView::collect_drag_items() {
+    const auto& document = context_.document;
+    const auto& scene = layers_.scene();
+    const bool keys = drag_.kind == DragKind::Keys;
+    const auto add = [this](const CanvasItem& item, Time at, bool diamond) {
+        DragItem entry;
+        entry.item = item;
+        entry.item.id = drag_prefix + item.id;
+        // Dragged items are selected, and draw as such.
+        if (!item.style.selected_fill.empty()) entry.item.style.fill = item.style.selected_fill;
+        if (!item.style.selected_stroke.empty()) entry.item.style.stroke = item.style.selected_stroke;
+        entry.item.accessible_name.clear();
+        entry.item.hit_testable = false;
+        entry.item.widget = false;
+        entry.at = at;
+        entry.diamond = diamond;
+        drag_.items.push_back(std::move(entry));
+    };
+    if (!keys)
+        for (const auto* layer : {&scene.clips, &scene.clips_outside}) {
+            const auto& items = **layer;
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                const auto found = scene.members.find(items[i].id);
+                if (found == scene.members.end() || found->second.size() != 1 ||
+                        !drag_.left_out.count(found->second.front()))
+                    continue;
+                add(items[i], {}, false);
+                // The scene puts each clip's label right after it.
+                if (i + 1 < items.size() && items[i + 1].shape == CanvasShape::Text) add(items[i + 1], {}, false);
+            }
+        }
+    // The diamonds of the dragged keys, or of the keys of the dragged clips, which move with them.
+    const auto dragged = [&](const std::string& key) {
+        return keys ? drag_.left_out.count(key) > 0 :
+            drag_.left_out.count(std::string(clip_of_key(document, key))) > 0;
+    };
+    for (const auto* layer : {&scene.keys, &scene.outside})
+        for (const auto& item : **layer) {
+            const auto found = scene.members.find(item.id);
+            if (found == scene.members.end()) continue;
+            const auto key = std::find_if(found->second.begin(), found->second.end(), dragged);
+            if (key == found->second.end()) continue;
+            if (const auto place = key_place(document, *key)) add(item, place->first, true);
+        }
+}
+
+Time TimelineView::drag_delta(const CanvasEvent& event) const {
+    const auto rate = view_rate(host_.playback());
+    const double moved = event.content.x - drag_.down.x;
+    const bool snap = !event.alt && exact(rate);
+    std::optional<Time> delta;
+    if (!snap) {
+        delta = time_at(moved, rate);
+    } else {
+        // The nearest of the playhead and the clips' edges within the snap distance of an anchor, else a whole frame
+        // for the first anchor.
+        double best = timeline_snap_distance;
+        const auto consider = [&](Time anchor, Time target, double frame) {
+            const double distance = std::abs(frame_at(target, rate) - frame) * view_.scale_x;
+            if (distance <= best) {
+                best = distance;
+                delta = target - anchor;
+            }
+        };
+        const auto& edges = drag_.edges;
+        for (const auto anchor : drag_.anchors) {
+            const double frame = frame_at(anchor, rate) + moved;
+            const auto time = time_at(frame, rate);
+            if (!time) continue;
+            consider(anchor, host_.playback().playhead(), frame);
+            const auto next = std::lower_bound(edges.begin(), edges.end(), *time);
+            if (next != edges.end()) consider(anchor, *next, frame);
+            if (next != edges.begin()) consider(anchor, *std::prev(next), frame);
+        }
+        if (!delta && !drag_.anchors.empty()) {
+            const auto anchor = drag_.anchors.front();
+            const double frame = std::round(frame_at(anchor, rate) + moved);
+            if (std::abs(frame) < 9e15)
+                if (const auto time = frame_time(static_cast<std::int64_t>(frame), rate)) delta = *time - anchor;
+        }
+    }
+    if (!delta) return drag_.delta;
+    auto clamped = std::min(std::max(*delta, drag_.low), drag_.high);
+    // A delta that a bound stopped keeps the anchor on a whole frame when one lies within the bounds.
+    if (snap && clamped != *delta && !drag_.anchors.empty()) {
+        const auto anchor = drag_.anchors.front();
+        const auto bound = anchor + clamped;
+        if (const auto floor = frame_floor(bound, rate)) {
+            auto whole = frame_time(*floor, rate);
+            if (whole && *whole < bound && clamped == drag_.low) whole = frame_time(*floor + 1, rate);
+            if (whole && *whole - anchor >= drag_.low && *whole - anchor <= drag_.high) clamped = *whole - anchor;
+        }
+    }
+    return clamped;
+}
+
+void TimelineView::show_drag() {
+    const auto rate = view_rate(host_.playback());
+    const double shift = frame_at(drag_.delta, rate);
+    const auto start = drag_.start + drag_.delta, end = drag_.end + drag_.delta;
+    std::vector<CanvasItem> items;
+    items.reserve(drag_.items.size());
+    for (const auto& entry : drag_.items) {
+        auto item = entry.item;
+        switch (drag_.kind) {
+        case DragKind::Keys:
+        case DragKind::Clips:
+            if (entry.diamond) item.points[0].x = frame_at(entry.at + drag_.delta, rate);
+            else
+                for (auto& point : item.points) point.x += shift;
+            break;
+        // A trim keeps every key at its sequence time, and shows those its clip still holds.
+        case DragKind::Start:
+            if (entry.diamond && entry.at < start) continue;
+            if (!entry.diamond) item.points[0].x = frame_at(start, rate);
+            break;
+        case DragKind::End:
+            if (entry.diamond && entry.at >= end) continue;
+            if (!entry.diamond) item.points[1].x = frame_at(end, rate);
+            break;
+        }
+        items.push_back(std::move(item));
+    }
+    rows_->set_layer(drag_layer, drag_order, std::make_shared<const std::vector<CanvasItem>>(std::move(items)));
+    ++drag_pushes_;
+}
+
+void TimelineView::end_drag() {
+    if (drag_.active) {
+        if (rows_) rows_->remove_layer(drag_layer);
+        scene_dirty_ = true;
+        ++drag_pushes_;
+    }
+    drag_ = {};
+}
+
+void TimelineView::commit_drag(const CanvasEvent& event) {
+    const auto delta = drag_delta(event);
+    const auto kind = drag_.kind;
+    const auto clip = drag_.clip;
+    const auto start = drag_.start, end = drag_.end, offset = drag_.offset;
+    // The drag ends first, so the change it commits finds no drag to interrupt.
+    end_drag();
+    if (delta == Time{}) return;
+    switch (kind) {
+    case DragKind::Keys: run(move_keys_operator, {{"delta", delta}}, false); break;
+    case DragKind::Clips: run(move_clips_operator, {{"delta", delta}}, false); break;
+    case DragKind::Start:
+        run(set_clip_range_operator, {{"clip", clip}, {"start", start + delta}, {"duration", end - start - delta},
+            {"offset", offset + delta}}, false);
+        break;
+    case DragKind::End:
+        run(set_clip_range_operator, {{"clip", clip}, {"start", start}, {"duration", end + delta - start}}, false);
+        break;
     }
 }
 
@@ -642,7 +1002,10 @@ void TimelineView::rows_event(const CanvasEvent& event) {
         // An accessibility request that moves item focus reports a gain while the element keeps its focus.
         if (focused_ != !event.left) host_.set_focused(!event.left);
         focused_ = !event.left;
-        if (event.left) cancel_marquee();
+        if (event.left) {
+            cancel_marquee();
+            end_drag();
+        }
         return;
     }
     if (stale_press(event, rows_stale_)) return;
@@ -651,22 +1014,48 @@ void TimelineView::rows_event(const CanvasEvent& event) {
         return;
     }
     switch (event.type) {
+    case CanvasEventType::Move:
+        if (event.left) pointer_.reset();
+        else pointer_ = event.view;
+        update_cursor(event.left ? std::string() : event.item);
+        break;
     case CanvasEventType::Down:
         cancel_marquee();
-        if (event.button == 0 && event.item.empty()) {
+        end_drag();
+        if (event.button != 0) break;
+        if (event.item.empty()) {
             marquee_.start = marquee_.end = event.content;
             marquee_.shift = event.shift;
             marquee_.ctrl = event.ctrl;
             marquee_.armed = true;
+        } else {
+            arm_drag(event);
         }
         break;
     case CanvasEventType::Drag:
+        pointer_ = event.view;
+        if (drag_.armed) {
+            const bool first = !drag_.active;
+            if (first && !start_drag()) break;
+            const auto delta = drag_delta(event);
+            if (first || delta != drag_.delta) {
+                drag_.delta = delta;
+                show_drag();
+            }
+            break;
+        }
         if (!marquee_.armed) break;
         marquee_.end = rows_->view().to_content(event.view);
         marquee_.active = true;
         show_marquee();
         break;
     case CanvasEventType::Up:
+        pointer_ = event.view;
+        if (drag_.armed) {
+            if (drag_.active && !event.cancelled) commit_drag(event);
+            else end_drag();
+            break;
+        }
         if (marquee_.active && !event.cancelled) {
             const auto a = rows_->view().to_view(marquee_.start), b = rows_->view().to_view(marquee_.end);
             const Rect box{static_cast<float>(std::min(a.x, b.x)), static_cast<float>(std::min(a.y, b.y)),
@@ -697,6 +1086,7 @@ void TimelineView::document_changed(const Document& document, const DocumentChan
         collapsed_.clear();
         commands_.clear();
         cancel_marquee();
+        end_drag();
         // Queued input names items of the old document. Only keyboard focus carries over.
         for (auto* canvas : {rows_.get(), ruler_.get()}) {
             if (!canvas) continue;
@@ -713,7 +1103,11 @@ void TimelineView::document_changed(const Document& document, const DocumentChan
         fit_pending_ = scene_dirty_ = picker_dirty_ = selection_dirty_ = true;
         return;
     }
-    if (!scene_dirty_ && layers_.affected_by(document, change)) scene_dirty_ = true;
+    if ((drag_.active || !scene_dirty_) && layers_.affected_by(document, change)) {
+        // A change under a drag can move or remove what it drags, so the drag ends without a commit.
+        if (drag_.active) end_drag();
+        scene_dirty_ = true;
+    }
     if (picker_dirty_) return;
     for (const auto& touched : change.changes) {
         const bool listed = picker_signature_.find("\n" + touched.id + "\t") != std::string::npos;
@@ -907,9 +1301,10 @@ void TimelineView::sync() {
         view_.origin.y = 0;
         fit_pending_ = scene_dirty_ = picker_dirty_ = true;
         cancel_marquee();
+        end_drag();
     }
     if (scene_dirty_) {
-        layers_.update(document, sequence_, collapsed_, {}, context_.translate);
+        layers_.update(document, sequence_, collapsed_, drag_.left_out, context_.translate);
         scene_dirty_ = false;
         selection_dirty_ = true;
         sync_headers();
@@ -959,6 +1354,12 @@ void TimelineView::sync() {
         push(ruler, timeline_playhead_layer, timeline_playhead_order, layers_.playhead(), pushed_playhead_ruler_);
     }
     set_px(*header_rows_, Rml::PropertyId::Top, -static_cast<float>(view_.origin.y) * ratio_);
+    // A view or a clip that moves under a still pointer queues no Move, so the cursor is chosen again here; a press
+    // keeps the cursor it began with.
+    const auto& builds = layers_.builds();
+    if (pointer_ && !drag_.armed && (!same_view(cursor_view_, view_) ||
+            builds.clips + builds.clips_outside != cursor_layers_))
+        update_cursor(rows.hit(*pointer_).value_or(std::string()));
     sync_toolbar();
     sync_focus();
 }
@@ -969,6 +1370,8 @@ TimelineView::Shown TimelineView::shown() const {
     now.selection = selection_revision_;
     now.layer_pushes = layer_pushes_;
     now.header_builds = header_builds_;
+    now.drag_pushes = drag_pushes_;
+    now.resize_cursor = resize_cursor_;
     now.rows = view_;
     if (ruler_) now.ruler = ruler_->view();
     now.playhead = host_.playback().playhead();
@@ -1008,6 +1411,7 @@ bool TimelineView::tick() {
         now.builds.outside == was.builds.outside && now.builds.ruler == was.builds.ruler &&
         now.builds.playhead == was.builds.playhead && now.selection == was.selection &&
         now.layer_pushes == was.layer_pushes && now.header_builds == was.header_builds &&
+        now.drag_pushes == was.drag_pushes && now.resize_cursor == was.resize_cursor &&
         same_view(now.rows, was.rows) && same_view(now.ruler, was.ruler) && now.playhead == was.playhead &&
         now.sequence == was.sequence && now.focused_item == was.focused_item && now.readout == was.readout &&
         now.focused == was.focused && now.playing == was.playing && now.loop == was.loop &&

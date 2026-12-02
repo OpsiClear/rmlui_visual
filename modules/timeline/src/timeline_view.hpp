@@ -70,15 +70,43 @@ class TimelineView final : private Rml::EventListener {
         // Armed by a press on empty space, active once it drags.
         bool shift = false, ctrl = false, armed = false, active = false;
     };
+    // What a press on an item drags: the selected keys, the selected clips, or one clip's start or end.
+    enum class DragKind { Keys, Clips, Start, End };
+    // An item of the drag layer as it looks at the drag's start, under its drag ID. A diamond keeps the sequence time
+    // of its keys, so a trim can tell whether it stays inside the clip.
+    struct DragItem {
+        CanvasItem item;
+        Time at;
+        bool diamond = false;
+    };
+    // A press on a key or a clip: armed by the Down, active from its first Drag, when the dragged items leave the main
+    // layers for the drag layer, until the release commits them once or an interruption drops them.
+    struct ItemDrag {
+        DragKind kind = DragKind::Keys;
+        std::string item;
+        // The trimmed clip, or the clip under the pointer.
+        std::string clip;
+        CanvasPoint down;
+        // The times that snap, the range the delta keeps to and the delta shown.
+        std::vector<Time> anchors;
+        Time low, high, delta;
+        // The pressed clip's window and offset.
+        Time start, end, offset;
+        // Every clip edge the drag can snap to, sorted.
+        std::vector<Time> edges;
+        std::unordered_set<std::string> left_out;
+        std::vector<DragItem> items;
+        bool armed = false, active = false;
+    };
     // What the pane shows, compared after each tick to tell whether it changed.
     struct Shown {
         TimelineLayers::Builds builds;
         std::uint64_t selection = 0;
-        std::size_t layer_pushes = 0, header_builds = 0;
+        std::size_t layer_pushes = 0, header_builds = 0, drag_pushes = 0;
         CanvasView rows, ruler;
         Time playhead;
         std::string sequence, focused_item, readout;
-        bool focused = false, playing = false, loop = false, empty = true, marquee = false;
+        bool focused = false, playing = false, loop = false, empty = true, marquee = false, resize_cursor = false;
         float ratio = 0;
         Rect bounds;
     };
@@ -111,6 +139,13 @@ class TimelineView final : private Rml::EventListener {
     std::unordered_set<std::string> collapsed_;
     std::vector<Command> commands_;
     Marquee marquee_;
+    ItemDrag drag_;
+    std::size_t drag_pushes_ = 0;
+    // The pointer over the rows canvas as the last Move saw it, and the view and scene the cursor was chosen for.
+    std::optional<CanvasPoint> pointer_;
+    CanvasView cursor_view_;
+    std::size_t cursor_layers_ = 0;
+    bool resize_cursor_ = false;
     // The layers as last passed to the canvases, so only a replaced layer is passed again.
     CanvasLayer pushed_rows_, pushed_clips_, pushed_clips_outside_, pushed_keys_, pushed_outside_, pushed_ruler_,
         pushed_playhead_, pushed_playhead_ruler_;
@@ -153,6 +188,17 @@ class TimelineView final : private Rml::EventListener {
     void move_item_focus(CanvasKey key);
     void cancel_marquee();
     void show_marquee();
+    std::optional<DragKind> clip_edge(std::string_view item, CanvasPoint view) const;
+    void update_cursor(const std::string& item);
+    void set_resize_cursor(bool resize);
+    void arm_drag(const CanvasEvent& event);
+    bool start_drag();
+    void collect_drag_items();
+    Time drag_delta(const CanvasEvent& event) const;
+    void drag_to(const CanvasEvent& event);
+    void show_drag();
+    void end_drag();
+    void commit_drag(const CanvasEvent& event);
     void clamp_view();
     void sync();
     void sync_headers();

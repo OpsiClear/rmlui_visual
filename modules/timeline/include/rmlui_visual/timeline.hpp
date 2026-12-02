@@ -196,13 +196,24 @@ struct TimelineOptions {
 // - the rows canvas: Ctrl+wheel zooms the frames about the pointer, a wheel pans the rows (Shift: the frames), within
 //   the rows' height; a click on a clip or a diamond selects the clip or the diamond's keys in the timeline selection
 //   alone, Shift adds them and Ctrl toggles them; a click on empty space clears it; a drag from empty space draws a
-//   box and selects what it meets on release, by the same rule, and Escape cancels the box.
+//   box and selects what it meets on release, by the same rule, and Escape cancels the box. A drag on a diamond moves
+//   the selected keys, and one on a clip's body the selected clips with their keys; an item that is not wholly
+//   selected is selected alone first. A drag that starts within timeline_clip_edge of a clip's edge trims that clip:
+//   its start moves with its offset, so its keys keep their sequence times, or its end moves. While the drag goes on
+//   the dragged items leave their layers for the layer "drag", where each move redraws them, and nothing changes in
+//   the document. The time the item under the pointer moves to snaps to the playhead or a clip edge within
+//   timeline_snap_distance, else to a whole frame; Alt, or a rate that is not exact, leaves it unsnapped. Every
+//   dragged item moves by the same time, clamped so that a key stays inside its clip, a clip stops at the clips that
+//   stay on its track and a trim keeps a frame. The release commits once, one undo step: key.move or clip.move for the
+//   selection, or clip.set_range for a trim; a refused commit waits in take_refusal(). Escape, a lost focus, a hidden
+//   pane, a change to what the timeline draws, a replace and detach end a drag without a commit, and a drag does not
+//   pause playback. The pointer within timeline_clip_edge of a clip's edge shows the horizontal resize cursor.
 // - while the rows canvas has keyboard focus, which publishes timeline.focus: Space, Left, Right, Home, End, Up and
 //   Down run Play/Pause, Previous Frame, Next Frame, First Frame, Last Frame, Next Key and Previous Key; Ctrl with an
 //   arrow, Home or End moves item focus (without a focused item, Ctrl+End takes the last item and the others the
 //   first), pans the rows just enough to show the item and outlines it in focusBorder; Enter selects the focused item
-//   as a click does; Delete runs timeline.delete; Escape clears the timeline selection. The rows canvas is the
-//   timeline's one keyboard focus target: the ruler is no Tab stop and publishes no controls.
+//   as a click does; Delete runs timeline.delete; Escape ends a drag or a box, else clears the timeline selection. The
+//   rows canvas is the timeline's one keyboard focus target: the ruler is no Tab stop and publishes no controls.
 // - the ruler: a press or a drag seeks to the nearest frame, or to the time under the pointer with Alt or at a rate
 //   that is not exact, and a press gives the rows canvas keyboard focus; its wheel acts on the rows.
 // - the header column: a wheel pans the rows; a disclosure ("Collapse <label>" or "Expand <label>") collapses or
@@ -213,10 +224,10 @@ struct TimelineOptions {
 //   current. Refused runs wait in take_refusal().
 // An item's members are mapped through the document as it is when the input applies, so input queued behind a
 // deletion never selects what it deleted.
-// A replace starts the view over: the rows expand, the box, the queued input and item focus go, and the frames fit the
-// new current sequence. RmlUi keeps one focus element per context, so a host whose content context sits beside the
-// workbench's blurs the content context's focus when keyboard input moves to the workbench; otherwise the rows canvas
-// keeps reporting focus and timeline.focus stays true.
+// A replace starts the view over: the rows expand, the box, the drag, the queued input and item focus go, and the
+// frames fit the new current sequence. RmlUi keeps one focus element per context, so a host whose content context sits
+// beside the workbench's blurs the content context's focus when keyboard input moves to the workbench; otherwise the
+// rows canvas keeps reporting focus and timeline.focus stays true.
 class TimelineModule final : public Module {
     struct Impl;
     std::unique_ptr<Impl> impl_;
