@@ -2092,12 +2092,14 @@ class TemporaryDirectory {
 public:
     std::filesystem::path path;
 
-    explicit TemporaryDirectory(Studio& studio) : studio_(studio) {
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        path = std::filesystem::temp_directory_path() /
-            ("rvis-studio-check-" + std::to_string(stamp) + "-" + std::to_string(std::random_device()()));
-        std::filesystem::remove_all(path);
-        std::filesystem::create_directories(path);
+    explicit TemporaryDirectory(Studio& studio, std::function<std::filesystem::path()> candidate = {}) : studio_(studio) {
+        for (unsigned attempt = 0; attempt < 128; ++attempt) {
+            const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+            path = candidate ? candidate() : std::filesystem::temp_directory_path() /
+                ("rvis-studio-check-" + std::to_string(stamp) + "-" + std::to_string(std::random_device()()));
+            if (std::filesystem::create_directory(path)) return;
+        }
+        throw std::runtime_error("Could not claim a temporary directory");
     }
     ~TemporaryDirectory() {
         if (studio_.file_operation != FileOperation::None) studio_.file_job.wait();
@@ -2107,6 +2109,25 @@ public:
     TemporaryDirectory(const TemporaryDirectory&) = delete;
     TemporaryDirectory& operator=(const TemporaryDirectory&) = delete;
 };
+
+void check_temporary_directory(Studio& studio) {
+    TemporaryDirectory parent(studio);
+    const auto occupied = parent.path / "occupied", available = parent.path / "available";
+    std::filesystem::create_directory(occupied);
+    const auto sentinel = occupied / "sentinel";
+    write_file(sentinel, "keep");
+    unsigned candidates = 0;
+    {
+        TemporaryDirectory directory(studio, [&] { return candidates++ == 0 ? occupied : available; });
+        check(std::filesystem::exists(sentinel) && directory.path == available && candidates == 2,
+            "Temporary directory: an occupied candidate was erased instead of retried");
+    }
+    std::ifstream stream(sentinel);
+    std::string text;
+    stream >> text;
+    check(text == "keep" && !std::filesystem::exists(available),
+        "Temporary directory: teardown removed an unowned directory or left the owned one");
+}
 
 // Opens a question with a shortcut, and draws the frame that shows its rows.
 void ask_with(Studio& studio, int key, int mods, const char* failure) {
@@ -2959,6 +2980,7 @@ void check_animation(Studio& studio, GLFWwindow* window, std::vector<std::string
 // 15. Files. New, Open, Save and Save As, from Studio::open() and Studio::save_as(), the shortcuts, the palette, the
 // File menu and their Quick Pick questions. Files go to a new temporary directory.
 void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& logged) {
+    check_temporary_directory(studio);
     namespace fs = std::filesystem;
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
