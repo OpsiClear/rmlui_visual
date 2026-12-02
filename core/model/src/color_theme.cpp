@@ -30,19 +30,21 @@ double clamp(double value, double low, double high) {
 
 double to_int(double value) { return std::isnan(value) ? 0 : std::trunc(value); }
 
+double alpha(double value) { return std::isnan(value) ? 0 : round_float(clamp(value, 0, 1), 3); }
+
 struct Rgba {
     double r = 0, g = 0, b = 0, a = 1;
     Rgba() = default;
     Rgba(double r_, double g_, double b_, double a_ = 1)
         : r(to_int(clamp(r_, 0, 255))), g(to_int(clamp(g_, 0, 255))), b(to_int(clamp(b_, 0, 255))),
-          a(round_float(clamp(a_, 0, 1), 3)) {}
+          a(alpha(a_)) {}
 };
 
 struct Hsla {
     double h, s, l, a;
     Hsla(double h_, double s_, double l_, double a_)
         : h(to_int(clamp(h_, 0, 360))), s(round_float(clamp(s_, 0, 1), 3)), l(round_float(clamp(l_, 0, 1), 3)),
-          a(round_float(clamp(a_, 0, 1), 3)) {}
+          a(alpha(a_)) {}
 };
 
 Hsla hsla_from_rgba(const Rgba& rgba) {
@@ -188,7 +190,9 @@ bool valid_color_value(const ColorValue& value) {
     return std::all_of(value.node->values.begin(), value.node->values.end(), valid_color_value);
 }
 
-int to_byte(double value) { return static_cast<int>(std::round(value)); }
+int to_byte(double value) {
+    return std::isnan(value) ? 0 : static_cast<int>(std::round(std::clamp(value, 0.0, 255.0)));
+}
 
 class Resolver {
     const ColorRegistry& registry_;
@@ -322,7 +326,7 @@ std::string css_color(const ThemeColor& color) {
     static constexpr char digits[] = "0123456789abcdef";
     std::string text = "#";
     for (double channel : {color.r, color.g, color.b, color.a * 255}) {
-        int value = std::min(255, std::max(0, to_byte(channel)));
+        int value = to_byte(channel);
         text += digits[value >> 4];
         text += digits[value & 15];
     }

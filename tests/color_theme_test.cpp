@@ -3,6 +3,7 @@
 #include "check.hpp"
 
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -26,6 +27,16 @@ std::string resolved(const ResolvedColors& colors, const char* id) {
 int main(int argc, char** argv) {
     if (argc > 1) color_ids_path = argv[1];
     return run_cases("color_theme_test", {
+        {"nan_opacity_has_a_defined_byte_value", [] {
+            ColorRegistry registry;
+            const auto nan = std::numeric_limits<double>::quiet_NaN();
+            registry.add("a", same(opacity(literal(hex("#ffffff")), nan)));
+            const auto colors = resolve_colors(registry, {});
+            check(colors.at("a").a == 0, "NaN opacity escaped the RGBA constructor");
+            check(resolved(colors, "a") == "#ffffff00" && colors.at("a") == ThemeColor{255, 255, 255, 0},
+                "transparent white has inconsistent bytes");
+            check(css_color({nan, 1e300, -1e300, nan}) == "#00ff0000", "nonfinite channels have undefined bytes");
+        }},
         {"registry_rejects_malformed_transforms", [] {
             ColorValue missing;
             missing.kind = ColorValue::Kind::Darken;
