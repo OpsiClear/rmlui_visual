@@ -1112,6 +1112,18 @@ bool has_container_tabs(const std::vector<ViewHeaderItem>& items) {
 // Every area has one title row, as VS Code's parts do. A primary side bar names its container beside a side activity
 // bar and shows its containers as icons otherwise; a panel shows text tabs; the view menu opens as a popup.
 void verify_title_row_model() {
+    {
+        for (const auto area : {ViewArea::Panel, ViewArea::SecondarySideBar}) {
+            ViewLayout layout({});
+            layout.add_container("Output", area, "Output", {}, true);
+            layout.add_view({"Log", area}, "Output");
+            ViewHeader header(layout, area);
+            const auto& items = header.present();
+            check(items.size() == 2 && items.front().container_tab() == "Output" && items.front().selected &&
+                items.front().title == "Output" && items.back().id == view_header_id(ViewHeaderAction::Menu, "Log"),
+                "sole_stacked_container_has_a_title: missing container tab");
+        }
+    }
     auto layout = title_row_views();
     ViewHeader primary(layout, ViewArea::PrimarySideBar);
     auto items = primary.present();
