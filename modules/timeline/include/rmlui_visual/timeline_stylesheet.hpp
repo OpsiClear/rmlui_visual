@@ -23,7 +23,7 @@ inline constexpr char timeline_stylesheet[] = R"rcss(
     color: var(--vscode-icon-foreground); }
 .timeline-button:hover { background-color: var(--vscode-toolbar-hoverBackground); }
 .timeline-button.checked { background-color: var(--vscode-toolbar-activeBackground); }
-.timeline button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; }
+.timeline button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; tab-index: none; }
 .timeline-frame { display: block; flex: 0 0 auto; min-width: var(--timeline-frame-width); margin: 0 var(--space-4);
     line-height: var(--line-control); color: var(--vscode-foreground); }
 .timeline-sequence { display: block; flex: 0 0 auto; box-sizing: border-box; width: var(--timeline-sequence-width);
@@ -66,10 +66,13 @@ inline constexpr char timeline_stylesheet[] = R"rcss(
     border-bottom: var(--border-width) var(--vscode-panel-border); }
 .timeline-rows { display: block; position: absolute; right: 0; bottom: 0; }
 /* High contrast outlines the hovered or checked control, which its hover and check fills leave unseen. Outside high
-   contrast, contrastActiveBorder has no color and the border stays clear. Keyboard focus, below, outlines over it. */
+   contrast, contrastActiveBorder has no color and the border stays clear. Keyboard focus, below, outlines over it,
+   checked or not: its selectors weigh as much as the checked ones and come after them. */
 .timeline button:hover, .timeline .timeline-button.checked, .timeline .timeline-mute.checked,
 .timeline .timeline-sequence:hover { border-color: var(--vscode-contrastActiveBorder); }
-.timeline button:focus-visible, .timeline .timeline-sequence:focus-visible { border-color: var(--vscode-focusBorder); }
+.timeline button:focus-visible, .timeline .timeline-button:focus-visible, .timeline .timeline-mute:focus-visible,
+.timeline .timeline-disclosure:focus-visible, .timeline .timeline-text-button:focus-visible,
+.timeline .timeline-sequence:focus-visible { border-color: var(--vscode-focusBorder); }
 )rcss";
 
 }

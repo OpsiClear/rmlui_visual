@@ -896,6 +896,10 @@ void TimelineView::clamp_view() {
 }
 
 void TimelineView::sync() {
+    // A dp ratio that changed after the pane was placed changes the measured size, which the fit, the clamp and the
+    // ruler below read in this frame.
+    if (auto* context = pane_->GetContext(); context && context->GetDensityIndependentPixelRatio() != ratio_)
+        lay_out();
     const auto& document = context_.document;
     const auto& sequence = host_.current_sequence();
     if (sequence != sequence_) {
@@ -954,8 +958,6 @@ void TimelineView::sync() {
         push(rows, timeline_playhead_layer, timeline_playhead_order, layers_.playhead(), pushed_playhead_);
         push(ruler, timeline_playhead_layer, timeline_playhead_order, layers_.playhead(), pushed_playhead_ruler_);
     }
-    if (auto* context = pane_->GetContext(); context && context->GetDensityIndependentPixelRatio() != ratio_)
-        lay_out();
     set_px(*header_rows_, Rml::PropertyId::Top, -static_cast<float>(view_.origin.y) * ratio_);
     sync_toolbar();
     sync_focus();

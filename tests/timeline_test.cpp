@@ -2739,10 +2739,12 @@ struct ViewFixture : ViewHost, Fixture {
     }
 
     // One frame, as a host draws it: the controller places the panel, the modules tick, the content draws.
-    void draw() {
-        h->frame([this] {
+    // between runs after the controller placed the panel and before the modules tick.
+    void draw(const std::function<void()>& between = {}) {
+        h->frame([this, &between] {
             views.present(h->workbench(), h->workbench_frame(), {});
             views.dispatch(h->workbench());
+            if (between) between();
             scene.tick(context);
             requested = timeline.tick(context);
         });
@@ -3409,6 +3411,31 @@ void high_contrast_and_keyboard_focus_show() {
     check(f.h->context().GetFocusElement() == first, "Shift+Tab did not focus the first button");
     check(near_rgb(left_border(f, *first), over(f.h->theme_color("focusBorder"), f.h->theme_color("panel.background"))),
         "a focused button has no focus outline");
+    // Keyboard focus outlines checked buttons too: the Loop button, on by default, and a muted track's mute button.
+    check(f.actions.invoke(loop_action), "loop on");
+    f.settle();
+    check(loop->IsClassSet("checked"), "the loop button is not checked again");
+    f.click_button("Mute Track");
+    auto* mute = f.button("Mute Track");
+    check(mute && mute->IsClassSet("checked"), "the mute button is not checked");
+    for (const auto theme : {BuiltinTheme::Dark2026, BuiltinTheme::HighContrastDark}) {
+        f.h->set_theme(theme);
+        f.h->context().ProcessMouseMove(1, 1, 0);
+        f.settle();
+        const auto ring = over(f.h->theme_color("focusBorder"), f.h->theme_color("panel.background"));
+        f.element("timeline-last")->Focus();
+        f.settle();
+        f.h->context().ProcessKeyDown(Rml::Input::KI_TAB, 0);
+        f.settle();
+        check(f.h->context().GetFocusElement() == loop, "Tab did not reach the loop button");
+        check(near_rgb(left_border(f, *loop), ring), "a focused checked button has no focus outline");
+        f.button("Collapse Track 1")->Focus();
+        f.settle();
+        f.h->context().ProcessKeyDown(Rml::Input::KI_TAB, 0);
+        f.settle();
+        check(f.h->context().GetFocusElement() == mute, "Tab did not reach the mute button");
+        check(near_rgb(left_border(f, *mute), ring), "a focused muted track's button has no focus outline");
+    }
     check(f.h->log.empty(), "RmlUi logged an error or a warning");
 }
 
@@ -3501,6 +3528,16 @@ void the_first_shown_frame_is_fitted_and_resizes_follow() {
     char id[64];
     std::snprintf(id, sizeof id, "ruler.tick/%.0f", gone);
     check_that(!f.ruler().item_bounds(id), std::string("the ruler kept its old width: ") + id);
+    // A dp ratio that changes after the pane was placed, before the tick, halves the width in dp in that frame too.
+    f.settle();
+    check_that(f.ruler().item_bounds(id).has_value() == false && f.ruler().item_bounds("ruler.tick/0").has_value(),
+        "the fixture's ruler");
+    const double half_last = narrower / 2 / scale + reach;
+    const double halved = std::ceil((half_last + step) / step) * step;
+    std::snprintf(id, sizeof id, "ruler.tick/%.0f", halved);
+    check_that(f.ruler().item_bounds(id).has_value(), std::string("the fixture's tick choice: ") + id);
+    f.draw([&f] { f.h->set_dp_ratio(2); });
+    check_that(!f.ruler().item_bounds(id), std::string("the ruler kept its width over a ratio change: ") + id);
 }
 
 void item_focus_ends_and_reveals() {
@@ -3590,12 +3627,21 @@ void toolbar_buttons_show_disabled_actions() {
     check(!f.element("timeline-loop")->HasAttribute("disabled"), "Loop is disabled");
     f.click_button("Play");
     check(!f.timeline.transport().playing(), "a disabled Play played");
+    // Tab passes over the disabled buttons: from the rows canvas, the last stop, it wraps to Loop.
+    const auto tab_from_rows = [&f] {
+        f.focus_rows();
+        f.h->context().ProcessKeyDown(Rml::Input::KI_TAB, 0);
+        f.settle();
+        return f.h->context().GetFocusElement();
+    };
+    check(tab_from_rows() == f.element("timeline-loop"), "Tab stopped on a disabled button");
     // An exact rate enables them again.
     check(bool(f.operators.run(set_sequence_rate_operator, {{"numerator", std::int64_t(24)},
         {"denominator", std::int64_t(1)}})), "the rate");
     f.settle();
     check(!f.element("timeline-play")->HasAttribute("disabled") &&
         f.element("timeline-play")->GetAttribute<Rml::String>("title", "") == "Play", "Play stayed disabled");
+    check(tab_from_rows() == f.element("timeline-first"), "Tab skips a re-enabled button");
 }
 
 void playback_and_seeks_at_the_edges() {
@@ -3793,13 +3839,21 @@ int main(int argc, char** argv) {
             return 77;
         }
         dawn_gpu = gpu.get();
-        // Each case fails on a device error it raised, which Dawn reports without stopping the case.
+        // Each case fails on a device error it raised, which Dawn reports without stopping the case, whether or not
+        // the case failed otherwise; errors left from an earlier case are that case's and are dropped first.
         auto cases = view_cases();
         for (auto& view_case : cases)
             view_case.run = [run = std::move(view_case.run)] {
-                run();
+                dawn_gpu->take_errors();
+                std::string failure;
+                try {
+                    run();
+                } catch (const std::exception& error) {
+                    failure = error.what();
+                }
                 const auto errors = dawn_gpu->take_errors();
-                if (!errors.empty()) throw std::runtime_error("Device error: " + errors.front());
+                if (!errors.empty()) failure += (failure.empty() ? "" : "; ") + ("Device error: " + errors.front());
+                if (!failure.empty()) throw std::runtime_error(failure);
             };
         const int result = run_cases("timeline_test --dawn", cases);
         dawn_gpu = nullptr;
