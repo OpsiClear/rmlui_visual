@@ -4,6 +4,7 @@
 #include <rmlui_visual/inspector.hpp>
 #include <rmlui_visual/project.hpp>
 #include <rmlui_visual/scene.hpp>
+#include <rmlui_visual/transport.hpp>
 
 #include "check.hpp"
 #include "cost.hpp"
@@ -29,6 +30,14 @@ using namespace rmlui_visual;
 
 Time frame(std::int64_t number) { return Time{number * (flicks_per_second / 24)}; }
 
+void check_that(bool condition, const std::string& message) { check(condition, message.c_str()); }
+
+// The transport and key actions the module registers, in their palette order.
+std::vector<std::string> transport_action_ids() {
+    return {play_pause_action, stop_action, loop_action, next_frame_action, previous_frame_action, first_frame_action,
+        last_frame_action, next_key_action, previous_key_action, key_transform_action, key_color_action};
+}
+
 // Every operator the module registers, sorted as OperatorRegistry::list() sorts them.
 std::vector<std::string> timeline_operator_ids() {
     std::vector<std::string> ids{key_property_operator, animated_transform_operator, animated_color_operator,
@@ -52,6 +61,9 @@ Snapshot snapshot(const Document& document) {
 }
 
 struct Fixture {
+    // The module's clock: seconds that a test sets, and how often the module read them.
+    double now = 0;
+    int clock_reads = 0;
     Document document;
     UndoStack undo{document};
     ActionRegistry actions;
@@ -64,12 +76,20 @@ struct Fixture {
     EvaluatedView view{document};
     ModuleContext context{operators, document, selection, views, layout};
     SceneModule scene;
-    TimelineModule timeline;
+    TimelineModule timeline{TimelineOptions{[this] {
+        ++clock_reads;
+        return now;
+    }}};
+    // When the fixture's playback started at frame 0, for play_to().
+    double started = 0;
 
     explicit Fixture(bool lend_view = true, const Translate* translate = nullptr) {
         context.types = &types;
         context.evaluated = lend_view ? &view : nullptr;
         context.translate = translate;
+        context.actions = &actions;
+        context.keys = &context_keys;
+        actions.use_context_keys(&context_keys);
         scene.attach(context);
         timeline.attach(context);
     }
@@ -109,7 +129,7 @@ struct Fixture {
         const auto* value = document.get(object, property);
         return value ? std::get<Transform>(*value) : Transform{};
     }
-    // cube-1 with its x translation keyed at two frames, with no undo steps.
+    // cube-1 with its x translation keyed at two frames, with no undo steps and the playhead at the start.
     void add_cube_keyed_at(std::pair<std::int64_t, double> first, std::pair<std::int64_t, double> second) {
         add(1);
         Transform start;
@@ -119,7 +139,9 @@ struct Fixture {
         check(bool(key("cube-1", "translation.x", frame(first.first))), "the first key was refused");
         auto moved = shown("cube-1", frame(second.first));
         moved.translation.x = second.second;
-        check(bool(commit("cube-1", moved, frame(second.first))), "the second key was refused");
+        // The commit seeks the playhead to its time; Stop takes it back.
+        check(bool(commit("cube-1", moved, frame(second.first))) && actions.invoke(stop_action),
+            "the second key was refused");
         undo.clear();
     }
     std::size_t count(std::string_view type) const {
@@ -170,6 +192,16 @@ struct Fixture {
         std::vector<std::string> ids;
         for (const auto& action : actions.actions_at(surface)) ids.push_back(action.definition.id);
         return ids;
+    }
+    // Plays from frame 0 when paused, then moves the clock half a frame past the frame and ticks.
+    void play_to(std::int64_t number) {
+        if (!timeline.transport().playing()) {
+            check(timeline.transport().playhead() == Time{} && actions.invoke(play_pause_action), "play");
+            started = now;
+        }
+        now = started + (double(number) + 0.5) / 24;
+        check(timeline.tick(context) && timeline.transport().playhead() == frame(number) &&
+            view.time() == frame(number), "playback did not reach the frame");
     }
 };
 
@@ -605,9 +637,15 @@ void attach_and_detach_leave_nothing_behind() {
         }), added.end());
         check(f.types.revision() != revision && added == timeline_operator_ids() &&
             f.document.listener_count() > listeners, "attach registered nothing");
-        check(f.placed("palette").size() == palette.size() + 4 && f.placed(timeline_context_surface).size() ==
-            menu.size() + 1, "attach placed other actions");
+        check(f.placed("palette").size() == palette.size() + 4 + transport_action_ids().size() &&
+            f.placed(timeline_context_surface).size() == menu.size() + 1, "attach placed other actions");
         f.timeline.selection().replace({f.document.roots().empty() ? "x" : f.document.roots().front()});
+        if (round == 1) {
+            // Detach while playing.
+            f.add(1);
+            check(bool(f.key("cube-1", "translation.x", frame(0))) && f.actions.invoke(play_pause_action), "play");
+        }
+        const auto reads = f.clock_reads;
         f.timeline.detach(f.context);
         check(f.operator_ids() == operators && f.document.listener_count() == listeners &&
             !f.view.remove_provider("animation") && !f.view.keying(), "detach left an operator, listener or provider");
@@ -615,6 +653,11 @@ void attach_and_detach_leave_nothing_behind() {
             f.timeline.selection().empty(), "detach left a placement or a selected item");
         for (const char* type : {"sequence", "track", "clip", "channel", "key"})
             check(!f.types.find(type), "detach left a type");
+        for (const auto& id : transport_action_ids()) check_that(!f.actions.describe(id), id + " stayed");
+        for (const char* key : {timeline_playing_key, timeline_loop_key, timeline_focus_key, timeline_has_sequence_key})
+            check_that(!f.context_keys.get(key), std::string(key) + " stayed");
+        check(!f.timeline.transport().playing() && !f.timeline.tick(f.context) && f.clock_reads == reads,
+            "a detached module plays or reads its clock");
     }
 
     // A taken type or a taken provider fails the attach, which then leaves nothing registered.
@@ -645,6 +688,18 @@ void attach_and_detach_leave_nothing_behind() {
     check(threw && !f.types.find("sequence") && f.operator_ids() == operators &&
         f.document.listener_count() == listeners, "a failed attach left something behind the provider");
     f.view.remove_provider("animation");
+    // So does a taken action, the last one the module registers.
+    f.actions.add({key_color_action, "Taken", "Other"}, [] {});
+    threw = false;
+    try {
+        f.timeline.attach(f.context);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    check(threw && !f.types.find("sequence") && f.operator_ids() == operators && !f.view.keying() &&
+        f.document.listener_count() == listeners && !f.actions.describe(play_pause_action) &&
+        !f.context_keys.get(timeline_playing_key), "a failed attach left something behind the actions");
+    f.actions.remove(key_color_action);
     f.timeline.attach(f.context);
     check(f.view.keying() && f.operator_ids().size() == operators.size() + timeline_operator_ids().size(),
         "attach after a failure");
@@ -824,7 +879,6 @@ void a_group_of_commits_over_one_clip_costs_its_runs() {
     check(ratio < linear_bound, "a group of commits over one clip grows faster than its runs");
 }
 
-void check_that(bool condition, const std::string& message) { check(condition, message.c_str()); }
 
 // cube-1's x keyed 1 at frame 0 and 5 at frame 48 in one channel, so the index shows 3 at frame 24; the stored x is 1.
 struct Keyed : Fixture {
@@ -1425,6 +1479,515 @@ void repeated_polls_are_memoized() {
     check(cost_ratio(one, many) < 4, "a thousand polls cost more than a few computations");
 }
 
+
+constexpr FrameRate film{24, 1}, ntsc{24000, 1001};
+
+SequenceRange frames_at(std::int64_t count, Time start = {}) { return {start, frame(count), film}; }
+
+void playback_follows_the_clock_on_whole_frames() {
+    Transport transport;
+    transport.set_range(SequenceRange{Time{0}, *frame_time(240, {24, 1}), {24, 1}});
+    check(transport.play(100), "play");
+    check(transport.advance(100 + 1.5 / 24) && transport.playhead() == *frame_time(1, {24, 1}), "1.5 frames");
+    check(transport.advance(100 + 10 + 2.5 / 24) && transport.playhead() == *frame_time(2, {24, 1}), "the loop");
+    transport.set_loop(false);
+    transport.play(0);
+    check(!transport.advance(1000) && transport.playhead() == *frame_time(239, {24, 1}), "stop on the last frame");
+    check(transport.play(1000) && transport.playhead() == Time{0}, "play from the last frame restarts");
+}
+
+void stepping_clamps_and_stop_returns() {
+    Transport transport;
+    check(!transport.step(1) && !transport.first() && !transport.last() && !transport.seek(frame(3)) &&
+        !transport.play(0) && transport.playhead() == Time{}, "a transport without a range moved");
+    transport.set_range(frames_at(240));
+    check(transport.step(-1) && transport.playhead() == Time{}, "a step before the first frame");
+    check(transport.step(1) && transport.playhead() == frame(1), "a step");
+    check(transport.last() && transport.playhead() == frame(239), "the last frame");
+    constexpr auto most = std::numeric_limits<std::int64_t>::max(), least = std::numeric_limits<std::int64_t>::min();
+    check(transport.step(1) && transport.step(most) && transport.playhead() == frame(239), "a step past the end");
+    check(transport.step(least) && transport.playhead() == Time{}, "the largest step back");
+    check(transport.seek(frame(10) + Time{5}) && transport.playhead() == frame(10), "a seek snaps to its frame");
+    check(transport.seek(frame(10) + Time{5}, false) && transport.playhead() == frame(10) + Time{5}, "unsnapped");
+    check(transport.step(-1) && transport.playhead() == frame(10), "a step back from inside a frame");
+    transport.seek(frame(10) + Time{5}, false);
+    check(transport.step(1) && transport.playhead() == frame(11), "a step from inside a frame");
+    check(transport.seek(Time{time_limit + 10}) && transport.playhead() == frame(239) && !transport.seek(Time{most}),
+        "a seek past the end does not clamp to the last frame");
+    check(transport.seek(Time{least}) && transport.playhead() == Time{} && !transport.seek(Time{}), "a seek before");
+    check(transport.last() && transport.first() && transport.playhead() == Time{}, "the first frame");
+    transport.seek(frame(50));
+    check(transport.play(0) && transport.playing() && transport.play(5) && transport.playing(), "play");
+    transport.stop();
+    check(!transport.playing() && transport.playhead() == Time{}, "stop did not pause at the start");
+    // A range that starts inside a frame: its first frame starts at the range's start.
+    transport.set_range(SequenceRange{Time{100}, frame(10), film});
+    check(transport.playhead() == Time{100}, "a playhead outside a new range did not move to its start");
+    check(transport.step(1) && transport.playhead() == frame(1) && transport.step(-1) &&
+        transport.playhead() == Time{100}, "steps beside a start inside a frame");
+    check(transport.last() && transport.playhead() == frame(10) && transport.seek(Time{50}) &&
+        transport.playhead() == Time{100}, "the last frame of a shifted range");
+}
+
+void inexact_rates_disable_stepping() {
+    Transport transport;
+    // 705,600,000 flicks are not a whole number of elevenths.
+    transport.set_range(SequenceRange{Time{0}, Time{flicks_per_second}, {11, 1}});
+    check(!transport.play(0) && !transport.step(1) && transport.seek(Time{12345}) &&
+        transport.playhead() == Time{12345}, "an inexact rate stepped or snapped");
+    check(!transport.first() && !transport.last() && !transport.playing() && transport.playhead() == Time{12345},
+        "an inexact rate went to the first or last frame");
+    // A new range with an inexact rate pauses playback; seeks still clamp.
+    transport.set_range(frames_at(24));
+    check(transport.play(0), "play");
+    transport.set_range(SequenceRange{Time{0}, Time{flicks_per_second}, {11, 1}});
+    check(!transport.playing() && !transport.advance(10), "an inexact rate kept playing");
+    check(transport.seek(Time{flicks_per_second}) && transport.playhead() == Time{flicks_per_second - 1}, "clamp");
+}
+
+void playback_is_exact_after_hours() {
+    Transport transport;
+    const auto hours = [](std::int64_t count) { return Time{count * 3600 * flicks_per_second}; };
+    transport.set_range(SequenceRange{Time{}, hours(11), ntsc});
+    // The clock's epoch is arbitrary.
+    double now = 5000.25;
+    check(transport.play(now), "play");
+    const double begin = now;
+    Time last = transport.playhead();
+    const auto advance = [&](double to) {
+        now = to;
+        check(transport.advance(now), "playback stopped");
+        check(transport.playhead() >= last, "the playhead moved backward");
+        last = transport.playhead();
+    };
+    // A display at about 60 Hz, a stall of three seconds and a clock that does not move.
+    while (now < begin + 1800) advance(now + 0.0167);
+    advance(now + 3);
+    for (int i = 0; i < 5; ++i) advance(now);
+    while (now < begin + 3599) advance(now + 0.0167);
+    advance(begin + 3600);
+    check(transport.playhead() == *frame_time(86313, ntsc), "an hour at 24000/1001 is not frame 86313");
+    advance(begin + 36000);
+    check(transport.playhead() == *frame_time(863136, ntsc), "ten hours at 24000/1001 are not frame 863136");
+    // Ten hours of loops land on the frame the remainder holds, here in a range that starts before zero.
+    Transport looped;
+    looped.set_range(frames_at(24, frame(-12)));
+    check(looped.seek(frame(6)) && looped.play(0.25), "play the loop");
+    check(looped.advance(0.25 + 1 + 0.5 / 24) && looped.playhead() == frame(6), "one loop");
+    check(looped.advance(0.25 + 36000 + 2.5 / 24) && looped.playhead() == frame(8), "ten hours of loops");
+}
+
+void a_backward_clock_never_moves_the_playhead_back() {
+    Transport transport;
+    transport.set_range(SequenceRange{Time{}, Time{3600 * flicks_per_second}, ntsc});
+    check(transport.play(100), "play");
+    check(transport.advance(110) && transport.playhead() == *frame_time(239, ntsc), "ten seconds");
+    check(transport.advance(105) && transport.advance(105) && transport.playhead() == *frame_time(239, ntsc),
+        "a clock that ran backward moved the playhead");
+    // Playback goes on from where the playhead is, a second later.
+    check(transport.advance(106) && transport.playhead() == *frame_time(262, ntsc), "after the clock ran back");
+    const auto held = transport.playhead();
+    check(transport.advance(std::nan("")) && transport.advance(std::numeric_limits<double>::infinity()) &&
+        transport.advance(-std::numeric_limits<double>::infinity()) && transport.playhead() == held,
+        "a time that is not finite moved the playhead");
+    // A clock far ahead neither overflows nor leaves the range.
+    check(transport.advance(1e300) && transport.playhead() < Time{3600 * flicks_per_second} &&
+        transport.playhead() >= Time{}, "a clock far ahead left the range");
+    transport.set_loop(false);
+    check(!transport.advance(2e300) && transport.playhead() == *frame_time(86313, ntsc), "the last frame");
+}
+
+void ranges_at_the_edges() {
+    Transport transport;
+    for (const auto& range : {SequenceRange{Time{}, Time{}, film}, SequenceRange{frame(5), Time{-1}, film},
+             SequenceRange{Time{time_limit + 1}, frame(1), film}, SequenceRange{Time{}, Time{time_limit + 1}, film},
+             SequenceRange{Time{time_limit}, frame(1), film}, SequenceRange{Time{-time_limit - 1}, frame(1), film}}) {
+        transport.set_range(range);
+        check(!transport.range() && !transport.play(0) && !transport.seek(frame(1)) && !transport.step(1),
+            "an empty, inverted or unreachable range was taken");
+    }
+    // None pauses and keeps the playhead.
+    transport.set_range(frames_at(240));
+    transport.seek(frame(10));
+    check(transport.play(0), "play");
+    transport.set_range(std::nullopt);
+    check(!transport.playing() && transport.playhead() == frame(10) && !transport.advance(5), "none kept playing");
+    // The last frame of a range is the one that holds its last flick, never before its start.
+    const auto last_of = [](const SequenceRange& range) {
+        return std::max(range.start, *frame_time(*frame_floor(range.start + range.duration - Time{1}, film), film));
+    };
+    // A range ending at time_limit plays and loops without overflowing.
+    const SequenceRange top{Time{time_limit} - frame(10), frame(10), film};
+    transport.set_range(top);
+    check(transport.playhead() == top.start && transport.last() && transport.playhead() == last_of(top), "the top");
+    check(transport.play(0) && transport.advance(1e12) && transport.playhead() >= top.start &&
+        transport.playhead() <= last_of(top), "a loop at time_limit");
+    transport.set_loop(false);
+    check(!transport.advance(2e12) && transport.playhead() == last_of(top), "the end at time_limit");
+    const SequenceRange bottom{Time{-time_limit}, frame(10), film};
+    transport.set_range(bottom);
+    check(transport.playhead() == bottom.start && transport.play(0) && !transport.advance(1e9) &&
+        transport.playhead() == last_of(bottom), "the range at -time_limit");
+    // A new range that holds the playhead keeps it and keeps playing, anchored again.
+    transport.set_loop(true);
+    transport.set_range(frames_at(240));
+    check(transport.play(0) && transport.advance(10.5 / 24) && transport.playhead() == frame(10), "frame 10");
+    transport.set_range(frames_at(480));
+    check(transport.playing() && transport.playhead() == frame(10), "a longer range moved the playhead");
+    check(transport.advance(10.5 / 24) && transport.playhead() == frame(10) &&
+        transport.advance(12.5 / 24) && transport.playhead() == frame(12), "playback after a new range");
+    transport.set_range(frames_at(5));
+    check(transport.playing() && transport.playhead() == Time{}, "a range without the playhead did not move it");
+}
+
+// The context keys the module publishes: playing, loop, focus and whether it has a sequence.
+std::tuple<ContextValue, ContextValue, ContextValue, ContextValue> published(const Fixture& f) {
+    const auto get = [&](const char* key) { return f.context_keys.get(key).value_or(ContextValue(std::string("-"))); };
+    return {get(timeline_playing_key), get(timeline_loop_key), get(timeline_focus_key),
+        get(timeline_has_sequence_key)};
+}
+
+void ticks_ask_for_frames_only_while_playing() {
+    Fixture f;
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    const auto reads = f.clock_reads;
+    for (int i = 0; i < 10; ++i) check(!f.timeline.tick(f.context), "a paused tick asked for a frame");
+    check(f.clock_reads == reads, "a paused tick read the clock");
+    check(f.actions.invoke(play_pause_action) && f.context_keys.get(timeline_playing_key) == ContextValue(true),
+        "play");
+    f.now = 1.0;
+    check(f.timeline.tick(f.context) && f.view.time() == frame(24), "one second is frame 24");
+    // A display at 120 Hz shows each frame of 24 fps five times: the view's time changes once per frame.
+    int changes = 0;
+    auto revision = f.view.revision();
+    for (int i = 1; i <= 120; ++i) {
+        f.now = 1.0 + i / 120.0;
+        check(f.timeline.tick(f.context), "a playing tick did not ask for a frame");
+        changes += f.view.revision() != revision;
+        revision = f.view.revision();
+    }
+    check(changes == 24 && f.view.time() == frame(48), "the view's time changed more than once a frame");
+    check(f.actions.invoke(play_pause_action) && !f.timeline.tick(f.context), "paused but asking");
+    const auto paused = f.clock_reads;
+    for (int i = 0; i < 10; ++i) f.timeline.tick(f.context);
+    check(f.clock_reads == paused && f.context_keys.get(timeline_playing_key) == ContextValue(false) &&
+        f.view.revision() == revision, "a paused tick read the clock or changed the view");
+}
+
+void playback_runs_with_the_view_hidden() {
+    Fixture f;
+    // No content element is lent, so no pane mounts, and the panel is collapsed.
+    f.layout.set_collapsed(ViewArea::Panel, true);
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    f.play_to(12);
+    const auto* shown = f.view.get("cube-1", object_transform_property);
+    check(shown && std::get<Transform>(*shown).translation.x == 1, "the view does not show frame 12");
+}
+
+void asking_for_the_commit_operator_never_pauses() {
+    Fixture f;
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    f.play_to(30);
+    const auto* driver = f.view.driver("cube-1", object_transform_property);
+    for (int i = 0; i < 100; ++i) check(driver->commit_operator("transform") == "animation.set_transform", "name");
+    Transform moved = f.shown("cube-1", frame(30));
+    moved.translation.x = 9;
+    const OperatorParams params{{"object", std::string("cube-1")}, {"transform", moved}, {"time", frame(30)}};
+    check(bool(f.operators.poll("animation.set_transform", params)), "the poll refused");
+    check(f.timeline.transport().playing(), "asking for the operator or polling it paused playback");
+}
+
+void a_driven_edit_pauses_and_seeks_to_its_time() {
+    Fixture f;
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    f.play_to(30);
+    // A drag begins at frame 30 and its first commit comes later.
+    const auto pinned = frame(30);
+    f.play_to(33);
+    Transform moved = f.shown("cube-1", frame(30));
+    moved.translation.x = 9;
+    check(bool(f.operators.run("animation.set_transform", {{"object", std::string("cube-1")}, {"transform", moved},
+        {"time", pinned}, {"gesture", std::int64_t(1)}})), "the commit was refused");
+    check(!f.timeline.transport().playing() && f.timeline.transport().playhead() == pinned &&
+        f.view.time() == pinned && f.shown_x(30) == 9, "not paused at the keyed frame");
+    check(f.context_keys.get(timeline_playing_key) == ContextValue(false) && !f.timeline.tick(f.context),
+        "the pause was not published");
+    // Counting steps undoes and redoes them, after which a gesture starts a new step, so the count comes at the end.
+    // The drag's next move: the same time, no second seek.
+    moved.translation.x = 10;
+    check(bool(f.operators.run("animation.set_transform", {{"object", std::string("cube-1")}, {"transform", moved},
+        {"time", pinned}, {"gesture", std::int64_t(1)}})) && f.view.time() == pinned && f.undo_steps() == 1,
+        "the second move seeked again or added a step");
+    check(f.shown_x(30) == 10 && f.shown_x(0) == 0 && f.shown_x(48) == 4, "the keys");
+    // A commit at a time between frames seeks there without snapping.
+    const auto between = frame(40) + Time{7};
+    moved = f.shown("cube-1", between);
+    moved.translation.x = 3;
+    check(bool(f.operators.run(animated_transform_operator, {{"object", std::string("cube-1")}, {"transform", moved},
+        {"time", between}})) && f.timeline.transport().playhead() == between && f.view.time() == between,
+        "an unsnapped commit snapped");
+    // The color commit pauses too.
+    check(f.actions.invoke(play_pause_action) && f.timeline.transport().playing(), "play again");
+    check(bool(f.key("cube-1", "", frame(0), object_color_property)), "the color key");
+    check(f.timeline.transport().playing(), "a key paused playback");
+    check(bool(f.operators.run(animated_color_operator, {{"object", std::string("cube-1")},
+        {"color", DocumentColor{0.5, 0.25, 0, 1}}, {"time", frame(20)}})) && !f.timeline.transport().playing() &&
+        f.timeline.transport().playhead() == frame(20) && f.view.time() == frame(20),
+        "a color commit did not pause at its time");
+}
+
+void a_refused_commit_does_not_pause() {
+    Fixture f;
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    f.play_to(30);
+    check(f.operators.run("animation.set_transform", {{"object", std::string("cube-1")},
+        {"transform", f.shown("cube-1", frame(30))}, {"time", Time{time_limit + 1}}}).reason ==
+        "A time must lie within about 74 days of zero.", "the time was not refused");
+    check(f.timeline.transport().playing() && f.timeline.transport().playhead() == frame(30), "a refusal paused");
+}
+
+void key_actions_do_not_pause() {
+    Fixture f;
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    f.add(1);
+    f.selection.replace({"cube-1"});
+    f.play_to(30);
+    const auto keys = f.key_count();
+    check(f.actions.invoke(key_transform_action), "Key Transform");
+    check(f.timeline.transport().playing() && f.key_count() == keys + 9 && f.undo_steps() == 1 &&
+        f.view.state("cube-1", object_transform_property, "translation.x") == PropertyState::Keyed &&
+        f.view.state("cube-1", object_transform_property, "scale.z") == PropertyState::Keyed,
+        "the key action paused or did not key frame 30");
+    check(f.actions.invoke(key_color_action) && f.timeline.transport().playing() && f.key_count() == keys + 13,
+        "Key Color paused or did not key four components");
+    // Neither does the key operator, a key operator or an undriven edit.
+    check(bool(f.key("cube-1", "translation.y", frame(31))) && f.timeline.transport().playing(), "key_property");
+    check(bool(f.operators.run(set_key_value_operator, {{"key", f.keys().front()}, {"value", 2.0}})) &&
+        bool(f.operators.run(move_keys_operator, {{"key", f.keys().front()}, {"delta", frame(1)}})) &&
+        f.timeline.transport().playing(), "a key operator paused playback");
+    Transform moved;
+    moved.translation.y = 5;
+    check(bool(f.operators.run(set_transform_operator, {{"object", std::string("cube-2")}, {"transform", moved}})) &&
+        f.timeline.transport().playing(), "an undriven edit paused playback");
+    f.play_to(40);
+}
+
+void a_properties_commit_pauses_at_the_shown_frame() {
+    Fixture f;
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    f.selection.replace({"cube-1"});
+    f.play_to(30);
+    // The inspector asks each driver for its commit operator whenever it builds the fields.
+    for (int i = 0; i < 10; ++i) check(!property_fields(f.view, f.selection, nullptr, &f.types).empty(), "fields");
+    check(f.timeline.transport().playing(), "building the fields paused playback");
+    check(bool(commit_property(f.operators, f.view, f.selection, "inspector-location-x", "9", nullptr, &f.types)),
+        "the commit was refused");
+    check(!f.timeline.transport().playing() && f.timeline.transport().playhead() == frame(30) &&
+        f.view.time() == frame(30), "the commit did not pause at the frame shown");
+    check(f.shown_x(30) == 9 && f.shown_x(0) == 0 && f.shown_x(48) == 4 && f.undo_steps() == 1, "the key");
+}
+
+void key_actions_read_the_selection() {
+    const Translate translate = [](std::string_view english) { return "T:" + std::string(english); };
+    Fixture f(true, &translate);
+    f.add(2);
+    for (const char* id : {key_transform_action, key_color_action})
+        check(f.actions.status(id).disabled_reason == "T:Select an object to key.", "nothing selected");
+    // Selected without a tick in between, as a click and a K in one frame.
+    f.selection.replace({"cube-1"});
+    check(f.actions.status(key_transform_action).enabled && f.actions.status(key_color_action).enabled, "selected");
+    check(f.actions.invoke(key_transform_action) && f.key_count() == 9 && f.sequences() == 1 &&
+        f.undo_steps() == 1 && f.undo.undo_label() == "T:Key Property", "Key Transform did not key nine components");
+    check(f.actions.invoke(last_frame_action) && f.actions.invoke(key_color_action) && f.key_count() == 13,
+        "Key Color did not key four components");
+    std::size_t at_last = 0;
+    for (const auto& key : f.keys()) at_last += std::get<Time>(*f.document.get(key, time_property)) == frame(239);
+    check(at_last == 4, "the color keys are not at the playhead");
+    // A selection without a spatial object, or of objects that are gone, has nothing to key.
+    f.selection.replace({f.timeline.sequence(), "missing"});
+    check(f.actions.status(key_transform_action).disabled_reason == "T:Select an object to key." &&
+        !f.actions.invoke(key_color_action), "a sequence was keyed");
+    f.selection.replace({f.timeline.sequence(), "cube-2"});
+    check(f.actions.invoke(key_transform_action) && f.key_count() == 22, "the spatial member was not keyed");
+}
+
+void next_and_previous_key_seek() {
+    Fixture f;
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    check(f.actions.invoke(next_key_action) && f.timeline.transport().playhead() == frame(48) &&
+        f.view.time() == frame(48), "Next Key");
+    check(f.actions.invoke(next_key_action) && f.timeline.transport().playhead() == frame(48), "past the last key");
+    check(f.actions.invoke(previous_key_action) && f.timeline.transport().playhead() == Time{} &&
+        f.view.time() == Time{}, "Previous Key");
+    // A key between frames is reached exactly, and Next Key moves on from it.
+    check(bool(f.operators.run(insert_key_operator, {{"channel", f.first(channel_type)}, {"time", frame(20) + Time{9}},
+        {"value", 1.0}})), "the key between frames");
+    check(f.actions.invoke(next_key_action) && f.timeline.transport().playhead() == frame(20) + Time{9} &&
+        f.actions.invoke(next_key_action) && f.timeline.transport().playhead() == frame(48), "between frames");
+    check(f.actions.invoke(previous_frame_action) && f.timeline.transport().playhead() == frame(47) &&
+        f.actions.invoke(next_frame_action) && f.actions.invoke(first_frame_action) &&
+        f.timeline.transport().playhead() == Time{} && f.actions.invoke(last_frame_action) &&
+        f.view.time() == frame(239), "the frame actions");
+    check(f.undo_steps() == 1, "a seek added an undo step");
+}
+
+void seeking_while_playing_continues_from_the_new_frame() {
+    Fixture f;
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    f.play_to(30);
+    const auto revision = f.document.revision();
+    check(f.actions.invoke(next_frame_action) && f.timeline.transport().playhead() == frame(31) &&
+        f.view.time() == frame(31) && f.timeline.transport().playing(), "Next Frame while playing");
+    check(f.timeline.tick(f.context) && f.timeline.transport().playhead() == frame(31), "the tick after a seek");
+    f.now += 1.0 / 24;
+    check(f.timeline.tick(f.context) && f.timeline.transport().playhead() == frame(32), "a frame after the seek");
+    check(f.actions.invoke(first_frame_action) && f.timeline.tick(f.context) && f.view.time() == Time{}, "First");
+    f.now += 1.5 / 24;
+    check(f.timeline.tick(f.context) && f.view.time() == frame(1), "a frame after First Frame");
+    check(f.actions.invoke(stop_action) && !f.timeline.transport().playing() && f.view.time() == Time{}, "Stop");
+    // Without a loop, playback stops on the last frame, and Play from there starts at the first.
+    check(f.actions.invoke(loop_action) && !f.timeline.transport().loop() &&
+        f.context_keys.get(timeline_loop_key) == ContextValue(false), "Loop Playback");
+    check(f.actions.invoke(play_pause_action), "play");
+    f.now += 100;
+    check(!f.timeline.tick(f.context) && f.view.time() == frame(239) &&
+        f.context_keys.get(timeline_playing_key) == ContextValue(false), "playback did not stop on the last frame");
+    check(f.actions.invoke(play_pause_action) && f.view.time() == Time{} && f.timeline.transport().playing(),
+        "Play on the last frame did not start at the first");
+    check(f.document.revision() == revision && f.undo_steps() == 0, "the playhead reached the document or undo");
+}
+
+void transport_actions_and_their_states() {
+    const Translate translate = [](std::string_view english) { return "T:" + std::string(english); };
+    Fixture f(true, &translate);
+    struct Expected {
+        const char* id;
+        const char* title;
+        const char* shortcut;
+    };
+    const std::vector<Expected> expected{{play_pause_action, "Play/Pause", "Space"}, {stop_action, "Stop", ""},
+        {loop_action, "Loop Playback", ""}, {next_frame_action, "Next Frame", "Right"},
+        {previous_frame_action, "Previous Frame", "Left"}, {first_frame_action, "First Frame", "Home"},
+        {last_frame_action, "Last Frame", "End"}, {next_key_action, "Next Key", "Up"},
+        {previous_key_action, "Previous Key", "Down"}, {key_transform_action, "Key Transform", "K"},
+        {key_color_action, "Key Color", ""}};
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        const auto described = f.actions.describe(expected[i].id);
+        check_that(described && described->definition.title == "T:" + std::string(expected[i].title) &&
+            described->definition.category == "T:Timeline" && described->definition.shortcut == expected[i].shortcut &&
+            described->definition.when.empty() && described->definition.enablement.empty() &&
+            described->definition.placements.size() == 1 && described->definition.placements[0].surface == "palette" &&
+            described->definition.placements[0].group == 4 && described->definition.placements[0].order == int(i),
+            std::string(expected[i].id) + " is not declared as the table says");
+    }
+    const auto no_sequence = "T:Add a sequence first.";
+    for (std::size_t i = 0; i < 9; ++i)
+        check_that(f.actions.status(expected[i].id).disabled_reason == no_sequence,
+            std::string(expected[i].id) + " is enabled without a sequence");
+    check(published(f) == std::make_tuple(ContextValue(false), ContextValue(true), ContextValue(false),
+        ContextValue(false)), "the keys without a sequence");
+    f.add(1);
+    check(bool(f.key("cube-1", "translation.x", frame(0))), "the key");
+    check(published(f) == std::make_tuple(ContextValue(false), ContextValue(true), ContextValue(false),
+        ContextValue(true)), "the keys with a sequence");
+    for (std::size_t i = 0; i < 9; ++i)
+        check_that(f.actions.status(expected[i].id).enabled, std::string(expected[i].id) + " is disabled");
+    check(f.actions.status(loop_action).checked && f.actions.invoke(loop_action) &&
+        !f.actions.status(loop_action).checked && f.context_keys.get(timeline_loop_key) == ContextValue(false),
+        "Loop Playback is not checked by the loop");
+    // An inexact rate disables what steps by frames; Stop and Loop stay.
+    f.document.apply(Change().set(f.timeline.sequence(), frame_rate_numerator_property, std::int64_t(11)));
+    for (const char* id : {play_pause_action, next_frame_action, previous_frame_action, first_frame_action,
+             last_frame_action, next_key_action, previous_key_action})
+        check_that(f.actions.status(id).disabled_reason == "T:A frame rate must give whole flicks per frame.",
+            std::string(id) + " is enabled at an inexact rate");
+    check(f.actions.status(stop_action).enabled && f.actions.status(loop_action).enabled, "Stop and Loop");
+    check(!f.timeline.tick(f.context), "a tick at an inexact rate");
+}
+
+void playback_follows_the_sequence() {
+    Fixture f;
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    const auto sequence = f.timeline.sequence();
+    f.play_to(30);
+    // A range that holds the playhead keeps it and plays on from it.
+    check(bool(f.operators.run(set_sequence_range_operator, {{"start", frame(-24)}, {"duration", frame(120)}})) &&
+        f.timeline.transport().playing() && f.view.time() == frame(30), "a range edit");
+    check(f.timeline.tick(f.context) && f.view.time() == frame(30), "the tick after a range edit");
+    f.now += 2.0 / 24;
+    check(f.timeline.tick(f.context) && f.view.time() == frame(32), "playback after a range edit");
+    // A range without the playhead moves it to the start, still playing.
+    check(bool(f.operators.run(set_sequence_range_operator, {{"start", frame(40)}, {"duration", frame(10)}})) &&
+        f.timeline.transport().playing() && f.view.time() == frame(40), "a range without the playhead");
+    // A rate change keeps the playhead's time.
+    check(bool(f.operators.run(set_sequence_rate_operator, {{"numerator", std::int64_t(30)},
+        {"denominator", std::int64_t(1)}})) && f.timeline.transport().range()->rate.numerator == 30 &&
+        f.view.time() == frame(40), "a rate change");
+    // Deleting the sequence while playing stops playback; nothing names it.
+    check(bool(f.operators.run(delete_timeline_items_operator, {{"item", sequence}})) &&
+        !f.timeline.transport().playing() && !f.timeline.transport().range() &&
+        f.context_keys.get(timeline_has_sequence_key) == ContextValue(false), "a deleted sequence kept playing");
+    const auto reads = f.clock_reads;
+    check(!f.timeline.tick(f.context) && f.clock_reads == reads &&
+        f.actions.status(play_pause_action).disabled_reason == "Add a sequence first.", "after the delete");
+    check(f.undo.undo() && f.timeline.sequence() == sequence && f.timeline.transport().range() &&
+        !f.timeline.transport().playing(), "undo did not bring the sequence back paused");
+    // New or Open while playing: the new document's first sequence at its start, paused.
+    check(f.actions.invoke(play_pause_action) && f.timeline.transport().playing(), "play");
+    Document other;
+    other.apply(Change().create("sequence-b", sequence_type, {{start_property, frame(5)},
+        {duration_property, frame(10)}, {frame_rate_numerator_property, std::int64_t(24)},
+        {frame_rate_denominator_property, std::int64_t(1)}}).create("sequence-c", sequence_type,
+        {{start_property, frame(100)}, {duration_property, frame(10)}}));
+    f.document.replace(std::move(other));
+    check(!f.timeline.transport().playing() && f.timeline.sequence() == "sequence-b" &&
+        f.timeline.transport().playhead() == frame(5) && f.view.time() == frame(5) &&
+        f.context_keys.get(timeline_playing_key) == ContextValue(false), "Open did not show the start, paused");
+    check(f.actions.invoke(play_pause_action), "play the opened sequence");
+    f.document.replace(Document());
+    check(!f.timeline.transport().playing() && !f.timeline.transport().range() && f.timeline.sequence().empty() &&
+        !f.timeline.tick(f.context), "New kept playing");
+    // A sequence without a valid range plays 240 frames at 24 fps from 0.
+    f.document.apply(Change().create("sequence-d", sequence_type, {{duration_property, Time{-5}}}));
+    check(f.timeline.transport().range() && f.timeline.transport().range()->duration == frame(240) &&
+        f.timeline.transport().range()->start == Time{}, "a sequence without a valid range");
+}
+
+// The transport's polls and ticks read the sequence, never its keys, so a palette and playback cost the same with
+// any number of keys.
+void transport_polls_and_ticks_cost_no_keys() {
+    struct Sized {
+        Fixture f;
+        explicit Sized(int keys) {
+            Change change;
+            change.create("sequence-1", sequence_type).create_child("sequence-1", "track-1", track_type)
+                .create_child("track-1", "clip-1", clip_type, {{start_property, Time{}},
+                    {duration_property, frame(240)}})
+                .create("cube-1", cube_object_type, {{object_transform_property, Transform{}}})
+                .create_child("clip-1", "channel-1", channel_type, {{target_property, Ref{"cube-1"}},
+                    {channel_property_property, std::string("transform")},
+                    {component_property, std::string("translation.x")}});
+            for (int i = 0; i < keys; ++i)
+                change.create_child("channel-1", "key-" + std::to_string(i), key_type, {{time_property, Time{i}},
+                    {value_property, 1.0}});
+            f.document.apply(change);
+            check(f.actions.invoke(play_pause_action), "play");
+        }
+        void run() {
+            for (int i = 0; i < 20000; ++i) {
+                f.now += 1.0 / 240;
+                check(f.actions.status(next_key_action).enabled && f.actions.status(previous_key_action).enabled &&
+                    f.timeline.tick(f.context), "a poll or a tick");
+            }
+        }
+    };
+    constexpr int keys = 4000;
+    Sized small(keys), large(8 * keys);
+    const auto run_small = timed([] {}, [&] { small.run(); }), run_large = timed([] {}, [&] { large.run(); });
+    check(fastest(run_small).count() >= 0.002, "the small run is too short to time");
+    check(constant_cost(run_small, run_large), "polls or ticks grow with the keys");
+}
+
 }
 
 int main() {
@@ -1459,5 +2022,24 @@ int main() {
         {"polls_follow_the_selection_the_document_and_the_item", polls_follow_the_selection_the_document_and_the_item},
         {"moving_clips_is_one_build", moving_clips_is_one_build},
         {"repeated_polls_are_memoized", repeated_polls_are_memoized},
+        {"playback_follows_the_clock_on_whole_frames", playback_follows_the_clock_on_whole_frames},
+        {"stepping_clamps_and_stop_returns", stepping_clamps_and_stop_returns},
+        {"inexact_rates_disable_stepping", inexact_rates_disable_stepping},
+        {"playback_is_exact_after_hours", playback_is_exact_after_hours},
+        {"a_backward_clock_never_moves_the_playhead_back", a_backward_clock_never_moves_the_playhead_back},
+        {"ranges_at_the_edges", ranges_at_the_edges},
+        {"ticks_ask_for_frames_only_while_playing", ticks_ask_for_frames_only_while_playing},
+        {"playback_runs_with_the_view_hidden", playback_runs_with_the_view_hidden},
+        {"asking_for_the_commit_operator_never_pauses", asking_for_the_commit_operator_never_pauses},
+        {"a_driven_edit_pauses_and_seeks_to_its_time", a_driven_edit_pauses_and_seeks_to_its_time},
+        {"a_refused_commit_does_not_pause", a_refused_commit_does_not_pause},
+        {"key_actions_do_not_pause", key_actions_do_not_pause},
+        {"a_properties_commit_pauses_at_the_shown_frame", a_properties_commit_pauses_at_the_shown_frame},
+        {"key_actions_read_the_selection", key_actions_read_the_selection},
+        {"next_and_previous_key_seek", next_and_previous_key_seek},
+        {"seeking_while_playing_continues_from_the_new_frame", seeking_while_playing_continues_from_the_new_frame},
+        {"transport_actions_and_their_states", transport_actions_and_their_states},
+        {"playback_follows_the_sequence", playback_follows_the_sequence},
+        {"transport_polls_and_ticks_cost_no_keys", transport_polls_and_ticks_cost_no_keys},
     });
 }

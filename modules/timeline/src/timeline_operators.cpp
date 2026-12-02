@@ -514,7 +514,7 @@ std::optional<AnimationEdit> split_clips(const Document& document, const std::ve
 }
 
 std::vector<std::string> add_timeline_operators(ModuleContext& context, std::shared_ptr<const AnimationIndex> index,
-        const Selection& selection) {
+        const Selection& selection, std::function<void(Time)> before_commit) {
     const Text text = [&context](std::string_view english) {
         return context.translate && *context.translate ? (*context.translate)(english) : std::string(english);
     };
@@ -545,8 +545,11 @@ std::vector<std::string> add_timeline_operators(ModuleContext& context, std::sha
             [&context, index, text](const Document& document, const OperatorParams& params, const ActionContext&) {
                 return status_of(key_edit(document, *index, params, context.selection, context.types), text);
             });
-        const auto commit = [index](std::string_view property) {
-            return [index, property](const Document& document, const OperatorParams& params, const ActionContext&) {
+        const auto commit = [index, before_commit](std::string_view property) {
+            return [index, property, before_commit](const Document& document, const OperatorParams& params,
+                    const ActionContext&) {
+                // The registry runs an execute only after its poll admitted the run.
+                if (const auto* time = time_parameter(params); time && before_commit) before_commit(*time);
                 auto edit = commit_edit(document, *index, params, property);
                 return edit && edit->refusal.empty() ? std::move(edit->change) : Change();
             };

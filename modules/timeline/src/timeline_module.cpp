@@ -1,16 +1,23 @@
 #include <rmlui_visual/timeline.hpp>
 #include <rmlui_visual/animation.hpp>
+#include <rmlui_visual/animation_edits.hpp>
+#include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/refusal_queue.hpp>
 #include <rmlui_visual/scene.hpp>
 
 #include "timeline_operators.hpp"
 
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace rmlui_visual {
@@ -25,6 +32,16 @@ struct TypeEntry {
 
 constexpr TypeEntry timeline_types[] = {{sequence_type, "Sequence", true}, {track_type, "Track", false},
     {clip_type, "Clip", false}, {channel_type, "Channel", false}, {key_type, "Key", false}};
+
+constexpr const char* published_keys[] = {timeline_playing_key, timeline_loop_key, timeline_focus_key,
+    timeline_has_sequence_key};
+
+constexpr auto no_sequence_reason = "Add a sequence first.";
+constexpr auto inexact_rate_reason = "A frame rate must give whole flicks per frame.";
+constexpr auto select_object_reason = "Select an object to key.";
+// What a sequence without a valid range plays: 240 frames at 24 fps from 0.
+constexpr std::int64_t fallback_frames = 240;
+constexpr FrameRate fallback_rate{24, 1};
 
 // The first root of type "sequence" in document order, or empty. Costs the roots before it.
 std::string first_sequence(const Document& document) {
@@ -46,6 +63,47 @@ bool picks_again(const Document& document, const DocumentChange& change, const s
     return false;
 }
 
+bool touches(const DocumentChange& change, const std::string& object) {
+    if (object.empty()) return false;
+    for (const auto& touched : change.changes)
+        if (touched.id == object) return true;
+    return false;
+}
+
+template <typename Value>
+const Value* stored(const Document& document, std::string_view id, std::string_view property) {
+    const auto* value = document.get(id, property);
+    return value ? std::get_if<Value>(value) : nullptr;
+}
+
+// The sequence's range, or nothing without a sequence. A sequence without a valid start and duration plays the
+// fallback frames from 0, and one without both rate parts plays at the fallback rate.
+std::optional<SequenceRange> sequence_range(const Document& document, const std::string& sequence) {
+    if (sequence.empty() || !document.contains(sequence)) return std::nullopt;
+    SequenceRange range;
+    const auto* numerator = stored<std::int64_t>(document, sequence, frame_rate_numerator_property);
+    const auto* denominator = stored<std::int64_t>(document, sequence, frame_rate_denominator_property);
+    range.rate = numerator && denominator ? FrameRate{*numerator, *denominator} : fallback_rate;
+    const auto* start = stored<Time>(document, sequence, start_property);
+    const auto* duration = stored<Time>(document, sequence, duration_property);
+    const bool valid = start && duration && duration->flicks > 0 && within_time_limit(*start) &&
+        within_time_limit(*duration) && within_time_limit(*start + *duration);
+    range.start = valid ? *start : Time{};
+    range.duration = valid ? *duration : *frame_time(fallback_frames, fallback_rate);
+    return range;
+}
+
+ActionStatus disabled(std::string reason) {
+    ActionStatus status;
+    status.enabled = false;
+    status.disabled_reason = std::move(reason);
+    return status;
+}
+
+double steady_seconds() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 }
 
 struct TimelineModule::Impl {
@@ -58,11 +116,154 @@ struct TimelineModule::Impl {
     std::unique_ptr<EvaluatedView> fallback;
     std::shared_ptr<AnimationIndex> index;
     std::string provider;
-    std::vector<std::string> operators;
+    std::vector<std::string> operators, actions;
     std::size_t subscription = 0;
     RefusalQueue refusals;
     Selection selection;
+    Transport transport;
+    bool published = false;
     const std::string none;
+
+    std::string text(std::string_view english) const {
+        const auto* translate = context ? context->translate : nullptr;
+        return translate && *translate ? (*translate)(english) : std::string(english);
+    }
+
+    double now() const { return options.clock ? options.clock() : steady_seconds(); }
+
+    void publish() {
+        if (!context || !context->keys) return;
+        auto& keys = *context->keys;
+        keys.set(timeline_playing_key, transport.playing());
+        keys.set(timeline_loop_key, transport.loop());
+        // The view sets it once it shows; until then the timeline never holds keyboard focus.
+        keys.set(timeline_focus_key, false);
+        keys.set(timeline_has_sequence_key, !index->sequence().empty());
+        published = true;
+    }
+
+    // Shows the playhead in the view when they differ.
+    void show() {
+        if (view->time() != transport.playhead()) view->set_time(transport.playhead());
+    }
+
+    // Follows the current sequence's range after a change; a new current sequence pauses first.
+    void follow(bool pause) {
+        const auto before = transport.playhead();
+        if (pause) transport.pause();
+        transport.set_range(sequence_range(context->document, index->sequence()));
+        if (transport.playhead() != before) view->set_time(transport.playhead());
+        publish();
+    }
+
+    // A replaced document starts paused at its first sequence's start.
+    void restart() {
+        const bool loop = transport.loop();
+        transport = Transport();
+        transport.set_loop(loop);
+        transport.set_range(sequence_range(context->document, index->sequence()));
+        transport.stop();
+        show();
+        publish();
+    }
+
+    // The run of a commit operator, before it builds its change: the frame shown is the frame keyed.
+    void pause_for_edit(Time time) {
+        transport.pause();
+        if (transport.playhead() != time) {
+            transport.seek(time, false);
+            view->set_time(time);
+        }
+        publish();
+    }
+
+    ActionStatus transport_status(bool needs_exact_rate) const {
+        if (index->sequence().empty() || !transport.range()) return disabled(text(no_sequence_reason));
+        if (needs_exact_rate && !exact(transport.range()->rate)) return disabled(text(inexact_rate_reason));
+        return {};
+    }
+
+    // Whether the selection holds an object to key, read as the selection is now.
+    bool keyable_selection() const {
+        const auto& document = context->document;
+        for (const auto& id : context->selection.objects())
+            if (document.contains(id) && (!context->types || context->types->spatial(document.type(id)))) return true;
+        return false;
+    }
+
+    void key_selection(const char* property) {
+        auto& operators = context->operators;
+        const auto time = transport.playhead();
+        const auto result = run_guarded(operators, [&] {
+            return operators.run(key_property_operator, {{"property", std::string(property)}, {"time", time}});
+        }, context->translate);
+        if (result) refusals.applied();
+        else refusals.push(result);
+    }
+
+    void seek_key(bool forward) {
+        const auto found = adjacent_key_time(context->document, index->sequence(), transport.playhead(), forward);
+        if (found) transport.seek(*found, false);
+        show();
+    }
+
+    void add_actions(ActionRegistry& registry) {
+        const auto category = text("Timeline");
+        const auto add = [&](const char* id, const char* title, const char* shortcut, int order,
+                std::function<void()> invoke, std::function<ActionStatus()> status) {
+            registry.add({id, text(title), category, shortcut, "", {{"palette", 4, order}}}, std::move(invoke),
+                std::move(status));
+            actions.push_back(id);
+        };
+        const auto moved = [this](bool (Transport::*move)()) {
+            return [this, move] {
+                (transport.*move)();
+                show();
+            };
+        };
+        add(play_pause_action, "Play/Pause", "Space", 0, [this] {
+            if (transport.playing()) transport.pause();
+            else transport.play(now());
+            show();
+            publish();
+        }, [this] { return transport.playing() ? ActionStatus() : transport_status(true); });
+        add(stop_action, "Stop", "", 1, [this] {
+            transport.stop();
+            show();
+            publish();
+        }, [this] { return transport_status(false); });
+        add(loop_action, "Loop Playback", "", 2, [this] {
+            transport.set_loop(!transport.loop());
+            publish();
+        }, [this] {
+            auto status = transport_status(false);
+            status.checked = transport.loop();
+            return status;
+        });
+        add(next_frame_action, "Next Frame", "Right", 3, [this] {
+            transport.step(1);
+            show();
+        }, [this] { return transport_status(true); });
+        add(previous_frame_action, "Previous Frame", "Left", 4, [this] {
+            transport.step(-1);
+            show();
+        }, [this] { return transport_status(true); });
+        add(first_frame_action, "First Frame", "Home", 5, moved(&Transport::first),
+            [this] { return transport_status(true); });
+        add(last_frame_action, "Last Frame", "End", 6, moved(&Transport::last),
+            [this] { return transport_status(true); });
+        // Finding a key reads the sequence's clips and keys, so it runs only when the action does.
+        add(next_key_action, "Next Key", "Up", 7, [this] { seek_key(true); },
+            [this] { return transport_status(true); });
+        add(previous_key_action, "Previous Key", "Down", 8, [this] { seek_key(false); },
+            [this] { return transport_status(true); });
+        const auto keyable = [this] {
+            return keyable_selection() ? ActionStatus() : disabled(text(select_object_reason));
+        };
+        add(key_transform_action, "Key Transform", "K", 9, [this] { key_selection(object_transform_property); },
+            keyable);
+        add(key_color_action, "Key Color", "", 10, [this] { key_selection(object_color_property); }, keyable);
+    }
 };
 
 TimelineModule::TimelineModule(TimelineOptions options) : impl_(std::make_unique<Impl>()) {
@@ -107,15 +308,26 @@ void TimelineModule::attach(ModuleContext& context) {
         }
         view->add_provider(std::move(provider));
         impl.view = view;
-        impl.operators = add_timeline_operators(context, impl.index, impl.selection);
+        impl.operators = add_timeline_operators(context, impl.index, impl.selection,
+            [&impl](Time time) { impl.pause_for_edit(time); });
+        // The actions and keys read the context through the module from here on.
+        impl.context = &context;
+        if (context.actions) impl.add_actions(*context.actions);
         impl.subscription = context.document.subscribe([&impl, &document = context.document](
                 const DocumentChange& change) {
-            if (picks_again(document, change, impl.index->sequence()))
-                impl.index->set_sequence(first_sequence(document));
+            const auto current = impl.index->sequence();
+            if (picks_again(document, change, current)) impl.index->set_sequence(first_sequence(document));
             if (change.replaced) impl.selection.clear();
             else impl.selection.prune(document, change);
+            if (change.replaced) impl.restart();
+            else if (impl.index->sequence() != current) impl.follow(true);
+            else if (touches(change, current)) impl.follow(false);
         });
     } catch (...) {
+        if (context.actions)
+            for (const auto& id : impl.actions) context.actions->remove(id);
+        impl.actions.clear();
+        impl.context = nullptr;
         for (const auto& id : impl.operators) context.operators.remove(id);
         impl.operators.clear();
         if (impl.view) impl.view->remove_provider(impl.provider);
@@ -126,13 +338,22 @@ void TimelineModule::attach(ModuleContext& context) {
         throw;
     }
     impl.types = context.types;
-    impl.context = &context;
+    impl.transport = Transport();
+    impl.transport.set_range(sequence_range(context.document, impl.index->sequence()));
+    if (impl.transport.range()) impl.show();
+    impl.publish();
 }
 
 void TimelineModule::detach(ModuleContext& context) {
     auto& impl = *impl_;
     if (!impl.context) return;
     context.document.unsubscribe(impl.subscription);
+    if (context.actions)
+        for (const auto& id : impl.actions) context.actions->remove(id);
+    impl.actions.clear();
+    if (context.keys && impl.published)
+        for (const auto* key : published_keys) context.keys->remove(key);
+    impl.published = false;
     for (const auto& id : impl.operators) context.operators.remove(id);
     impl.operators.clear();
     impl.view->remove_provider(impl.provider);
@@ -144,10 +365,22 @@ void TimelineModule::detach(ModuleContext& context) {
     impl.types = nullptr;
     impl.refusals.clear();
     impl.selection.clear();
+    impl.transport = Transport();
     impl.context = nullptr;
 }
 
-bool TimelineModule::tick(ModuleContext&) { return false; }
+bool TimelineModule::tick(ModuleContext&) {
+    auto& impl = *impl_;
+    if (!impl.context) return false;
+    if (impl.transport.playing()) {
+        const auto before = impl.transport.playhead();
+        impl.transport.advance(impl.now());
+        // One time per frame shown: a display faster than the sequence's rate leaves the view alone between frames.
+        if (impl.transport.playhead() != before) impl.view->set_time(impl.transport.playhead());
+    }
+    impl.publish();
+    return impl.transport.playing();
+}
 
 const std::string& TimelineModule::sequence() const {
     return impl_->index ? impl_->index->sequence() : impl_->none;
@@ -156,6 +389,8 @@ const std::string& TimelineModule::sequence() const {
 Selection& TimelineModule::selection() { return impl_->selection; }
 
 const Selection& TimelineModule::selection() const { return impl_->selection; }
+
+const Transport& TimelineModule::transport() const { return impl_->transport; }
 
 std::optional<OperatorResult> TimelineModule::take_refusal() { return impl_->refusals.take(); }
 

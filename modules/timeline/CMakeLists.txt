@@ -1,4 +1,4 @@
-add_library(rmlui_visual_timeline STATIC src/timeline_module.cpp src/timeline_operators.cpp)
+add_library(rmlui_visual_timeline STATIC src/timeline_module.cpp src/timeline_operators.cpp src/transport.cpp)
 add_library(rmlui_visual::timeline ALIAS rmlui_visual_timeline)
 set_target_properties(rmlui_visual_timeline PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME timeline)
 target_compile_features(rmlui_visual_timeline PUBLIC cxx_std_17)

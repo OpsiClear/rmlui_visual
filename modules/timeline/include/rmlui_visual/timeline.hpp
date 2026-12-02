@@ -2,6 +2,7 @@
 
 #include <rmlui_visual/module.hpp>
 #include <rmlui_visual/operators.hpp>
+#include <rmlui_visual/transport.hpp>
 
 #include <functional>
 #include <memory>
@@ -33,9 +34,24 @@ inline constexpr auto set_key_handles_operator = "key.set_handles";
 inline constexpr auto delete_timeline_items_operator = "timeline.delete";
 // The menu surface of the timeline's items, which the host opens as a menu bar menu.
 inline constexpr auto timeline_context_surface = "timeline.context";
+inline constexpr auto play_pause_action = "timeline.play_pause";
+inline constexpr auto stop_action = "timeline.stop";
+inline constexpr auto loop_action = "timeline.loop";
+inline constexpr auto next_frame_action = "timeline.next_frame";
+inline constexpr auto previous_frame_action = "timeline.previous_frame";
+inline constexpr auto first_frame_action = "timeline.first_frame";
+inline constexpr auto last_frame_action = "timeline.last_frame";
+inline constexpr auto next_key_action = "timeline.next_key";
+inline constexpr auto previous_key_action = "timeline.previous_key";
+inline constexpr auto key_transform_action = "timeline.key_transform";
+inline constexpr auto key_color_action = "timeline.key_color";
+inline constexpr auto timeline_playing_key = "timeline.playing";
+inline constexpr auto timeline_loop_key = "timeline.loop";
+inline constexpr auto timeline_focus_key = "timeline.focus";
+inline constexpr auto timeline_has_sequence_key = "timeline.hasSequence";
 
 struct TimelineOptions {
-    // Seconds on a monotonic clock. Empty: std::chrono::steady_clock.
+    // Seconds on a monotonic clock, read only while playing. Empty: std::chrono::steady_clock.
     std::function<double()> clock;
 };
 
@@ -110,8 +126,42 @@ struct TimelineOptions {
 //   Runs that share a "gesture" merge into one undo step. No timeline operator changes the object selection or selects
 //   what it creates. A poll without parameters is remembered until the document, the timeline selection, the context
 //   item or the current sequence changes, so a palette that asks every frame pays for one poll.
+// - with ModuleContext::actions, registers the transport and key actions in the category "Timeline" (titles through
+//   ModuleContext::translate; shortcut labels only, without a `when` clause, so the palette always lists them and the
+//   host maps the keys):
+//   timeline.play_pause      "Play/Pause" (palette 4, 0; "Space")
+//   timeline.stop            "Stop" (palette 4, 1): pauses and goes to the start
+//   timeline.loop            "Loop Playback" (palette 4, 2; checked while looping)
+//   timeline.next_frame      "Next Frame" (palette 4, 3; "Right")
+//   timeline.previous_frame  "Previous Frame" (palette 4, 4; "Left")
+//   timeline.first_frame     "First Frame" (palette 4, 5; "Home")
+//   timeline.last_frame      "Last Frame" (palette 4, 6; "End")
+//   timeline.next_key        "Next Key" (palette 4, 7; "Up")
+//   timeline.previous_key    "Previous Key" (palette 4, 8; "Down")
+//   timeline.key_transform   "Key Transform" (palette 4, 9; "K")
+//   timeline.key_color       "Key Color" (palette 4, 10)
+//   The first nine are disabled with "Add a sequence first." without a current sequence; at a rate that is not exact,
+//   Play/Pause, the frame and key steps and First and Last Frame are disabled with "A frame rate must give whole
+//   flicks per frame." Their states read the current sequence's rate, never its keys. Next and Previous Key seek to
+//   adjacent_key_time() when they run, without snapping, so a key between frames is reached exactly. The key actions
+//   run animation.key_property at the playhead for every component of the transform or the color of the selection's
+//   spatial members, creating the sequence when there is none, and are disabled with "Select an object to key." when
+//   the selection, read when asked, holds none; a refused run waits in take_refusal().
+// - with ModuleContext::keys, publishes timeline.playing, timeline.loop, timeline.focus and timeline.hasSequence, at
+//   once when they change and in tick().
+// The transport is view state: none of it enters the document or undo. Its range is the current sequence's start,
+// duration and rate, or 240 frames at 24 fps from 0 when the sequence has no valid range, followed on every change of
+// the sequence's properties; a new current sequence pauses, and a replace pauses at the start of the new document's
+// first sequence. Every move of the playhead, by an action, a range change or tick(), sets the view's time at once.
+// tick() reads the clock only while playing, sets the view's time only when the frame changed, and returns whether it
+// is playing; it does not depend on any view, so playback goes on while the timeline is hidden.
+// The run of animation.set_transform or animation.set_color first pauses playback and, when the playhead is not at the
+// run's "time", seeks there without snapping and sets the view's time, so the frame shown is the frame keyed. Their
+// polls, asking for their names, animation.key_property, the other timeline operators and the key actions never pause,
+// and a refused run never reaches the pause.
 // A throwing attach registers nothing. Detach removes the types from the registry attach used, the provider from the
-// view attach used, the operators and the document listener, and clears the timeline selection.
+// view attach used, the operators, the actions, the context keys and the document listener, clears the timeline
+// selection and pauses the transport.
 // The current sequence is the document's first root of type "sequence", chosen again when a change creates, removes or
 // moves a root sequence or the current one, or replaces the document; other changes cost a look at what they touched.
 // The rule follows the first root sequence only. Once a user can choose another sequence, a create or move of a root
@@ -135,6 +185,8 @@ public:
     // on detach. Its revision tells a view when to draw it again.
     Selection& selection();
     const Selection& selection() const;
+    // The playhead and play state of the current sequence. Detach pauses it and forgets the range.
+    const Transport& transport() const;
     // The next refused or failed run of the timeline's own input, once, oldest first.
     std::optional<OperatorResult> take_refusal();
 };
