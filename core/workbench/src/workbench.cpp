@@ -253,6 +253,15 @@ class IconElement final : public Rml::Element {
         texture_ = {};
         if (icon.vertices.empty() || icon.triangles.empty()) return;
 
+        if (!icon.premultiplied_rgba.empty()) {
+            const auto bytes = icon.premultiplied_rgba.size();
+            if (icon.texture_width <= 0 || icon.texture_height <= 0 ||
+                bytes % 4 != 0 || bytes / 4 % static_cast<std::size_t>(icon.texture_width) != 0 ||
+                bytes / 4 / static_cast<std::size_t>(icon.texture_width) !=
+                    static_cast<std::size_t>(icon.texture_height))
+                throw std::runtime_error("Invalid icon texture dimensions: " + name);
+        }
+
         Rml::Mesh mesh;
         mesh.vertices.reserve(icon.vertices.size());
         for (const auto& v : icon.vertices) {

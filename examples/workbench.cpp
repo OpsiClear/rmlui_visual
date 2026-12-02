@@ -1789,6 +1789,7 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
 struct BackendCounts {
     int frames = 0, ended = 0, clears = 0, draws = 0, layers = 0, width = 0, height = 0;
     bool destroyed = false;
+    int malformed_textures = 0, icon_textures = 0;
 };
 
 class RecordingBackend final : public RenderBackend {
@@ -1804,7 +1805,11 @@ class RecordingBackend final : public RenderBackend {
         void RenderGeometry(Rml::CompiledGeometryHandle, Rml::Vector2f, Rml::TextureHandle) override { ++counts.draws; }
         void ReleaseGeometry(Rml::CompiledGeometryHandle) override {}
         Rml::TextureHandle LoadTexture(Rml::Vector2i&, const Rml::String&) override { return 0; }
-        Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte>, Rml::Vector2i) override {
+        Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> pixels, Rml::Vector2i size) override {
+            if (size.x == 2 && size.y == 2) {
+                ++counts.icon_textures;
+                if (pixels.size() != 16) ++counts.malformed_textures;
+            }
             return ++next_texture;
         }
         void ReleaseTexture(Rml::TextureHandle) override {}
@@ -3112,6 +3117,24 @@ void verify_custom_backend(GLFWwindow* window, const std::vector<unsigned char>&
         check(counts->clears == 1, "Rendering host content did not clear through the backend");
     }
     check(counts->destroyed, "The workbench did not destroy its backend");
+    for (const std::size_t bytes : {8u, 16u}) {
+        auto icons = std::make_shared<BackendCounts>();
+        auto options = check_options(font);
+        options.controls = {{"texture", Section::Toolbar}};
+        options.build_icon = [bytes](std::string_view, float, float, Color color) {
+            return IconMesh{{{0, 0, 0, 0, color}, {16, 0, 1, 0, color}, {0, 16, 0, 1, color}},
+                {0, 1, 2}, 2, 2, std::vector<unsigned char>(bytes, 255)};
+        };
+        Workbench workbench(window, std::move(options), std::make_unique<RecordingBackend>(icons));
+        workbench.update(Frame{900, 600}, {{"Texture"}});
+        workbench.place_toolbar(100, 100, 400);
+        bool rejected = false;
+        try { workbench.render(900, 600); }
+        catch (const std::runtime_error&) { rejected = true; }
+        check(icons->malformed_textures == 0 && rejected == (bytes == 8),
+            "A short icon texture reached the renderer instead of being rejected");
+        check(bytes == 8 || icons->icon_textures == 1, "A valid icon texture did not reach the renderer");
+    }
     check_no_messages();
     std::puts("Workbench rendered through a host backend");
 }
