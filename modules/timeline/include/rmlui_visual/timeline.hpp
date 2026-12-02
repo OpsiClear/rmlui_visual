@@ -298,7 +298,8 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 //   strip edits the one key it names. A field commits its draft on Enter, on blur, before the strip shows another key,
 //   before a hide (in the next tick) and before detach, and, for the interpolation, on a choice, through
 //   commit_key_field() for the key it showed, in the next tick, unless that key is gone; a refusal waits in
-//   take_refusal() and the field shows the key's value again. Only an edit commits. Escape reverts the field's draft.
+//   take_refusal() and the field shows the key's value again. A draft that a blur or Enter queued commits too when a
+//   hide or detach comes before that tick. Only an edit commits. Escape reverts the field's draft.
 //   Values follow the document in place, and a focused field that holds an edit keeps the user's text and caret; the
 //   fields are built again only when the key or the set of fields changes. A replace drops the drafts. The fields are
 //   Tab stops, a disabled one excepted; keys typed in them never reach the rows canvas.

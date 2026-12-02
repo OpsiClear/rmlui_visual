@@ -464,8 +464,9 @@ struct TimelineModule::Impl final : TimelineViewHost {
     }
 
     void remove_view(ModuleContext& host) {
-        // A focused draft commits as a blur would, while the operators are still registered.
-        if (pane) pane->commit_focused_draft();
+        // Every pending draft commits as a blur would, while the operators are still registered: the focused one, the
+        // ones a blur or Enter queued and the ones a hide held.
+        if (pane) pane->commit_draft();
         // A registration that threw leaves another owner's view of that ID alone.
         if (std::exchange(view_registered, false)) {
             host.views.unregister_view(timeline_view);

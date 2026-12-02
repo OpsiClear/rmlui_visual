@@ -185,8 +185,9 @@ class TimelineView final : private Rml::EventListener {
     // each control showed when the view last set it, the controls whose commit was refused, which show the document's
     // value again even with focus, and the selection, scene and document it was found for.
     StripChoice strip_choice_;
-    // A focused draft that a hide took from the strip, committed in the next tick.
-    std::optional<Command> held_draft_;
+    // The drafts that a hide took from the strip, queued by a blur or Enter or still in the focused field, committed in
+    // the next tick or by commit_draft(), in that order.
+    std::vector<Command> held_drafts_;
     std::string strip_key_, strip_form_, strip_caption_text_;
     std::unordered_map<std::string, std::string> strip_shown_;
     std::unordered_set<std::string> strip_refused_;
@@ -269,11 +270,12 @@ public:
 
     void place(const Rect& bounds);
     void hide();
-    // Commits a focused strip draft now, as a blur would, when its key still exists; the module calls it before it
-    // detaches.
+    // Commits a focused strip draft now, as a blur would, when its key still exists, as before the strip shows another
+    // key.
     void commit_focused_draft();
-    // Commits every pending strip draft now: one a hide held, the ones a blur or Enter queued and the focused field's.
-    // Returns the first refusal's sentence without reporting it, or empty.
+    // Commits every pending strip draft now: the ones a hide held, the ones a blur or Enter queued and the focused
+    // field's. Returns the first refusal's sentence without reporting it, or empty. The module calls it before it
+    // detaches.
     std::string commit_draft();
     // Moves keyboard focus to the rows canvas, now or when it is made.
     bool focus();

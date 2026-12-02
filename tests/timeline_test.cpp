@@ -5485,6 +5485,50 @@ void a_focused_draft_commits_before_a_hide_or_detach() {
     check(!f.timeline.take_refusal() && f.undo_steps() == 3, "a draft for a deleted key");
 }
 
+// A draft that a blur queued and the next tick has not committed yet survives a hide and detach, and so does one a
+// hide held when detach comes before the tick: each commits once.
+void queued_and_held_drafts_survive_a_hide_and_detach() {
+    ViewFixture f;
+    f.keyed();
+    const auto key = f.key_at(48);
+    const auto blurred = [&f](const char* draft) {
+        f.click_item(f.diamond(48));
+        auto* value = form_control(f, "timeline-key-value");
+        value->Focus();
+        value->SetValue(draft);
+        f.rows().element()->Focus();
+    };
+    // A blur queues the draft; the hide comes in the same frame, before the tick.
+    blurred("6");
+    f.layout.set_collapsed(ViewArea::Panel, true);
+    f.settle();
+    check(f.stored_number(key, value_property) == 6 && f.undo_steps() == 1, "a hide dropped a queued draft");
+    f.layout.set_collapsed(ViewArea::Panel, false);
+    f.settle();
+    // Detach before the tick that would commit a queued draft.
+    blurred("7");
+    f.timeline.detach(f.context);
+    check(f.stored_number(key, value_property) == 7 && f.undo_steps() == 2, "detach dropped a queued draft");
+    f.timeline.attach(f.context);
+    f.settle();
+    // A hide holds a focused draft for the next tick, and detach comes first.
+    f.click_item(f.diamond(48));
+    auto* value = form_control(f, "timeline-key-value");
+    value->Focus();
+    value->SetValue("8");
+    f.layout.set_collapsed(ViewArea::Panel, true);
+    f.h->frame([&f] {
+        f.views.present(f.h->workbench(), f.h->workbench_frame(), {});
+        f.views.dispatch(f.h->workbench());
+    });
+    f.timeline.detach(f.context);
+    check(f.stored_number(key, value_property) == 8 && f.undo_steps() == 3, "detach dropped a held draft");
+    f.timeline.attach(f.context);
+    f.layout.set_collapsed(ViewArea::Panel, false);
+    f.settle();
+    check(f.undo_steps() == 3 && !f.timeline.take_refusal(), "a draft committed twice, or was refused");
+}
+
 void a_draft_commits_to_the_key_it_was_typed_for() {
     ViewFixture f;
     f.keyed();
@@ -5705,6 +5749,7 @@ std::vector<TestCase> view_cases() {
         {"the_menu_key_raises_the_menu", the_menu_key_raises_the_menu},
         {"a_menu_anchor_follows_the_framebuffer_scale", a_menu_anchor_follows_the_framebuffer_scale},
         {"a_focused_draft_commits_before_a_hide_or_detach", a_focused_draft_commits_before_a_hide_or_detach},
+        {"queued_and_held_drafts_survive_a_hide_and_detach", queued_and_held_drafts_survive_a_hide_and_detach},
         {"a_draft_commits_to_the_key_it_was_typed_for", a_draft_commits_to_the_key_it_was_typed_for},
         {"strip_fields_are_tab_stops", strip_fields_are_tab_stops},
         {"a_menu_request_follows_document_changes", a_menu_request_follows_document_changes},

@@ -442,11 +442,17 @@ void TimelineView::measure() {
 
 void TimelineView::hide() {
     if (!alive()) return;
-    // A focused draft commits as a blur would, in the next tick; the rest of the queued input goes.
-    held_draft_ = focused_draft();
+    // The strip's queued drafts and a focused one commit as a blur would, in the next tick; the rest of the queued input
+    // goes. Only an edit is held, judged while the strip still shows what it showed.
+    for (auto& command : std::exchange(commands_, {})) {
+        if (command.name != "strip") continue;
+        const auto shown = strip_shown_.find(command.row);
+        if (command.target == strip_key_ && shown != strip_shown_.end() && shown->second != command.value)
+            held_drafts_.push_back(std::move(command));
+    }
+    if (auto draft = focused_draft()) held_drafts_.push_back(std::move(*draft));
     panes_.set_visible(pane_id, false);
     placed_ = false;
-    commands_.clear();
     destroy_canvases();
 }
 
@@ -1249,7 +1255,7 @@ void TimelineView::document_changed(const Document& document, const DocumentChan
         view_.origin = {0, 0};
         rows_stale_ = ruler_stale_ = true;
         drop_menu();
-        held_draft_.reset();
+        held_drafts_.clear();
         // The strip's fields show the old document and their drafts go without a commit; a blur of the field that
         // goes is not heard.
         if (strip_ && strip_visible_) {
@@ -1720,7 +1726,7 @@ std::string TimelineView::commit_draft() {
         const auto result = commit_strip(draft.target, draft.row, draft.value, false);
         if (!result && refusal.empty()) refusal = result.reason;
     };
-    if (const auto held = std::exchange(held_draft_, std::nullopt)) commit(*held, true);
+    for (const auto& held : std::exchange(held_drafts_, {})) commit(held, true);
     std::vector<Command> rest;
     for (auto& command : std::exchange(commands_, {})) {
         if (command.name == "strip") commit(command, false);
@@ -1841,8 +1847,9 @@ void TimelineView::strip_event(Rml::Event& event) {
 void TimelineView::apply_input() {
     input_applied_ = true;
     input_committed_ = input_skipped_ = false;
-    if (auto held = std::exchange(held_draft_, std::nullopt); held && context_.document.contains(held->target)) {
-        commit_strip(held->target, held->row, held->value);
+    for (const auto& held : std::exchange(held_drafts_, {})) {
+        if (!context_.document.contains(held.target)) continue;
+        commit_strip(held.target, held.row, held.value);
         input_committed_ = true;
     }
     if (!alive() || !rows_ || !placed_) {
