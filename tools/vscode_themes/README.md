@@ -19,6 +19,19 @@ Run the generator from the repository root:
 uv run tools/vscode_themes/generate.py <dir> core/model/src
 ```
 
+Pass `--web-output web/src/theme/generated` to emit the TypeScript color AST and four built-in themes from the
+same inputs. To regenerate only the web artifacts from the checked-in C++ data, without a VS Code checkout:
+
+```sh
+uv run tools/vscode_themes/generate.py --from-cpp core/model/src --web-output web/src/theme/generated
+```
+
+Add `--check` to either command to compare every requested output without writing. Missing or changed files are
+reported on stderr and return exit status 1. Identical files return 0. The TypeScript files use LF and match the
+web project's `deno fmt` configuration.
+
+Offline generator regression tests run with `python -m unittest discover -s tools/vscode_themes -p 'test_*.py'`.
+
 The generator checks the clone's version and, when the clone has Git metadata, its commit
 (`661626d0e72f97806550790a98fb87116c9db825`). It reads the clone as data and never runs its code. Its output depends
 only on its inputs, so a second run leaves both files unchanged.

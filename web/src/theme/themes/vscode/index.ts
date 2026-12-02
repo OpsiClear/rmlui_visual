@@ -8,14 +8,10 @@
 import type { VSCodeTheme } from "../../VSCodeTheme.ts";
 
 // Import theme JSON files
-import darkDefaultColors from "./dark-default.json" with { type: "json" };
-import lightDefaultColors from "./light-default.json" with { type: "json" };
 import monokaiColors from "./monokai.json" with { type: "json" };
 import solarizedDarkColors from "./solarized-dark.json" with { type: "json" };
 import solarizedLightColors from "./solarized-light.json" with { type: "json" };
-import highContrastDarkColors from "./high-contrast-dark.json" with {
-  type: "json",
-};
+import { VSCODE_BUILTIN_THEMES } from "../../generated/vscodeBuiltinThemes.generated.ts";
 import draculaColors from "./dracula.json" with { type: "json" };
 import oneDarkProColors from "./one-dark-pro.json" with { type: "json" };
 import githubDarkColors from "./github-dark.json" with { type: "json" };
@@ -33,12 +29,19 @@ function cloneTheme(theme: unknown): VSCodeTheme {
 /**
  * VS Code Dark (Visual Studio) theme
  */
-export const vscodeDark: VSCodeTheme = cloneTheme(darkDefaultColors);
+function builtinTheme(key: keyof typeof VSCODE_BUILTIN_THEMES): VSCodeTheme {
+  const data = VSCODE_BUILTIN_THEMES[key];
+  return cloneTheme({ ...data, name: data.label });
+}
+export const dark2026 = builtinTheme("dark2026");
+export const light2026 = builtinTheme("light2026");
+export const highContrastLight = builtinTheme("highContrastLight");
+export const vscodeDark = dark2026;
 
 /**
  * VS Code Light (Visual Studio) theme
  */
-export const vscodeLight: VSCodeTheme = cloneTheme(lightDefaultColors);
+export const vscodeLight = light2026;
 
 /**
  * Monokai theme
@@ -58,7 +61,7 @@ export const solarizedLight: VSCodeTheme = cloneTheme(solarizedLightColors);
 /**
  * High Contrast Dark theme
  */
-export const highContrastDark: VSCodeTheme = cloneTheme(highContrastDarkColors);
+export const highContrastDark: VSCodeTheme = builtinTheme("highContrastDark");
 
 /**
  * Dracula theme
@@ -94,6 +97,9 @@ export const gruvboxDark: VSCodeTheme = cloneTheme(gruvboxDarkColors);
  * Map of all available VS Code theme presets
  */
 export const vscodeThemePresets = {
+  "dark-2026": dark2026,
+  "light-2026": light2026,
+  "high-contrast-light": highContrastLight,
   "dark": vscodeDark,
   "light": vscodeLight,
   "monokai": monokai,

@@ -1,3 +1,5 @@
+import type { ColorCustomizations } from "./colorResolver.ts";
+
 /**
  * Theme Type Definitions
  *
@@ -258,6 +260,10 @@ export type VSCodeTheme = VSCodeThemeConfig;
 // =============================================================================
 
 export interface ThemeContextValue {
+  colorCustomizations: () => ColorCustomizations;
+  setColorCustomizations: (customizations: ColorCustomizations) => void;
+  /** The resolved color, or undefined when VS Code leaves it unset. */
+  resolveThemeColor: (id: string) => string | undefined;
   mode: () => ThemeMode;
   resolvedMode: () => "light" | "dark";
   appearanceStatus: () => ThemeAppearanceStatus;

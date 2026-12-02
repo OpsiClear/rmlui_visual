@@ -8,14 +8,16 @@
  * No complex loading system - just use the source directly.
  */
 
+import { VSCODE_BUILTIN_THEMES } from "./generated/vscodeBuiltinThemes.generated.ts";
 import type { VSCodeTheme } from "./VSCodeTheme.ts";
-import { parseThemeJson } from "./VSCodeTheme.ts";
+import { mergeWithDefaults, parseThemeJson } from "./VSCodeTheme.ts";
 import {
   catppuccinMocha,
   dracula,
   githubDark,
   gruvboxDark,
   highContrastDark,
+  highContrastLight,
   monokai,
   nord,
   oneDarkPro,
@@ -44,6 +46,22 @@ export interface CatalogTheme {
   tags: string[];
 }
 
+function builtinPreview(
+  key: keyof typeof VSCODE_BUILTIN_THEMES,
+): CatalogTheme["preview"] {
+  const theme = VSCODE_BUILTIN_THEMES[key];
+  const colors = {
+    ...mergeWithDefaults(theme.colors, theme.type),
+    ...theme.colors,
+  };
+  return {
+    background: colors["editor.background"]!,
+    foreground: colors["editor.foreground"]!,
+    accent: colors["focusBorder"]!,
+    secondary: colors["sideBar.background"]!,
+  };
+}
+
 /**
  * Curated catalog of VS Code themes
  * Official themes are bundled locally, community themes fetched from GitHub
@@ -51,33 +69,23 @@ export interface CatalogTheme {
 export const vscodeThemeCatalog: CatalogTheme[] = [
   // === OFFICIAL VS CODE THEMES (BUNDLED) ===
   {
-    id: "dark-modern",
-    name: "Dark Modern",
+    id: "dark-2026",
+    name: "Dark 2026",
     author: "Microsoft",
     type: "dark",
-    description: "VS Code's modern dark theme (default since 2024)",
+    description: "VS Code 1.148.0 default dark theme",
     source: vscodeDark,
-    preview: {
-      background: "#1F1F1F",
-      foreground: "#CCCCCC",
-      accent: "#0078D4",
-      secondary: "#181818",
-    },
+    preview: builtinPreview("dark2026"),
     tags: ["official", "default", "modern", "dark"],
   },
   {
-    id: "light-modern",
-    name: "Light Modern",
+    id: "light-2026",
+    name: "Light 2026",
     author: "Microsoft",
     type: "light",
-    description: "VS Code's modern light theme (default since 2024)",
+    description: "VS Code 1.148.0 default light theme",
     source: vscodeLight,
-    preview: {
-      background: "#FFFFFF",
-      foreground: "#3B3B3B",
-      accent: "#005FB8",
-      secondary: "#F8F8F8",
-    },
+    preview: builtinPreview("light2026"),
     tags: ["official", "default", "modern", "light"],
   },
   {
@@ -87,12 +95,7 @@ export const vscodeThemeCatalog: CatalogTheme[] = [
     type: "hc",
     description: "Maximum contrast dark theme for accessibility",
     source: highContrastDark,
-    preview: {
-      background: "#000000",
-      foreground: "#FFFFFF",
-      accent: "#F38518",
-      secondary: "#000000",
-    },
+    preview: builtinPreview("highContrastDark"),
     tags: ["official", "accessibility", "high-contrast", "dark"],
   },
   {
@@ -101,13 +104,8 @@ export const vscodeThemeCatalog: CatalogTheme[] = [
     author: "Microsoft",
     type: "hcLight",
     description: "Maximum contrast light theme for accessibility",
-    source: vscodeLight,
-    preview: {
-      background: "#FFFFFF",
-      foreground: "#292929",
-      accent: "#006BBD",
-      secondary: "#FFFFFF",
-    },
+    source: highContrastLight,
+    preview: builtinPreview("highContrastLight"),
     tags: ["official", "accessibility", "high-contrast", "light"],
   },
   {

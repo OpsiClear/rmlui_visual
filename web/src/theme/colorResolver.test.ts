@@ -1,0 +1,496 @@
+import {
+  assertEquals,
+  assertThrows,
+} from "https://deno.land/std@0.224.0/assert/mod.ts";
+import {
+  type ColorCustomizations,
+  formatCssColor,
+  parseThemeColor,
+  type ResolvableColorTheme,
+  resolveColorRegistry,
+  resolveThemeVariables,
+  WEB_COMPAT_COLOR_FALLBACKS,
+} from "./colorResolver.ts";
+import {
+  type ColorRegistryEntry,
+  type ColorValueExpr,
+  VSCODE_COLOR_IDS,
+  VSCODE_COLOR_REGISTRY,
+} from "./generated/vscodeColorRegistry.generated.ts";
+import { VSCODE_BUILTIN_THEMES } from "./generated/vscodeBuiltinThemes.generated.ts";
+import { WORKBENCH_CONTRAST_TOKENS } from "./generated/designTokens.generated.ts";
+import {
+  applyTheme,
+  clearThemeColors,
+  getVSCodeDefaultColors,
+  mergeWithDefaults,
+} from "./VSCodeTheme.ts";
+import {
+  dark2026,
+  getDefaultVSCodeTheme,
+  highContrastLight,
+  light2026,
+  vscodeDark,
+  vscodeLight,
+  vscodeThemePresets,
+} from "./themes/vscode/index.ts";
+import { vscodeThemeCatalog } from "./VSCodeThemeCatalog.ts";
+
+const none: ColorValueExpr = { kind: "none" };
+const hex = (text: string): ColorValueExpr => ({
+  kind: "literal",
+  color: parseThemeColor(text)!,
+});
+const ref = (id: string): ColorValueExpr => ({ kind: "reference", id });
+const same = (id: string, value: ColorValueExpr): ColorRegistryEntry => ({
+  id,
+  defaults: { dark: value, light: value, hc: value, hcLight: value },
+});
+const theme = (
+  type: ResolvableColorTheme["type"] = "dark",
+): ResolvableColorTheme => ({ type, colors: {} });
+const css = (
+  registry: readonly ColorRegistryEntry[],
+  value = theme(),
+  customizations: ColorCustomizations = {},
+) =>
+  Object.fromEntries(
+    Object.entries(resolveColorRegistry(registry, value, customizations)).map((
+      [id, color],
+    ) => [id, formatCssColor(color)]),
+  );
+
+Deno.test("hex forms, validation, alpha quantization and CSS channel rounding", () => {
+  assertEquals(parseThemeColor("#abc"), { r: 170, g: 187, b: 204, a: 1 });
+  assertEquals(formatCssColor(parseThemeColor("#AABBCCDD")!), "#aabbccdd");
+  assertEquals(formatCssColor(parseThemeColor("#f008")!), "#ff000088");
+  assertEquals(parseThemeColor("#00000080")!.a, 0.502);
+  for (
+    const invalid of [
+      "abc",
+      "#ab",
+      "#gggggg",
+      "",
+      "#12345",
+      "#1234567",
+      "#123456789",
+      "#ffff\n",
+    ]
+  ) assertEquals(parseThemeColor(invalid), null);
+  assertEquals(
+    formatCssColor({ r: -2, g: 255.8, b: 63.5, a: 0.5 }),
+    "#00ff4080",
+  );
+});
+
+Deno.test("all C++ color transforms and conditional branches", () => {
+  const registry = [
+    same("a", hex("#808080")),
+    same("white", hex("#ffffff")),
+    same("t", { kind: "transparent", value: ref("white"), factor: 0.5 }),
+    same("d", { kind: "darken", value: ref("a"), factor: 0.5 }),
+    same("l", { kind: "lighten", value: hex("#404040"), factor: 0.5 }),
+    same("o", {
+      kind: "opaque",
+      value: hex("#ffffff40"),
+      background: hex("#000000"),
+    }),
+    same("one", { kind: "one_of", values: [none, ref("a")] }),
+    same("op", { kind: "opacity", value: hex("#ff000080"), factor: 1 }),
+    same("cond", {
+      kind: "if_defined_then_else",
+      id: "x",
+      then: hex("#111111"),
+      otherwise: hex("#222222"),
+    }),
+    same("mix", {
+      kind: "mix",
+      value: hex("#000000"),
+      background: hex("#ffffff"),
+      factor: 0.25,
+    }),
+    same("lp", {
+      kind: "less_prominent",
+      value: ref("a"),
+      background: hex("#000000"),
+      factor: 0.5,
+      transparency: 0.5,
+    }),
+    same("lp_none", {
+      kind: "less_prominent",
+      value: ref("a"),
+      background: none,
+      factor: 0.5,
+      transparency: 0.5,
+    }),
+    same("lp_black", {
+      kind: "less_prominent",
+      value: hex("#000000"),
+      background: hex("#000000"),
+      factor: 0.3,
+      transparency: 0.6,
+    }),
+  ];
+  const colors = css(registry);
+  for (
+    const [id, expected] of Object.entries({
+      t: "#ffffff80",
+      d: "#404040ff",
+      l: "#606060ff",
+      o: "#404040ff",
+      one: "#808080ff",
+      op: "#ff0000ff",
+      cond: "#222222ff",
+      mix: "#3f3f3fff",
+      lp: "#40404080",
+      lp_none: "#80808040",
+      lp_black: "#00000099",
+    })
+  ) assertEquals(colors[id], expected, id);
+  assertEquals(
+    css(registry, { type: "dark", colors: { x: "#ffffff" } }).cond,
+    "#111111ff",
+  );
+});
+
+Deno.test("missing transform operands, mix clamping, lighter less-prominent and retained HSLA", () => {
+  const registry = [
+    same("missing", { kind: "darken", value: none, factor: 1 }),
+    same("emptyOne", { kind: "one_of", values: [] }),
+    same("missingOpaque", {
+      kind: "opaque",
+      value: none,
+      background: hex("#fff"),
+    }),
+    same("noBackground", {
+      kind: "opaque",
+      value: hex("#1234"),
+      background: none,
+    }),
+    same("translucentBackground", {
+      kind: "opaque",
+      value: hex("#1234"),
+      background: hex("#fffffff0"),
+    }),
+    same("missingMix", {
+      kind: "mix",
+      value: none,
+      background: hex("#fff"),
+      factor: 0.5,
+    }),
+    same("allMissingMix", {
+      kind: "mix",
+      value: none,
+      background: none,
+      factor: 0.5,
+    }),
+    same("clampMix", {
+      kind: "mix",
+      value: hex("#000"),
+      background: hex("#fff"),
+      factor: 2,
+    }),
+    same("lighter", {
+      kind: "less_prominent",
+      value: hex("#404040"),
+      background: hex("#fff"),
+      factor: 0.5,
+      transparency: 1,
+    }),
+    same("chain", {
+      kind: "darken",
+      value: { kind: "lighten", value: hex("#123456"), factor: 0.1 },
+      factor: 0.1,
+    }),
+  ];
+  const colors = css(registry);
+  assertEquals(colors.missing, undefined);
+  assertEquals(colors.emptyOne, undefined);
+  assertEquals(colors.missingOpaque, undefined);
+  assertEquals(colors.noBackground, "#11223344");
+  assertEquals(colors.translucentBackground, "#11223344");
+  assertEquals(colors.missingMix, "#7f7f7f80");
+  assertEquals(colors.allMissingMix, "#00000000");
+  assertEquals(colors.clampMix, "#ffffffff");
+  assertEquals(colors.lighter, "#5e5e5eff");
+  assertEquals(colors.chain, "#123455ff");
+});
+
+Deno.test("lookup order, all four types, default customizations and cycles", () => {
+  const registry = [
+    {
+      id: "c",
+      defaults: {
+        dark: hex("#111"),
+        light: hex("#eee"),
+        hc: hex("#222"),
+        hcLight: hex("#ddd"),
+      },
+    },
+    same("unset", none),
+    same("cond", {
+      kind: "if_defined_then_else",
+      id: "c",
+      then: hex("#aaa"),
+      otherwise: hex("#bbb"),
+    }),
+    same("a", ref("b")),
+    same("b", ref("a")),
+    same("ok", hex("#010203")),
+  ];
+  for (
+    const [type, expected] of Object.entries({
+      dark: "#111111ff",
+      light: "#eeeeeeff",
+      hc: "#222222ff",
+      hcLight: "#ddddddff",
+    })
+  ) {
+    const value = theme(type as ResolvableColorTheme["type"]);
+    assertEquals(css(registry, value).c, expected);
+    value.colors.c = "#123456";
+    assertEquals(css(registry, value).c, "#123456ff");
+    assertEquals(css(registry, value, { c: "#654321" }).c, "#654321ff");
+    assertEquals(css(registry, value).cond, "#aaaaaaff");
+    for (const hidden of [null, "default"]) {
+      assertEquals(css(registry, value, { c: hidden }).c, expected);
+      assertEquals(css(registry, value, { c: hidden }).cond, "#bbbbbbff");
+    }
+  }
+  const colors = css(registry);
+  assertEquals(colors.unset, undefined);
+  assertEquals(colors.a, undefined);
+  assertEquals(colors.b, undefined);
+  assertEquals(colors.ok, "#010203ff");
+  assertEquals(colors.cond, "#bbbbbbff"); // registry defaults do not define a theme color
+  assertEquals(
+    css(registry, theme(), { c: "#fff", extra: "#123" }).cond,
+    "#aaaaaaff",
+  );
+  assertEquals(css(registry, theme(), { extra: "#123" }).extra, "#112233ff");
+  assertThrows(
+    () => resolveColorRegistry([same("a", none), same("a", none)], theme()),
+    Error,
+    "duplicate",
+  );
+});
+
+Deno.test("pinned built-in colors match every C++ assertion and registered IDs", async () => {
+  const dark = css(VSCODE_COLOR_REGISTRY, VSCODE_BUILTIN_THEMES.dark2026);
+  for (
+    const [id, expected] of Object.entries({
+      "editor.background": "#121314ff",
+      "sideBar.background": "#191a1bff",
+      "titleBar.activeBackground": "#191a1bff",
+      "statusBar.background": "#191a1bff",
+      "list.activeSelectionBackground": "#ffffff22",
+      "list.hoverBackground": "#ffffff14",
+      "focusBorder": "#3994bcb3",
+      "tab.activeBorderTop": "#3994bcff",
+      "button.background": "#297aa0ff",
+      "foreground": "#bfbfbfff",
+      "charts.green": "#86cf86ff",
+    })
+  ) assertEquals(dark[id], expected, id);
+  const light = css(VSCODE_COLOR_REGISTRY, VSCODE_BUILTIN_THEMES.light2026);
+  assertEquals(light["sideBar.background"], "#fafafdff");
+  assertEquals(light["button.background"], "#0069ccff");
+  assertEquals(light["charts.green"], "#388a34ff");
+  assertEquals(dark.contrastBorder, undefined);
+  for (const key of ["highContrastDark", "highContrastLight"] as const) {
+    assertEquals(
+      VSCODE_BUILTIN_THEMES[key].type,
+      key === "highContrastDark" ? "hc" : "hcLight",
+    );
+    assertEquals(
+      typeof css(VSCODE_COLOR_REGISTRY, VSCODE_BUILTIN_THEMES[key])
+        .contrastBorder,
+      "string",
+    );
+  }
+  const listed = (await Deno.readTextFile(
+    new URL(
+      "../../../tools/vscode_themes/color_ids.txt",
+      import.meta.url,
+    ),
+  ))
+    .split(/\r?\n/).map((line) => line.trim()).filter((line) =>
+      line && !line.startsWith("#")
+    );
+  assertEquals(listed.length > 0, true);
+  for (const id of listed) {
+    assertEquals(VSCODE_COLOR_IDS.includes(id), true, id);
+  }
+  assertEquals(VSCODE_COLOR_IDS.length, 158);
+  assertEquals(
+    VSCODE_COLOR_REGISTRY.map((entry) => entry.id),
+    VSCODE_COLOR_IDS,
+  );
+});
+
+Deno.test("unset colors follow recursive candidates and HC precedence; chrome hover and contrast variables", () => {
+  const value = theme();
+  value.colors.foreground = "#123456";
+  const vars = resolveThemeVariables(value);
+  assertEquals(vars["--vscode-sideBar-foreground"], "#123456ff");
+  assertEquals(vars["--vscode-sideBarTitle-foreground"], "#123456ff");
+  assertEquals(vars["--vscode-contrastBorder"], "#00000000");
+  assertEquals(vars["--window-control-hover"], "#ffffff1a");
+  assertEquals(vars["--window-close-hover"], "#e81123e6");
+  assertEquals(vars["--workbench-contrast-window"], undefined);
+  for (const type of ["dark", "light", "hc", "hcLight"] as const) {
+    const overrides = { "activityBar.activeFocusBorder": null };
+    const result = resolveThemeVariables(theme(type), overrides);
+    assertEquals(
+      result["--window-control-hover"],
+      type === "light" || type === "hcLight" ? "#0000001a" : "#ffffff1a",
+    );
+    const highContrast = type === "hc" || type === "hcLight";
+    for (const token of WORKBENCH_CONTRAST_TOKENS) {
+      assertEquals(
+        result[token.name],
+        highContrast
+          ? result[`--vscode-${token.colorId.replaceAll(".", "-")}`]
+          : undefined,
+      );
+    }
+    assertEquals(
+      result["--vscode-activityBar-activeFocusBorder"],
+      type === "hcLight"
+        ? "#b5200dff"
+        : highContrast
+        ? result["--vscode-contrastActiveBorder"]
+        : result["--vscode-focusBorder"],
+    );
+  }
+  const missingCandidates = resolveThemeVariables(theme(), {
+    foreground: null,
+    "sideBar.foreground": "#abcdef",
+  });
+  assertEquals(
+    missingCandidates["--vscode-sideBarTitle-foreground"],
+    "#abcdefff",
+  );
+});
+
+Deno.test("compatibility IDs never override registry, theme or customization values", () => {
+  const registered = new Set(VSCODE_COLOR_IDS);
+  for (const type of ["dark", "light", "hc", "hcLight"] as const) {
+    const value = theme(type), vars = resolveThemeVariables(value);
+    for (const [id, candidates] of Object.entries(WEB_COMPAT_COLOR_FALLBACKS)) {
+      const key = `--vscode-${id.replaceAll(".", "-")}`;
+      if (registered.has(id)) continue;
+      assertEquals(typeof vars[key], "string", id);
+      if (candidates.length) {
+        assertEquals(
+          vars[key],
+          vars[`--vscode-${candidates[0].replaceAll(".", "-")}`],
+          id,
+        );
+      }
+      assertEquals(
+        resolveThemeVariables({ ...value, colors: { [id]: "#112233" } })[key],
+        "#112233ff",
+        id,
+      );
+      assertEquals(
+        resolveThemeVariables(value, { [id]: "#445566" })[key],
+        "#445566ff",
+        id,
+      );
+      assertEquals(
+        resolveThemeVariables(value, { [id]: null })[key],
+        "#00000000",
+        id,
+      );
+      assertEquals(
+        resolveThemeVariables({ ...value, colors: { [id]: "#fff" } }, {
+          [id]: "default",
+        })[key],
+        "#00000000",
+        id,
+      );
+    }
+  }
+  // Legacy textLink uses focusBorder when no theme color is provided.
+  assertEquals(
+    resolveThemeVariables(theme())["--vscode-textLink-foreground"],
+    "#007fd4ff",
+  );
+  assertEquals(
+    resolveThemeVariables(theme())["--vscode-widget-shadow"],
+    "#00000024",
+  );
+  assertEquals(
+    resolveThemeVariables(theme("hc"))["--vscode-widget-shadow"],
+    "transparent",
+  );
+});
+
+Deno.test("public defaults, presets and official catalog use the generated resolver", () => {
+  assertEquals(vscodeDark, dark2026);
+  assertEquals(vscodeLight, light2026);
+  assertEquals(getDefaultVSCodeTheme("dark"), dark2026);
+  assertEquals(getDefaultVSCodeTheme("light"), light2026);
+  assertEquals(vscodeThemePresets["high-contrast-light"], highContrastLight);
+  assertEquals(
+    getVSCodeDefaultColors("dark")["editor.background"],
+    "#1e1e1eff",
+  );
+  assertEquals(
+    mergeWithDefaults(
+      { foreground: "#123456" },
+      "dark",
+    )["breadcrumb.foreground"],
+    "#123456cc",
+  );
+  assertEquals(
+    mergeWithDefaults({ foreground: "#123456" }, "dark", {
+      foreground: "default",
+    }).foreground,
+    "#ccccccff",
+  );
+  assertEquals(vscodeThemeCatalog.slice(0, 4).map((entry) => entry.id), [
+    "dark-2026",
+    "light-2026",
+    "hc-black",
+    "hc-light",
+  ]);
+  assertEquals(vscodeThemeCatalog[3].source, highContrastLight);
+  assertEquals(vscodeThemeCatalog[0].preview.background, "#121314");
+  assertEquals(
+    dark2026.colors === VSCODE_BUILTIN_THEMES.dark2026.colors,
+    false,
+  );
+});
+
+Deno.test("theme application clears obsolete VS Code, window and HC variables", () => {
+  const values = new Map<string, string>();
+  const style = {
+    get length() {
+      return values.size;
+    },
+    setProperty: (key: string, value: string) => {
+      values.set(key, value);
+    },
+    removeProperty: (key: string) => values.delete(key),
+  };
+  const target = {
+    style: new Proxy(style, {
+      get(object, key) {
+        if (typeof key === "string" && /^\d+$/.test(key)) {
+          return [...values.keys()][Number(key)];
+        }
+        return Reflect.get(object, key);
+      },
+    }),
+  } as unknown as HTMLElement;
+  values.set("--unrelated", "keep");
+  applyTheme(highContrastLight, target);
+  assertEquals(values.has("--workbench-contrast-window"), true);
+  applyTheme(dark2026, target);
+  assertEquals(values.has("--workbench-contrast-window"), false);
+  assertEquals(values.get("--window-control-hover"), "#ffffff1a");
+  clearThemeColors(target);
+  assertEquals([...values], [["--unrelated", "keep"]]);
+});

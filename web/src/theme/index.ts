@@ -115,7 +115,9 @@ export {
   clearThemeColors,
   colorKeyToCssVar,
   fetchVSCodeTheme,
+  getVSCodeDefaultColors,
   loadVSCodeThemeFromFile,
+  mergeWithDefaults,
   // Theme loading and parsing
   parseThemeJson,
   // Types
@@ -128,9 +130,12 @@ export {
 // =============================================================================
 
 export {
+  dark2026,
   getDefaultVSCodeTheme,
   getVSCodeThemePreset,
   highContrastDark,
+  highContrastLight,
+  light2026,
   monokai,
   solarizedDark,
   solarizedLight,
@@ -141,3 +146,24 @@ export {
   // Theme preset utilities
   vscodeThemePresets,
 } from "./themes/vscode/index.ts";
+
+export {
+  type ColorCustomizations,
+  formatCssColor,
+  parseThemeColor,
+  type ResolvableColorTheme,
+  resolveColorRegistry,
+  resolveThemeVariables,
+  type ThemeRgba,
+  WEB_COMPAT_COLOR_FALLBACKS,
+} from "./colorResolver.ts";
+export {
+  type ColorRegistryEntry,
+  type ColorValueExpr,
+  VSCODE_COLOR_IDS,
+  VSCODE_COLOR_REGISTRY,
+} from "./generated/vscodeColorRegistry.generated.ts";
+export {
+  type BuiltinColorThemeData,
+  VSCODE_BUILTIN_THEMES,
+} from "./generated/vscodeBuiltinThemes.generated.ts";

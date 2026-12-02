@@ -21,13 +21,18 @@ import { vizContract } from "./contract.css.ts";
 import { darkVizTheme, lightVizTheme } from "./themes/visualization.ts";
 import { deepMerge } from "./utils/deepMerge.ts";
 import {
-  applyThemeColors,
   clearThemeColors,
-  mergeWithDefaults,
   parseThemeJson,
   type VSCodeTheme,
   type VSCodeThemeColors,
 } from "./VSCodeTheme.ts";
+import {
+  type ColorCustomizations,
+  formatCssColor,
+  resolveColorRegistry,
+  resolveThemeVariables,
+} from "./colorResolver.ts";
+import { VSCODE_COLOR_REGISTRY } from "./generated/vscodeColorRegistry.generated.ts";
 import { getDefaultVSCodeTheme } from "./themes/vscode/index.ts";
 import { componentTokens } from "./tokens/componentTokens.ts";
 import { layoutTokens } from "./tokens/layoutTokens.ts";
@@ -95,11 +100,16 @@ export interface ThemeProviderProps {
   initialVizTokens?: DeepPartial<VisualizationTokens>;
   /** Initial backend-provided default VS Code theme JSON (optional) */
   initialVSCodeTheme?: string;
+  /** Initial VS Code color customization overrides. */
+  colorCustomizations?: ColorCustomizations;
   /** Optional scope used to isolate persisted appearance preferences. */
   appearanceStorageScope?: string;
 }
 
 export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
+  const [colorCustomizations, setColorCustomizations] = createSignal<
+    ColorCustomizations
+  >(props.colorCustomizations ?? {});
   const [appearanceStorageScope, setAppearanceStorageScope] = createSignal<
     string | null | undefined
   >(props.appearanceStorageScope);
@@ -272,9 +282,29 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
     return {
       theme: baseTheme,
       type: themeType,
-      colors: mergeWithDefaults(baseTheme.colors, themeType),
+      colors: baseTheme.colors,
     };
   });
+
+  const resolvedColors = createMemo(() =>
+    resolveColorRegistry(
+      VSCODE_COLOR_REGISTRY,
+      {
+        type: resolvedVSCodeTheme().type,
+        colors: resolvedVSCodeTheme().colors,
+      },
+      colorCustomizations(),
+    )
+  );
+  const themeVariables = createMemo(() =>
+    resolveThemeVariables(
+      {
+        type: resolvedVSCodeTheme().type,
+        colors: resolvedVSCodeTheme().colors,
+      },
+      colorCustomizations(),
+    )
+  );
 
   // ==========================================================================
   // Effect 1: Apply VS Code theme colors (primary source of truth for colors)
@@ -287,11 +317,10 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
     // Clean up previous VS Code theme variables
     clearThemeColors(root);
 
-    // Apply VS Code theme colors as CSS variables
-    // CRITICAL: Merge user's theme colors with VS Code's computed defaults.
-    // Native VS Code themes only define ~30 tokens, but components need 100+.
-    // VS Code computes the rest at runtime - we replicate that behavior here.
-    applyThemeColors(resolvedVSCodeTheme().colors, root);
+    for (const [key, value] of Object.entries(themeVariables())) {
+      root.style.setProperty(key, value);
+    }
+    onCleanup(() => clearThemeColors(root));
   });
 
   // ==========================================================================
@@ -426,12 +455,44 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
     const themeKind = themeKindMap[themeType] || themeKindMap[currentMode];
     root.setAttribute("data-vscode-theme-kind", themeKind);
 
-    // Apply dark mode class for legacy CSS
-    if (currentMode === "dark") {
-      root.classList.add("dark");
-    } else {
-      root.classList.remove("dark");
+    const classes = [
+      "vs",
+      "vs-dark",
+      "hc-black",
+      "hc-light",
+      "light",
+      "contrast",
+      "dark",
+    ];
+    const kindClass = {
+      dark: "vs-dark",
+      light: "vs",
+      hc: "hc-black",
+      hcLight: "hc-light",
+    }[themeType];
+    const targets = [root, document.body].filter((
+      element,
+    ): element is HTMLElement => element !== null);
+    for (const element of targets) {
+      element.classList.remove(...classes);
+      element.classList.add(kindClass);
+      element.classList.toggle(
+        "light",
+        themeType === "light" || themeType === "hcLight",
+      );
+      element.classList.toggle(
+        "contrast",
+        themeType === "hc" || themeType === "hcLight",
+      );
+      element.classList.toggle("dark", currentMode === "dark");
+      element.setAttribute("data-vscode-theme-kind", themeKind);
     }
+    onCleanup(() => {
+      for (const element of targets) {
+        element.classList.remove(...classes);
+        element.removeAttribute("data-vscode-theme-kind");
+      }
+    });
 
     // Set color-scheme for native form elements (date picker, color picker popups)
     root.style.colorScheme = currentMode;
@@ -516,6 +577,13 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
 
   // Context value
   const contextValue: ThemeContextValue = {
+    colorCustomizations,
+    setColorCustomizations: (customizations) =>
+      setColorCustomizations({ ...customizations }),
+    resolveThemeColor: (id) => {
+      const color = resolvedColors()[id];
+      return color ? formatCssColor(color) : undefined;
+    },
     mode,
     resolvedMode,
     appearanceStatus,
