@@ -254,7 +254,8 @@ bool WorkbenchLayout::apply_sash_delta(ViewLayout& views, std::string_view sash_
     }
     if (sash_id == "sash.panel" && panel.width > 0.f && panel.height > 0.f && !views.extent(ViewArea::Panel).maximized) {
         if (panel_position == PanelPosition::Bottom) {
-            const float avail = panel_space(views.panel_alignment()).height;
+            const float avail = views.panel_alignment() == PanelAlignment::EditorWidth
+                ? editor.height + panel.height : panel_space(views.panel_alignment()).height;
             if (avail <= 0.f) return false;
             const float next = std::clamp(panel.height - delta, 60.f * scale, std::max(60.f * scale, avail - 62.f * scale));
             views.extent(ViewArea::Panel).resize(next, avail);

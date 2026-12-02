@@ -104,6 +104,19 @@ ViewLayout sample_views() {
 
 void verify_models() {
     {
+        ViewLayout views({{"Log", ViewArea::Panel}});
+        views.set_panel_alignment(PanelAlignment::EditorWidth);
+        for (const float delta : {0.f, -10.f}) {
+            views.extent(ViewArea::Panel).fraction = .25f;
+            const auto before = WorkbenchLayout::compose({0, 0, 1000, 800}, {}, views, 1);
+            check(before.panel.height == 200 && before.editor.height == 600, "panel drag setup");
+            check(before.apply_sash_delta(views, "sash.panel", delta, 1), "panel drag refused");
+            const auto after = WorkbenchLayout::compose({0, 0, 1000, 800}, {}, views, 1);
+            check(std::abs(after.panel.height - (200 - delta)) < .01f,
+                "editor_width_panel_drag_uses_original_height: panel jumped");
+        }
+    }
+    {
         const auto session = [](bool tools) {
             ViewLayout layout({});
             layout.add_container("Home", ViewArea::PrimarySideBar);
