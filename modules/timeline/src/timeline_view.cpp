@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <unordered_map>
@@ -1064,14 +1065,12 @@ void TimelineView::show_drag() {
         items.push_back(std::move(item));
     }
     rows_->set_layer(drag_layer, drag_order, std::make_shared<const std::vector<CanvasItem>>(std::move(items)));
-    ++drag_pushes_;
 }
 
 void TimelineView::end_drag() {
     if (drag_.active) {
         if (rows_) rows_->remove_layer(drag_layer);
         scene_dirty_ = true;
-        ++drag_pushes_;
     }
     drag_ = {};
 }
@@ -1296,7 +1295,6 @@ void TimelineView::push(Canvas& canvas, std::string_view name, int order, const 
     if (!layer || layer == pushed) return;
     canvas.set_layer(name, order, layer);
     pushed = layer;
-    ++layer_pushes_;
 }
 
 void TimelineView::sync_headers() {
@@ -1339,7 +1337,6 @@ void TimelineView::sync_headers() {
         markup += "</div>";
     }
     header_rows_->SetInnerRML(markup);
-    ++header_builds_;
     lay_out();
 }
 
@@ -1660,7 +1657,6 @@ void TimelineView::show_strip_caption(const std::string& caption, const std::str
     strip_caption_->SetInnerRML(escaped(caption));
     if (label.empty()) strip_->RemoveAttribute("aria-label");
     else strip_->SetAttribute("aria-label", label);
-    ++strip_values_;
 }
 
 Rml::Element* TimelineView::focused_strip_control() const {
@@ -1671,7 +1667,8 @@ Rml::Element* TimelineView::focused_strip_control() const {
     return nullptr;
 }
 
-void TimelineView::commit_strip(const std::string& key, const std::string& control, const std::string& draft) {
+OperatorResult TimelineView::commit_strip(const std::string& key, const std::string& control, const std::string& draft,
+        bool report) {
     auto& operators = context_.operators;
     auto result = run_guarded(operators, [&] {
         return commit_key_field(operators, context_.document, key, control, draft, context_.translate);
@@ -1683,7 +1680,32 @@ void TimelineView::commit_strip(const std::string& key, const std::string& contr
         // A refused draft is not kept: the field shows the key's value again, with the refusal to say why.
         strip_refused_.insert(control);
     }
-    host_.report(std::move(result));
+    if (result || report) host_.report(result);
+    return result;
+}
+
+std::string TimelineView::commit_draft() {
+    std::string refusal;
+    const auto commit = [&](const Command& draft, bool edited) {
+        if (!context_.document.contains(draft.target)) return;
+        // The next sync shows the document's values again, as after a commit in a tick.
+        strip_dirty_ = true;
+        if (!edited) {
+            const auto shown = strip_shown_.find(draft.row);
+            if (draft.target != strip_key_ || shown == strip_shown_.end() || shown->second == draft.value) return;
+        }
+        const auto result = commit_strip(draft.target, draft.row, draft.value, false);
+        if (!result && refusal.empty()) refusal = result.reason;
+    };
+    if (const auto held = std::exchange(held_draft_, std::nullopt)) commit(*held, true);
+    std::vector<Command> rest;
+    for (auto& command : std::exchange(commands_, {})) {
+        if (command.name == "strip") commit(command, false);
+        else rest.push_back(std::move(command));
+    }
+    commands_.insert(commands_.begin(), std::make_move_iterator(rest.begin()), std::make_move_iterator(rest.end()));
+    if (const auto draft = focused_draft()) commit(*draft, false);
+    return refusal;
 }
 
 void TimelineView::build_strip(const std::vector<PropertyField>& fields, bool keep_focus) {
@@ -1702,12 +1724,10 @@ void TimelineView::build_strip(const std::vector<PropertyField>& fields, bool ke
     if (!focused_id.empty())
         if (auto* again = strip_->GetElementById(focused_id)) again->Focus();
     updating_ = false;
-    ++strip_builds_;
 }
 
 void TimelineView::refresh_strip(const std::vector<PropertyField>& fields) {
     auto* focused = focused_strip_control();
-    bool changed = false;
     updating_ = true;
     for (const auto& field : fields) {
         auto* control = form_control(strip_->GetElementById(field.id));
@@ -1716,14 +1736,10 @@ void TimelineView::refresh_strip(const std::vector<PropertyField>& fields) {
         // keeps its caret.
         const bool refused = strip_refused_.erase(field.id) > 0;
         if (!control || (control == focused && control->GetValue() != shown && !refused)) continue;
-        if (control->GetValue() != field.draft) {
-            show_draft(*control, field.draft);
-            changed = true;
-        }
+        if (control->GetValue() != field.draft) show_draft(*control, field.draft);
         shown = control->GetValue();
     }
     updating_ = false;
-    if (changed) ++strip_values_;
 }
 
 void TimelineView::sync_strip() {
@@ -1799,42 +1815,17 @@ void TimelineView::strip_event(Rml::Event& event) {
     commands_.push_back(std::move(queued));
 }
 
-TimelineView::Shown TimelineView::shown() const {
-    Shown now;
-    now.builds = layers_.builds();
-    now.selection = selection_revision_;
-    now.layer_pushes = layer_pushes_;
-    now.header_builds = header_builds_;
-    now.drag_pushes = drag_pushes_;
-    now.strip_builds = strip_builds_;
-    now.strip_values = strip_values_;
-    now.menu_requests = menu_requests_;
-    now.resize_cursor = resize_cursor_;
-    now.rows = view_;
-    if (ruler_) now.ruler = ruler_->view();
-    now.playhead = host_.playback().playhead();
-    now.sequence = sequence_;
-    now.focused_item = focus_signature_;
-    now.readout = readout_text_;
-    now.focused = focused_;
-    now.playing = host_.playback().playing();
-    now.loop = host_.playback().loop();
-    now.empty = shown_empty_.value_or(true);
-    now.marquee = marquee_.active;
-    now.ratio = ratio_;
-    now.bounds = bounds_;
-    return now;
-}
-
-bool TimelineView::tick() {
-    bool committed = false;
+void TimelineView::apply_input() {
+    input_applied_ = true;
+    input_committed_ = input_skipped_ = false;
     if (auto held = std::exchange(held_draft_, std::nullopt); held && context_.document.contains(held->target)) {
         commit_strip(held->target, held->row, held->value);
-        committed = true;
+        input_committed_ = true;
     }
     if (!alive() || !rows_ || !placed_) {
         commands_.clear();
-        return committed;
+        input_skipped_ = true;
+        return;
     }
     for (const auto& command : std::exchange(commands_, {})) apply(command);
     // A command can hide the pane through a listener, which destroys the canvases.
@@ -1842,29 +1833,21 @@ bool TimelineView::tick() {
         for (const auto& event : ruler_->take_events()) ruler_event(event);
     if (rows_)
         for (const auto& event : rows_->take_events()) rows_event(event);
+}
+
+bool TimelineView::tick() {
+    if (!input_applied_) apply_input();
+    input_applied_ = false;
+    const bool committed = input_committed_;
+    if (input_skipped_) return committed;
     if (!rows_) return true;
     sync();
-    // Every size the sync reads comes from this frame's bounds, so this frame draws what the tick changed. The extra
-    // frame that a change asks for remains as the fallback for what the content's layout may still move after the
-    // tick, such as a host sheet that resizes the toolbar.
-    auto now = shown();
-    const auto& was = shown_;
-    const bool changed = !(now.builds.rows == was.builds.rows && now.builds.clips == was.builds.clips &&
-        now.builds.clips_outside == was.builds.clips_outside && now.builds.keys == was.builds.keys &&
-        now.builds.outside == was.builds.outside && now.builds.ruler == was.builds.ruler &&
-        now.builds.playhead == was.builds.playhead && now.selection == was.selection &&
-        now.layer_pushes == was.layer_pushes && now.header_builds == was.header_builds &&
-        now.drag_pushes == was.drag_pushes && now.strip_builds == was.strip_builds &&
-        now.strip_values == was.strip_values && now.menu_requests == was.menu_requests &&
-        now.resize_cursor == was.resize_cursor &&
-        same_view(now.rows, was.rows) && same_view(now.ruler, was.ruler) && now.playhead == was.playhead &&
-        now.sequence == was.sequence && now.focused_item == was.focused_item && now.readout == was.readout &&
-        now.focused == was.focused && now.playing == was.playing && now.loop == was.loop &&
-        now.empty == was.empty && now.marquee == was.marquee && now.ratio == was.ratio &&
-        now.bounds.x == was.bounds.x && now.bounds.y == was.bounds.y && now.bounds.width == was.bounds.width &&
-        now.bounds.height == was.bounds.height);
-    shown_ = std::move(now);
-    return changed || committed;
+    // Every size the sync reads comes from this frame's bounds, and the host updates its content after the tick, so
+    // this frame draws all that the tick changed and needs no other. A menu raised in this tick asks for one frame,
+    // so a host that takes requests before its ticks, in its dispatch, opens the menu in the next frame.
+    const bool raised = menu_requests_ != asked_menu_requests_;
+    asked_menu_requests_ = menu_requests_;
+    return raised || committed;
 }
 
 void TimelineView::describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const {

@@ -120,20 +120,6 @@ class TimelineView final : private Rml::EventListener {
         std::uint64_t selection = 0;
         bool armed = false, active = false;
     };
-    // What the pane shows, compared after each tick to tell whether it changed.
-    struct Shown {
-        TimelineLayers::Builds builds;
-        std::uint64_t selection = 0;
-        std::size_t layer_pushes = 0, header_builds = 0, drag_pushes = 0, strip_builds = 0, strip_values = 0,
-            menu_requests = 0;
-        CanvasView rows, ruler;
-        Time playhead;
-        std::string sequence, focused_item, readout;
-        bool focused = false, playing = false, loop = false, empty = true, marquee = false, resize_cursor = false;
-        float ratio = 0;
-        Rect bounds;
-    };
-
     ModuleContext& context_;
     TimelineViewHost& host_;
     RmlPanes panes_;
@@ -166,7 +152,6 @@ class TimelineView final : private Rml::EventListener {
     std::vector<Command> commands_;
     Marquee marquee_;
     ItemDrag drag_;
-    std::size_t drag_pushes_ = 0;
     // Escape ended the press in progress, so its Click selects nothing.
     bool press_escaped_ = false;
     // The pointer over the rows canvas as the last Move saw it, and the view and scene the cursor was chosen for.
@@ -177,7 +162,6 @@ class TimelineView final : private Rml::EventListener {
     // The layers as last passed to the canvases, so only a replaced layer is passed again.
     CanvasLayer pushed_rows_, pushed_clips_, pushed_clips_outside_, pushed_keys_, pushed_outside_, pushed_ruler_,
         pushed_playhead_, pushed_playhead_ruler_;
-    std::size_t layer_pushes_ = 0, header_builds_ = 0;
     std::string sequence_, header_signature_, picker_signature_, readout_text_, focus_signature_;
     // The focused item's box and what it was computed from, so a tick reads the layers only when one of them moved.
     std::string focus_item_;
@@ -187,6 +171,9 @@ class TimelineView final : private Rml::EventListener {
     std::uint64_t selection_revision_ = 0;
     bool scene_dirty_ = true, picker_dirty_ = true, selection_dirty_ = true, fit_pending_ = true;
     bool placed_ = false, focused_ = false, updating_ = false, focus_pending_ = false;
+    // What the last apply_input() did, for the tick that follows it: whether it ran, whether it committed a held draft,
+    // and whether it found the pane without canvases to draw.
+    bool input_applied_ = false, input_committed_ = false, input_skipped_ = false;
     // Set by a replace: the Drag, Up and Click of a press that began before it name items of the old document.
     bool rows_stale_ = false, ruler_stale_ = false;
     // The key strip's key, the place of that key among its diamond's keys and their number, or 0 without a diamond.
@@ -204,16 +191,16 @@ class TimelineView final : private Rml::EventListener {
     std::unordered_map<std::string, std::string> strip_shown_;
     std::unordered_set<std::string> strip_refused_;
     std::uint64_t strip_selection_ = 0, strip_revision_ = 0;
-    std::size_t scene_updates_ = 0, strip_scene_ = 0, strip_builds_ = 0, strip_values_ = 0;
+    std::size_t scene_updates_ = 0, strip_scene_ = 0;
     bool strip_visible_ = false, strip_dirty_ = true;
     // The menu the last right click asked for, until it is taken, and what its Insert Key Here keys.
     std::optional<TimelineMenuRequest> menu_request_;
     std::optional<TimelineMenuTarget> menu_target_;
-    std::size_t menu_requests_ = 0;
+    // The menus raised, and how many of them the last tick asked a frame for.
+    std::size_t menu_requests_ = 0, asked_menu_requests_ = 0;
     std::optional<bool> shown_playing_, shown_loop_, shown_empty_;
     Rect bounds_;
     float ratio_ = 0;
-    Shown shown_;
 
     std::string text(std::string_view english) const;
     // Whether the pane's element still exists; a host that dropped its content document took it.
@@ -264,13 +251,14 @@ class TimelineView final : private Rml::EventListener {
     StripChoice strip_choice() const;
     void show_strip_caption(const std::string& caption, const std::string& label);
     Rml::Element* focused_strip_control() const;
-    void commit_strip(const std::string& key, const std::string& control, const std::string& draft);
+    // Commits a strip control's draft to a key. A refusal goes to the host's report unless report is false.
+    OperatorResult commit_strip(const std::string& key, const std::string& control, const std::string& draft,
+        bool report = true);
     void build_strip(const std::vector<PropertyField>& fields, bool keep_focus);
     void refresh_strip(const std::vector<PropertyField>& fields);
     void sync_strip();
     void strip_event(Rml::Event& event);
     void push(Canvas& canvas, std::string_view name, int order, const CanvasLayer& layer, CanvasLayer& pushed);
-    Shown shown() const;
     void ProcessEvent(Rml::Event& event) override;
 
 public:
@@ -284,12 +272,18 @@ public:
     // Commits a focused strip draft now, as a blur would, when its key still exists; the module calls it before it
     // detaches.
     void commit_focused_draft();
+    // Commits every pending strip draft now: one a hide held, the ones a blur or Enter queued and the focused field's.
+    // Returns the first refusal's sentence without reporting it, or empty.
+    std::string commit_draft();
     // Moves keyboard focus to the rows canvas, now or when it is made.
     bool focus();
     // Follows a change of the document; a replace starts the view state over.
     void document_changed(const Document& document, const DocumentChange& change);
-    // Applies the queued input and brings the canvases and the header rows up to date. Returns whether anything the
-    // pane shows changed.
+    // Applies the queued input: the strip's, the buttons' and the canvases' events. The module calls it before the
+    // transport advances, so a pause given while a frame showed stops on that frame.
+    void apply_input();
+    // Applies the queued input when apply_input() did not, and brings the canvases and the header rows up to date.
+    // Returns whether the host needs another frame: for a menu raised in this tick, or a held draft committed.
     bool tick();
     void describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const;
     bool handle_accessibility(const AccessibilityRequest& request);

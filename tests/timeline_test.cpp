@@ -4335,13 +4335,14 @@ void a_drag_previews_without_changing_the_document() {
     // The first Drag selects the diamond and takes it out of the main layers.
     f.move_to(f.rows(), {at.x + step, at.y});
     f.draw();
-    check(f.requested && f.selected() == f.keys_at(f.diamond(48)), "the first Drag");
+    check(f.selected() == f.keys_at(f.diamond(48)) && f.rows().item_bounds("drag/" + f.diamond(48)),
+        "the first Drag");
     // Later Drags build only the drag layer: the key's diamond and its object's summary diamond.
     for (int i = 2; i <= 3; ++i) {
         f.move_to(f.rows(), {at.x + i * step, at.y});
         f.draw();
         const auto& stats = f.rows().stats();
-        check_that(f.requested && stats.items_built > 0 && stats.items_built <= 2,
+        check_that(stats.items_built > 0 && stats.items_built <= 2,
             "a Drag built more than the drag layer: " + std::to_string(stats.items_built));
     }
     check(f.document.revision() == revision, "the document changed before the release");
@@ -4816,18 +4817,20 @@ void a_preview_costs_the_dragged_keys() {
         check(f.rows().item_bounds("drag/" + diamond).has_value(), "no preview");
         held = true;
     };
-    std::size_t shown = 0;
+    bool moved = false;
     const auto move = [&] {
         for (int i = 2; i < 2 + moves; ++i) {
             f.move_to(f.rows(), {from.x + i * f.rows().view().scale_x, from.y});
-            shown += f.timeline.tick(f.context);
+            f.timeline.tick(f.context);
         }
+        const auto preview = f.rows().item_bounds("drag/" + diamond);
+        moved = moved || (preview && preview->x + preview->width / 2 > from.x + 10 * f.rows().view().scale_x);
     };
     const auto small = timed([&] { press(dragged); }, move), large = timed([&] { press(8 * dragged); }, move);
     check(fastest(small).count() >= 0.002, "the small moves are too short to time");
     const auto ratio = cost_ratio(small, large, constant_runs);
     release();
-    check(shown > 0, "the moves showed nothing");
+    check(moved, "the moves did not move the preview");
     check_that(ratio < constant_bound, "a drag's move grows with the scene: " + std::to_string(ratio));
 }
 
@@ -4838,7 +4841,7 @@ void edges_set_the_resize_cursor() {
     const double middle = box.y + box.height / 2;
     f.move_to(f.rows(), {box.x + 2, middle});
     f.draw();
-    check(f.cursor() == "ew-resize" && f.requested, "a left edge did not set the resize cursor");
+    check(f.cursor() == "ew-resize", "a left edge did not set the resize cursor");
     f.move_to(f.rows(), {box.x + box.width / 2, middle});
     f.draw();
     check(f.cursor().empty(), "the body did not clear the cursor");
@@ -4952,6 +4955,113 @@ void the_key_strip_shows_and_commits() {
     f.settle();
     check(!f.element("timeline-key-value") && f.document.size() == 0 && !f.timeline.take_refusal(),
         "a replace did not drop the draft");
+}
+
+// commit_draft() commits the key strip's pending draft at once, as leaving the field would in the next tick: a focused
+// field's edit, or a draft that a blur queued. It returns a refusal's sentence instead of queuing it, and nothing for a
+// draft whose key is gone or when nothing is pending.
+void commit_draft_commits_the_strip_now() {
+    ViewFixture f;
+    f.keyed();
+    check(f.timeline.commit_draft().empty() && f.undo_steps() == 0, "nothing pending committed something");
+    f.click_item(f.diamond(48));
+    auto* value = form_control(f, "timeline-key-value");
+    check(value != nullptr, "the strip shows no value");
+    value->Focus();
+    value->SetValue("7");
+    check(f.timeline.commit_draft().empty() && f.shown_x(48) == 7 && f.undo_steps() == 1,
+        "a focused draft did not commit at once");
+    f.settle();
+    check(f.undo_steps() == 1 && value->GetValue() == "7" && !f.timeline.take_refusal(),
+        "the next tick committed the draft again");
+    // A draft that a blur queued commits too.
+    value->Focus();
+    value->SetValue("8");
+    f.rows().element()->Focus();
+    check(f.timeline.commit_draft().empty() && f.shown_x(48) == 8 && f.undo_steps() == 2,
+        "a draft that a blur queued did not commit at once");
+    f.settle();
+    check(f.undo_steps() == 2, "the queued draft committed again");
+    // A refused draft gives its sentence, changes nothing and queues no refusal; the field then shows the value again.
+    value->Focus();
+    value->SetValue("abc");
+    check(f.timeline.commit_draft() == "Enter a finite number." && f.shown_x(48) == 8 && f.undo_steps() == 2 &&
+        !f.timeline.take_refusal(), "a refused draft did not give its sentence alone");
+    f.settle();
+    check(value->GetValue() == "8" && f.undo_steps() == 2 && !f.timeline.take_refusal(),
+        "the refused field did not show the key's value again");
+    // A draft whose key is gone commits nothing.
+    const auto key = f.timeline.selection().objects().front();
+    value->Focus();
+    value->SetValue("9");
+    check(bool(f.operators.run(delete_timeline_items_operator, {{"item", key}})) && !f.document.contains(key),
+        "the key was not deleted");
+    check(f.timeline.commit_draft().empty() && f.undo_steps() == 3 && !f.timeline.take_refusal(),
+        "a draft whose key is gone committed or refused");
+}
+
+// A pause from the pane's input, Space on the rows or the toolbar's Pause, stops on the frame shown when it was given,
+// even when the clock passed the next frame before the tick that applies it, as Play/Pause from the palette does.
+void a_pause_from_input_stops_on_the_frame_shown() {
+    for (const bool key : {true, false}) {
+        ViewFixture f;
+        f.keyed();
+        f.focus_rows();
+        f.now = 0;
+        f.h->context().ProcessKeyDown(Rml::Input::KI_SPACE, 0);
+        f.h->context().ProcessKeyUp(Rml::Input::KI_SPACE, 0);
+        f.draw();
+        check(f.timeline.transport().playing(), "Space did not play");
+        for (int number = 1; number <= 4; ++number) {
+            f.now = (number + .5) / 24;
+            f.draw();
+        }
+        check(f.timeline.transport().playhead() == f.frame(4), "playback did not show frame 4");
+        f.now = 5.5 / 24;
+        if (key) {
+            f.h->context().ProcessKeyDown(Rml::Input::KI_SPACE, 0);
+            f.h->context().ProcessKeyUp(Rml::Input::KI_SPACE, 0);
+        } else {
+            auto* pause = f.element("timeline-play");
+            check(pause != nullptr, "no Pause button");
+            const auto offset = pause->GetAbsoluteOffset(Rml::BoxArea::Border);
+            const auto size = pause->GetBox().GetSize(Rml::BoxArea::Border);
+            f.h->context().ProcessMouseMove(static_cast<int>(offset.x + size.x / 2),
+                static_cast<int>(offset.y + size.y / 2), 0);
+            f.h->context().ProcessMouseButtonDown(0, 0);
+            f.h->context().ProcessMouseButtonUp(0, 0);
+        }
+        f.draw();
+        check(!f.timeline.transport().playing() && f.timeline.transport().playhead() == f.frame(4) &&
+            f.view.time() == f.frame(4), key ? "Space paused after the frame shown" :
+            "the toolbar's Pause paused after the frame shown");
+    }
+}
+
+// The frame whose tick applies a change draws it, so a click, a zoom or a time step asks for no second frame; a right
+// click asks for one, for a host that takes the menu request before its ticks.
+void a_change_asks_for_no_second_frame() {
+    ViewFixture f;
+    f.keyed();
+    const auto clip = f.centre("clip/" + f.clip());
+    f.move_to(f.rows(), clip);
+    f.h->context().ProcessMouseButtonDown(0, 0);
+    f.h->context().ProcessMouseButtonUp(0, 0);
+    f.draw();
+    check(f.selected() == std::vector<std::string>{f.clip()} && !f.requested, "a click asked for a second frame");
+    const double scale = f.rows().view().scale_x;
+    f.h->context().ProcessMouseWheel(Rml::Vector2f{0, -2}, Rml::Input::KM_CTRL);
+    f.draw();
+    check(f.rows().view().scale_x > scale && !f.requested, "a zoom asked for a second frame");
+    check(f.actions.invoke(next_frame_action), "Next Frame");
+    f.draw();
+    check(!f.requested, "a time step asked for a second frame");
+    f.h->context().ProcessMouseButtonDown(1, 0);
+    f.h->context().ProcessMouseButtonUp(1, 0);
+    f.draw();
+    check(f.requested, "a right click asked for no frame");
+    f.draw();
+    check(!f.requested && f.timeline.take_menu_request(), "the raised menu asked again, or was not raised");
 }
 
 void the_strip_names_its_key() {
@@ -5300,6 +5410,9 @@ std::vector<TestCase> view_cases() {
         {"a_marquee_over_many_keys_is_linear", a_marquee_over_many_keys_is_linear},
         {"edges_set_the_resize_cursor", edges_set_the_resize_cursor},
         {"the_key_strip_shows_and_commits", the_key_strip_shows_and_commits},
+        {"commit_draft_commits_the_strip_now", commit_draft_commits_the_strip_now},
+        {"a_pause_from_input_stops_on_the_frame_shown", a_pause_from_input_stops_on_the_frame_shown},
+        {"a_change_asks_for_no_second_frame", a_change_asks_for_no_second_frame},
         {"the_strip_names_its_key", the_strip_names_its_key},
         {"the_menu_key_raises_the_menu", the_menu_key_raises_the_menu},
         {"a_menu_anchor_follows_the_framebuffer_scale", a_menu_anchor_follows_the_framebuffer_scale},

@@ -116,8 +116,9 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 //   ModuleContext::evaluated, or to a view of its own when the host lends none, which only the module reads. The
 //   provider names animation.set_transform as the commit operator of "transform", animation.set_color as that of
 //   "color" and animation.key_property as its key operator. Asking for an operator's name has no side effect. The
-//   host changes ModuleContext::evaluated only while the module is detached, and a lent view of another document
-//   throws std::logic_error;
+//   module keeps the view it attached to until it detaches: a host may lend the other modules another view
+//   meanwhile, which the timeline neither drives nor reads, while it goes on driving the one it attached to. A lent
+//   view of another document at attach throws std::logic_error;
 // - registers three operators in the category "Animation", without placements, each with a declared schema:
 //   animation.key_property  "Key Property". Parameters "object", "property" (required), "component" and "time"
 //                           (required). Keys the component, or every component, of the property at the time in the
@@ -252,9 +253,11 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 // Clip; without a sequence it shows "No sequence yet." and an Add Sequence button. Its buttons carry accessible names;
 // a transport button whose action is disabled is disabled too, with the action's reason as its title.
 // The host appends timeline_stylesheet (timeline_stylesheet.hpp) to its content document's sheet. The view applies its
-// input in tick(), which the host calls before its content context's update, so a frame draws what its input changed,
-// and tick() asks for a frame when anything the pane shows changed (and every frame while playing), so an open, paused,
-// unchanged timeline draws nothing. Its input:
+// input in tick(), before the playhead advances, which the host calls before its content context's update, so a frame
+// draws all that its input and the document changed and needs no other. tick() asks for another frame only while
+// playing, after a menu action ran, when a right click or the Menu key raised a menu, so a host that takes requests
+// before its ticks opens it, and when a draft that a hide held committed; an open, paused, unchanged timeline draws
+// nothing. Its input:
 // - the rows canvas: Ctrl+wheel zooms the frames about the pointer, a wheel pans the rows (Shift: the frames), within
 //   the rows' height; a click on a clip or a diamond selects the clip or the diamond's keys in the timeline selection
 //   alone, Shift adds them and Ctrl toggles them; a click on empty space clears it; a drag from empty space draws a
@@ -334,6 +337,12 @@ public:
     const Transport& transport() const;
     // The next refused or failed run of the timeline's own input, once, oldest first.
     std::optional<OperatorResult> take_refusal();
+    // Commits the key strip's pending draft now, as leaving its field would in the next tick: the focused field's edit,
+    // a draft that a blur or Enter queued, or one that a hide held. A host calls it before a command that must see
+    // what the strip shows, such as a save. Returns the refusal's sentence, through translate, which it does not also
+    // queue for take_refusal(), or empty when the draft committed, when nothing was pending, and for a draft whose key
+    // is gone, which is dropped. The refused field shows the key's value again after the next tick.
+    std::string commit_draft();
     // The menu the last right click asked for, once.
     std::optional<TimelineMenuRequest> take_menu_request();
     // The accessibility controls of the rows canvas while the view shows; the host passes the frame on to

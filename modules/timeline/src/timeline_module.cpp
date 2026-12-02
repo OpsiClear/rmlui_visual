@@ -605,6 +605,9 @@ bool TimelineModule::tick(ModuleContext&) {
         impl.menu_runs.erase(impl.menu_runs.begin());
         run();
     }
+    // The pane's input applies before the clock advances, so a pause typed or clicked while a frame showed stops on
+    // that frame, as Play/Pause run between frames does.
+    if (impl.pane) impl.pane->apply_input();
     if (impl.transport.playing()) {
         const auto before = impl.transport.playhead();
         impl.transport.advance(impl.now());
@@ -627,6 +630,8 @@ const Selection& TimelineModule::selection() const { return impl_->selection; }
 const Transport& TimelineModule::transport() const { return impl_->transport; }
 
 std::optional<OperatorResult> TimelineModule::take_refusal() { return impl_->refusals.take(); }
+
+std::string TimelineModule::commit_draft() { return impl_->pane ? impl_->pane->commit_draft() : std::string(); }
 
 std::optional<TimelineMenuRequest> TimelineModule::take_menu_request() {
     return impl_->pane ? impl_->pane->take_menu_request() : std::nullopt;
