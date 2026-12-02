@@ -998,7 +998,11 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
     add_file_actions(*this);
     operators.set_prompt([this](std::string_view id, const ActionContext& at) { begin_prompt(*this, id, at); });
     replace_subscription = document.subscribe([this](const DocumentChange& change) {
-        if (change.replaced) ++generation;
+        if (!change.replaced) return;
+        ++generation;
+        if (!offered.empty()) workbench.close_quick_pick();
+        offered.clear();
+        menu.reset();
     });
     content = Rml::CreateContext(content_name, {1, 1});
     if (!content) throw std::runtime_error("The studio content context was not created");

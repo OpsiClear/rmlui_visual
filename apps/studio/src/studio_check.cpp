@@ -2368,6 +2368,22 @@ void check_loads(Studio& studio, std::vector<std::string>& logged, const std::fi
     expect_logged(logged, "A command failed: The check listener failed",
         "Load: the listener's exception was not logged");
     studio.alert.clear();
+
+    {
+        JobGate gate(studio.jobs);
+        check(studio.open(saved), "Captured Delete: the load did not start");
+        studio.selection.select("cube-1");
+        studio.open_palette();
+        draw(studio);
+        replace_query(studio, U"Delete Object");
+        check(workbench.quick_pick_bounds(delete_object_operator).height > 0,
+            "Captured Delete: Delete Object was not offered");
+        workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+        gate.release();
+        finish_file_job(studio, "Captured Delete: the load did not complete");
+        check(write_project(document) == saved_text && !undo.can_undo() && !workbench.quick_pick_open(),
+            "Captured Delete: an old palette acceptance edited the loaded document");
+    }
 }
 
 // Drafts that a selection change commits. The pane commits while the frame places the side bars, after the title bar
