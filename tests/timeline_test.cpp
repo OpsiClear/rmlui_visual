@@ -2431,17 +2431,19 @@ void scene_cost_follows_the_keys() {
             check(items.size() > 1, "every item is selected");
         }
     };
-    constexpr int keys = 2000;
+    // 1,000 against 8,000 keys, so the large scene stays in the caches, with runs repeated to pass the 2 ms floor.
+    constexpr int keys = 1000, builds = 4, selects = 32;
     Sized small(keys), large(8 * keys);
     check(large.scene.members.size() > 7 * small.scene.members.size(), "the large scene holds eight times the items");
     for (const auto* far : {"clip/far", "clip/far-before"})
         check(layer_of(small.scene, far) == "clips.outside", "far clips go to the outside clips layer");
-    const auto build_small = timed([] {}, [&] { small.build(); }), build_large = timed([] {}, [&] { large.build(); });
+    const auto build_small = timed([] {}, [&] { for (int i = 0; i < builds; ++i) small.build(); });
+    const auto build_large = timed([] {}, [&] { for (int i = 0; i < builds; ++i) large.build(); });
     check(fastest(build_small).count() >= 0.002, "the small build is too short to time");
     auto ratio = cost_ratio(build_small, build_large, linear_runs);
     check_that(ratio < linear_bound, "building the scene grows faster than the keys: " + std::to_string(ratio));
-    const auto select_small = timed([] {}, [&] { for (int i = 0; i < 16; ++i) small.select(); });
-    const auto select_large = timed([] {}, [&] { for (int i = 0; i < 16; ++i) large.select(); });
+    const auto select_small = timed([] {}, [&] { for (int i = 0; i < selects; ++i) small.select(); });
+    const auto select_large = timed([] {}, [&] { for (int i = 0; i < selects; ++i) large.select(); });
     check(fastest(select_small).count() >= 0.002, "the small selection is too short to time");
     ratio = cost_ratio(select_small, select_large, linear_runs);
     check_that(ratio < linear_bound, "mapping a selection grows faster than the keys: " + std::to_string(ratio));

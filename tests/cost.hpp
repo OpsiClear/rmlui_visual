@@ -18,8 +18,8 @@ using Trial = std::function<Seconds()>;
 inline constexpr int linear_runs = 5;
 inline constexpr double linear_bound = 24;
 // 8n against n, constant against linear: eight times the size may cost at most three times as long, in the fastest of
-// three runs. Constant work measures about 1, and linear work about 8.
-inline constexpr int constant_runs = 3;
+// five runs. Constant work measures about 1, and linear work about 8.
+inline constexpr int constant_runs = 5;
 inline constexpr double constant_bound = 3;
 
 // A trial that runs setup, then times run.

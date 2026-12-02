@@ -4163,17 +4163,26 @@ int main() {
         {"adding_a_clip_costs_its_tracks_clips", [] {
             // A clip added to a track of m and of 8m clips, which it walks once for the overlap and once for the name:
             // a bound of 24.
+            static constexpr int adds = 500;
             const auto trial = [](int clips) {
                 auto document = std::make_shared<Document>(many_clips(clips));
                 return timed([] {}, [document, clips] {
                     std::size_t edits = 0;
-                    for (int i = 0; i < 50; ++i)
+                    for (int i = 0; i < adds; ++i)
                         edits += add_clip(*document, "track-1", Time{clips * 100 + i * 10}, Time{10}).change.edits()
                                 .size();
-                    check(edits == 50, "a clip was not built");
+                    check(edits == std::size_t(adds), "a clip was not built");
                 });
             };
-            check(linear_cost(trial(500), trial(4000)), "adding a clip grows faster than its track's clips");
+            const auto small = trial(500);
+            auto fastest_small = Seconds::max();
+            const auto ratio = cost_ratio([&] {
+                const auto taken = small();
+                fastest_small = std::min(fastest_small, taken);
+                return taken;
+            }, trial(4000), linear_runs);
+            check(fastest_small.count() >= 0.002, "the small run is too short to time");
+            check(ratio < linear_bound, "adding a clip grows faster than its track's clips");
         }},
         {"moving_a_tracks_clips_together_is_linear", [] {
             // Every clip of a track of m and of 8m clips without channels moved by half a clip in one edit, as a drag
@@ -4227,18 +4236,24 @@ int main() {
                     std::mt19937 random(1);
                     std::size_t found = 0;
                     const auto start = std::chrono::steady_clock::now();
-                    for (int i = 0; i < 100; ++i) {
+                    for (int i = 0; i < 1000; ++i) {
                         const Time time{std::int64_t(random() % std::uint64_t(end))};
                         found += bool(adjacent_key_time(document, "sequence-1", time, i % 2 == 0));
                     }
                     const auto elapsed = std::chrono::steady_clock::now() - start;
-                    check(found >= 95, "a nearest key was missed");
+                    check(found >= 950, "a nearest key was missed");
                     return elapsed;
                 }
             };
             Setup small(16), large(128);
-            check(constant_cost([&] { return small.run(); }, [&] { return large.run(); }),
-                    "a nearest key reads the keys of every clip");
+            auto fastest_small = Seconds::max();
+            const auto ratio = cost_ratio([&] {
+                const auto taken = small.run();
+                fastest_small = std::min(fastest_small, taken);
+                return taken;
+            }, [&] { return large.run(); }, constant_runs);
+            check(fastest_small.count() >= 0.002, "the small run is too short to time");
+            check(ratio < constant_bound, "a nearest key reads the keys of every clip");
         }},
         {"moving_a_channels_keys_together_is_linear", [] {
             // Every key of a channel of n and of 8n keys moved by one delta in one edit, as a drag does: a bound of 24.
