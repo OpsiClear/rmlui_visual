@@ -2127,6 +2127,26 @@ void wheel_is_reported_and_stopped() {
     check(h.log.empty(), "RmlUi logged a message");
 }
 
+// The Menu key and F10, which hosts read for a context menu (Shift+F10), are reported as their own keys.
+void menu_keys_are_reported() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto item = marker("a", 100, 100, 10);
+    item.accessible_name = "Key a";
+    canvas.set_layer("a", 0, layer_of({item}));
+    h.frame();
+    check(canvas.focus_item("a"), "the item did not take focus");
+    canvas.element()->Focus();
+    h.context().ProcessKeyDown(Rml::Input::KI_APPS, 0);
+    h.context().ProcessKeyDown(Rml::Input::KI_F10, Rml::Input::KM_SHIFT);
+    const auto events = presses(canvas);
+    check(events.size() == 2 && events[0].type == CanvasEventType::Key && events[0].key == CanvasKey::Menu &&
+        !events[0].shift && events[1].type == CanvasEventType::Key && events[1].key == CanvasKey::F10 &&
+        events[1].shift && events[0].item == "a" && events[1].item == "a", "Menu and Shift+F10 were not reported");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
 void keys_are_reported_and_enter_activates() {
     CanvasHarness h(1, 640, 400);
     Canvas canvas(h.body(), "c");
@@ -3559,6 +3579,7 @@ int main() {
         {"destroyed_focused_canvas_reports_the_loss", destroyed_focused_canvas_reports_the_loss},
         {"wheel_is_reported_and_stopped", wheel_is_reported_and_stopped},
         {"keys_are_reported_and_enter_activates", keys_are_reported_and_enter_activates},
+        {"menu_keys_are_reported", menu_keys_are_reported},
         {"neighbors_step_by_position_within_a_row", neighbors_step_by_position_within_a_row},
         {"double_clicks_count_on_one_item", double_clicks_count_on_one_item},
         {"moves_report_hover_and_leave", moves_report_hover_and_leave},
