@@ -87,6 +87,10 @@ public:
     std::string_view undo_label() const;
     std::string_view redo_label() const;
     bool undo();
+    // Takes back the last step and drops it, so redo cannot bring it back, when commits or groups with the merge key
+    // made it and no step came after it: a cancelled gesture leaves no trace. False, changing nothing, otherwise or
+    // for an empty key. Throws std::logic_error while a group is open, as undo() does.
+    bool discard(std::string_view merge_key);
     bool redo();
     // Drops every step and any open group, and keeps modified() as it was: a document with unsaved changes still
     // has them. The end_group() calls that would have closed a discarded group do nothing.
@@ -225,6 +229,8 @@ public:
     // when no group is open.
     void begin_group(std::string label, std::string_view merge_key = {});
     void end_group();
+    // Forwards to UndoStack::discard(), so a module can take back a gesture it cancels.
+    bool discard(std::string_view merge_key);
 };
 
 // Groups the runs made during its lifetime into one undo step, and ends the group even when a run throws.

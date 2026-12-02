@@ -813,6 +813,10 @@ EvaluationProvider animation_provider(std::shared_ptr<AnimationIndex> index) {
         return index->state(time, object, property, component);
     };
     provider.revision = [index] { return index->revision(); };
+    // Another document, such as a copy taken when a drag began, gets an index of its own on the same sequence.
+    provider.bind = [index](const Document& document) {
+        return animation_provider(std::make_shared<AnimationIndex>(document, index->sequence()));
+    };
     return provider;
 }
 

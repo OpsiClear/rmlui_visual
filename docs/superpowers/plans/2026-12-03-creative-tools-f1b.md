@@ -107,7 +107,14 @@ decision marked "(open to the owner)" is a product call the owner may reverse; i
     the drag's one undo step; while paused the time does not move, so a drag keys one time as before. This replaces
     the F1a rule that a drag keys the time it began at for the playing case; its test becomes: while playing, each
     run's time is the view's time at that move and its untouched components equal the evaluated values at that time.
-    A poll never seeks, so a refused run (a time beyond `time_limit`, say) does not seek either.
+    The hazard: the base pose must come from the animation as it stood when the drag began, never from the live
+    evaluated pose, which already holds the drag's own earlier keys and would count the offset twice. The viewport
+    copies the document at a driven drag's start and reads it through `EvaluatedView::bound_to()` (each provider's
+    `bind` gives the copy its own, such as an `AnimationIndex` of the copy), so a constant pointer offset gives a
+    constant offset from the original curve at every recorded frame; with the pointer still, its `tick()` keys each new
+    time the view shows. Escape (Ctrl held or not) or a lost focus cancels the drag, and `UndoStack::discard()` takes
+    back everything it recorded, leaving no undo or redo step. A drag start costs a copy of the document and the
+    binding; a move at a new time one evaluation of the copy plus the commits. A poll never seeks, so a refused run (a time beyond `time_limit`, say) does not seek either.
     `commit_operator(property)` only names the operator and has no side effect, so the inspector, a tooltip or an agent
     may ask for it any number of times while playing. The key actions, `animation.key_property` and the `key.*`
     operators neither pause nor seek. (open to the owner)
@@ -327,6 +334,10 @@ key."
   | The commit operators no longer pause playback; paused, they still seek (standards alignment) | `modules/timeline` | no | no | yes |
   | Key Transform's shortcut label is "I"; Shift+Left and Shift+Right go to the first and last frame (standards alignment) | `modules/timeline` | no | no | yes |
   | New `Transport(Time playhead)` constructor (standards alignment) | `modules/timeline/.../transport.hpp` | no | no (new) | no |
+  | `EvaluationProvider` gains trailing `bind`, `EvaluatedView` gains `bound_to()`; the animation provider binds a copy to an index of its own (standards alignment) | `core/operators/.../evaluated_view.hpp`, `core/animation` | no | no: brace-initialized providers still compile | no |
+  | `UndoStack::discard()` and `OperatorRegistry::discard()` (standards alignment) | `core/operators/.../operators.hpp` | no | no (new) | no |
+  | The viewport's driven Ctrl+drag records each time the view shows from the curve it began with; Escape or a lost focus cancels a Ctrl+drag and takes back its edits; new `ViewportView::on_object_drag_cancel()` (standards alignment) | `modules/viewport` | no | no | yes |
+  | Tracks draw with the later (winning) track on top; Add Clip without a selected track takes the top track (standards alignment) | `modules/timeline` | no | no; row order changes | yes |
 - **Stable string IDs** for views, controls, actions, operators, canvas items and rows; everything dispatches by ID.
 - **Errors.** Contract violations throw `std::invalid_argument`; user-level conditions return results with
   full-sentence reasons through the host's translate (`ModuleContext::translate`); exception messages are fragments,

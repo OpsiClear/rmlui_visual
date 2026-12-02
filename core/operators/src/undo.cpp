@@ -202,6 +202,19 @@ bool UndoStack::undo() {
     return true;
 }
 
+bool UndoStack::discard(std::string_view merge_key) {
+    if (group_depth_ > 0) throw std::logic_error("discard while a group is open");
+    if (merge_key.empty() || cursor_ == 0 || cursor_ != steps_.size() || steps_[cursor_ - 1].merge_key != merge_key)
+        return false;
+    mergeable_ = false;
+    const auto clears = clears_;
+    apply(inverse_of(steps_[cursor_ - 1]));
+    if (clears_ != clears) return true;
+    --cursor_;
+    steps_.pop_back();
+    return true;
+}
+
 bool UndoStack::redo() {
     if (group_depth_ > 0) throw std::logic_error("redo while a group is open");
     if (cursor_ == steps_.size()) return false;

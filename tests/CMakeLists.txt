@@ -126,7 +126,7 @@ endif()
 
 if(RMLUI_VISUAL_BUILD_MODULES AND RMLUI_VISUAL_BUILD_DAWN)
   add_executable(viewport_test viewport_test.cpp)
-  target_link_libraries(viewport_test PRIVATE rmlui_visual::viewport RmlUi::Core)
+  target_link_libraries(viewport_test PRIVATE rmlui_visual::viewport rmlui_visual::animation RmlUi::Core)
   add_test(NAME viewport COMMAND viewport_test)
   set_tests_properties(viewport PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 endif()

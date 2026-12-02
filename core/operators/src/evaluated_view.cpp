@@ -81,6 +81,17 @@ void EvaluatedView::add_provider(EvaluationProvider provider) {
     revision_ = next_revision();
 }
 
+std::unique_ptr<EvaluatedView> EvaluatedView::bound_to(const Document& document) const {
+    guard();
+    auto view = std::make_unique<EvaluatedView>(document);
+    for (const auto index : ordered_) {
+        const auto& provider = providers_[index];
+        view->add_provider(provider.bind ? provider.bind(document) : provider);
+    }
+    view->set_time(time_);
+    return view;
+}
+
 bool EvaluatedView::remove_provider(std::string_view id) {
     guard();
     const auto found = std::find_if(providers_.begin(), providers_.end(),

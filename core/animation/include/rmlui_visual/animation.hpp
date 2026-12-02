@@ -175,7 +175,8 @@ public:
 // The provider "animation", order 100, with the index's evaluation, state and revision. It has no commit or key
 // operator, so the view refuses edits of the values it drives. It throws std::invalid_argument for a null index, and
 // its functions throw std::logic_error when the view's document is not the index's. One view takes one animation
-// provider: its ID is fixed, so a second add_provider() of one throws.
+// provider: its ID is fixed, so a second add_provider() of one throws. Its bind gives another document, such as a copy
+// taken when a drag began, a provider over an index of its own on the sequence with the same ID.
 EvaluationProvider animation_provider(std::shared_ptr<AnimationIndex> index);
 
 // A change for an operator to return, or the full-sentence reason it would refuse.

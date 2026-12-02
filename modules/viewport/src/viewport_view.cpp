@@ -85,6 +85,7 @@ struct ViewportView::Impl {
     ViewportRenderer& renderer;
     ViewportCamera camera;
     ObjectDrag object_drag;
+    std::function<void(std::int64_t)> cancel_drag;
     std::function<void(const ViewportPointer&)> pointer_callback;
     RmlPanes panes;
     std::string id;
@@ -348,7 +349,20 @@ struct ViewportView::Impl {
         if (finished) mode = DragMode::None;
     }
 
+    // Ends an object drag in progress and reports its gesture, so the module takes back what it recorded.
+    bool cancel_object_drag() {
+        if (mode != DragMode::Object) return false;
+        mode = DragMode::None;
+        pressed = false;
+        if (cancel_drag) cancel_drag(gesture);
+        return true;
+    }
+
     void key(Rml::Event& event) {
+        // Ctrl is still held during a Ctrl+drag, so Escape cancels it with any modifier.
+        if (event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN) == Rml::Input::KI_ESCAPE &&
+                cancel_object_drag())
+            return event.StopPropagation();
         if (held(event, "ctrl_key") || held(event, "alt_key") || held(event, "meta_key")) return;
         switch (event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN)) {
         case Rml::Input::KI_B: arm_box(true); break;
@@ -405,6 +419,8 @@ struct ViewportView::Impl {
         case Rml::EventId::Blur:
             // An armed box belongs to the view with focus, so it disarms when the view loses it.
             if (event.GetTargetElement() == surface.get() && box_armed) arm_box(false);
+            // An object drag belongs to the view with focus too, and a lost focus cancels it.
+            if (event.GetTargetElement() == surface.get()) cancel_object_drag();
             break;
         case Rml::EventId::Textinput: text(event); break;
         default: break;
@@ -457,6 +473,10 @@ void ViewportView::hide() {
 }
 
 void ViewportView::on_object_drag(ObjectDrag drag) { impl_->object_drag = std::move(drag); }
+
+void ViewportView::on_object_drag_cancel(std::function<void(std::int64_t gesture)> cancel) {
+    impl_->cancel_drag = std::move(cancel);
+}
 
 void ViewportView::on_pointer(std::function<void(const ViewportPointer&)> pointer) {
     impl_->pointer_callback = std::move(pointer);

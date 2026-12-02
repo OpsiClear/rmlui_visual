@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,6 +42,10 @@ struct EvaluationProvider {
     // should not throw: a throw drops the provider's overrides until it answers again, and a callback that keeps
     // throwing costs a throw per read.
     std::function<std::uint64_t()> revision;
+    // The provider for another document, normally a copy of this one, that evaluates it as this provider evaluates
+    // its own; EvaluatedView::bound_to() uses it. Empty: evaluate() reads only the document it is given, so the
+    // provider serves another document as it is.
+    std::function<EvaluationProvider(const Document&)> bind;
 };
 
 // The document's values with the providers' overrides at one time laid over them, computed on demand and never
@@ -111,6 +116,11 @@ public:
     // "A provider needs an evaluate function: " + id.
     void add_provider(EvaluationProvider provider);
     bool remove_provider(std::string_view id);
+    // A view of another document at this view's time, with every provider of this view bound to it through its bind,
+    // or as it is without one, in the same order. A reader that needs values as they stood earlier, such as a drag
+    // that records from the animation it began with, passes a copy of the document taken then; the document must
+    // outlive the view. Costs what each bind costs, such as indexing the copy.
+    std::unique_ptr<EvaluatedView> bound_to(const Document& document) const;
     void set_time(Time time);                          // a different time advances the revision
     Time time() const;
     // The override of the provider with the highest order (then the latest added) that set the pair, else the

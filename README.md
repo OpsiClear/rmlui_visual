@@ -919,8 +919,12 @@ A consumer that edits a property asks `driver()` first. For an undriven
 property it runs the usual operator, which writes the stored value. For a
 driven one it runs the driver's commit operator with "object", the whole new
 value in the property's own parameter ("transform", "color" or "name"), "time"
-with the view's time (for a drag, the time it began at) and, for a drag,
-"gesture" when the operator declares it or is undeclared. Without a commit
+with the view's time when the edit is made (for a drag, the time of each
+move) and, for a drag, "gesture" when the operator declares it or is
+undeclared. A drag that keys while the time moves takes each move's base from
+the values as they stood when it began: copy the document then and read it
+through `bound_to(copy)`, which binds each provider to the copy through its
+`bind`, because the live view already holds the drag's own keys. Without a commit
 operator the edit is refused with "The property is animated. Edit its keys
 instead."
 

@@ -276,6 +276,8 @@ void OperatorRegistry::begin_group(std::string label, std::string_view merge_key
 
 void OperatorRegistry::end_group() { undo_.end_group(); }
 
+bool OperatorRegistry::discard(std::string_view merge_key) { return undo_.discard(merge_key); }
+
 OperatorGroup::OperatorGroup(OperatorRegistry& operators, std::string label, std::string_view merge_key)
         : operators_(operators) {
     operators_.begin_group(std::move(label), merge_key);

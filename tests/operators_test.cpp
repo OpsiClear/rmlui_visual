@@ -243,6 +243,43 @@ void groups_with_one_merge_key_are_one_step() {
     check(undo.undo() && *transform_of(document) == moved(5), "the plain commit");
 }
 
+// discard() takes back a gesture's step and drops it, so redo cannot bring it back, but only the last step, made under
+// that key, with nothing after it; the saved marker follows the state it returns to.
+void discard_takes_back_a_gesture_without_a_trace() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    undo.commit("Move", move_to(2));
+    undo.mark_saved(undo.state());
+    for (int i = 3; i <= 5; ++i) {
+        undo.begin_group("Drag", "drag:1");
+        undo.commit("Move", move_to(i), "move:1");
+        undo.end_group();
+    }
+    check(undo.modified() && !undo.discard("drag:2") && !undo.discard("") && *transform_of(document) == moved(5),
+        "another key or an empty one discarded the step");
+    check(undo.discard("drag:1") && *transform_of(document) == moved(2) && undo.undo_label() == "Move" &&
+        !undo.can_redo() && !undo.modified(), "the gesture's step was not taken back without a trace");
+    check(!undo.discard("drag:1") && *transform_of(document) == moved(2), "a second discard changed something");
+    // A step after the gesture's, or one undone, keeps it.
+    undo.begin_group("Drag", "drag:3");
+    undo.commit("Move", move_to(6));
+    undo.end_group();
+    undo.commit("Move", move_to(7));
+    check(!undo.discard("drag:3") && *transform_of(document) == moved(7), "a step behind a later one was discarded");
+    check(undo.undo() && !undo.discard("drag:3") && *transform_of(document) == moved(6),
+        "a step with redo after it was discarded");
+    undo.begin_group("Drag", "drag:4");
+    bool threw = false;
+    try {
+        undo.discard("drag:4");
+    } catch (const std::logic_error&) {
+        threw = true;
+    }
+    undo.end_group();
+    check(threw, "a discard inside an open group did not throw");
+}
+
 // A keyed group that continues the saved step changes the saved state only when it commits.
 void a_keyed_group_continuing_a_saved_step_keeps_the_saved_marker() {
     Document document;
@@ -1306,6 +1343,7 @@ int main() {
     return run_cases("operators_test.cpp", {
         {"apply_returns_inverse", apply_returns_inverse},
         {"apply_is_all_or_none", apply_is_all_or_none},
+        {"discard_takes_back_a_gesture_without_a_trace", discard_takes_back_a_gesture_without_a_trace},
         {"listeners_get_ids_and_properties", listeners_get_ids_and_properties},
         {"undo_restores_removed_object", undo_restores_removed_object},
         {"drag_merges_into_one_step", drag_merges_into_one_step},

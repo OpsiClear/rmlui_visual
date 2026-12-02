@@ -125,6 +125,42 @@ int main() {
             view.add_provider(constant("p", 0, 1));
             check(view.revision() != r, "provider");
         }},
+        {"a_bound_view_reads_a_copy_as_it_stood", [] {
+            // A provider that reads the document it is given serves a copy as it is; one with bind gets a provider of
+            // its own for the copy. The bound view keeps the source's time and order and never sees later edits.
+            Document document;
+            document.apply(Change().create("a", "x", {{"x", 1.0}, {"y", 0.0}}));
+            EvaluatedView view(document);
+            EvaluationProvider doubled;
+            doubled.id = "doubled";
+            doubled.order = 100;
+            doubled.evaluate = [](const Document& read, Time time, OverrideSink& sink) {
+                sink.set("a", "x", 2 * std::get<double>(*read.get("a", "x")) + double(time.flicks));
+            };
+            int bound = 0;
+            EvaluationProvider counted = constant("counted", 50, 5);
+            const Document* bound_to = nullptr;
+            counted.bind = [&bound, &bound_to](const Document& copy) {
+                ++bound;
+                bound_to = &copy;
+                auto own = constant("counted", 50, 7);
+                own.evaluate = [](const Document&, Time, OverrideSink& sink) { sink.set("a", "y", 7.0); };
+                return own;
+            };
+            view.add_provider(doubled);
+            view.add_provider(counted);
+            view.set_time(Time{3});
+            const Document copy(document);
+            const auto values = view.bound_to(copy);
+            document.apply(Change().set("a", "x", 10.0));
+            check(bound == 1 && bound_to == &copy && values->time() == Time{3} && &values->document() == &copy,
+                "the copy was not bound once at the view's time");
+            check(std::get<double>(*values->get("a", "x")) == 5 && std::get<double>(*values->get("a", "y")) == 7 &&
+                    values->driver("a", "x")->id == "doubled", "the bound view does not read the copy as it stood");
+            check(std::get<double>(*view.get("a", "x")) == 23, "the source view lost its own values");
+            values->set_time(Time{4});
+            check(std::get<double>(*values->get("a", "x")) == 6, "the bound view did not follow its own time");
+        }},
         {"a_throwing_provider_contributes_nothing", [] {
             Document document;
             document.apply(Change().create("a", "x", {{"x", 1.0}}));

@@ -85,6 +85,8 @@ void ViewportModule::end_drag() {
     drag_view_ = nullptr;
     view_gesture_ = 0;
     starts_.clear();
+    drag_values_.reset();
+    drag_document_.reset();
 }
 
 ViewportView& ViewportModule::add_view(std::string id, const ViewportCamera& camera) {
@@ -96,6 +98,7 @@ ViewportView& ViewportModule::add_view(std::string id, const ViewportCamera& cam
     view->on_object_drag([this, raw](const Vec3& offset, std::int64_t gesture, bool finished) {
         drag_object(*raw, offset, gesture, finished);
     });
+    view->on_object_drag_cancel([this, raw](std::int64_t gesture) { cancel_drag(*raw, gesture); });
     view->on_pointer([this, raw](const ViewportPointer& pointer) { point(*raw, pointer); });
     const bool copy = !views_.empty();
     const auto text = [&](std::string_view english) {
@@ -166,6 +169,13 @@ void ViewportModule::close(const ViewportView& view) {
 
 bool ViewportModule::tick(ModuleContext& context) {
     if (!context_ || views_.empty()) return false;
+    // A drag that records keys every frame the time moves to under a still pointer, as playback moves it.
+    if (drag_view_ && drag_values_) {
+        const auto now = bound_view().time();
+        if (std::any_of(starts_.begin(), starts_.end(),
+                [now](const DragStart& start) { return start.driven && start.sent_time != now; }))
+            move_objects(*drag_view_, drag_offset_, false);
+    }
     // A view other than the last one invalidates the views, and its revision differs from every other view's.
     const auto revision = bound_view().revision();
     if (revision != seen_revision_ || context.selection.revision() != seen_selection_revision_) {
@@ -238,7 +248,6 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
         view_gesture_ = gesture;
         gesture_ = next_gesture();
         starts_.clear();
-        // A drag keys one time: the pose it sends is the drag-start pose plus the offset, which holds at that time.
         drag_time_ = shown.time();
         // Only objects of spatial types have a place in the scene, as the scene's operators read the registry; without
         // one every object has.
@@ -300,6 +309,7 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
                     }
                     start.driven = true;
                     start.sent = start.transform;
+                    start.sent_time = drag_time_;
                 }
                 starts_.push_back(std::move(start));
             }
@@ -309,7 +319,33 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
             refused.reason = text("The property is animated. Edit its keys instead.");
             refusals_.push(std::move(refused));
         }
+        // The values as they stood when the drag began, which give a move at another time its base, before the
+        // drag's own keys change the live view. Binding a provider may throw, inside RmlUi's event dispatch.
+        if (std::any_of(starts_.begin(), starts_.end(), [](const DragStart& start) { return start.driven; })) {
+            auto bound = run_guarded(operators, [&] {
+                drag_document_ = std::make_unique<Document>(document);
+                drag_values_ = shown.bound_to(*drag_document_);
+                OperatorResult made;
+                made.done = true;
+                return made;
+            }, context_->translate);
+            if (!bound) return refuse(std::move(bound));
+        }
     }
+    move_objects(view, offset, finished);
+}
+
+void ViewportModule::move_objects(ViewportView& view, const Vec3& offset, bool finished) {
+    auto& operators = context_->operators;
+    const auto& document = context_->document;
+    const auto& shown = bound_view();
+    const auto refuse = [&](OperatorResult refused) {
+        refusals_.push(std::move(refused));
+        end_drag();
+        view.end_object_drag();
+    };
+    drag_offset_ = offset;
+    const auto now = shown.time();
     // An object that disappears leaves the drag, so a new object that reuses its ID stays put.
     starts_.erase(std::remove_if(starts_.begin(), starts_.end(),
         [&](const DragStart& start) { return !document.contains(start.object); }), starts_.end());
@@ -324,25 +360,33 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
     const Vec3 moved_by{offset.x * depth_scale_, offset.y * depth_scale_, offset.z * depth_scale_};
     for (std::size_t index = 0; index < starts_.size(); ++index) {
         const auto& start = starts_[index];
-        const auto& m = start.to_parent;
+        // A driven object's base at another time comes from the values the drag began with, never from the live
+        // view, which holds the drag's own earlier keys and would count the offset twice.
         auto moved = start.transform;
+        auto m = start.to_parent;
+        if (start.driven && now != drag_time_ && drag_values_) {
+            drag_values_->set_time(now);
+            const auto* value = drag_values_->get(start.object, object_transform_property);
+            if (const auto* transform = value ? std::get_if<Transform>(value) : nullptr) moved = *transform;
+            if (const auto to_parent = inverse_linear(parent_world_matrix(*drag_values_, start.object)))
+                m = *to_parent;
+        }
         auto& at = moved.translation;
         const auto& d = moved_by;
         at = {at.x + m[0] * d.x + m[1] * d.y + m[2] * d.z, at.y + m[3] * d.x + m[4] * d.y + m[5] * d.z,
             at.z + m[6] * d.x + m[7] * d.y + m[8] * d.z};
         // An unchanged transform would only add an empty undo step. A stored one is compared with the document's, and
-        // a driven one with the pose this drag last sent, which holds at the time the drag keys: the view shows the
-        // time now, which may have moved since the drag began.
+        // a driven one with the pose and time this drag last sent.
         if (start.driven) {
-            if (moved == start.sent) continue;
+            if (moved == start.sent && now == start.sent_time) continue;
         } else {
             const auto* current = shown.get(start.object, object_transform_property);
-            const auto* now = current ? std::get_if<Transform>(current) : nullptr;
-            if (now && *now == moved) continue;
+            const auto* stored = current ? std::get_if<Transform>(current) : nullptr;
+            if (stored && *stored == moved) continue;
         }
         Run run{start.commit, {{"object", start.object}, {"transform", moved}}, index, moved};
         if (start.driven) {
-            run.params.emplace("time", drag_time_);
+            run.params.emplace("time", now);
             const auto described = operators.describe(run.id);
             const bool gestures = described && (!described->declared || std::any_of(described->parameters.begin(),
                 described->parameters.end(), [](const OperatorParameter& parameter) {
@@ -375,9 +419,28 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
         if (!result) return refuse(std::move(result));
         // A listener may have ended the drag meanwhile.
         for (const auto& run : runs)
-            if (run.start < starts_.size()) starts_[run.start].sent = run.moved;
+            if (run.start < starts_.size()) {
+                starts_[run.start].sent = run.moved;
+                starts_[run.start].sent_time = now;
+            }
     }
     if (finished) end_drag();
+}
+
+void ViewportModule::cancel_drag(ViewportView& view, std::int64_t gesture) {
+    if (&view != drag_view_ || gesture != view_gesture_) return;
+    const auto key = "viewport.drag:" + std::to_string(gesture_);
+    end_drag();
+    // Everything the drag recorded is one step under its key, which goes without a trace when nothing came after it.
+    auto& operators = context_->operators;
+    auto taken = run_guarded(operators, [&] {
+        operators.discard(key);
+        OperatorResult done;
+        done.done = true;
+        return done;
+    }, context_->translate);
+    if (!taken) refusals_.push(std::move(taken));
+    for (const auto& entry : views_) entry.view->invalidate();
 }
 
 }

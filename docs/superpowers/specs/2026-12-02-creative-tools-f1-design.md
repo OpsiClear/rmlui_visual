@@ -367,7 +367,10 @@ carried by it.
 - **Edits during playback.** **Call:** an edit never pauses (Blender). A commit keys its own time,
   the view's time when the edit was made, and playback goes on; a viewport drag of a driven object
   records, keying each move at the view's time then with the pose evaluated there plus the drag's
-  offset, in one undo step. Paused, a commit at another time seeks the playhead there.
+  offset, in one undo step. Paused, a commit at another time seeks the playhead there. The base
+  pose comes from the animation as it stood when the drag began, never from the live evaluated
+  pose, which already holds the drag's own keys and would count the offset twice; Escape or a lost
+  focus cancels the drag and takes back what it recorded.
 
 ## 8. Views
 
