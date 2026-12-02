@@ -19,7 +19,7 @@ set(allowed
   "scene=model+extensions+workbench+operators+module+scene"
   "inspector=model+extensions+workbench+operators+module+scene+inspector"
   "viewport=model+extensions+workbench+operators+module+scene+gpu_dawn+viewport"
-  "timeline=model+extensions+workbench+operators+module+scene+animation+timeline"
+  "timeline=model+extensions+workbench+operators+module+scene+animation+canvas+timeline"
   "canvas=model+extensions+workbench+canvas")
 # Targets that must stay free of RmlUi and GLFW.
 set(headless_targets model extensions operators jobs project animation)

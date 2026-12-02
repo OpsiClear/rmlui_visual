@@ -1,9 +1,11 @@
 #include <rmlui_visual/timeline.hpp>
 #include <rmlui_visual/animation.hpp>
 #include <rmlui_visual/animation_edits.hpp>
+#include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/inspector.hpp>
 #include <rmlui_visual/project.hpp>
 #include <rmlui_visual/scene.hpp>
+#include <rmlui_visual/timeline_scene.hpp>
 #include <rmlui_visual/transport.hpp>
 
 #include "check.hpp"
@@ -2096,6 +2098,490 @@ void transport_polls_and_ticks_cost_no_keys() {
     check_that(ratio < constant_bound, "polls or ticks grow with the keys: " + std::to_string(ratio));
 }
 
+// A document with cube-1 and cube-2 and the sequence "seq" at 24 fps over frames 0 to 240, holding track-1.
+struct SceneDocument {
+    Document document;
+
+    SceneDocument() {
+        Change change;
+        for (const auto* cube : {"cube-1", "cube-2"})
+            change.create(cube, cube_object_type, {{object_name_property, std::string(cube == std::string("cube-1") ?
+                "Cube 1" : "Cube 2")}, {object_transform_property, Transform{}},
+                {object_color_property, default_object_color}});
+        change.create("seq", sequence_type, {{object_name_property, std::string("Sequence 1")},
+            {frame_rate_numerator_property, std::int64_t(24)}, {frame_rate_denominator_property, std::int64_t(1)},
+            {start_property, Time{}}, {duration_property, frame(240)}});
+        document.apply(change);
+        track("track-1", "Track 1");
+    }
+    void track(const std::string& id, const std::string& name, bool mute = false) {
+        document.apply(Change().create_child("seq", id, track_type, {{object_name_property, name},
+            {kind_property, std::string(animation_track_kind)}, {mute_property, mute}}));
+    }
+    void clip(const std::string& track, const std::string& id, Time start, Time duration, Time offset = {}) {
+        document.apply(Change().create_child(track, id, clip_type, {{object_name_property, "Clip " + id},
+            {start_property, start}, {duration_property, duration}, {offset_property, offset}}));
+    }
+    void channel(const std::string& clip, const std::string& id, const std::string& target,
+            const std::string& property, const std::string& component) {
+        document.apply(Change().create_child(clip, id, channel_type, {{target_property, Ref{target}},
+            {channel_property_property, property}, {component_property, component}}));
+    }
+    void key(const std::string& channel, const std::string& id, Time time, double value = 0) {
+        document.apply(Change().create_child(channel, id, key_type, {{time_property, time}, {value_property, value}}));
+    }
+};
+
+const std::vector<std::pair<const char*, const CanvasLayer*>> scene_layers(const TimelineScene& scene) {
+    return {{"rows", &scene.rows}, {"clips", &scene.clips}, {"keys", &scene.keys}, {"keys.outside", &scene.outside}};
+}
+
+const CanvasItem* find_item(const CanvasLayer& layer, std::string_view id) {
+    for (const auto& item : *layer)
+        if (item.id == id) return &item;
+    return nullptr;
+}
+
+// The name of the layer that holds the item, or empty.
+std::string layer_of(const TimelineScene& scene, std::string_view id) {
+    std::string found;
+    for (const auto& [name, layer] : scene_layers(scene))
+        if (find_item(*layer, id)) found += name;
+    return found;
+}
+
+const CanvasItem& item_in(const TimelineScene& scene, std::string_view id) {
+    for (const auto& [name, layer] : scene_layers(scene))
+        if (const auto* item = find_item(*layer, id)) return *item;
+    throw std::runtime_error("no item " + std::string(id));
+}
+
+std::vector<std::string> sorted(std::vector<std::string> ids) {
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
+
+std::vector<std::string> members_of(const TimelineScene& scene, const std::string& item) {
+    const auto found = scene.members.find(item);
+    return found == scene.members.end() ? std::vector<std::string>{} : sorted(found->second);
+}
+
+std::string at(std::int64_t number) { return std::to_string(frame(number).flicks); }
+
+void rows_follow_tracks_objects_and_properties() {
+    SceneDocument s;
+    s.track("track-2", "Track 2");
+    s.clip("track-1", "clip-1", frame(0), frame(120));
+    s.clip("track-1", "clip-2", frame(120), frame(120));
+    s.channel("clip-1", "x", "cube-1", object_transform_property, "translation.x");
+    s.key("x", "x-1", frame(12));
+    s.channel("clip-2", "red", "cube-1", object_color_property, "r");
+    s.key("red", "red-1", frame(6));
+    const auto rows = timeline_rows(s.document, "seq", {});
+    const std::vector<std::string> ids{"track/track-1", "object/track-1/cube-1", "property/track-1/cube-1/transform",
+        "property/track-1/cube-1/color", "track/track-2"};
+    check(rows.rows.size() == ids.size(), "five rows");
+    const std::vector<TimelineRowKind> kinds{TimelineRowKind::Track, TimelineRowKind::Object,
+        TimelineRowKind::Property, TimelineRowKind::Property, TimelineRowKind::Track};
+    const std::vector<std::string> labels{"Track 1", "Cube 1", "Transform", "Color", "Track 2"};
+    const std::vector<double> tops{0, 28, 48, 68, 88}, heights{28, 20, 20, 20, 28};
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const auto& row = rows.rows[i];
+        check_that(row.id == ids[i], "row " + std::to_string(i) + " is " + row.id);
+        check(row.kind == kinds[i] && row.label == labels[i], "a row's kind and label");
+        check(row.top == tops[i] && row.height == heights[i], "a row's place");
+        check(row.expanded, "rows start expanded");
+    }
+    check(rows.rows[0].track == "track-1" && rows.rows[1].object == "cube-1" && rows.rows[3].property == "color",
+        "rows name their track, object and property");
+    check(rows.rows[0].expandable && rows.rows[1].expandable && !rows.rows[2].expandable && !rows.rows[4].expandable,
+        "rows with rows under them expand");
+    check(rows.height == 116, "the rows' height");
+    const auto collapsed = timeline_rows(s.document, "seq", {"object/track-1/cube-1"});
+    check(collapsed.rows.size() == 3 && collapsed.rows[2].id == "track/track-2", "the object hides its properties");
+    check(collapsed.rows[1].expandable && !collapsed.rows[1].expanded, "a collapsed row still expands");
+    check(collapsed.height == rows.height - 40, "collapsing shrinks the height by the hidden rows");
+    const auto track = timeline_rows(s.document, "seq", {"track/track-1"});
+    check(track.rows.size() == 2 && track.rows[1].top == 28 && track.height == 56, "a collapsed track hides its rows");
+    check(timeline_rows(s.document, "nothing", {}).rows.empty() && timeline_rows(s.document, "", {}).height == 0,
+        "no sequence, no rows");
+}
+
+void diamonds_stand_for_keys_at_one_time() {
+    SceneDocument s;
+    s.clip("track-1", "clip-1", frame(0), frame(240));
+    s.channel("clip-1", "x", "cube-1", object_transform_property, "translation.x");
+    s.channel("clip-1", "y", "cube-1", object_transform_property, "translation.y");
+    s.key("x", "x-24", frame(24));
+    s.key("y", "y-24", frame(24));
+    s.key("x", "x-48", frame(48));
+    const auto rows = timeline_rows(s.document, "seq", {});
+    const auto scene = timeline_scene(s.document, "seq", rows);
+    const auto id = "keys/property/track-1/cube-1/transform/" + at(24);
+    check(layer_of(scene, id) == "keys", "the diamond is in the keys layer");
+    const auto& diamond = item_in(scene, id);
+    check(diamond.shape == CanvasShape::Marker && diamond.points.size() == 1, "a diamond is a marker");
+    check(diamond.points[0].x == 24 && diamond.points[0].y == 58, "the diamond sits at its frame on its row");
+    check(diamond.size_dp == timeline_key_size, "the diamond's size");
+    check(diamond.accessible_name == "Key at frame 24", "the diamond's name");
+    check(diamond.style.fill == "charts.yellow" && diamond.style.selected_fill == "list.activeSelectionBackground" &&
+        diamond.style.selected_stroke == "focusBorder", "the diamond's colors");
+    check(members_of(scene, id) == std::vector<std::string>{"x-24", "y-24"}, "the diamond stands for both keys");
+    const auto summary = "summary/object/track-1/cube-1/" + at(24);
+    check(layer_of(scene, summary) == "keys" && item_in(scene, summary).points[0].y == 38,
+        "a summary on the object row");
+    check(item_in(scene, summary).style.fill == "charts.orange", "the summary's color");
+    check(members_of(scene, summary) == std::vector<std::string>{"x-24", "y-24"}, "the summary's keys");
+    const auto later = "keys/property/track-1/cube-1/transform/" + at(48);
+    check(members_of(scene, later) == std::vector<std::string>{"x-48"}, "one key alone");
+    check(members_of(scene, "clip/clip-1") == std::vector<std::string>{"clip-1"}, "a clip stands for itself");
+    const auto& clip = item_in(scene, "clip/clip-1");
+    check(clip.shape == CanvasShape::RoundedRect && clip.accessible_name == "Clip clip-1", "the clip's item");
+    check(clip.points[0].x == 0 && clip.points[1].x == 240, "the clip spans its frames");
+    check(clip.style.fill == "charts.blue" && clip.style.selected_fill == "list.activeSelectionBackground" &&
+        clip.style.selected_stroke == "focusBorder", "the clip's colors");
+    const auto& label = item_in(scene, "label/clip-1");
+    check(label.shape == CanvasShape::Text && label.text == "Clip clip-1" && !label.hit_testable, "the clip's label");
+    check(label.style.fill == "editor.foreground", "the label's color");
+    for (const auto& row : rows.rows)
+        check(layer_of(scene, "separator/" + row.id) == "rows", "every row has a separator");
+    Selection selection;
+    selection.select("x-24");
+    auto selected = sorted(scene.selected_items(selection));
+    check(selected.empty(), "one of two keys selects no diamond");
+    selection.add("y-24");
+    selection.add("clip-1");
+    selected = sorted(scene.selected_items(selection));
+    check(selected == sorted({id, summary, "clip/clip-1"}), "both keys select the diamond and the summary");
+    // A diamond keeps its ID while its set keeps its time.
+    s.document.apply(Change().set("y-24", value_property, 5.0));
+    const auto again = timeline_scene(s.document, "seq", rows);
+    check(members_of(again, id) == std::vector<std::string>{"x-24", "y-24"}, "a value edit keeps the diamond");
+}
+
+void keys_show_only_inside_their_clip() {
+    SceneDocument s;
+    // As a split leaves them: both halves hold every key, and the right half continues the content time.
+    s.clip("track-1", "left", frame(0), frame(48));
+    s.clip("track-1", "right", frame(48), frame(48), frame(48));
+    s.channel("left", "lx", "cube-1", object_transform_property, "translation.x");
+    s.channel("right", "rx", "cube-1", object_transform_property, "translation.x");
+    for (const auto* channel : {"lx", "rx"}) {
+        s.key(channel, std::string(channel) + "-12", frame(12));
+        s.key(channel, std::string(channel) + "-60", frame(60));
+    }
+    auto scene = timeline_scene(s.document, "seq", timeline_rows(s.document, "seq", {}));
+    const auto row = std::string("keys/property/track-1/cube-1/transform/");
+    check(members_of(scene, row + at(12)) == std::vector<std::string>{"lx-12"}, "the left half draws its key");
+    check(members_of(scene, row + at(60)) == std::vector<std::string>{"rx-60"}, "the right half draws its key");
+    // A moved half draws its keys at their new sequence times, and still none outside its window.
+    s.document.apply(Change().set("right", start_property, frame(100)));
+    scene = timeline_scene(s.document, "seq", timeline_rows(s.document, "seq", {}));
+    check(members_of(scene, row + at(112)) == std::vector<std::string>{"rx-60"}, "a moved key");
+    check(item_in(scene, row + at(112)).points[0].x == 112, "drawn at its sequence frame");
+    check(members_of(scene, row + at(60)).empty() && members_of(scene, row + at(64)).empty(),
+        "no key outside its clip");
+    std::size_t diamonds = 0;
+    for (const auto& item : *scene.keys) diamonds += item.id.rfind("keys/", 0) == 0;
+    check(diamonds == 2, "two diamonds");
+}
+
+void muted_tracks_and_far_keys() {
+    SceneDocument s;
+    s.track("track-2", "Muted", true);
+    // Content time equals sequence time in clip-1.
+    s.clip("track-1", "clip-1", frame(-240), frame(722), frame(-240));
+    s.channel("clip-1", "x", "cube-1", object_transform_property, "translation.x");
+    s.key("x", "x-24", frame(24));
+    s.key("x", "x-first", frame(-240));
+    s.key("x", "x-last", frame(480));
+    s.key("x", "x-past", frame(481));
+    s.clip("track-2", "clip-2", frame(0), frame(240));
+    s.channel("clip-2", "m", "cube-1", object_transform_property, "translation.x");
+    s.key("m", "m-24", frame(24));
+    const Time second{flicks_per_second};
+    s.clip("track-1", "far", Time{time_limit} - second, second);
+    s.channel("far", "f", "cube-2", object_transform_property, "translation.x");
+    s.key("f", "f-1", second - Time{1});
+    const auto scene = timeline_scene(s.document, "seq", timeline_rows(s.document, "seq", {}));
+    check(item_in(scene, "clip/clip-1").style.fill == "charts.blue", "a clip");
+    check(item_in(scene, "clip/clip-2").style.fill == "disabledForeground", "a muted track's clip");
+    const auto muted = "keys/property/track-2/cube-1/transform/" + at(24);
+    check(item_in(scene, muted).style.fill == "disabledForeground", "a muted track's key");
+    check(item_in(scene, "summary/object/track-2/cube-1/" + at(24)).style.fill == "disabledForeground",
+        "a muted track's summary");
+    check(item_in(scene, muted).style.selected_fill == "list.activeSelectionBackground", "a muted key selects");
+    const auto row = std::string("keys/property/track-1/cube-1/transform/");
+    check(layer_of(scene, row + at(-240)) == "keys" && layer_of(scene, row + at(480)) == "keys",
+        "keys at the widened range's edges stay in the keys layer");
+    check(layer_of(scene, row + at(481)) == "keys.outside", "a key past it goes outside");
+    const auto far = "keys/property/track-1/cube-2/transform/" + std::to_string(time_limit - 1);
+    check(layer_of(scene, far) == "keys.outside", "a far key lands in the outside layer only");
+    check(layer_of(scene, "summary/object/track-1/cube-2/" + std::to_string(time_limit - 1)) == "keys.outside",
+        "and its summary");
+    check(item_in(scene, far).points[0].x == frame_at(Time{time_limit - 1}, FrameRate{24, 1}), "at its frame");
+    check(scene.outside->size() == 4, "the outside layer holds only the far keys");
+}
+
+void left_out_items_are_not_drawn() {
+    SceneDocument s;
+    s.clip("track-1", "clip-1", frame(0), frame(120));
+    s.clip("track-1", "clip-2", frame(120), frame(120));
+    s.channel("clip-1", "x", "cube-1", object_transform_property, "translation.x");
+    s.channel("clip-1", "y", "cube-1", object_transform_property, "translation.y");
+    s.channel("clip-2", "x2", "cube-1", object_transform_property, "translation.x");
+    s.key("x", "x-24", frame(24));
+    s.key("y", "y-24", frame(24));
+    s.key("x2", "x-150", frame(30));
+    const auto rows = timeline_rows(s.document, "seq", {});
+    const auto diamond = "keys/property/track-1/cube-1/transform/" + at(24);
+    const auto summary = "summary/object/track-1/cube-1/" + at(24);
+    for (const auto* left : {"clip-1", "clip/clip-1"}) {
+        const auto scene = timeline_scene(s.document, "seq", rows, {left});
+        for (const auto& id : {std::string("clip/clip-1"), std::string("label/clip-1"), diamond, summary}) {
+            check_that(layer_of(scene, id).empty(), id + " is drawn while " + left + " is left out");
+            check_that(!scene.members.count(id), id + " has members while left out");
+        }
+        check(!layer_of(scene, "clip/clip-2").empty() && !layer_of(scene, "label/clip-2").empty(), "the other clip");
+        check(members_of(scene, "keys/property/track-1/cube-1/transform/" + at(150)) ==
+            std::vector<std::string>{"x-150"}, "the other clip's key");
+    }
+    auto scene = timeline_scene(s.document, "seq", rows, {"x-24"});
+    check(members_of(scene, diamond) == std::vector<std::string>{"y-24"}, "a left-out key leaves its diamond");
+    check(members_of(scene, summary) == std::vector<std::string>{"y-24"}, "and its summary");
+    scene = timeline_scene(s.document, "seq", rows, {diamond});
+    check(layer_of(scene, diamond).empty() && !scene.members.count(diamond), "a left-out diamond");
+    check(layer_of(scene, summary) == "keys", "keeps the summary");
+}
+
+void scene_cost_follows_the_keys() {
+    struct Sized {
+        SceneDocument s;
+        TimelineRows rows;
+        Selection all;
+        TimelineScene scene;
+
+        explicit Sized(int keys) {
+            constexpr int per_channel = 20;
+            Change change;
+            change.create_child("track-1", "clip-1", clip_type, {{start_property, Time{}},
+                {duration_property, frame(240)}});
+            std::vector<std::string> ids;
+            for (int c = 0; c < keys / (2 * per_channel); ++c) {
+                const auto cube = "c-" + std::to_string(c);
+                change.create(cube, cube_object_type, {{object_transform_property, Transform{}}});
+                for (const auto* component : {"translation.x", "translation.y"}) {
+                    const auto channel = cube + "-" + component;
+                    change.create_child("clip-1", channel, channel_type, {{target_property, Ref{cube}},
+                        {channel_property_property, std::string(object_transform_property)},
+                        {component_property, std::string(component)}});
+                    for (int k = 0; k < per_channel; ++k) {
+                        ids.push_back(channel + "-" + std::to_string(k));
+                        change.create_child(channel, ids.back(), key_type, {{time_property, frame(k * 3)},
+                            {value_property, double(k)}});
+                    }
+                }
+            }
+            s.document.apply(change);
+            // One far key in its own clip.
+            const Time second{flicks_per_second};
+            s.clip("track-1", "far", Time{time_limit} - second, second);
+            s.channel("far", "f", "cube-1", object_transform_property, "translation.x");
+            s.key("f", "f-1", second - Time{1});
+            ids.push_back("f-1");
+            rows = timeline_rows(s.document, "seq", {});
+            all.add_all(ids);
+            scene = timeline_scene(s.document, "seq", rows);
+        }
+        void build() { scene = timeline_scene(s.document, "seq", rows); }
+        void select() {
+            const auto items = scene.selected_items(all);
+            check(items.size() > 1, "every item is selected");
+        }
+    };
+    constexpr int keys = 2000;
+    Sized small(keys), large(8 * keys);
+    check(large.scene.members.size() > 7 * small.scene.members.size(), "the large scene holds eight times the items");
+    const auto build_small = timed([] {}, [&] { small.build(); }), build_large = timed([] {}, [&] { large.build(); });
+    check(fastest(build_small).count() >= 0.002, "the small build is too short to time");
+    auto ratio = cost_ratio(build_small, build_large, linear_runs);
+    check_that(ratio < linear_bound, "building the scene grows faster than the keys: " + std::to_string(ratio));
+    const auto select_small = timed([] {}, [&] { for (int i = 0; i < 16; ++i) small.select(); });
+    const auto select_large = timed([] {}, [&] { for (int i = 0; i < 16; ++i) large.select(); });
+    check(fastest(select_small).count() >= 0.002, "the small selection is too short to time");
+    ratio = cost_ratio(select_small, select_large, linear_runs);
+    check_that(ratio < linear_bound, "mapping a selection grows faster than the keys: " + std::to_string(ratio));
+}
+
+void the_ruler_labels_frames_and_keeps_tick_ids() {
+    TimeAxis axis;
+    axis.frames_per_dp = 0.25;
+    axis.width = 400;
+    const auto ruler = ruler_layer(axis, 24);
+    // 4 dp per frame: 5-frame ticks, majors every 10 frames.
+    const auto* tick = find_item(ruler, "ruler.tick/5");
+    check(tick && tick->shape == CanvasShape::Rect && tick->points[0].x == 5, "a tick at frame 5");
+    check(tick->style.fill == "editorRuler.foreground" && !tick->hit_testable, "a tick's look");
+    check(!find_item(ruler, "ruler.label/5"), "a minor tick has no label");
+    const auto* label = find_item(ruler, "ruler.label/10");
+    check(label && label->shape == CanvasShape::Text && label->text == "10", "a major tick's label");
+    check(label->style.fill == "descriptionForeground" && !label->hit_testable, "a label's look");
+    for (const auto& item : *ruler) check(item.points[1].y <= timeline_ruler_height, "within the ruler's height");
+    // A pan keeps the IDs of the ticks still in view.
+    auto panned = axis;
+    panned.scroll(7);
+    const auto moved = ruler_layer(panned, 24);
+    for (const auto* id : {"ruler.tick/5", "ruler.tick/50", "ruler.label/10", "ruler.label/50"}) {
+        const auto* before = find_item(ruler, id);
+        const auto* after = find_item(moved, id);
+        check_that(before && after && before->points.size() == after->points.size() &&
+            std::equal(before->points.begin(), before->points.end(), after->points.begin(),
+                [](CanvasPoint a, CanvasPoint b) { return a.x == b.x && a.y == b.y; }),
+            std::string(id) + " moved or changed its ID");
+    }
+    // A label reaching into the view from a major tick left of it is drawn, so it does not pop in.
+    auto left = axis;
+    left.first_frame = 12;
+    check(find_item(ruler_layer(left, 24), "ruler.label/10") != nullptr, "a label entering the view");
+    // At 24000/1001 a seconds tick lies between frames: its label is the rounded frame, the tick stays exact.
+    TimeAxis seconds;
+    seconds.width = 400;
+    const double ntsc = 24000.0 / 1001;
+    const auto ticks = seconds.ticks(16, ntsc);
+    check(ticks.size() > 5 && ticks[5].major && ticks[5].index == 5, "seconds ticks");
+    const auto fractional = ruler_layer(seconds, ntsc);
+    std::size_t labels = 0;
+    for (const auto& item : *fractional) {
+        if (item.shape != CanvasShape::Text) continue;
+        ++labels;
+        if (item.text != "120") continue;
+        check(item.points[0].x > ticks[5].frame && item.points[0].x - ticks[5].frame < 4,
+            "the label sits by its tick");
+    }
+    check(labels > 0, "labels at 23.976");
+    bool exact = false;
+    for (const auto& item : *fractional)
+        exact = exact || (item.shape == CanvasShape::Rect && item.points[0].x == ticks[5].frame);
+    check(exact, "the tick stays at its exact frame");
+    check(ruler_layer(TimeAxis{0, 1, 0, -1}, 24)->empty(), "no ticks, no items");
+}
+
+void scene_items_use_theme_colors_and_one_text_size() {
+    SceneDocument s;
+    s.track("track-2", "Muted", true);
+    s.clip("track-1", "clip-1", frame(0), frame(240));
+    s.clip("track-2", "clip-2", frame(0), frame(240));
+    s.channel("clip-1", "x", "cube-1", object_transform_property, "translation.x");
+    s.channel("clip-2", "y", "cube-1", object_transform_property, "translation.y");
+    s.key("x", "x-1", frame(1));
+    s.key("y", "y-1", frame(1));
+    const auto scene = timeline_scene(s.document, "seq", timeline_rows(s.document, "seq", {}));
+    TimeAxis axis;
+    axis.width = 800;
+    std::vector<const CanvasItem*> items;
+    for (const auto& [name, layer] : scene_layers(scene))
+        for (const auto& item : **layer) items.push_back(&item);
+    for (const auto& item : *ruler_layer(axis, 24)) items.push_back(&item);
+    const auto playhead = playhead_layer(12, 300);
+    for (const auto& item : *playhead) items.push_back(&item);
+    float size = 0;
+    for (const auto* item : items) {
+        for (const auto& color : {item->style.fill, item->style.stroke, item->style.selected_fill,
+                 item->style.selected_stroke})
+            check_that(color.empty() || vscode_color_registry().contains(color), "unknown color " + color);
+        if (item->shape != CanvasShape::Text) continue;
+        check(size == 0 || item->size_dp == size, "one text size");
+        size = item->size_dp;
+    }
+    check(size > 0, "the scene has text");
+    check(playhead->size() == 1 && (*playhead)[0].id == "playhead", "one playhead");
+    const auto& line = (*playhead)[0];
+    check(line.points[0].x == 12 && line.points[0].y == 0 && line.points[1].y == 300, "the playhead's place");
+    check(line.style.fill == "focusBorder" && !line.hit_testable, "the playhead's look");
+}
+
+void layers_rebuild_what_changed() {
+    SceneDocument s;
+    s.clip("track-1", "clip-1", frame(0), frame(240));
+    s.channel("clip-1", "x", "cube-1", object_transform_property, "translation.x");
+    s.key("x", "x-24", frame(24));
+    s.key("x", "x-48", frame(48));
+    DocumentChange last;
+    const auto token = s.document.subscribe([&](const DocumentChange& change) { last = change; });
+    TimelineLayers layers;
+    TimeAxis axis;
+    axis.width = 400;
+    layers.update(s.document, "seq", {});
+    layers.set_ruler(axis, 24);
+    layers.set_playhead(0, 200);
+    using Builds = TimelineLayers::Builds;
+    const auto same = [](const Builds& a, const Builds& b) {
+        return a.rows == b.rows && a.clips == b.clips && a.keys == b.keys && a.outside == b.outside &&
+            a.ruler == b.ruler && a.playhead == b.playhead;
+    };
+    auto expected = layers.builds();
+    check(expected.rows == 1 && expected.clips == 1 && expected.keys == 1 && expected.outside == 1 &&
+        expected.ruler == 1 && expected.playhead == 1, "each layer built once");
+    const auto keys = layers.scene().keys;
+    // A playhead move rebuilds the playhead alone, and the same frame nothing.
+    layers.set_playhead(12, 200);
+    ++expected.playhead;
+    check(same(layers.builds(), expected), "a playhead move rebuilds only the playhead");
+    check((*layers.playhead())[0].points[0].x == 12, "the playhead moved");
+    layers.set_playhead(12, 200);
+    check(same(layers.builds(), expected), "an unchanged playhead");
+    // A selection change rebuilds nothing: selected looks come from the canvas's selection.
+    Selection selection;
+    selection.add_all({"x-24", "x-48", "clip-1"});
+    check(layers.scene().selected_items(selection).size() == 5, "the selected items");
+    selection.clear();
+    check(layers.scene().selected_items(selection).empty() && same(layers.builds(), expected),
+        "a selection change rebuilds no layer");
+    // A stored edit of the cube touches nothing the timeline draws.
+    Transform moved;
+    moved.translation.x = 3;
+    s.document.apply(Change().set("cube-1", object_transform_property, moved));
+    check(!layers.affected_by(s.document, last), "a stored edit leaves the timeline alone");
+    // A key's new time changes the keys layer only.
+    s.document.apply(Change().set("x-48", time_property, frame(60)));
+    check(layers.affected_by(s.document, last), "a key edit affects the timeline");
+    layers.update(s.document, "seq", {});
+    ++expected.keys;
+    check(same(layers.builds(), expected), "a key edit rebuilds only the keys layer");
+    check(layers.scene().keys != keys, "the keys layer is new");
+    // A value edit draws the same items, so it replaces no layer.
+    s.document.apply(Change().set("x-48", value_property, 2.0));
+    check(layers.affected_by(s.document, last), "a value edit affects the timeline");
+    layers.update(s.document, "seq", {});
+    check(same(layers.builds(), expected), "an unchanged layer keeps its pointer");
+    // Muting changes the clips' and the keys' colors.
+    s.document.apply(Change().set("track-1", mute_property, true));
+    check(layers.affected_by(s.document, last), "a mute affects the timeline");
+    layers.update(s.document, "seq", {});
+    ++expected.clips;
+    ++expected.keys;
+    check(same(layers.builds(), expected), "a mute rebuilds the clips and the keys");
+    // A renamed target changes a row's label, which no layer draws.
+    s.document.apply(Change().set("cube-1", object_name_property, std::string("Renamed")));
+    check(layers.affected_by(s.document, last), "a rename of a target affects the rows");
+    layers.update(s.document, "seq", {});
+    check(same(layers.builds(), expected) && layers.rows().rows[1].label == "Renamed", "a rename relabels a row");
+    // A new channel adds rows.
+    s.channel("clip-1", "c2", "cube-2", object_transform_property, "translation.x");
+    check(layers.affected_by(s.document, last), "a new channel affects the timeline");
+    layers.update(s.document, "seq", {});
+    ++expected.rows;
+    check(same(layers.builds(), expected), "new rows rebuild the rows layer");
+    // The ruler follows its axis only.
+    layers.set_ruler(axis, 24);
+    check(same(layers.builds(), expected), "an unchanged axis");
+    axis.scroll(3);
+    layers.set_ruler(axis, 24);
+    ++expected.ruler;
+    check(same(layers.builds(), expected), "a pan rebuilds only the ruler");
+    s.document.unsubscribe(token);
+}
+
 }
 
 int main() {
@@ -2153,5 +2639,14 @@ int main() {
         {"transport_actions_and_their_states", transport_actions_and_their_states},
         {"playback_follows_the_sequence", playback_follows_the_sequence},
         {"transport_polls_and_ticks_cost_no_keys", transport_polls_and_ticks_cost_no_keys},
+        {"rows_follow_tracks_objects_and_properties", rows_follow_tracks_objects_and_properties},
+        {"diamonds_stand_for_keys_at_one_time", diamonds_stand_for_keys_at_one_time},
+        {"keys_show_only_inside_their_clip", keys_show_only_inside_their_clip},
+        {"muted_tracks_and_far_keys", muted_tracks_and_far_keys},
+        {"left_out_items_are_not_drawn", left_out_items_are_not_drawn},
+        {"scene_cost_follows_the_keys", scene_cost_follows_the_keys},
+        {"the_ruler_labels_frames_and_keeps_tick_ids", the_ruler_labels_frames_and_keeps_tick_ids},
+        {"scene_items_use_theme_colors_and_one_text_size", scene_items_use_theme_colors_and_one_text_size},
+        {"layers_rebuild_what_changed", layers_rebuild_what_changed},
     });
 }
