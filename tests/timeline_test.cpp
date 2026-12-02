@@ -5000,6 +5000,39 @@ void commit_draft_commits_the_strip_now() {
         "a draft whose key is gone committed or refused");
 }
 
+// A focused strip draft commits in the tick's own sync when the timeline selection changes without a blur, as an
+// accessibility Select does through the canvas or a host through selection(). The tick that commits it shows the moved
+// key in its layers, or asks for the frame that does, and the next frame shows it.
+void a_draft_committed_in_the_sync_shows_at_once() {
+    for (const bool routed : {true, false}) {
+        ViewFixture f;
+        f.keyed();
+        f.click_item(f.diamond(48));
+        auto* time = form_control(f, "timeline-key-time");
+        check(time != nullptr, "the strip shows no time");
+        time->Focus();
+        time->SetValue("36");
+        f.settle();
+        check(f.undo_steps() == 0 && !f.rows().item_bounds(f.diamond(36)), "typing committed");
+        const auto other = f.keys_at(f.diamond(0));
+        if (routed) {
+            const auto request = std::string("host/canvas/") + timeline_canvas_id + "/item/" + f.diamond(0);
+            check(f.timeline.handle_accessibility({AccessibleAction::Select, request, ""}), "Select was not handled");
+        } else {
+            f.timeline.selection().replace(other);
+        }
+        f.draw();
+        check(f.undo_steps() == 1, "the draft did not commit when the strip showed another key");
+        check(f.rows().item_bounds(f.diamond(36)).has_value() || f.requested, routed ?
+            "the tick that committed the draft after a routed Select neither showed the moved key nor asked for a frame" :
+            "the tick that committed the draft after a host's selection change neither showed the moved key nor asked "
+            "for a frame");
+        f.settle();
+        check(f.rows().item_bounds(f.diamond(36)).has_value() && f.shown_x(36) == 4,
+            "the next frame did not show the moved key");
+    }
+}
+
 // A pause from the pane's input, Space on the rows or the toolbar's Pause, stops on the frame shown when it was given,
 // even when the clock passed the next frame before the tick that applies it, as Play/Pause from the palette does.
 void a_pause_from_input_stops_on_the_frame_shown() {
@@ -5411,6 +5444,7 @@ std::vector<TestCase> view_cases() {
         {"edges_set_the_resize_cursor", edges_set_the_resize_cursor},
         {"the_key_strip_shows_and_commits", the_key_strip_shows_and_commits},
         {"commit_draft_commits_the_strip_now", commit_draft_commits_the_strip_now},
+        {"a_draft_committed_in_the_sync_shows_at_once", a_draft_committed_in_the_sync_shows_at_once},
         {"a_pause_from_input_stops_on_the_frame_shown", a_pause_from_input_stops_on_the_frame_shown},
         {"a_change_asks_for_no_second_frame", a_change_asks_for_no_second_frame},
         {"the_strip_names_its_key", the_strip_names_its_key},

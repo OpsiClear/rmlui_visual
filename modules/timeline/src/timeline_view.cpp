@@ -1469,31 +1469,36 @@ void TimelineView::sync() {
         end_drag();
     }
     if (drag_.active && host_.timeline_selection().revision() != drag_.selection) end_drag();
-    if (scene_dirty_) {
-        layers_.update(document, sequence_, collapsed_, drag_.left_out, context_.translate);
-        ++scene_updates_;
-        scene_dirty_ = false;
-        selection_dirty_ = true;
-        sync_headers();
-    }
     auto& rows = *rows_;
     auto& ruler = *ruler_;
-    const auto& scene = layers_.scene();
-    push(rows, timeline_rows_layer, timeline_rows_order, scene.rows, pushed_rows_);
-    push(rows, timeline_clips_layer, timeline_clips_order, scene.clips, pushed_clips_);
-    push(rows, timeline_clips_outside_layer, timeline_clips_outside_order, scene.clips_outside,
-        pushed_clips_outside_);
-    push(rows, timeline_keys_layer, timeline_keys_order, scene.keys, pushed_keys_);
-    push(rows, timeline_outside_layer, timeline_outside_order, scene.outside, pushed_outside_);
-    if (picker_dirty_) sync_picker();
-    const auto& selection = host_.timeline_selection();
-    if (selection_dirty_ || selection.revision() != selection_revision_) {
-        rows.set_selection(scene.selected_items(selection));
-        selection_revision_ = selection.revision();
-        selection_dirty_ = false;
+    // sync_strip() commits a focused draft when the timeline selection changed without a blur, which changes the
+    // document after the layers were pushed, so a second pass shows the commit in this frame.
+    for (int pass = 0; pass < 2; ++pass) {
+        if (scene_dirty_) {
+            layers_.update(document, sequence_, collapsed_, drag_.left_out, context_.translate);
+            ++scene_updates_;
+            scene_dirty_ = false;
+            selection_dirty_ = true;
+            sync_headers();
+        }
+        const auto& scene = layers_.scene();
+        push(rows, timeline_rows_layer, timeline_rows_order, scene.rows, pushed_rows_);
+        push(rows, timeline_clips_layer, timeline_clips_order, scene.clips, pushed_clips_);
+        push(rows, timeline_clips_outside_layer, timeline_clips_outside_order, scene.clips_outside,
+            pushed_clips_outside_);
+        push(rows, timeline_keys_layer, timeline_keys_order, scene.keys, pushed_keys_);
+        push(rows, timeline_outside_layer, timeline_outside_order, scene.outside, pushed_outside_);
+        if (picker_dirty_) sync_picker();
+        const auto& selection = host_.timeline_selection();
+        if (selection_dirty_ || selection.revision() != selection_revision_) {
+            rows.set_selection(scene.selected_items(selection));
+            selection_revision_ = selection.revision();
+            selection_dirty_ = false;
+        }
+        // The strip comes before the fit and the clamp, which read the rows' height that it takes from.
+        sync_strip();
+        if (!scene_dirty_) break;
     }
-    // The strip comes before the fit and the clamp, which read the rows' height that it takes from.
-    sync_strip();
     const auto& transport = host_.playback();
     const auto rate = view_rate(transport);
     if (fit_pending_ && transport.range() && rows_size_.x > 0) {
