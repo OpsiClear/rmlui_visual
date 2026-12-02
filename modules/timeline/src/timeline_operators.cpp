@@ -2,6 +2,7 @@
 #include <rmlui_visual/animation_edits.hpp>
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/timeline.hpp>
+#include <rmlui_visual/timeline_scene.hpp>
 
 #include "timeline_operators.hpp"
 
@@ -643,7 +644,7 @@ const Value* stored(const Document& document, std::string_view id, std::string_v
 // 24 fps when its parts are not both positive. Nothing for a key without a valid time or value, or whose clip has no
 // valid range.
 struct KeyPlace {
-    Time time, start, offset;
+    Time time, start, end, offset;
     double value = 0;
     PropertyFrameRate rate;
 };
@@ -662,7 +663,7 @@ std::optional<KeyPlace> key_place(const Document& document, std::string_view key
             !within_time_limit(*start) || !within_time_limit(*duration) || !within_time_limit(*start + *duration) ||
             (offset && !within_time_limit(*offset)))
         return std::nullopt;
-    KeyPlace place{*time, *start, offset ? *offset : Time{}, *value, {}};
+    KeyPlace place{*time, *start, *start + *duration, offset ? *offset : Time{}, *value, {}};
     const auto track = document.parent(clip);
     const auto sequence = track.empty() ? std::string_view() : document.parent(track);
     if (!sequence.empty()) {
@@ -736,6 +737,41 @@ std::vector<PropertyField> key_fields(const Document& document, std::string_view
     return fields;
 }
 
+std::string key_caption(const Document& document, std::string_view key, const Translate* translate) {
+    if (!document.contains(key) || document.type(key) != key_type) return {};
+    const auto channel = document.parent(key);
+    if (channel.empty() || document.type(channel) != channel_type) return {};
+    const auto text = [translate](std::string_view english) {
+        return translate && *translate ? (*translate)(english) : std::string(english);
+    };
+    const auto* target = stored<Ref>(document, channel, target_property);
+    const auto* property = stored<std::string>(document, channel, channel_property_property);
+    const auto* component = stored<std::string>(document, channel, component_property);
+    std::string object = target ? target->id : std::string();
+    if (const auto* name = document.contains(object) ? stored<std::string>(document, object, "name") : nullptr;
+            name && !name->empty())
+        object = *name;
+    std::string caption = object + " · " + timeline_property_label(property ? *property : std::string(), translate);
+    const std::string_view part = component ? std::string_view(*component) : std::string_view();
+    // The groups and axes of a transform as Properties labels them, and a color's channels.
+    constexpr std::pair<const char*, const char*> groups[] = {{"translation.", "Location"}, {"rotation_degrees.", "Rotation"},
+        {"scale.", "Scale"}};
+    constexpr std::pair<const char*, const char*> channels[] = {{"r", "Red"}, {"g", "Green"}, {"b", "Blue"},
+        {"a", "Alpha"}};
+    const auto axis = [](std::string_view name) {
+        return name.size() == 1 && name[0] >= 'x' && name[0] <= 'z' ? std::string(1, char(name[0] - 'a' + 'A')) :
+            std::string(name);
+    };
+    std::string label;
+    for (const auto& [prefix, group] : groups)
+        if (part.compare(0, std::char_traits<char>::length(prefix), prefix) == 0)
+            label = text(group) + " " + axis(part.substr(std::char_traits<char>::length(prefix)));
+    for (const auto& [name, channel_label] : channels)
+        if (part == name) label = text(channel_label);
+    if (label.empty() && !part.empty()) label = axis(part);
+    return label.empty() ? caption : caption + " · " + label;
+}
+
 OperatorResult commit_key_field(OperatorRegistry& operators, const Document& document, std::string_view key,
         std::string_view control, std::string_view draft, const Translate* translate) {
     const auto text = [translate](std::string_view english) {
@@ -753,8 +789,12 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
     const std::string id(key);
     if (control == key_time_control) {
         // The typed sequence time as the content time of the key's clip; a time beyond the limit stays beyond it, so
-        // the operator refuses it with its own sentence.
+        // the operator refuses it with its own sentence. key.set_time moves a key anywhere its builder allows, but a
+        // key outside its clip's window is not drawn, so the strip refuses that rather than move the key out of sight
+        // or clamp the typed number into another one.
         const Time typed{std::get<std::int64_t>(*validation.value)};
+        if (within_time_limit(typed) && (typed < place.start || !(typed < place.end)))
+            return refused(text("The time must lie inside the key's clip."));
         const auto content = within_time_limit(typed) ? typed - place.start + place.offset : Time{time_limit + 1};
         return operators.run(set_key_time_operator, {{"key", id}, {"time", content}});
     }

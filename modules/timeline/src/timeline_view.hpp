@@ -149,6 +149,8 @@ class TimelineView final : private Rml::EventListener {
     Rml::Element* play_ = nullptr;
     Rml::Element* loop_ = nullptr;
     Rml::Element* strip_ = nullptr;
+    Rml::Element* strip_caption_ = nullptr;
+    Rml::Element* strip_fields_ = nullptr;
     std::vector<ActionButton> buttons_;
     std::unique_ptr<Canvas> rows_, ruler_;
     CanvasNavigation navigation_;
@@ -185,10 +187,18 @@ class TimelineView final : private Rml::EventListener {
     bool placed_ = false, focused_ = false, updating_ = false, focus_pending_ = false;
     // Set by a replace: the Drag, Up and Click of a press that began before it name items of the old document.
     bool rows_stale_ = false, ruler_stale_ = false;
-    // The key strip: the key its fields show, the fields' IDs, the text each control showed when the view last set
-    // it, and the selection, scene and document it was found for.
-    std::string strip_key_, strip_form_;
+    // The key strip's key, the place of that key among its diamond's keys and their number, or 0 without a diamond.
+    struct StripChoice {
+        std::string key;
+        std::size_t index = 0, count = 0;
+    };
+    // The key strip: the key its fields show with its place in its diamond, the fields' IDs, the caption, the text
+    // each control showed when the view last set it, the controls whose commit was refused, which show the document's
+    // value again even with focus, and the selection, scene and document it was found for.
+    StripChoice strip_choice_;
+    std::string strip_key_, strip_form_, strip_caption_text_;
     std::unordered_map<std::string, std::string> strip_shown_;
+    std::unordered_set<std::string> strip_refused_;
     std::uint64_t strip_selection_ = 0, strip_revision_ = 0;
     std::size_t scene_updates_ = 0, strip_scene_ = 0, strip_builds_ = 0, strip_values_ = 0;
     bool strip_visible_ = false, strip_dirty_ = true;
@@ -242,7 +252,8 @@ class TimelineView final : private Rml::EventListener {
     void sync_focus();
     void raise_menu(const CanvasEvent& event);
     void drop_menu();
-    std::string strip_key() const;
+    StripChoice strip_choice() const;
+    void show_strip_caption(const std::string& caption);
     Rml::Element* focused_strip_control() const;
     void commit_strip(const std::string& key, const std::string& control, const std::string& draft);
     void build_strip(const std::vector<PropertyField>& fields, bool keep_focus);

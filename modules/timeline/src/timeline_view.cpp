@@ -108,11 +108,15 @@ void set_shown(Rml::Element& element, bool shown) {
     else element.SetProperty("display", "none");
 }
 
-// Fills a translated pattern's {label} field.
-std::string with_label(std::string pattern, std::string_view label) {
-    const auto at = pattern.find("{label}");
-    if (at != std::string::npos) pattern.replace(at, 7, label);
+// Fills a translated pattern's field, such as {label}.
+std::string filled(std::string pattern, std::string_view field, std::string_view value) {
+    const auto at = pattern.find(field);
+    if (at != std::string::npos) pattern.replace(at, field.size(), value);
     return pattern;
+}
+
+std::string with_label(std::string pattern, std::string_view label) {
+    return filled(std::move(pattern), "{label}", label);
 }
 
 template <typename Value>
@@ -285,11 +289,14 @@ bool TimelineView::alive() {
     if (pane_ && panes_.element(pane_id) == pane_) return true;
     if (!pane_) return false;
     pane_ = toolbar_ = empty_ = body_ = corner_ = headers_ = header_rows_ = ruler_box_ = rows_box_ = readout_ =
-        picker_ = play_ = loop_ = strip_ = nullptr;
+        picker_ = play_ = loop_ = strip_ = strip_caption_ = strip_fields_ = nullptr;
     buttons_.clear();
+    strip_choice_ = {};
     strip_key_.clear();
     strip_form_.clear();
+    strip_caption_text_.clear();
     strip_shown_.clear();
+    strip_refused_.clear();
     strip_visible_ = false;
     strip_dirty_ = true;
     placed_ = false;
@@ -326,8 +333,9 @@ void TimelineView::build() {
         "</div><div id=\"timeline-headers\" class=\"timeline-headers\"><div id=\"timeline-header-rows\" "
         "class=\"timeline-header-rows\"></div></div><div id=\"timeline-ruler-box\" class=\"timeline-ruler\"></div>"
         "<div id=\"timeline-rows-box\" class=\"timeline-rows\"></div></div>";
-    markup += "<div id=\"timeline-strip\" class=\"timeline-strip\" aria-label=\"" + escaped(text("Selected Key")) +
-        "\"></div>";
+    markup += "<div id=\"timeline-strip\" class=\"timeline-strip\"><span id=\"timeline-strip-caption\" "
+        "class=\"timeline-strip-caption\"></span><div id=\"timeline-strip-fields\" class=\"timeline-strip-fields\">"
+        "</div></div>";
     pane_ = panes_.create(pane_id, *context_.content, markup);
     if (!pane_) return;
     pane_->SetClass("timeline", true);
@@ -346,6 +354,8 @@ void TimelineView::build() {
     play_ = find("timeline-play");
     loop_ = find("timeline-loop");
     strip_ = find("timeline-strip");
+    strip_caption_ = find("timeline-strip-caption");
+    strip_fields_ = find("timeline-strip-fields");
     set_shown(*strip_, false);
     const std::pair<const char*, const char*> actions[] = {{"timeline-first", first_frame_action},
         {"timeline-previous", previous_frame_action}, {"timeline-play", play_pause_action},
@@ -1219,15 +1229,18 @@ void TimelineView::document_changed(const Document& document, const DocumentChan
         // goes is not heard.
         if (strip_ && strip_visible_) {
             updating_ = true;
-            strip_->SetInnerRML("");
+            strip_fields_->SetInnerRML("");
             updating_ = false;
             set_shown(*strip_, false);
             strip_visible_ = false;
             if (pane_) measure();
         }
+        show_strip_caption({});
+        strip_choice_ = {};
         strip_key_.clear();
         strip_form_.clear();
         strip_shown_.clear();
+        strip_refused_.clear();
         strip_dirty_ = true;
         // A new document can draw an item under a focused item's ID, which must not inherit the focus.
         if (rows_) rows_->clear_item_focus();
@@ -1558,26 +1571,41 @@ void TimelineView::drop_menu() {
 
 std::optional<TimelineMenuRequest> TimelineView::take_menu_request() { return std::exchange(menu_request_, {}); }
 
-std::string TimelineView::strip_key() const {
+TimelineView::StripChoice TimelineView::strip_choice() const {
     const auto& document = context_.document;
     const auto& selection = host_.timeline_selection();
     const auto is_key = [&](std::string_view id) { return document.contains(id) && document.type(id) == key_type; };
     // The primary when it is a key, else the last key chosen.
-    std::string chosen(selection.primary());
-    if (!is_key(chosen)) {
-        chosen.clear();
+    StripChoice choice;
+    choice.key = selection.primary();
+    if (!is_key(choice.key)) {
         const auto& objects = selection.objects();
         const auto last = std::find_if(objects.rbegin(), objects.rend(), is_key);
         if (last == objects.rend()) return {};
-        chosen = *last;
+        choice.key = *last;
     }
     // The first selected key of the diamond of its property row; a key no diamond shows stands for itself.
     for (const auto& [item, keys] : layers_.scene().members) {
-        if (item.compare(0, 5, "keys/") != 0 || std::find(keys.begin(), keys.end(), chosen) == keys.end()) continue;
-        for (const auto& key : keys)
-            if (selection.contains(key)) return key;
+        if (item.compare(0, 5, "keys/") != 0 || std::find(keys.begin(), keys.end(), choice.key) == keys.end())
+            continue;
+        const auto first = std::find_if(keys.begin(), keys.end(), [&](const std::string& key) {
+            return selection.contains(key);
+        });
+        choice.key = *first;
+        choice.index = static_cast<std::size_t>(first - keys.begin()) + 1;
+        choice.count = keys.size();
+        break;
     }
-    return chosen;
+    return choice;
+}
+
+void TimelineView::show_strip_caption(const std::string& caption) {
+    if (!strip_ || caption == strip_caption_text_) return;
+    strip_caption_text_ = caption;
+    strip_caption_->SetInnerRML(escaped(caption));
+    if (caption.empty()) strip_->RemoveAttribute("aria-label");
+    else strip_->SetAttribute("aria-label", filled(text("Key: {caption}"), "{caption}", caption));
+    ++strip_values_;
 }
 
 Rml::Element* TimelineView::focused_strip_control() const {
@@ -1596,6 +1624,9 @@ void TimelineView::commit_strip(const std::string& key, const std::string& contr
     if (result) {
         const auto shown = strip_shown_.find(control);
         if (shown != strip_shown_.end() && key == strip_key_) shown->second = draft;
+    } else if (key == strip_key_) {
+        // A refused draft is not kept: the field shows the key's value again, with the refusal to say why.
+        strip_refused_.insert(control);
     }
     host_.report(std::move(result));
 }
@@ -1605,8 +1636,9 @@ void TimelineView::build_strip(const std::vector<PropertyField>& fields, bool ke
     std::string focused_id;
     if (auto* focused = keep_focus ? form_control(focused_strip_control()) : nullptr) focused_id = focused->GetId();
     updating_ = true;
-    strip_->SetInnerRML(fields.empty() ? std::string() : property_panel_markup(fields));
+    strip_fields_->SetInnerRML(fields.empty() ? std::string() : property_panel_markup(fields));
     strip_shown_.clear();
+    strip_refused_.clear();
     for (const auto& field : fields)
         if (auto* control = form_control(strip_->GetElementById(field.id))) {
             if (control->GetValue() != field.draft) control->SetValue(field.draft);
@@ -1629,8 +1661,10 @@ void TimelineView::refresh_strip(const std::vector<PropertyField>& fields) {
     for (const auto& field : fields) {
         auto* control = form_control(strip_->GetElementById(field.id));
         auto& shown = strip_shown_[field.id];
-        // A focused field with an edit keeps it; without one it follows the values and keeps its caret.
-        if (!control || (control == focused && control->GetValue() != shown)) continue;
+        // A focused field with an edit keeps it, unless its commit was refused; without one it follows the values and
+        // keeps its caret.
+        const bool refused = strip_refused_.erase(field.id) > 0;
+        if (!control || (control == focused && control->GetValue() != shown && !refused)) continue;
         if (control->GetValue() != field.draft) {
             show_draft(*control, field.draft);
             changed = true;
@@ -1644,13 +1678,16 @@ void TimelineView::refresh_strip(const std::vector<PropertyField>& fields) {
 void TimelineView::sync_strip() {
     const auto& document = context_.document;
     const auto& selection = host_.timeline_selection();
-    std::string key = strip_key_;
+    auto choice = strip_choice_;
     if (selection.revision() != strip_selection_ || scene_updates_ != strip_scene_) {
-        key = strip_key();
+        choice = strip_choice();
         strip_selection_ = selection.revision();
         strip_scene_ = scene_updates_;
     }
-    if (key == strip_key_ && document.revision() == strip_revision_ && !strip_dirty_) return;
+    const auto& key = choice.key;
+    if (key == strip_key_ && choice.index == strip_choice_.index && choice.count == strip_choice_.count &&
+            document.revision() == strip_revision_ && !strip_dirty_)
+        return;
     // A focused draft typed for the key the strip showed commits to it before the strip shows another key, as leaving
     // the field would, unless that key is gone.
     if (key != strip_key_ && !strip_key_.empty() && document.contains(strip_key_))
@@ -1665,7 +1702,14 @@ void TimelineView::sync_strip() {
     if (fields.empty()) form.clear();
     if (form != strip_form_) build_strip(fields, key == strip_key_);
     else refresh_strip(fields);
-    strip_key_ = fields.empty() ? std::string() : key;
+    // The caption says which key the fields edit, and which of its diamond's keys that is when it stands for more.
+    auto caption = fields.empty() ? std::string() : key_caption(document, key, context_.translate);
+    if (!caption.empty() && choice.count > 1)
+        caption += " · " + filled(filled(text("{index} of {count}"), "{index}", std::to_string(choice.index)),
+            "{count}", std::to_string(choice.count));
+    show_strip_caption(caption);
+    strip_choice_ = std::move(choice);
+    strip_key_ = fields.empty() ? std::string() : strip_choice_.key;
     strip_form_ = std::move(form);
     strip_revision_ = document.revision();
     strip_dirty_ = false;

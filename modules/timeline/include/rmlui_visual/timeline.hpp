@@ -90,11 +90,18 @@ struct TimelineMenuRequest {
 // is not a key, and for a key without a valid time or whose clip has no valid range.
 std::vector<PropertyField> key_fields(const Document& document, std::string_view key,
     const Translate* translate = nullptr);
+// What the key strip names a key by: its channel's target object (its name, or its ID without one), the property's
+// row label and the component as Properties names it ("Location X", "Rotation Z", "Scale Y"; "X" for a vector; "Red",
+// "Green", "Blue" or "Alpha" for a color; none for a number), joined with " · ", each part through translate. Empty
+// for an ID that is not a key or a key without a channel.
+std::string key_caption(const Document& document, std::string_view key, const Translate* translate = nullptr);
 // Commits one control of key_fields() to the key alone: the time through key.set_time with "key" and the content time
 // the typed sequence time gives, the value through key.set_value, the interpolation through key.set_interpolation, and
 // one handle number through key.set_handles with the other three as stored. Refuses an invalid draft with the field's
 // message as a sentence, an ID that is not a key with "The key does not exist.", a control the key does not show with
-// "The field does not exist.", and passes on the operator's refusals. Sentences go through translate.
+// "The field does not exist.", a time outside the key's clip's window [start, start + duration) with "The time must
+// lie inside the key's clip." (key.set_time itself moves a key anywhere its builder allows), and passes on the
+// operator's refusals. Sentences go through translate.
 OperatorResult commit_key_field(OperatorRegistry& operators, const Document& document, std::string_view key,
     std::string_view control, std::string_view draft, const Translate* translate = nullptr);
 

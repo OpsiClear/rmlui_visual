@@ -64,6 +64,9 @@ struct TimelineRows {
 // channels.
 TimelineRows timeline_rows(const Document& document, std::string_view sequence,
     const std::unordered_set<std::string>& collapsed, const Translate* translate = nullptr);
+// A property row's label: "Transform" and "Color" through translate, else the property's name with its first letter in
+// upper case.
+std::string timeline_property_label(std::string_view property, const Translate* translate = nullptr);
 
 // The canvas items of the rows, in five layers. Content x is the frame of the sequence's rate (24 fps when it has no
 // valid rate) through frame_at(), and content y the rows' dp. A track whose kind is not "animation" draws nothing.

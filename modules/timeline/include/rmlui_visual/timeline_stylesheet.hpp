@@ -70,6 +70,10 @@ inline constexpr char timeline_stylesheet[] = R"rcss(
 .timeline-strip { display: flex; flex-direction: row; align-items: center; flex: 0 0 auto; box-sizing: border-box;
     height: var(--size-header); padding: 0 var(--space-3); overflow: hidden;
     border-top: var(--border-width) var(--vscode-panel-border); }
+.timeline-strip-caption { display: block; flex: 0 0 auto; margin: 0 var(--space-4) 0 0; white-space: nowrap;
+    line-height: var(--line-control); color: var(--vscode-foreground); }
+.timeline-strip-fields { display: flex; flex-direction: row; align-items: center; flex: 1 1 auto; min-width: 0;
+    overflow: hidden; }
 .timeline-strip .property { display: flex; flex-direction: row; align-items: center; flex: 1 1 0; min-width: 0;
     margin: 0 var(--space-4) 0 0; padding: 0; }
 .timeline-strip .property label { display: block; flex: 0 0 auto; margin: 0 var(--space-2) 0 0;

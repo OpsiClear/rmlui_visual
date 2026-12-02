@@ -67,14 +67,6 @@ std::string translated(const Translate* translate, std::string_view english) {
     return translate && *translate ? (*translate)(english) : std::string(english);
 }
 
-// A known property's label through translate, else the property's name with its first letter in upper case.
-std::string property_label(const std::string& property, const Translate* translate) {
-    for (const auto& known : property_labels)
-        if (property == known.property) return translated(translate, known.label);
-    auto text = property;
-    if (!text.empty() && text[0] >= 'a' && text[0] <= 'z') text[0] = static_cast<char>(text[0] - 'a' + 'A');
-    return text;
-}
 
 // Fills every {frame} field of a translated pattern in one pass.
 std::string with_frame(std::string_view pattern, std::string_view frame) {
@@ -268,6 +260,14 @@ std::vector<std::string> TimelineScene::selected_items(const Selection& selectio
     return out;
 }
 
+std::string timeline_property_label(std::string_view property, const Translate* translate) {
+    for (const auto& known : property_labels)
+        if (property == known.property) return translated(translate, known.label);
+    std::string text(property);
+    if (!text.empty() && text[0] >= 'a' && text[0] <= 'z') text[0] = static_cast<char>(text[0] - 'a' + 'A');
+    return text;
+}
+
 TimelineRows timeline_rows(const Document& document, std::string_view sequence,
         const std::unordered_set<std::string>& collapsed, const Translate* translate) {
     TimelineRows out;
@@ -330,7 +330,7 @@ TimelineRows timeline_rows(const Document& document, std::string_view sequence,
                 row.track = track;
                 row.object = target.object;
                 row.property = property;
-                row.label = property_label(property, translate);
+                row.label = timeline_property_label(property, translate);
                 row.height = timeline_row_height;
                 add(std::move(row));
             }

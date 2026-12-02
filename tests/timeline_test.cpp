@@ -1197,6 +1197,55 @@ void key_fields_show_and_commit() {
     check(f.undo.undo() && f.key_count() == 2 && f.document.contains(first), "undo");
 }
 
+void a_strip_time_stays_inside_the_clip() {
+    const Translate translate = [](std::string_view english) { return "T:" + std::string(english); };
+    Fixture f;
+    f.add_cube_keyed_at({0, 0}, {24, 4});
+    const auto clip = f.first(clip_type), key = f.key_at(24);
+    check(bool(f.operators.run(set_clip_range_operator, {{"clip", clip}, {"start", Time{}},
+        {"duration", frame(48)}})), "the clip's range");
+    f.undo.clear();
+    // A typed number never becomes another number: a time outside the clip's window is refused, not clamped.
+    const auto before = f.bytes();
+    const auto refused = commit_key_field(f.operators, f.document, key, "timeline-key-time", "60");
+    check(!refused && refused.reason == "The time must lie inside the key's clip." && f.bytes() == before &&
+        !f.undo.can_undo(), "a time after the clip");
+    check(commit_key_field(f.operators, f.document, key, "timeline-key-time", "48", &translate).reason ==
+        "T:The time must lie inside the key's clip." && f.bytes() == before, "the clip's end");
+    check(commit_key_field(f.operators, f.document, key, "timeline-key-time", "-1").reason ==
+        "The time must lie inside the key's clip." && f.bytes() == before, "a time before the clip");
+    check(bool(commit_key_field(f.operators, f.document, key, "timeline-key-time", "47")) &&
+        f.stored_time(key, time_property) == frame(47), "the clip's last frame");
+    check(bool(commit_key_field(f.operators, f.document, key, "timeline-key-time", "0")) &&
+        f.stored_time(key, time_property) == Time{} && f.key_count() == 1, "the clip's first frame");
+    // The operator keeps its own rule: it moves a key wherever the builder allows.
+    check(bool(f.operators.run(set_key_time_operator, {{"key", key}, {"time", frame(60)}})) &&
+        f.stored_time(key, time_property) == frame(60), "key.set_time took the strip's rule");
+}
+
+void key_captions_name_the_component() {
+    const Translate translate = [](std::string_view english) { return "T:" + std::string(english); };
+    Fixture f;
+    f.add(1);
+    check(bool(f.key("cube-1", "translation.x", frame(0))) && bool(f.key("cube-1", "rotation_degrees.z", frame(0))) &&
+        bool(f.key("cube-1", "", frame(0), object_color_property)), "the keys");
+    const auto name = std::get<std::string>(*f.document.get("cube-1", object_name_property));
+    std::vector<std::string> captions, translated;
+    for (const auto& key : f.keys()) {
+        captions.push_back(key_caption(f.document, key));
+        translated.push_back(key_caption(f.document, key, &translate));
+    }
+    std::sort(captions.begin(), captions.end());
+    for (const auto& expected : {name + " · Transform · Location X", name + " · Transform · Rotation Z",
+            name + " · Color · Red", name + " · Color · Alpha"})
+        check_that(std::binary_search(captions.begin(), captions.end(), expected), "no caption " + expected);
+    check(std::find(translated.begin(), translated.end(), name + " · T:Transform · T:Location X") !=
+        translated.end() && std::find(translated.begin(), translated.end(), name + " · T:Color · T:Green") !=
+        translated.end(), "the caption's parts are not translated");
+    check(key_caption(f.document, "cube-1").empty() && key_caption(f.document, "nothing").empty(),
+        "a caption for something that is not a key");
+}
+
 void key_fields_read_sequence_time() {
     const Translate translate = [](std::string_view english) { return "T:" + std::string(english); };
     Fixture f(true, &translate);
@@ -4655,6 +4704,48 @@ void the_key_strip_shows_and_commits() {
         "a replace did not drop the draft");
 }
 
+void the_strip_names_its_key() {
+    ViewFixture f;
+    f.keyed();
+    // The transform row's diamond at frame 48 stands for x, y and z.
+    check(bool(f.key("cube-1", "translation.y", f.frame(48))) && bool(f.key("cube-1", "translation.z", f.frame(48))),
+        "the y and z keys");
+    f.settle();
+    const auto keys = f.keys_at(f.diamond(48));
+    check(keys.size() == 3, "the diamond does not hold three keys");
+    const auto name = f.cube_label();
+    const auto caption = [&f] {
+        auto* element = f.element("timeline-strip-caption");
+        return element ? element->GetInnerRML() : std::string("none");
+    };
+    const auto label = [&f] {
+        auto* strip = f.element("timeline-strip");
+        return strip ? strip->GetAttribute<Rml::String>("aria-label", "") : std::string();
+    };
+    f.click_item(f.diamond(48));
+    check_that(caption() == name + " · Transform · Location X · 1 of 3", "the caption: " + caption());
+    check_that(label() == "Key: " + name + " · Transform · Location X · 1 of 3", "the strip's name: " + label());
+    // The caption follows the selection: the y key alone, then the diamond at frame 0, which holds one key.
+    std::string y_key;
+    for (const auto& key : keys)
+        if (std::get<std::string>(*f.document.get(f.document.parent(key), component_property)) == "translation.y")
+            y_key = key;
+    f.timeline.selection().replace({y_key});
+    f.settle();
+    check_that(caption() == name + " · Transform · Location Y · 2 of 3", "the caption of y: " + caption());
+    f.click_item(f.diamond(0));
+    check_that(caption() == name + " · Transform · Location X", "the caption of a lone key: " + caption());
+    // A refused time leaves the field showing the key's time, focused or not.
+    auto* time = form_control(f, "timeline-key-time");
+    time->Focus();
+    time->SetValue("500");
+    f.h->context().ProcessKeyDown(Rml::Input::KI_RETURN, 0);
+    f.settle();
+    const auto refused = f.timeline.take_refusal();
+    check(refused && refused->reason == "The time must lie inside the key's clip." && time->GetValue() == "0" &&
+        f.undo_steps() == 2, "a time outside the clip was not refused, or the field kept it");
+}
+
 std::vector<std::string> menu_ids(const ActionRegistry& actions, const ActionContext& context) {
     std::vector<std::string> ids;
     for (const auto& target : actions.capture_actions(timeline_context_surface, context)) ids.emplace_back(target.id());
@@ -4792,6 +4883,7 @@ std::vector<TestCase> view_cases() {
         {"a_marquee_over_many_keys_is_linear", a_marquee_over_many_keys_is_linear},
         {"edges_set_the_resize_cursor", edges_set_the_resize_cursor},
         {"the_key_strip_shows_and_commits", the_key_strip_shows_and_commits},
+        {"the_strip_names_its_key", the_strip_names_its_key},
         {"a_right_click_raises_the_context_menu", a_right_click_raises_the_context_menu},
     };
 }
@@ -4858,6 +4950,8 @@ int main(int argc, char** argv) {
         {"set_key_time_keeps_the_keys_of_a_channel_apart", set_key_time_keeps_the_keys_of_a_channel_apart},
         {"key_fields_show_and_commit", key_fields_show_and_commit},
         {"key_fields_read_sequence_time", key_fields_read_sequence_time},
+        {"a_strip_time_stays_inside_the_clip", a_strip_time_stays_inside_the_clip},
+        {"key_captions_name_the_component", key_captions_name_the_component},
         {"a_context_item_of_another_type_selects_nothing", a_context_item_of_another_type_selects_nothing},
         {"delete_carries_selected_descendants", delete_carries_selected_descendants},
         {"the_selection_prunes_and_clears_on_replace", the_selection_prunes_and_clears_on_replace},
