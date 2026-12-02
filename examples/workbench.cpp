@@ -3587,10 +3587,36 @@ void verify_editor_context(GLFWwindow* window, const std::vector<unsigned char>&
 
 // The controller's tab menu holds the Quick Pick only while its own session is open, and focus follows a split into
 // the group it creates.
+void closing_editor_does_not_close_replacement(Workbench& workbench) {
+    ViewLayout layout{{}};
+    ActionRegistry actions;
+    ContextKeyService context;
+    WorkbenchController controller(layout, actions, context);
+    int replacement_closed = 0;
+    ViewPaneDescriptor original;
+    original.id = "replacement";
+    original.default_area = ViewArea::Editor;
+    original.on_visibility_changed = [&](bool shown) {
+        if (shown) return;
+        controller.unregister_view("replacement");
+        ViewPaneDescriptor replacement;
+        replacement.id = "replacement";
+        replacement.default_area = ViewArea::Editor;
+        replacement.on_close = [&] { ++replacement_closed; controller.unregister_view("replacement"); };
+        controller.register_view(std::move(replacement));
+    };
+    controller.register_view(std::move(original));
+    controller.place_editors(workbench, {0, 0, 900, 600});
+    check(controller.close_editor("replacement"), "Closing the original editor failed");
+    check(replacement_closed == 0 && controller.editors().location("replacement"),
+        "Closing an editor closed the newly registered replacement");
+}
+
 void verify_editor_views(GLFWwindow* window, const std::vector<unsigned char>& font) {
     auto options = check_options(font);
     options.controls.clear();
     Workbench workbench(window, std::move(options));
+    closing_editor_does_not_close_replacement(workbench);
     const Frame frame{900, 600};
     auto layout = sample_views();
     ActionRegistry actions;
@@ -4539,6 +4565,7 @@ int main(int argc, char** argv) {
         run(window.get(), font, verify, std::move(theme));
         if (verify) {
             verify_editor_context(window.get(), font);
+            pane_callbacks_can_unregister_their_view(window.get(), font);
             verify_editor_views(window.get(), font);
             verify_canvas(window.get(), font);
             verify_scrubber(window.get(), font);
