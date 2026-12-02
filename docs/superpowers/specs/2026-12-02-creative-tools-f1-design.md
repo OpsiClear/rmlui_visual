@@ -289,7 +289,8 @@ EvaluationProvider animation_provider(std::shared_ptr<AnimationIndex> index);
   so time is monotonic, solved for the curve parameter by Newton's method (at most 8 steps, then
   bisection). Times become doubles relative to the segment start; `time_limit` keeps them exact.
   Values are summed relative to v0, so flat handles (zero values) give a segment that is monotone
-  between its keys and holds two equal values exactly.
+  between its keys and holds two equal values exactly; such a flat segment is clamped into its two
+  values, so rounding near a key never carries it past them.
 - **Extrapolation.** **Call:** constant: the first key's value before it and the last key's after
   it, Blender's default. Cost if wrong: a per-channel mode later.
 - A clip is active for `start <= t < start + duration`, with content time `t - start + offset`.

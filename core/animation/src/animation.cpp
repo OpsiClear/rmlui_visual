@@ -444,9 +444,14 @@ std::optional<double> evaluate_keys(const std::vector<Key>& sorted, Time time) {
     // A time on the key gives its value exactly. Out of order, the next key may not lie after the time; the key holds.
     if (key.interpolation == Interpolation::Constant || !(key.time < time && time < next.time)) return key.value;
     const auto span = flicks_between(key.time, next.time), elapsed = flicks_between(key.time, time);
-    if (key.interpolation == Interpolation::Bezier)
-        return bezier(0, key.value, double(key.right_time.flicks), key.right_value, span, next.value,
+    if (key.interpolation == Interpolation::Bezier) {
+        const double value = bezier(0, key.value, double(key.right_time.flicks), key.right_value, span, next.value,
                 double(next.left_time.flicks), next.left_value, elapsed);
+        // Flat handles keep the curve between its two values; rounding near a key must not carry it past them.
+        if (key.right_value == 0 && next.left_value == 0 && std::isfinite(value))
+            return std::clamp(value, std::min(key.value, next.value), std::max(key.value, next.value));
+        return value;
+    }
     return linear(key.value, next.value, elapsed / span);
 }
 

@@ -3522,6 +3522,63 @@ int main() {
             const auto constant = insert_key(keyed, setup.channel, f(80), 4, Interpolation::Constant);
             check(constant.change.edits().size() == 1, "an explicit constant key changed more than itself");
         }},
+        {"flat_segments_stay_between_their_values", [] {
+            // Two keys with flat third handles, as new keys get them: exact at the keys and, over a dense sweep,
+            // never outside the two values, for values of magnitude 1e15 and for times an inexact rate gives.
+            const auto segment = [](Time t0, double v0, Time t1, double v1) {
+                const auto third = Time{(t1 - t0).flicks / 3};
+                return std::vector<Key>{{t0, v0, Interpolation::Bezier, Time{-third.flicks}, third, 0, 0},
+                        {t1, v1, Interpolation::Bezier, Time{-third.flicks}, third, 0, 0}};
+            };
+            const FrameRate inexact{11, 1};
+            check(!exact(inexact), "the fixture's rate is exact");
+            const std::pair<Time, Time> spans[] = {{Time{0}, frame(48)},
+                    {*time_at(1.5, inexact), *time_at(38.25, inexact)}, {Time{-12345}, Time{987654321}}};
+            const std::pair<double, double> values[] = {{1e15, 1e15}, {1e15, 1e15 + 2}, {1e15 + 0.5, 1e15 - 0.25},
+                    {-1e15, 1e15}, {0.1, 0.3}, {0.3, 0.1}, {-7, -7}, {-1e15, 0.1}, {0.1, -1e15}};
+            int outside = 0;
+            for (const auto& [t0, t1] : spans)
+                for (const auto& [v0, v1] : values) {
+                    const auto keys = segment(t0, v0, t1, v1);
+                    check(*evaluate_keys(keys, t0) == v0 && *evaluate_keys(keys, t1) == v1,
+                            "a flat segment is not exact at its keys");
+                    const double low = std::min(v0, v1), high = std::max(v0, v1);
+                    constexpr std::int64_t steps = 20011;
+                    for (std::int64_t step = 1; step < steps; ++step) {
+                        const Time at{t0.flicks + (t1 - t0).flicks / steps * step};
+                        const double value = *evaluate_keys(keys, at);
+                        outside += !(low <= value && value <= high);
+                    }
+                    // The flicks next to each key, where the curve is within rounding of the key's value.
+                    for (std::int64_t k = 1; k <= 1000; ++k)
+                        for (const Time at : {t0 + Time{k}, t1 - Time{k}}) {
+                            const double value = *evaluate_keys(keys, at);
+                            outside += !(low <= value && value <= high);
+                        }
+                }
+            check(outside == 0, "a flat segment left the range of its two values");
+        }},
+        {"flat_segments_keep_adjacent_flicks_in_order", [] {
+            // A rising flat segment: a time one flick later never gives a smaller value, at 200,000 sampled pairs per
+            // span from a frame to time_limit. The solver stops within a millionth of a millionth of the span, which
+            // for the longest spans is more than a flick, so this is measured, not proven; no pair has reversed.
+            std::mt19937 random(1);
+            const std::int64_t spans[] = {frame(1).flicks, flicks_per_second, 60 * flicks_per_second,
+                    3600 * flicks_per_second, time_limit};
+            for (const auto span : spans) {
+                const auto third = Time{span / 3};
+                const std::vector<Key> keys{{Time{0}, -3, Interpolation::Bezier, Time{-third.flicks}, third, 0, 0},
+                        {Time{span}, 1e6, Interpolation::Bezier, Time{-third.flicks}, third, 0, 0}};
+                int reversed = 0;
+                for (int i = 0; i < 200000; ++i) {
+                    const Time at{std::int64_t(random() % std::uint64_t(span - 1))};
+                    reversed += *evaluate_keys(keys, at + Time{1}) < *evaluate_keys(keys, at);
+                }
+                const auto message = "a rising flat segment of " + std::to_string(span) +
+                        " flicks reversed two values a flick apart " + std::to_string(reversed) + " times";
+                check(reversed == 0, message.c_str());
+            }
+        }},
         {"flat_third_bezier_keys_are_exact_and_monotonic", [] {
             // Keys made by key_property() at uneven spacing, rising, falling and level: every key time gives its value
             // exactly, and between two keys the value moves monotonically from one to the other, never beyond them, so

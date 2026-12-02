@@ -87,7 +87,8 @@ struct Key {
 //   value steps to the last of them at that time.
 // - A time on a key gives that key's value exactly, and linear values are monotone between two keys. So are the
 //   values of a Bezier segment whose handle values are 0, the flat handles new keys get, and one between two equal
-//   values holds that value exactly.
+//   values holds that value exactly: such a segment is clamped into its two values, so rounding never carries it past
+//   them.
 // - A non-finite value makes the segments beside its key non-finite. A non-finite right handle value affects only the
 //   segment after its key and a left handle value only the one before it, and only where that segment is a bezier.
 // - Keys out of order still give a defined value: a key's, or one from the segment between two neighbours that hold
