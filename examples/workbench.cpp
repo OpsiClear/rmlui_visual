@@ -3204,6 +3204,40 @@ void verify_header_membership(GLFWwindow* window, const std::vector<unsigned cha
     check_no_messages();
 }
 
+void verify_menu_identity(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    Workbench workbench(window, check_options(font));
+    workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
+    TitleBarContent content;
+    content.menus = {{"file", "File", "menubar.file"}, {"edit", "Edit", "menubar.edit"},
+        {"view", "View", "menubar.view"}};
+    workbench.place_title_bar(content);
+    const auto open_file = [&] {
+        const auto box = workbench.bounds(menu_bar_title("file"));
+        check(workbench.open_menu_bar_menu({"file", "menubar.file", box, true}, {"Menu", "Empty"}),
+            "The File menu did not open");
+        workbench.place_view_menu({{"new", "New"}}, box, {0, 0, 900, 600});
+    };
+    open_file();
+    std::rotate(content.menus.begin(), content.menus.end() - 1, content.menus.end());
+    workbench.place_title_bar(content);
+    auto* doc = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
+    check(doc->GetElementById(menu_bar_title("file"))->IsClassSet("open") &&
+        !doc->GetElementById(menu_bar_title("view"))->IsClassSet("open"),
+        "Reordering menus lost the open File title");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Right}});
+    const auto next = workbench.take_menu_bar_request();
+    check(next && next->menu == "edit", "Right after menu reordering did not request Edit");
+    open_file();
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    workbench.take_quick_pick_result();
+    check(workbench.focused_control() == menu_bar_title("file"), "Escape after menu reordering focused another title");
+    open_file();
+    content.menus.erase(content.menus.begin() + 1);
+    workbench.place_title_bar(content);
+    check(!workbench.quick_pick_open(), "Removing the open menu left its popup open");
+    check_no_messages();
+}
+
 void verify_sash_pointer(GLFWwindow* window, const std::vector<unsigned char>& font) {
     Workbench workbench(window, check_options(font));
     workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
@@ -4651,6 +4685,7 @@ int main(int argc, char** argv) {
             verify_sash_pointer(window.get(), font);
             verify_host_owned_tabs(window.get(), font);
             verify_header_membership(window.get(), font);
+            verify_menu_identity(window.get(), font);
             verify_popup_shadows(window.get(), font);
             verify_lists_and_breadcrumbs(window.get(), font);
             verify_icons(window.get(), font);

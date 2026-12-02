@@ -1139,6 +1139,7 @@ struct Workbench::Impl final : Rml::EventListener {
     struct MenuSession {
         std::size_t menu = 0;
         std::uint64_t session = 0;
+        std::string id, surface;
         bool escape = false;
         std::optional<std::pair<float, float>> pointer;
     };
@@ -2418,6 +2419,16 @@ float Workbench::place_title_bar(const TitleBarContent& content,
         bar.menus = content.menus;
         bar.application_label = std::move(application_label);
         bar.rebuild_menus();
+        if (auto* session = p.active_menu()) {
+            const auto found = std::find_if(bar.menus.begin(), bar.menus.end(), [&](const auto& menu) {
+                return menu.id == session->id && menu.surface == session->surface;
+            });
+            if (!session->id.empty() && found == bar.menus.end()) close_quick_pick();
+            else {
+                session->menu = static_cast<std::size_t>(found - bar.menus.begin());
+                bar.set_open(session->menu);
+            }
+        }
         // Styled now, the new titles stack in document order under a pointer that rests on them.
         p.document->UpdateDocument();
     }
@@ -2522,7 +2533,7 @@ bool Workbench::open_menu_bar_menu(const MenuBarRequest& request, QuickPickPromp
     p.menu_handoff.reset();
     prompt.presentation = QuickPickPresentation::Menu;
     p.open_picker(prompt, request.keyboard);
-    p.menu_session = Impl::MenuSession{*index, p.picker_session};
+    p.menu_session = Impl::MenuSession{*index, p.picker_session, request.menu, request.surface};
     p.title_bar.set_open(index);
     return true;
 }
