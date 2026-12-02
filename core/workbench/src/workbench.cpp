@@ -513,6 +513,7 @@ struct HeaderMount {
         command_center = mount == command_center_mount;
         element->SetClass("command-center", command_center);
         element->SetClass("compact", compact);
+        element->SetClass("panel", panel);
         root = document.AppendChild(std::move(element));
         rebuild(mount, frame.blocked);
         position(frame.framebuffer_scale);

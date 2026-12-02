@@ -3305,6 +3305,19 @@ void verify_empty_rail(GLFWwindow* window, const std::vector<unsigned char>& fon
     check(rail()->IsVisible(true) && workbench.rail_width() == side_width, "Returning to Side lost the natural rail width");
     workbench.place_rail(0, 35, 565);
     check(rail()->IsVisible(true) && workbench.rail_width() == side_width, "The side rail did not return after placement");
+    const std::vector<ViewHeaderItem> items{{ViewHeaderAction::Title, "pane", "Panel", 0}};
+    const auto place_panel = [&] {
+        workbench.place_view_header(items, 100, 100, 400, 50, "reload-panel", false, ViewArea::Panel);
+    };
+    place_panel();
+    const auto panel = [] {
+        return Rml::GetContext("rmlui-visual-workbench")->GetDocument(0)->GetElementById("rmlui-view-header-reload-panel");
+    };
+    const auto background = panel()->GetComputedValues().background_color();
+    check(workbench.reload(), "The panel header reload failed");
+    place_panel();
+    check(panel()->IsClassSet("panel") && panel()->GetComputedValues().background_color() == background,
+        "Reload lost the panel header's surface styling");
     check_no_messages();
 }
 
