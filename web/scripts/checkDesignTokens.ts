@@ -3,7 +3,9 @@ import {
   DESIGN_SHADOW_TOKENS,
 } from "../src/theme/generated/designTokens.generated.ts";
 
-export const STRICT_WORKBENCH_SHEETS: readonly string[] = [];
+export const STRICT_WORKBENCH_SHEETS: readonly string[] = [
+  "src/icons/workbenchIcon.css",
+];
 
 function mask(source: string): string {
   return source.replace(/[^\n]/g, " ");

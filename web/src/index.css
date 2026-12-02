@@ -1,4 +1,5 @@
 @import "./theme/generated/designTokens.generated.css";
+@import "./icons/workbenchIcon.css";
 
 @font-face {
   font-family: "Inter";
