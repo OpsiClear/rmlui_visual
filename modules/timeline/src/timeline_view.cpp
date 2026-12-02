@@ -744,6 +744,11 @@ void TimelineView::key(const CanvasEvent& event) {
     if (event.key == CanvasKey::Menu || (event.key == CanvasKey::F10 && event.shift && !event.ctrl && !event.alt))
         return keyboard_menu();
     if (event.ctrl && moves_focus(event.key)) return move_item_focus(event.key);
+    // Shift with Left or Right jumps to the first or last frame, as in Blender; Home and End do too, as in Resolve.
+    if (event.shift && !event.alt && (event.key == CanvasKey::Left || event.key == CanvasKey::Right)) {
+        host_.run_action(event.key == CanvasKey::Left ? first_frame_action : last_frame_action);
+        return;
+    }
     if (const auto* action = transport_key_action(event.key)) {
         host_.run_action(action);
         return;

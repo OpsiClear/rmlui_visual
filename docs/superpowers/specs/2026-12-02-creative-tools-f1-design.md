@@ -349,7 +349,7 @@ carried by it.
   | `timeline.play_pause` | Space | `timeline.focus` |
   | `timeline.stop` (pause, go to start), `timeline.loop` (checked) | — | |
   | `timeline.next_frame`, `timeline.previous_frame` | Right, Left | `timeline.focus` |
-  | `timeline.first_frame`, `timeline.last_frame` | Home, End | `timeline.focus` |
+  | `timeline.first_frame`, `timeline.last_frame` | Home, End; also Shift+Left, Shift+Right | `timeline.focus` |
   | `timeline.next_key`, `timeline.previous_key` | Up, Down | `timeline.focus` |
   | `timeline.key_transform`, `timeline.key_color` | I, — | `scene.selectionCount > 0` |
 

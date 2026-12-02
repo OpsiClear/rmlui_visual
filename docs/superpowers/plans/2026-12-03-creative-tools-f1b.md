@@ -120,7 +120,8 @@ decision marked "(open to the owner)" is a product call the owner may reverse; i
     as it is. The studio maps a plain I (Blender's Insert Keyframe; K is Stop in Resolve's J-K-L shuttle) to
     `timeline.key_transform` unless a form field or the workbench holds keyboard input.
 14. **Keys while the timeline has focus.** The canvas reports keys only while it has focus, so the module maps them
-    itself: Space, Left, Right, Home, End, Up and Down run the spec's transport actions; Ctrl with an arrow, Home or
+    itself: Space, Left, Right, Home, End, Up and Down run the spec's transport actions, and Shift+Left and Shift+Right
+    run First Frame and Last Frame too (Blender; Home and End stay, as in Resolve); Ctrl with an arrow, Home or
     End moves item focus with `Canvas::neighbor()`; Enter's `Activate` selects the focused item (Shift adds, Ctrl
     toggles); Delete runs `timeline.delete`; Escape cancels a drag, else clears the timeline selection. The transport
     actions therefore carry their shortcut labels but no `when` clause, so the palette always lists them;

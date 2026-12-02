@@ -3366,6 +3366,14 @@ void keys_drive_the_transport_while_focused() {
     check(f.timeline.transport().playhead() == f.frame(239), "End");
     f.key_press(Rml::Input::KI_HOME);
     check(f.timeline.transport().playhead() == f.frame(0), "Home");
+    // Shift with Right or Left jumps to the last or first frame, as in Blender; Home and End stay, as in Resolve.
+    f.key_press(Rml::Input::KI_RIGHT);
+    f.key_press(Rml::Input::KI_RIGHT, Rml::Input::KM_SHIFT);
+    check(f.timeline.transport().playhead() == f.frame(239), "Shift+Right did not go to the last frame");
+    f.key_press(Rml::Input::KI_LEFT);
+    f.key_press(Rml::Input::KI_LEFT, Rml::Input::KM_SHIFT);
+    check(f.timeline.transport().playhead() == f.frame(0) && f.rows().focused_item().empty(),
+        "Shift+Left did not go to the first frame, or moved item focus");
     f.key_press(Rml::Input::KI_UP);
     check(f.timeline.transport().playhead() == f.frame(48), "Up did not go to the next key");
     f.key_press(Rml::Input::KI_DOWN);

@@ -273,7 +273,8 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 //   was cancelled because the timeline changed." Escape also ends a press that has not moved. A drag does not pause
 //   playback. The pointer within timeline_clip_edge of a clip's edge shows the horizontal resize cursor.
 // - while the rows canvas has keyboard focus, which publishes timeline.focus: Space, Left, Right, Home, End, Up and
-//   Down run Play/Pause, Previous Frame, Next Frame, First Frame, Last Frame, Next Key and Previous Key; Ctrl with an
+//   Down run Play/Pause, Previous Frame, Next Frame, First Frame, Last Frame, Next Key and Previous Key, and
+//   Shift+Left and Shift+Right run First Frame and Last Frame too, as in Blender; Ctrl with an
 //   arrow, Home or End moves item focus (without a focused item, Ctrl+End takes the last item and the others the
 //   first), pans the rows just enough to show the item and outlines it in focusBorder; Enter selects the focused item
 //   as a click does; Delete runs timeline.delete; Escape ends a drag or a box, else clears the timeline selection. The
