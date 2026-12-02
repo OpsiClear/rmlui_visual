@@ -1120,7 +1120,9 @@ by binary search. Before the first key the value is the first key's, and from
 the last key on it is the last key's. Between two keys the earlier key's
 interpolation applies, and keys at one time step to the last of them. A handle
 time beyond its segment is clamped into it, so time stays monotonic along the
-curve. Keys beyond `time_limit` are left out, and a time beyond it, or a list
+curve. A Bezier segment whose handle values are 0, the flat handles new keys
+get, stays between its two values and moves monotonically from one to the
+other. Keys beyond `time_limit` are left out, and a time beyond it, or a list
 with no key inside it, gives nothing.
 
 Animation lives in the document as objects of five types, each a child of the
@@ -1194,9 +1196,9 @@ an operator to return. A `KeyRequest` names the `object` and `property`, the
 the first root sequence, or a new one) and the `interpolation` of new keys. It
 returns an `AnimationEdit` with the `change`, or with an empty change and the
 full-sentence `refusal`:
-- It creates what is missing in one change: a sequence of 24 fps and 240
-  frames from 0, an animation track, a clip covering the sequence and the
-  time, and a channel per component. New objects are named `<type>-<N>`, with
+- It creates what is missing in one change: a sequence of 24 fps over frames
+  1 to 250 (Blender's defaults), an animation track, a clip covering the
+  sequence and the time, and a channel per component. New objects are named `<type>-<N>`, with
   N counted up from the document's size + 1 to the first free ID, and a new
   sequence, track or clip is also named "Sequence N", "Track N" or "Clip N".
 - Each component's key goes, among the sequence's unmuted animation tracks,
@@ -1215,8 +1217,12 @@ full-sentence `refusal`:
   it gained, which can override earlier tracks there. Clips that overlap in a
   hand-edited document never block a key.
 - A key at the same content time gets the new value and keeps its
-  interpolation and handles. A new key has the request's interpolation and no
-  handles.
+  interpolation and handles. A new key has the request's interpolation,
+  Bezier unless the request names another, as Blender keys. A new Bezier key
+  gets flat handles a third of each neighbouring segment long (a missing
+  neighbour mirrored, a lone key none), and a neighbour's facing handle that
+  is zero gets the same third, so a new key eases in and out of its
+  neighbours. A handle already set is kept.
 - It keys every listed component without comparing it with the value shown,
   so compare against the evaluated value and list what changed. It never
   writes stored values: setting the stored value of a component without a
