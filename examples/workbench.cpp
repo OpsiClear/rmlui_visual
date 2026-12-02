@@ -103,6 +103,13 @@ ViewLayout sample_views() {
 }
 
 void verify_models() {
+    {
+        SplitView split(Orientation::Horizontal, {{"A", 40.f, 400.f, 1.f}, {"B", 40.f, 400.f, 3.f}});
+        check(!split.reset_sash(std::string::npos), "split_rejects_missing_sash_index: reset accepted a missing sash");
+        check(!split.resize_sash(std::string::npos, 10, 400, 1), "split_rejects_missing_sash_index: resize accepted a missing sash");
+        check(split.pane("A")->weight == 1 && split.pane("B")->weight == 3,
+            "split_rejects_missing_sash_index: refusal changed weights");
+    }
     auto views = sample_views();
     views.reveal("find");
     views.reveal("inspect");

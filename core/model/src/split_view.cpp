@@ -139,7 +139,7 @@ SplitLayout SplitView::layout(Rect bounds, float scale, std::string_view sash_pr
 bool SplitView::resize_sash(std::size_t visible_pair_index, float delta, float available, float scale) {
     if (!std::isfinite(delta) || !std::isfinite(available) || available <= 0.f || scale <= 0.f) return false;
     const auto visible = visible_indices(panes_);
-    if (visible_pair_index + 1 >= visible.size()) return false;
+    if (visible.size() < 2 || visible_pair_index >= visible.size() - 1) return false;
     const float gap = std::min(sash_size_ * scale, available / (2.f * static_cast<float>(visible.size())));
     const float usable = std::max(1.f, available - gap * static_cast<float>(visible.size() - 1));
     const auto sizes = distribute_sizes(panes_, visible, usable, scale);
@@ -162,7 +162,7 @@ bool SplitView::resize_sash(std::size_t visible_pair_index, float delta, float a
 
 bool SplitView::reset_sash(std::size_t visible_pair_index) {
     const auto visible = visible_indices(panes_);
-    if (visible_pair_index + 1 >= visible.size()) return false;
+    if (visible.size() < 2 || visible_pair_index >= visible.size() - 1) return false;
     auto& first = panes_[visible[visible_pair_index]];
     auto& second = panes_[visible[visible_pair_index + 1]];
     const float half = std::max(0.02f, first.weight + second.weight) * 0.5f;
