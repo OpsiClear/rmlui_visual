@@ -3290,6 +3290,22 @@ void verify_sash_pointer(GLFWwindow* window, const std::vector<unsigned char>& f
     workbench.input({302, -1, 0, false, true});
     check(!workbench.sash_active() && workbench.take_sash_deltas().empty(),
         "An outside release kept capture or resized the sash");
+    workbench.place_sashes("edge", {});
+    OverlayWidgetSpec notice;
+    notice.id = "above-sash";
+    notice.title = "Notice";
+    notice.message = "Close this notification";
+    workbench.place_overlay(notice, {0, 0, 900, 600});
+    const auto close = workbench.bounds(overlay_control_id(notice.id));
+    check(close.width > 0 && close.height > 0, "The notification close button is missing");
+    workbench.place_sashes("under-overlay", {{"under-overlay", Orientation::Vertical, close, close}});
+    const float x = close.x + close.width / 2, y = close.y + close.height / 2;
+    workbench.input({x, y, 0, true});
+    const bool captured = workbench.sash_active();
+    workbench.input({x, y, 0, false, true});
+    const auto event = workbench.take_overlay_event();
+    check(!captured && workbench.take_sash_deltas().empty() && event && event->dismissed && !workbench.take_overlay_event(),
+        "A sash captured the notification close button above it");
     check_no_messages();
 }
 
