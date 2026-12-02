@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <stdexcept>
@@ -35,7 +36,7 @@ class CanvasHarness {
     std::unique_ptr<rmlui_visual::Workbench> workbench_;
     Rml::Context* context_ = nullptr;
     Rml::ElementDocument* document_ = nullptr;
-    std::string theme_sheet_;
+    std::string theme_sheet_, extra_sheet_;
     rmlui_visual::Frame frame_;
 #ifdef RMLUI_VISUAL_CANVAS_DAWN
     rmlui_visual::GpuDevice* gpu_ = nullptr;
@@ -49,10 +50,10 @@ class CanvasHarness {
     }
 
     // Swaps the content sheet when the workbench's theme sheet changed, as the studio's follow_theme does.
-    void follow_theme() {
+    void follow_theme(bool force = false) {
         const auto& sheet = workbench_->theme_stylesheet();
-        if (sheet == theme_sheet_) return;
-        auto styles = Rml::Factory::InstanceStyleSheetString(sheet);
+        if (sheet == theme_sheet_ && !force) return;
+        auto styles = Rml::Factory::InstanceStyleSheetString(sheet + extra_sheet_);
         if (!styles) throw std::runtime_error("The content style sheet did not load");
         document_->SetStyleSheetContainer(std::move(styles));
         theme_sheet_ = sheet;
@@ -144,12 +145,23 @@ public:
     rmlui_visual::Workbench& workbench() { return *workbench_; }
     Rml::Context& context() { return *context_; }
     Rml::Element& body() { return *document_; }
+    // The frame the workbench draws, which a controller presents.
+    const rmlui_visual::Frame& workbench_frame() const { return frame_; }
+
+    // Appends a sheet to the content document's theme sheet, now and after every theme change, as a host appends a
+    // module's sheet to its own.
+    void add_content_sheet(std::string_view sheet) {
+        extra_sheet_ += sheet;
+        follow_theme(true);
+    }
 
     // Updates and renders the workbench and the content context, without presenting. A Dawn harness draws into a new
-    // offscreen frame, which stays readable until the next frame.
-    void frame() {
+    // offscreen frame, which stays readable until the next frame. Before the content's update, present runs: a test
+    // presents its controller and ticks its modules there, as a host does in its frame.
+    void frame(const std::function<void()>& present = {}) {
         workbench_->update(frame_, {});
         follow_theme();
+        if (present) present();
         context_->Update();
 #ifdef RMLUI_VISUAL_CANVAS_DAWN
         if (gpu_) {
