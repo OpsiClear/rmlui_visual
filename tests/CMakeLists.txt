@@ -66,6 +66,7 @@ if(RMLUI_VISUAL_BUILD_MODULES)
   add_executable(timeline_test timeline_test.cpp)
   target_link_libraries(timeline_test PRIVATE rmlui_visual::timeline rmlui_visual::inspector rmlui_visual::project)
   add_test(NAME timeline COMMAND timeline_test)
+  set_tests_properties(timeline PROPERTIES TIMEOUT 120)
 endif()
 
 add_executable(theme_loader_test theme_loader_test.cpp)

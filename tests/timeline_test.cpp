@@ -2047,11 +2047,15 @@ void transport_polls_and_ticks_cost_no_keys() {
             f.document.apply(change);
             check(f.actions.invoke(play_pause_action), "play");
         }
+        // Twenty thousand ticks reach the timing floor; two hundred polls of each key step stay few, so a poll that
+        // read the keys would cost two hundred reads of them and fail the ratio within seconds instead of hanging.
         void run() {
             for (int i = 0; i < 20000; ++i) {
                 f.now += 1.0 / 240;
-                check(f.actions.status(next_key_action).enabled && f.actions.status(previous_key_action).enabled &&
-                    f.timeline.tick(f.context), "a poll or a tick");
+                check(f.timeline.tick(f.context), "a tick");
+                if (i % 100 == 0)
+                    check(f.actions.status(next_key_action).enabled && f.actions.status(previous_key_action).enabled,
+                        "a poll");
             }
         }
     };
@@ -2059,7 +2063,8 @@ void transport_polls_and_ticks_cost_no_keys() {
     Sized small(keys), large(8 * keys);
     const auto run_small = timed([] {}, [&] { small.run(); }), run_large = timed([] {}, [&] { large.run(); });
     check(fastest(run_small).count() >= 0.002, "the small run is too short to time");
-    check(constant_cost(run_small, run_large), "polls or ticks grow with the keys");
+    const auto ratio = cost_ratio(run_small, run_large, constant_runs);
+    check_that(ratio < constant_bound, "polls or ticks grow with the keys: " + std::to_string(ratio));
 }
 
 }
