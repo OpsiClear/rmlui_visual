@@ -26,6 +26,27 @@ std::string resolved(const ResolvedColors& colors, const char* id) {
 int main(int argc, char** argv) {
     if (argc > 1) color_ids_path = argv[1];
     return run_cases("color_theme_test", {
+        {"registry_rejects_malformed_transforms", [] {
+            ColorValue missing;
+            missing.kind = ColorValue::Kind::Darken;
+            auto wrong_arity = darken(literal(hex("#ffffff")), .5);
+            wrong_arity.kind = ColorValue::Kind::Mix;
+            for (const auto& invalid : {missing, wrong_arity, one_of({missing})}) {
+                for (int slot = 0; slot < 4; ++slot) {
+                    ColorRegistry registry;
+                    ColorDefaults defaults;
+                    if (slot == 0) defaults.dark = invalid;
+                    else if (slot == 1) defaults.light = invalid;
+                    else if (slot == 2) defaults.high_contrast_dark = invalid;
+                    else defaults.high_contrast_light = invalid;
+                    bool rejected = false;
+                    try { registry.add("invalid", defaults); }
+                    catch (const std::invalid_argument&) { rejected = true; }
+                    check(rejected && registry.ids().empty() && !registry.find("invalid"),
+                        "a malformed transform was registered");
+                }
+            }
+        }},
         {"transforms_cannot_resolve_a_reference_cycle", [] {
             ColorRegistry registry;
             const auto white = literal(hex("#ffffff"));

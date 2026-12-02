@@ -166,6 +166,28 @@ ColorValue unary(ColorValue::Kind kind, ColorValue value, double factor) {
 
 const ColorValue& operand(const ColorValue& value, size_t index) { return value.node->values[index]; }
 
+bool valid_color_value(const ColorValue& value) {
+    using Kind = ColorValue::Kind;
+    std::size_t count = 0;
+    switch (value.kind) {
+    case Kind::None:
+    case Kind::Literal:
+    case Kind::Reference: return true;
+    case Kind::Darken:
+    case Kind::Lighten:
+    case Kind::Transparent:
+    case Kind::Opacity: count = 1; break;
+    case Kind::Opaque:
+    case Kind::LessProminent:
+    case Kind::IfDefinedThenElse:
+    case Kind::Mix: count = 2; break;
+    case Kind::OneOf: break;
+    default: return false;
+    }
+    if (!value.node || (value.kind != Kind::OneOf && value.node->values.size() != count)) return false;
+    return std::all_of(value.node->values.begin(), value.node->values.end(), valid_color_value);
+}
+
 int to_byte(double value) { return static_cast<int>(std::round(value)); }
 
 class Resolver {
@@ -378,6 +400,9 @@ ColorValue mix(ColorValue color, ColorValue with, double ratio) {
 void ColorRegistry::add(std::string id, ColorDefaults defaults) {
     if (id.empty()) throw std::invalid_argument("Empty color ID");
     if (defaults_.count(id)) throw std::invalid_argument("Duplicate color ID: " + id);
+    if (!valid_color_value(defaults.dark) || !valid_color_value(defaults.light) ||
+        !valid_color_value(defaults.high_contrast_dark) || !valid_color_value(defaults.high_contrast_light))
+        throw std::invalid_argument("Invalid color default: " + id);
     order_.push_back(id);
     defaults_.emplace(std::move(id), std::move(defaults));
 }
