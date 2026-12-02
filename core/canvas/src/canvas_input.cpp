@@ -39,6 +39,8 @@ CanvasKey canvas_key(int identifier) {
     case Rml::Input::KI_DOWN: return CanvasKey::Down;
     case Rml::Input::KI_HOME: return CanvasKey::Home;
     case Rml::Input::KI_END: return CanvasKey::End;
+    case Rml::Input::KI_APPS: return CanvasKey::Menu;
+    case Rml::Input::KI_F10: return CanvasKey::F10;
     default: return CanvasKey::Other;
     }
 }

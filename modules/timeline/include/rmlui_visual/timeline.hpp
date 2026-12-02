@@ -69,12 +69,14 @@ struct TimelineOptions {
     std::function<double()> clock;
 };
 
-// A right click on the rows canvas asks the host for the menu of timeline_context_surface. The host opens it at the
-// anchor as it opens a menu bar menu, with the actions ActionRegistry::capture_actions(surface, context) lists, and
-// invokes the one chosen with that context.
+// A right click on the rows canvas, or the Menu key or Shift+F10 while it has focus, asks the host for the menu of
+// timeline_context_surface. The host opens it at the anchor as it opens a menu bar menu, with the actions
+// ActionRegistry::capture_actions(surface, context) lists, and invokes the one chosen with that context.
 struct TimelineMenuRequest {
     std::string surface;
-    // The pointer, in the window's logical coordinates, as MenuBarRequest's anchor.
+    // The pointer as an empty rectangle, or the focused item's bounds for a key: the content context's pixels divided
+    // by the framebuffer scale, which are the window's logical coordinates, as MenuBarRequest's anchor, when the
+    // content context's origin is the window's (as the canvas assumes too).
     Rect anchor;
     // The view timeline_view, and the item under the pointer: a clip's ID, the first key of a diamond, or empty over
     // empty space.
@@ -202,13 +204,16 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 //   The menu actions of timeline_context_surface, beside timeline.delete (1, 0), take ActionContext from the menu:
 //   timeline.interpolation.constant, .linear, .bezier  "Constant Interpolation", "Linear Interpolation" and "Bezier
 //                            Interpolation" (timeline.context 0, 0 to 2): key.set_interpolation on the keys the
-//                            operator chooses for the context, with its poll as their status.
+//                            operator chooses for the context (the context item alone while it is not selected, else
+//                            the selected keys), with its poll as their status, checked while all those keys have
+//                            that interpolation.
 //   timeline.insert_key      "Insert Key Here" (timeline.context 2, 0): at the frame of the right click that raised
 //                            the menu, the components that the row under the pointer animates (a property row's, or
 //                            every property's of an object row) are keyed through animation.key_property in one undo
 //                            step, and the keys it creates are selected. Disabled with "Open the menu on an object or
 //                            property row." for another row or a context other than the last request's.
-//   They run in the next tick(), outside the host's dispatch, and a refused run waits in take_refusal().
+//   They run in the next tick(), outside the host's dispatch, and a refused run waits in take_refusal(). Unlike the key
+//   strip, which edits the one key it names, the menu's interpolation acts on the selection.
 // - with ModuleContext::keys, publishes timeline.playing, timeline.loop, timeline.focus and timeline.hasSequence, at
 //   once when they change and in tick().
 // The transport is view state: none of it enters the document or undo. The module keeps one playhead. Its range is the
@@ -270,14 +275,22 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 //   rows canvas is the timeline's one keyboard focus target: the ruler is no Tab stop and publishes no controls.
 // - a right click on the rows canvas selects the clip or the diamond's keys under the pointer alone, unless the
 //   timeline selection holds all of them, and raises a TimelineMenuRequest that take_menu_request() hands out; over
-//   empty space it selects nothing. A replace, a hide and detach drop a request not yet taken.
-// - the key strip below the rows: the fields of key_fields() for the timeline selection's key, the first selected
-//   key of the diamond that holds the primary when the primary is a key, else of the last key chosen; it shows nothing
-//   without one. A field commits its draft on Enter, on blur, before the strip shows another key and, for the
-//   interpolation, on a choice, through commit_key_field() for the key it showed, in the next tick; a refusal waits in
-//   take_refusal(). Only an edit commits. Escape reverts the field's draft. Values follow the document in place, and a focused field that holds an
-//   edit keeps the user's text and caret; the fields are built again only when the key or the set of fields changes.
-//   A replace drops the drafts. The fields are Tab stops; keys typed in them never reach the rows canvas.
+//   empty space it selects nothing. The Menu key and Shift+F10 do the same for the focused item, anchored at its
+//   bounds, or without one for empty space at the playhead, where Insert Key Here has no row. A replace, a hide,
+//   detach, and a change that removes the item or a channel of the row the menu was raised on drop a request not yet
+//   taken, and Insert Key Here with it.
+// - the key strip below the rows, whose row stays while the pane has a sequence so that selecting a key moves no row:
+//   a caption, then the fields of key_fields() for the timeline selection's key, the first selected key of the
+//   diamond that holds the primary when the primary is a key, else of the last key chosen. The caption is
+//   key_caption(), followed by "{index} of {count}" when the key's diamond stands for more keys, and names the strip
+//   for accessibility as "Key: {caption}"; without a key it reads "No key selected." and the strip has no fields. The
+//   strip edits the one key it names. A field commits its draft on Enter, on blur, before the strip shows another key,
+//   before a hide (in the next tick) and before detach, and, for the interpolation, on a choice, through
+//   commit_key_field() for the key it showed, in the next tick, unless that key is gone; a refusal waits in
+//   take_refusal() and the field shows the key's value again. Only an edit commits. Escape reverts the field's draft.
+//   Values follow the document in place, and a focused field that holds an edit keeps the user's text and caret; the
+//   fields are built again only when the key or the set of fields changes. A replace drops the drafts. The fields are
+//   Tab stops, a disabled one excepted; keys typed in them never reach the rows canvas.
 // - the ruler: a press or a drag seeks to the nearest frame, or to the time under the pointer with Alt or at a rate
 //   that is not exact, and a press gives the rows canvas keyboard focus; its wheel acts on the rows.
 // - the header column: a wheel pans the rows; a disclosure ("Collapse <label>" or "Expand <label>") collapses or

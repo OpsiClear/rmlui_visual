@@ -220,7 +220,8 @@ std::optional<std::pair<Time, ClipSpan>> key_place(const Document& document, std
 
 // The components that an object or property row animates: those of its track's channels that target the row's object,
 // and for a property row that animate its property, each once, in the order their first channel comes.
-std::vector<TimelineMenuTarget::Component> row_components(const Document& document, const TimelineRow& row) {
+std::vector<TimelineMenuTarget::Component> row_components(const Document& document, const TimelineRow& row,
+        std::vector<std::string>& channels) {
     std::vector<TimelineMenuTarget::Component> found;
     if (row.kind == TimelineRowKind::Track || !document.contains(row.track)) return found;
     for (const auto& clip : document.children(row.track)) {
@@ -232,6 +233,7 @@ std::vector<TimelineMenuTarget::Component> row_components(const Document& docume
             if (!target || target->id != row.object || !property || property->empty() ||
                     (row.kind == TimelineRowKind::Property && *property != row.property))
                 continue;
+            channels.push_back(channel);
             const auto* component = stored<std::string>(document, channel, component_property);
             TimelineMenuTarget::Component entry{row.object, *property, component ? *component : std::string()};
             const auto same = [&](const TimelineMenuTarget::Component& other) {
@@ -437,6 +439,8 @@ void TimelineView::measure() {
 
 void TimelineView::hide() {
     if (!alive()) return;
+    // A focused draft commits as a blur would, in the next tick; the rest of the queued input goes.
+    held_draft_ = focused_draft();
     panes_.set_visible(pane_id, false);
     placed_ = false;
     commands_.clear();
@@ -737,6 +741,8 @@ void TimelineView::show_marquee() {
 }
 
 void TimelineView::key(const CanvasEvent& event) {
+    if (event.key == CanvasKey::Menu || (event.key == CanvasKey::F10 && event.shift && !event.ctrl && !event.alt))
+        return keyboard_menu();
     if (event.ctrl && moves_focus(event.key)) return move_item_focus(event.key);
     if (const auto* action = transport_key_action(event.key)) {
         host_.run_action(action);
@@ -1196,7 +1202,9 @@ void TimelineView::rows_event(const CanvasEvent& event) {
         break;
     case CanvasEventType::Click:
         if (press_escaped_) break;
-        if (event.button == 1) raise_menu(event);
+        if (event.button == 1)
+            raise_menu(event.item, event.content, {static_cast<float>(event.view.x), static_cast<float>(event.view.y),
+                0, 0}, true);
         if (event.button != 0) break;
         if (layers_.scene().members.count(event.item)) choose_item(event.item, event.shift, event.ctrl);
         else if (!event.shift && !event.ctrl) host_.timeline_selection().clear();
@@ -1225,6 +1233,7 @@ void TimelineView::document_changed(const Document& document, const DocumentChan
         view_.origin = {0, 0};
         rows_stale_ = ruler_stale_ = true;
         drop_menu();
+        held_draft_.reset();
         // The strip's fields show the old document and their drafts go without a commit; a blur of the field that
         // goes is not heard.
         if (strip_ && strip_visible_) {
@@ -1235,7 +1244,7 @@ void TimelineView::document_changed(const Document& document, const DocumentChan
             strip_visible_ = false;
             if (pane_) measure();
         }
-        show_strip_caption({});
+        show_strip_caption({}, {});
         strip_choice_ = {};
         strip_key_.clear();
         strip_form_.clear();
@@ -1247,6 +1256,14 @@ void TimelineView::document_changed(const Document& document, const DocumentChan
         fit_pending_ = scene_dirty_ = picker_dirty_ = selection_dirty_ = true;
         return;
     }
+    if (menu_target_)
+        for (const auto& touched : change.changes) {
+            if (!touched.removed || document.contains(touched.id)) continue;
+            const auto& watched = menu_target_->watched;
+            if (std::find(watched.begin(), watched.end(), touched.id) == watched.end()) continue;
+            drop_menu();
+            break;
+        }
     if ((drag_.active || !scene_dirty_) && layers_.affected_by(document, change)) {
         // A change under a drag can move or remove what it drags, so the drag ends without a commit, and says so.
         if (drag_.active) {
@@ -1517,15 +1534,16 @@ void TimelineView::sync() {
     sync_focus();
 }
 
-void TimelineView::raise_menu(const CanvasEvent& event) {
+void TimelineView::raise_menu(const std::string& item, CanvasPoint content, const Rect& box, bool with_row) {
     const auto& document = context_.document;
     auto& selection = host_.timeline_selection();
     TimelineMenuRequest request;
     request.surface = timeline_context_surface;
     request.context.view = timeline_view;
-    // The item under the pointer is selected alone first, unless the selection holds all of it.
+    TimelineMenuTarget target;
+    // The item is selected alone first, unless the selection holds all of it.
     const auto& members = layers_.scene().members;
-    if (const auto found = members.find(event.item); found != members.end()) {
+    if (const auto found = members.find(item); found != members.end()) {
         std::vector<std::string> present;
         for (const auto& id : found->second)
             if (document.contains(id)) present.push_back(id);
@@ -1533,35 +1551,70 @@ void TimelineView::raise_menu(const CanvasEvent& event) {
         if (!present.empty()) {
             if (!std::all_of(present.begin(), present.end(), selected)) selection.replace(present);
             request.context.item = present.front();
+            target.watched = present;
         }
     }
+    // The content context's pixels over the framebuffer scale, which are the window's logical coordinates when the
+    // content context's origin is the window's.
     const float scale = context_.frame ? context_.frame->framebuffer_scale : 1.f;
     if (auto* element = rows_ ? rows_->element() : nullptr) {
         const auto offset = element->GetAbsoluteOffset(Rml::BoxArea::Content);
-        request.anchor.x = (offset.x + static_cast<float>(event.view.x) * ratio_) / scale;
-        request.anchor.y = (offset.y + static_cast<float>(event.view.y) * ratio_) / scale;
+        request.anchor = {(offset.x + box.x * ratio_) / scale, (offset.y + box.y * ratio_) / scale,
+            box.width * ratio_ / scale, box.height * ratio_ / scale};
     }
-    // Insert Key Here keys what the row under the pointer animates, at the whole frame nearest the pointer, or at the
-    // time under it when the rate has no whole frames.
-    TimelineMenuTarget target;
+    // Insert Key Here keys what the row under the point animates, at the whole frame nearest it, or at the time under
+    // it when the rate has no whole frames.
     target.context = request.context;
     const auto& rows = layers_.rows().rows;
     const auto row = std::find_if(rows.begin(), rows.end(), [&](const TimelineRow& candidate) {
-        return event.content.y >= candidate.top && event.content.y < candidate.top + candidate.height;
+        return content.y >= candidate.top && content.y < candidate.top + candidate.height;
     });
     const auto rate = view_rate(host_.playback());
     std::optional<Time> time;
-    if (exact(rate) && std::isfinite(event.content.x) && std::abs(event.content.x) < 9e15)
-        time = frame_time(static_cast<std::int64_t>(std::llround(event.content.x)), rate);
+    if (exact(rate) && std::isfinite(content.x) && std::abs(content.x) < 9e15)
+        time = frame_time(static_cast<std::int64_t>(std::llround(content.x)), rate);
     else
-        time = time_at(event.content.x, rate);
-    if (row != rows.end() && time) {
-        target.components = row_components(document, *row);
+        time = time_at(content.x, rate);
+    if (with_row && row != rows.end() && time) {
+        target.components = row_components(document, *row, target.watched);
         target.time = *time;
     }
     menu_target_ = std::move(target);
     menu_request_ = std::move(request);
     ++menu_requests_;
+}
+
+void TimelineView::keyboard_menu() {
+    auto& canvas = *rows_;
+    const std::string item(canvas.focused_item());
+    if (const auto bounds = item.empty() ? std::nullopt : canvas.item_bounds(item)) {
+        const CanvasPoint centre{bounds->x + bounds->width / 2, bounds->y + bounds->height / 2};
+        return raise_menu(item, canvas.view().to_content(centre), *bounds, true);
+    }
+    // Without a focused item the menu is for empty space at the playhead, on no row.
+    const double frame = frame_at(host_.playback().playhead(), view_rate(host_.playback()));
+    if (!std::isfinite(frame)) return;
+    const auto x = static_cast<float>((frame - view_.origin.x) * view_.scale_x);
+    raise_menu({}, {frame, view_.origin.y}, {x, 0, 0, 0}, false);
+}
+
+std::optional<TimelineView::Command> TimelineView::focused_draft() const {
+    auto* control = form_control(focused_strip_control());
+    if (!control || strip_key_.empty()) return std::nullopt;
+    const auto shown = strip_shown_.find(control->GetId());
+    if (shown == strip_shown_.end() || shown->second == control->GetValue()) return std::nullopt;
+    Command draft;
+    draft.name = "strip";
+    draft.row = shown->first;
+    draft.value = control->GetValue();
+    draft.target = strip_key_;
+    return draft;
+}
+
+void TimelineView::commit_focused_draft() {
+    const auto draft = focused_draft();
+    if (!draft || !context_.document.contains(draft->target)) return;
+    commit_strip(draft->target, draft->row, draft->value);
 }
 
 void TimelineView::drop_menu() {
@@ -1599,12 +1652,12 @@ TimelineView::StripChoice TimelineView::strip_choice() const {
     return choice;
 }
 
-void TimelineView::show_strip_caption(const std::string& caption) {
+void TimelineView::show_strip_caption(const std::string& caption, const std::string& label) {
     if (!strip_ || caption == strip_caption_text_) return;
     strip_caption_text_ = caption;
     strip_caption_->SetInnerRML(escaped(caption));
-    if (caption.empty()) strip_->RemoveAttribute("aria-label");
-    else strip_->SetAttribute("aria-label", filled(text("Key: {caption}"), "{caption}", caption));
+    if (label.empty()) strip_->RemoveAttribute("aria-label");
+    else strip_->SetAttribute("aria-label", label);
     ++strip_values_;
 }
 
@@ -1648,10 +1701,6 @@ void TimelineView::build_strip(const std::vector<PropertyField>& fields, bool ke
         if (auto* again = strip_->GetElementById(focused_id)) again->Focus();
     updating_ = false;
     ++strip_builds_;
-    if (strip_visible_ == !fields.empty()) return;
-    strip_visible_ = !fields.empty();
-    set_shown(*strip_, strip_visible_);
-    measure();
 }
 
 void TimelineView::refresh_strip(const std::vector<PropertyField>& fields) {
@@ -1678,6 +1727,14 @@ void TimelineView::refresh_strip(const std::vector<PropertyField>& fields) {
 void TimelineView::sync_strip() {
     const auto& document = context_.document;
     const auto& selection = host_.timeline_selection();
+    // The strip keeps its row while the pane has a sequence, so selecting a key moves no row under the pointer.
+    const bool visible = !host_.current_sequence().empty();
+    const bool shown_changed = visible != strip_visible_;
+    if (shown_changed) {
+        strip_visible_ = visible;
+        set_shown(*strip_, visible);
+        measure();
+    }
     auto choice = strip_choice_;
     if (selection.revision() != strip_selection_ || scene_updates_ != strip_scene_) {
         choice = strip_choice();
@@ -1686,16 +1743,11 @@ void TimelineView::sync_strip() {
     }
     const auto& key = choice.key;
     if (key == strip_key_ && choice.index == strip_choice_.index && choice.count == strip_choice_.count &&
-            document.revision() == strip_revision_ && !strip_dirty_)
+            document.revision() == strip_revision_ && !strip_dirty_ && !shown_changed)
         return;
     // A focused draft typed for the key the strip showed commits to it before the strip shows another key, as leaving
     // the field would, unless that key is gone.
-    if (key != strip_key_ && !strip_key_.empty() && document.contains(strip_key_))
-        if (auto* focused = form_control(focused_strip_control())) {
-            const auto shown = strip_shown_.find(focused->GetId());
-            if (shown != strip_shown_.end() && shown->second != focused->GetValue())
-                commit_strip(strip_key_, shown->first, focused->GetValue());
-        }
+    if (key != strip_key_) commit_focused_draft();
     const auto fields = key.empty() ? std::vector<PropertyField>() : key_fields(document, key, context_.translate);
     std::string form = key;
     for (const auto& field : fields) form += '\n' + field.id;
@@ -1707,7 +1759,9 @@ void TimelineView::sync_strip() {
     if (!caption.empty() && choice.count > 1)
         caption += " · " + filled(filled(text("{index} of {count}"), "{index}", std::to_string(choice.index)),
             "{count}", std::to_string(choice.count));
-    show_strip_caption(caption);
+    if (!caption.empty()) show_strip_caption(caption, filled(text("Key: {caption}"), "{caption}", caption));
+    else if (visible) show_strip_caption(text("No key selected."), text("No key selected."));
+    else show_strip_caption({}, {});
     strip_choice_ = std::move(choice);
     strip_key_ = fields.empty() ? std::string() : strip_choice_.key;
     strip_form_ = std::move(form);
@@ -1771,9 +1825,14 @@ TimelineView::Shown TimelineView::shown() const {
 }
 
 bool TimelineView::tick() {
+    bool committed = false;
+    if (auto held = std::exchange(held_draft_, std::nullopt); held && context_.document.contains(held->target)) {
+        commit_strip(held->target, held->row, held->value);
+        committed = true;
+    }
     if (!alive() || !rows_ || !placed_) {
         commands_.clear();
-        return false;
+        return committed;
     }
     for (const auto& command : std::exchange(commands_, {})) apply(command);
     // A command can hide the pane through a listener, which destroys the canvases.
@@ -1803,7 +1862,7 @@ bool TimelineView::tick() {
         now.bounds.x == was.bounds.x && now.bounds.y == was.bounds.y && now.bounds.width == was.bounds.width &&
         now.bounds.height == was.bounds.height);
     shown_ = std::move(now);
-    return changed;
+    return changed || committed;
 }
 
 void TimelineView::describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const {

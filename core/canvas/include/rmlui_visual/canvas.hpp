@@ -114,7 +114,8 @@ inline constexpr float canvas_hit_slop = 3;   // dp, for markers, polylines and 
 inline constexpr float canvas_drag_slop = 3;  // dp
 
 enum class CanvasEventType { Down, Drag, Up, Click, Wheel, Key, Focus, Activate, Move };
-enum class CanvasKey { Other, Escape, Delete, Backspace, Enter, Space, Left, Right, Up, Down, Home, End };
+// Menu is the context menu key.
+enum class CanvasKey { Other, Escape, Delete, Backspace, Enter, Space, Left, Right, Up, Down, Home, End, Menu, F10 };
 
 // What the canvas saw, queued until take_events(). Points are computed with the view as it was when RmlUi dispatched
 // the event. An event keeps the item ID it captured, even when the host replaces or removes that item before taking

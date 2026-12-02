@@ -1279,6 +1279,34 @@ void key_fields_read_sequence_time() {
         key_fields(f.document, "nothing").empty(), "fields for something that is not a key");
 }
 
+void interpolation_actions_check_the_current_one() {
+    Keyed f;
+    ActionContext menu;
+    menu.view = timeline_view;
+    menu.item = f.second_key;
+    const auto checked = [&] {
+        std::string out;
+        for (const char* id : {constant_interpolation_action, linear_interpolation_action, bezier_interpolation_action})
+            out += f.actions.status(id, menu).checked ? '1' : '0';
+        return out;
+    };
+    // The context item alone, while the selection does not hold it.
+    check_that(checked() == "010", "a linear key: " + checked());
+    check(bool(f.operators.run(set_key_interpolation_operator, {{"key", f.second_key},
+        {"interpolation", std::string("bezier")}})), "bezier");
+    check_that(checked() == "001", "a bezier key: " + checked());
+    // The selection, when it holds the item: mixed interpolations check none.
+    f.timeline.selection().replace({f.first_key, f.second_key});
+    check_that(checked() == "000", "mixed keys: " + checked());
+    check(bool(f.operators.run(set_key_interpolation_operator, {{"key", f.first_key},
+        {"interpolation", std::string("bezier")}})), "bezier again");
+    check_that(checked() == "001", "two bezier keys: " + checked());
+    // Without keys to act on nothing is checked.
+    menu.item = f.clip;
+    f.timeline.selection().clear();
+    check_that(checked() == "000", "no keys: " + checked());
+}
+
 void a_context_item_of_another_type_selects_nothing() {
     Keyed f;
     // The selection holds a key, but an unselected context item of another type stands for nothing of the operator's
@@ -4623,7 +4651,9 @@ Rml::ElementFormControl* form_control(ViewFixture& f, const char* id) {
 void the_key_strip_shows_and_commits() {
     ViewFixture f;
     f.keyed();
-    check(!f.element("timeline-key-time"), "the strip shows fields without a selected key");
+    check(!f.element("timeline-key-time") && f.element("timeline-strip-caption")->GetInnerRML() == "No key selected." &&
+        f.element("timeline-strip")->IsVisible(), "the strip without a selected key");
+    // The strip keeps its row while the pane has a sequence, so selecting a key moves no row.
     const double rows_height = f.rows().view_size().y;
     f.click_item(f.diamond(48));
     auto* time = form_control(f, "timeline-key-time");
@@ -4631,7 +4661,7 @@ void the_key_strip_shows_and_commits() {
     auto* interpolation = form_control(f, "timeline-key-interpolation");
     check(time && value && interpolation && time->GetValue() == "48" && value->GetValue() == "4" &&
         interpolation->GetValue() == "linear" && !f.element("timeline-key-left-time"), "the strip's fields");
-    check(f.rows().view_size().y < rows_height, "the strip does not take its place below the rows");
+    check(f.rows().view_size().y == rows_height, "selecting a key resized the rows");
     check(f.shows_text("Time") && f.shows_text("Value") && f.shows_text("Interpolation"), "the fields' labels");
     const auto key = f.timeline.selection().objects().front();
     // Enter commits the time, which moves the key; the strip follows it in place.
@@ -4692,7 +4722,8 @@ void the_key_strip_shows_and_commits() {
         "a choice did not commit or show the handles");
     // A clip selected shows no strip; a replace drops a draft without a commit.
     f.click_item("clip/" + f.clip());
-    check(!f.element("timeline-key-time") && f.rows().view_size().y == rows_height, "a clip shows the strip");
+    check(!f.element("timeline-key-time") && f.rows().view_size().y == rows_height &&
+        f.element("timeline-strip-caption")->GetInnerRML() == "No key selected.", "a clip shows the strip's fields");
     f.click_item(f.diamond(36));
     value = form_control(f, "timeline-key-value");
     value->Focus();
@@ -4744,6 +4775,170 @@ void the_strip_names_its_key() {
     const auto refused = f.timeline.take_refusal();
     check(refused && refused->reason == "The time must lie inside the key's clip." && time->GetValue() == "0" &&
         f.undo_steps() == 2, "a time outside the clip was not refused, or the field kept it");
+}
+
+// The anchor a view rectangle of the rows canvas gives, in logical coordinates.
+Rect anchor_of(ViewFixture& f, const Rect& view) {
+    const auto offset = f.rows().element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+    const float scale = f.context.frame->framebuffer_scale, ratio = f.ratio();
+    return {(offset.x + view.x * ratio) / scale, (offset.y + view.y * ratio) / scale, view.width * ratio / scale,
+        view.height * ratio / scale};
+}
+
+bool near_rect(const Rect& a, const Rect& b) {
+    return std::abs(a.x - b.x) <= 0.01f && std::abs(a.y - b.y) <= 0.01f && std::abs(a.width - b.width) <= 0.01f &&
+        std::abs(a.height - b.height) <= 0.01f;
+}
+
+void the_menu_key_raises_the_menu() {
+    ViewFixture f;
+    f.keyed();
+    f.focus_rows();
+    f.key_press(Rml::Input::KI_END, Rml::Input::KM_CTRL);
+    const std::string item(f.rows().focused_item());
+    const auto bounds = f.rows().item_bounds(item);
+    check(item.rfind("keys/", 0) == 0 && bounds, "the focused item is not a diamond");
+    const auto keys = f.keys_at(item);
+    // The Menu key selects the focused item by the right click's rule and anchors the menu at it.
+    f.key_press(Rml::Input::KI_APPS);
+    auto request = f.timeline.take_menu_request();
+    check(request && request->context.item == keys.front() && f.selected() == keys &&
+        near_rect(request->anchor, anchor_of(f, *bounds)), "the Menu key");
+    // Shift+F10 does the same; F10 alone does nothing.
+    f.timeline.selection().clear();
+    f.key_press(Rml::Input::KI_F10);
+    check(!f.timeline.take_menu_request() && f.timeline.selection().empty(), "F10 alone raised a menu");
+    f.key_press(Rml::Input::KI_F10, Rml::Input::KM_SHIFT);
+    request = f.timeline.take_menu_request();
+    check(request && request->context.item == keys.front() && f.selected() == keys, "Shift+F10");
+    // Without a focused item the menu is for the playhead's time on empty space, where no row is keyed.
+    f.ruler_click(24);
+    f.focus_rows();
+    f.rows().clear_item_focus();
+    f.settle();
+    const auto selected = f.selected();
+    f.key_press(Rml::Input::KI_APPS);
+    request = f.timeline.take_menu_request();
+    check(request && request->context.item.empty() && f.selected() == selected &&
+        std::abs(request->anchor.x - anchor_of(f, {float(f.x_of(24)), 0, 0, 0}).x) <= 0.01f &&
+        !f.actions.status(insert_key_here_action, request->context).enabled, "the Menu key without a focused item");
+}
+
+void a_menu_anchor_follows_the_framebuffer_scale() {
+    Frame doubled;
+    ViewFixture f;
+    f.keyed();
+    doubled = f.h->workbench_frame();
+    doubled.framebuffer_scale = 2;
+    f.context.frame = &doubled;
+    f.settle();
+    f.focus_rows();
+    f.key_press(Rml::Input::KI_END, Rml::Input::KM_CTRL);
+    const auto bounds = f.rows().item_bounds(f.rows().focused_item());
+    f.key_press(Rml::Input::KI_APPS);
+    const auto request = f.timeline.take_menu_request();
+    const auto offset = f.rows().element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+    check(bounds && request && std::abs(request->anchor.x - (offset.x + bounds->x * f.ratio()) / 2) <= 0.01f &&
+        std::abs(request->anchor.width - bounds->width * f.ratio() / 2) <= 0.01f, "the anchor at a scale of 2");
+    f.context.frame = &f.h->workbench_frame();
+    f.settle();
+}
+
+void a_focused_draft_commits_before_a_hide_or_detach() {
+    ViewFixture f;
+    f.keyed();
+    const auto key = f.key_at(48);
+    const auto type_value = [&f](const char* draft) {
+        f.click_item(f.diamond(48));
+        auto* value = form_control(f, "timeline-key-value");
+        value->Focus();
+        value->SetValue(draft);
+    };
+    type_value("6");
+    f.layout.set_collapsed(ViewArea::Panel, true);
+    f.settle();
+    check(f.stored_number(key, value_property) == 6 && f.undo_steps() == 1, "a hide dropped the draft");
+    f.layout.set_collapsed(ViewArea::Panel, false);
+    f.settle();
+    type_value("7");
+    f.timeline.detach(f.context);
+    check(f.stored_number(key, value_property) == 7 && f.undo_steps() == 2, "detach dropped the draft");
+    f.timeline.attach(f.context);
+    f.settle();
+    // A draft for a key that is gone commits nothing.
+    type_value("8");
+    check(bool(f.operators.run(delete_timeline_items_operator, {{"item", key}})), "delete");
+    f.layout.set_collapsed(ViewArea::Panel, true);
+    f.settle();
+    check(!f.timeline.take_refusal() && f.undo_steps() == 3, "a draft for a deleted key");
+}
+
+void a_draft_commits_to_the_key_it_was_typed_for() {
+    ViewFixture f;
+    f.keyed();
+    const auto first = f.key_at(0), second = f.key_at(48);
+    f.click_item(f.diamond(48));
+    auto* value = form_control(f, "timeline-key-value");
+    value->Focus();
+    value->SetValue("6");
+    // The click moves focus first, so the draft goes to the key at 48 before the strip shows the key at 0.
+    f.click_item(f.diamond(0));
+    check(f.stored_number(second, value_property) == 6 && f.stored_number(first, value_property) == 0 &&
+        form_control(f, "timeline-key-value")->GetValue() == "0" && f.undo_steps() == 1, "the draft went elsewhere");
+}
+
+void strip_fields_are_tab_stops() {
+    ViewFixture f;
+    f.keyed();
+    f.click_item(f.diamond(48));
+    const auto focused = [&f] {
+        auto* element = f.h->context().GetFocusElement();
+        return element ? element->GetId() : std::string();
+    };
+    form_control(f, "timeline-key-time")->Focus();
+    f.key_press(Rml::Input::KI_TAB);
+    check_that(focused() == "timeline-key-value", "Tab from Time: " + focused());
+    f.key_press(Rml::Input::KI_TAB);
+    check_that(focused() == "timeline-key-interpolation", "Tab from Value: " + focused());
+    // A disabled field is no Tab stop.
+    form_control(f, "timeline-key-value")->SetAttribute("disabled", "disabled");
+    f.draw();
+    form_control(f, "timeline-key-time")->Focus();
+    f.key_press(Rml::Input::KI_TAB);
+    check_that(focused() == "timeline-key-interpolation", "Tab past a disabled field: " + focused());
+}
+
+void a_menu_request_follows_document_changes() {
+    ViewFixture f;
+    f.keyed();
+    const auto right_click = [&f](CanvasPoint point) {
+        f.move_to(f.rows(), point);
+        f.h->context().ProcessMouseButtonDown(1, 0);
+        f.h->context().ProcessMouseButtonUp(1, 0);
+        f.settle();
+    };
+    const auto row_y = f.centre(f.diamond(48)).y;
+    // A change elsewhere keeps the request.
+    right_click({f.x_of(30), row_y});
+    check(bool(f.operators.run(rename_object_operator, {{"object", std::string("cube-1")},
+        {"name", std::string("Renamed")}})), "rename");
+    f.settle();
+    check(f.timeline.take_menu_request().has_value(), "an unrelated change dropped the request");
+    // Deleting the row's channel drops it, and Insert Key Here with it.
+    right_click({f.x_of(30), row_y});
+    const auto context = f.timeline.take_menu_request();
+    right_click({f.x_of(30), row_y});
+    check(bool(f.operators.run(delete_timeline_items_operator, {{"item", f.first(channel_type)}})), "delete");
+    f.settle();
+    check(!f.timeline.take_menu_request() && context &&
+        !f.actions.status(insert_key_here_action, context->context).enabled, "a deleted channel kept the request");
+    // So does deleting the item the menu was raised on.
+    check(f.undo.undo(), "undo");
+    f.settle();
+    right_click(f.centre("clip/" + f.clip()));
+    check(bool(f.operators.run(delete_timeline_items_operator, {{"item", f.clip()}})), "delete the clip");
+    f.settle();
+    check(!f.timeline.take_menu_request(), "a deleted item kept the request");
 }
 
 std::vector<std::string> menu_ids(const ActionRegistry& actions, const ActionContext& context) {
@@ -4884,6 +5079,12 @@ std::vector<TestCase> view_cases() {
         {"edges_set_the_resize_cursor", edges_set_the_resize_cursor},
         {"the_key_strip_shows_and_commits", the_key_strip_shows_and_commits},
         {"the_strip_names_its_key", the_strip_names_its_key},
+        {"the_menu_key_raises_the_menu", the_menu_key_raises_the_menu},
+        {"a_menu_anchor_follows_the_framebuffer_scale", a_menu_anchor_follows_the_framebuffer_scale},
+        {"a_focused_draft_commits_before_a_hide_or_detach", a_focused_draft_commits_before_a_hide_or_detach},
+        {"a_draft_commits_to_the_key_it_was_typed_for", a_draft_commits_to_the_key_it_was_typed_for},
+        {"strip_fields_are_tab_stops", strip_fields_are_tab_stops},
+        {"a_menu_request_follows_document_changes", a_menu_request_follows_document_changes},
         {"a_right_click_raises_the_context_menu", a_right_click_raises_the_context_menu},
     };
 }
@@ -4952,6 +5153,7 @@ int main(int argc, char** argv) {
         {"key_fields_read_sequence_time", key_fields_read_sequence_time},
         {"a_strip_time_stays_inside_the_clip", a_strip_time_stays_inside_the_clip},
         {"key_captions_name_the_component", key_captions_name_the_component},
+        {"interpolation_actions_check_the_current_one", interpolation_actions_check_the_current_one},
         {"a_context_item_of_another_type_selects_nothing", a_context_item_of_another_type_selects_nothing},
         {"delete_carries_selected_descendants", delete_carries_selected_descendants},
         {"the_selection_prunes_and_clears_on_replace", the_selection_prunes_and_clears_on_replace},

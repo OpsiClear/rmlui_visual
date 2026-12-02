@@ -34,6 +34,8 @@ struct TimelineMenuTarget {
     ActionContext context;
     std::vector<Component> components;
     Time time;
+    // The channels the components come from and the item's members: a change that removes one drops the menu.
+    std::vector<std::string> watched;
 };
 
 // What the view asks of the module that owns it.
@@ -196,6 +198,8 @@ class TimelineView final : private Rml::EventListener {
     // each control showed when the view last set it, the controls whose commit was refused, which show the document's
     // value again even with focus, and the selection, scene and document it was found for.
     StripChoice strip_choice_;
+    // A focused draft that a hide took from the strip, committed in the next tick.
+    std::optional<Command> held_draft_;
     std::string strip_key_, strip_form_, strip_caption_text_;
     std::unordered_map<std::string, std::string> strip_shown_;
     std::unordered_set<std::string> strip_refused_;
@@ -250,10 +254,15 @@ class TimelineView final : private Rml::EventListener {
     void sync_picker();
     void sync_toolbar();
     void sync_focus();
-    void raise_menu(const CanvasEvent& event);
+    // Raises the menu for an item, or for empty space without one, at a content point and a view box; with_row, the
+    // row under the content point is what Insert Key Here keys.
+    void raise_menu(const std::string& item, CanvasPoint content, const Rect& box, bool with_row);
+    void keyboard_menu();
+    // The focused strip field's draft and the key it was typed for, when it differs from what the field showed.
+    std::optional<Command> focused_draft() const;
     void drop_menu();
     StripChoice strip_choice() const;
-    void show_strip_caption(const std::string& caption);
+    void show_strip_caption(const std::string& caption, const std::string& label);
     Rml::Element* focused_strip_control() const;
     void commit_strip(const std::string& key, const std::string& control, const std::string& draft);
     void build_strip(const std::vector<PropertyField>& fields, bool keep_focus);
@@ -272,6 +281,9 @@ public:
 
     void place(const Rect& bounds);
     void hide();
+    // Commits a focused strip draft now, as a blur would, when its key still exists; the module calls it before it
+    // detaches.
+    void commit_focused_draft();
     // Moves keyboard focus to the rows canvas, now or when it is made.
     bool focus();
     // Follows a change of the document; a replace starts the view state over.

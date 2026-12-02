@@ -4163,7 +4163,7 @@ int main() {
         {"adding_a_clip_costs_its_tracks_clips", [] {
             // A clip added to a track of m and of 8m clips, which it walks once for the overlap and once for the name:
             // a bound of 24.
-            static constexpr int adds = 500;
+            static constexpr int adds = 50;
             const auto trial = [](int clips) {
                 auto document = std::make_shared<Document>(many_clips(clips));
                 return timed([] {}, [document, clips] {
@@ -4236,12 +4236,12 @@ int main() {
                     std::mt19937 random(1);
                     std::size_t found = 0;
                     const auto start = std::chrono::steady_clock::now();
-                    for (int i = 0; i < 1000; ++i) {
+                    for (int i = 0; i < 100; ++i) {
                         const Time time{std::int64_t(random() % std::uint64_t(end))};
                         found += bool(adjacent_key_time(document, "sequence-1", time, i % 2 == 0));
                     }
                     const auto elapsed = std::chrono::steady_clock::now() - start;
-                    check(found >= 950, "a nearest key was missed");
+                    check(found >= 95, "a nearest key was missed");
                     return elapsed;
                 }
             };

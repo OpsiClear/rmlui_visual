@@ -754,8 +754,8 @@ std::string key_caption(const Document& document, std::string_view key, const Tr
     std::string caption = object + " · " + timeline_property_label(property ? *property : std::string(), translate);
     const std::string_view part = component ? std::string_view(*component) : std::string_view();
     // The groups and axes of a transform as Properties labels them, and a color's channels.
-    constexpr std::pair<const char*, const char*> groups[] = {{"translation.", "Location"}, {"rotation_degrees.", "Rotation"},
-        {"scale.", "Scale"}};
+    constexpr std::pair<const char*, const char*> groups[] = {{"translation.", "Location"},
+        {"rotation_degrees.", "Rotation"}, {"scale.", "Scale"}};
     constexpr std::pair<const char*, const char*> channels[] = {{"r", "Red"}, {"g", "Green"}, {"b", "Blue"},
         {"a", "Alpha"}};
     const auto axis = [](std::string_view name) {

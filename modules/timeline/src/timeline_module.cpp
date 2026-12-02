@@ -305,7 +305,9 @@ struct TimelineModule::Impl final : TimelineViewHost {
             }, [this, name](const ActionContext& run) {
                 const auto polled = context->operators.poll(set_key_interpolation_operator,
                     {{"interpolation", name}}, run);
-                return polled ? ActionStatus() : disabled(polled.reason);
+                auto status = polled ? ActionStatus() : disabled(polled.reason);
+                status.checked = shared_interpolation(run) == name;
+                return status;
             });
         }
         add(insert_key_here_action, "Insert Key Here", 2, 0, [this](const ActionContext& run) {
@@ -321,6 +323,33 @@ struct TimelineModule::Impl final : TimelineViewHost {
             }
             return ActionStatus();
         });
+    }
+
+    // The interpolation every key a run with the context acts on has, as key.set_interpolation chooses them: the
+    // context item alone while the selection does not hold it, else the selected keys. Empty when they differ or there
+    // is none.
+    std::string shared_interpolation(const ActionContext& run) const {
+        const auto& document = context->document;
+        const auto of = [&](const std::string& key) -> std::string {
+            const auto* value = document.get(key, interpolation_property);
+            const auto* name = value ? std::get_if<std::string>(value) : nullptr;
+            const auto interpolation = name ? parse_interpolation(*name).value_or(Interpolation::Linear) :
+                Interpolation::Linear;
+            return interpolation == Interpolation::Constant ? "constant" :
+                interpolation == Interpolation::Bezier ? "bezier" : "linear";
+        };
+        const auto is_key = [&](const std::string& id) {
+            return document.contains(id) && document.type(id) == key_type;
+        };
+        if (!run.item.empty() && !selection.contains(run.item)) return is_key(run.item) ? of(run.item) : std::string();
+        std::string shared;
+        for (const auto& id : selection.objects()) {
+            if (!is_key(id)) continue;
+            const auto name = of(id);
+            if (shared.empty()) shared = name;
+            else if (shared != name) return {};
+        }
+        return shared;
     }
 
     // The target of the last menu request, when the run comes from that menu and its row animates something.
@@ -432,6 +461,8 @@ struct TimelineModule::Impl final : TimelineViewHost {
     }
 
     void remove_view(ModuleContext& host) {
+        // A focused draft commits as a blur would, while the operators are still registered.
+        if (pane) pane->commit_focused_draft();
         // A registration that threw leaves another owner's view of that ID alone.
         if (std::exchange(view_registered, false)) {
             host.views.unregister_view(timeline_view);
