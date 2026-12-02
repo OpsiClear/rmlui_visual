@@ -285,7 +285,8 @@ public:
     // transport advances, so a pause given while a frame showed stops on that frame.
     void apply_input();
     // Applies the queued input when apply_input() did not, and brings the canvases and the header rows up to date.
-    // Returns whether the host needs another frame: for a menu raised in this tick, or a held draft committed.
+    // Returns whether the host needs another frame: for a menu raised in this tick, a held draft committed, or input
+    // that hid the pane through a listener, which destroyed the canvases before they were brought up to date.
     bool tick();
     void describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const;
     bool handle_accessibility(const AccessibilityRequest& request);

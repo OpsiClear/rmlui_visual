@@ -230,8 +230,9 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 // holds only until the next followed change or action sets it to the playhead. After a replace by, or an attach to, a
 // document without a sequence, the playhead and the view are at frame 1 of 24 fps, where a new sequence starts, so the
 // first key lands on the frame shown; a commit without a sequence moves neither. tick() reads the clock only while
-// playing, sets the view's time only when the frame changed, and returns whether it is playing; it does not depend on
-// any view, so playback goes on while the timeline is hidden.
+// playing and sets the view's time only when the frame changed; it does not depend on any view, so playback goes on
+// while the timeline is hidden. It returns whether the host needs another frame: while playing, and for the cases the
+// view's paragraph below lists.
 // No edit pauses playback, as in Blender. While playing, a run of animation.set_transform or animation.set_color keys
 // its own "time" and leaves the playhead playing where it is, so a caller that records during playback passes the
 // view's time at each edit: a drag re-reads the shown value at that time for each move and commits there, all moves in
