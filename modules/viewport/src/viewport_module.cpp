@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -278,19 +279,19 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
         const double depth = back.x * (eye.x - at[12]) + back.y * (eye.y - at[13]) + back.z * (eye.z - at[14]);
         depth_scale_ = std::max(depth, viewport_near_plane) / camera.distance;
         // The drag starts from the reference, so it moves nothing without one. Transforms are relative to the parent,
-        // so an object whose spatial ancestor is selected moves with it and is not moved again; a selected
-        // non-spatial ancestor carries nothing. A walk up from each object finds a selected ancestor at a cost of the
-        // selection times the depth.
+        // so an object whose editable ancestor moves with it is not moved again. A walk up from each object finds
+        // a moving ancestor at a cost of the selection times the depth.
+        std::unordered_set<std::string> moving;
         const auto carried = [&](const std::string& object) {
             if (!document.contains(object)) return false;
             for (auto at = document.parent(object); !at.empty(); at = document.parent(at))
-                if (selection.contains(at) && spatial(at)) return true;
+                if (moving.count(std::string(at))) return true;
             return false;
         };
         bool left_out = false;
         if (!reference.empty()) {
             for (const auto& object : selection.objects()) {
-                if (!spatial(object) || carried(object)) continue;
+                if (!spatial(object)) continue;
                 const auto* value = shown.get(object, object_transform_property);
                 const auto* transform = value ? std::get_if<Transform>(value) : nullptr;
                 const auto to_parent = inverse_linear(parent_world_matrix(shown, object));
@@ -320,6 +321,9 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
                 starts_.push_back(std::move(start));
             }
         }
+        for (const auto& start : starts_) moving.insert(start.object);
+        starts_.erase(std::remove_if(starts_.begin(), starts_.end(),
+            [&](const DragStart& start) { return carried(start.object); }), starts_.end());
         if (left_out) {
             OperatorResult refused;
             refused.reason = text("The property is animated. Edit its keys instead.");

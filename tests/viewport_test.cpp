@@ -537,6 +537,35 @@ int main() {
             viewport.detach(f.context);
             check_no_device_errors();
         }},
+        {"editable_child_moves_when_selected_parent_is_read_only", [] {
+            Fixture f;
+            check(bool(f.operators.run(add_object_operator)), "cube-2 was not added");
+            check(bool(f.operators.run(set_parent_operator,
+                {{"object", std::string("cube-2")}, {"parent", std::string("cube-1")}})), "The child was not parented");
+            check(f.move("cube-2", {}), "The child was not centered");
+            f.undo.clear();
+            double x = 0;
+            f.view.add_provider(drive_x("cube-1", &x));
+            f.context.evaluated = &f.view;
+            f.selection.replace({"cube-2", "cube-1"});
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            view.camera() = face_on();
+            const Position from{80, 60}, to{110, 60};
+            drag(*view.element(), from, to, "ctrl_key");
+            check(f.transform("cube-1") == Transform{}, "The read-only parent moved");
+            const auto moved = project(view.camera(), f.transform("cube-2").translation);
+            check(std::abs(moved[0] - to[0]) <= 1 && std::abs(moved[1] - to[1]) <= 1,
+                "The editable child did not follow the pointer");
+            check(viewport.take_refusal() && !viewport.take_refusal(), "The parent was not refused once");
+            check(f.undo.undo() && !f.undo.can_undo() && f.transform("cube-2") == Transform{},
+                "Undo did not restore the child in one step");
+            viewport.detach(f.context);
+            check_no_device_errors();
+        }},
         {"camera_centers_its_target", [] {
             ViewportCamera camera;
             camera.yaw_degrees = 0;
