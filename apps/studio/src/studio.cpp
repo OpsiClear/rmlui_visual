@@ -1216,8 +1216,9 @@ bool Studio::open(const std::filesystem::path& file) {
     const auto target = absolute_path(file);
     if (file_busy(*this) || target.empty()) return false;
     const auto state = undo.state();
+    const auto revision = document.revision();
     file_job = jobs.submit<Document>([target](JobProgress&) { return load_project(target); },
-        [this, target, state](JobResult<Document> result) {
+        [this, target, state, revision](JobResult<Document> result) {
             file_operation = FileOperation::None;
             if (result.cancelled) return;
             complete(*this, [&] {
@@ -1227,7 +1228,7 @@ bool Studio::open(const std::filesystem::path& file) {
                         {{"file", name}, {"reason", sentence(result.error)}}));
                 }
                 // Replacing edits made while the file loaded would discard them without a question.
-                if (undo.state() != state && undo.modified()) {
+                if (undo.state() != state || document.revision() != revision) {
                     return refuse(*this, fill(translated(*this,
                         "Could not open {file} because the document changed while it was loading."), {{"file", name}}));
                 }

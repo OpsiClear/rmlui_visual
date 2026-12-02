@@ -2246,6 +2246,33 @@ void check_loads(Studio& studio, std::vector<std::string>& logged, const std::fi
     load("Load: the first load did not complete");
     draw(studio);
 
+    {
+        JobGate gate(studio.jobs);
+        check(studio.open(saved), "Stale load: the load before a clean replace did not start");
+        studio.document.replace(Document{});
+        const auto replaced = studio.generation;
+        gate.release();
+        finish_file_job(studio, "Stale load: the load after a clean replace did not complete");
+        check(document.objects().empty() && studio.generation == replaced && shows_alert(studio, refused),
+            "Stale load: a load overwrote a clean replacement");
+    }
+    load("Stale load: restoring the saved file did not complete");
+    check(bool(operators.run(rename_object_operator,
+        {{"object", std::string("cube-1")}, {"name", std::string("Changed")}})),
+        "Stale load: the rename did not run");
+    {
+        JobGate gate(studio.jobs);
+        check(studio.open(saved), "Stale load: the load before undo did not start");
+        check(studio.actions.invoke("edit.undo") && !undo.modified(),
+            "Stale load: undo did not reach the saved state");
+        const auto replaced = studio.generation;
+        gate.release();
+        finish_file_job(studio, "Stale load: the load after undo did not complete");
+        check(studio.generation == replaced && undo.can_redo() && shows_alert(studio, refused),
+            "Stale load: a load overwrote an undo to the saved state");
+    }
+    load("Stale load: restoring the saved file after undo did not complete");
+
     // The opened file reuses the IDs of the open document, so an Open clears the selection, and the Outliner's anchor
     // and collapse state start over: Properties shows no object, cube-1's row is expanded again, and a Shift+click
     // selects the clicked row alone.
