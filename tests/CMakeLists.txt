@@ -62,6 +62,10 @@ if(RMLUI_VISUAL_BUILD_MODULES)
   add_executable(animation_test animation_test.cpp)
   target_link_libraries(animation_test PRIVATE rmlui_visual::animation)
   add_test(NAME animation COMMAND animation_test)
+
+  add_executable(timeline_test timeline_test.cpp)
+  target_link_libraries(timeline_test PRIVATE rmlui_visual::timeline rmlui_visual::inspector)
+  add_test(NAME timeline COMMAND timeline_test)
 endif()
 
 add_executable(theme_loader_test theme_loader_test.cpp)
