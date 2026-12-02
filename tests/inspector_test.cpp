@@ -308,6 +308,14 @@ void name_is_disabled_for_several_objects() {
         f.name("cube-1") == "Cube 1" && f.name("cube-2") == "Cube 2", "the disabled name renamed an object");
     const auto one = property_fields(f.view, selected({"cube-2"}));
     check(one[0].enabled && one[0].draft == "Cube 2" && one[0].placeholder.empty(), "one object disables the name");
+    // A member the document did not hold yet disables the name once it is created, so the same selection's form changes
+    // shape and the pane builds it again with a disabled name, which takes no draft.
+    const auto ahead = selected({"cube-1", "cube-3"});
+    check(property_fields(f.view, ahead)[0].enabled, "one present object of two disables the name");
+    f.operators.run(add_object_operator);
+    check(!property_fields(f.view, ahead)[0].enabled, "the created member did not disable the name");
+    check(!commit_property(f.operators, f.view, ahead, "inspector-name", "Box") && f.name("cube-1") == "Cube 1",
+        "the name of the grown selection took a draft");
 }
 
 void color_commit_sets_every_selected_object() {
@@ -785,6 +793,11 @@ void keying_refuses_with_a_reason_and_changes_nothing() {
     };
     check(refusal(f.selection, "inspector-location-x-key") == "The property cannot be keyed.",
         "a key without a keyer was not refused");
+    // The control and the selection are judged before the keyer.
+    check(refusal(f.selection, "inspector-name-key") == "The field does not exist." &&
+        refusal(Selection(), "inspector-color-key") == "Select an object." &&
+        refusal(selected({"sequence-1"}), "inspector-color-key") == "The field does not exist.",
+        "without a keyer the control or the selection was not judged first");
     f.view.add_provider(keying_provider());
     for (const auto* control : {"inspector-location-x", "inspector-name-key", "inspector-location-key", "-key",
             "inspector-location-w-key", "inspector-color-key-key", ""})

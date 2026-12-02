@@ -63,7 +63,7 @@ class InspectorModule::PropertiesPane final : private Rml::EventListener {
     std::vector<PropertyField> fields(const Selection& selection) const;
     void rebuild();
     // Builds the form again for the same objects and gives the focus, an edit and the caret back to the control with
-    // the focused one's ID.
+    // the focused one's ID. A focused field that is gone or disabled after the rebuild drops its draft uncommitted.
     void rebuild_keeping_focus();
     void refresh_values();
     void show(Rml::ElementFormControl& control, const std::string& id, const std::string& draft,

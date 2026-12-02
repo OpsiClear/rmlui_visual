@@ -74,8 +74,10 @@ OperatorResult commit_property(OperatorRegistry& operators, const EvaluatedView&
 // The operator gets "object", "property", "time" and, for a vector component, "component"; a color key leaves
 // "component" out, which keys every component. Every run is polled before any runs, so a refusal of one object
 // changes nothing. It also refuses, changing nothing, "Select an object." for an empty selection and "The field does
-// not exist." for a control that is no key button of the form or a selection without a spatial object. The built-in
-// reasons go through translate when it is set. An exception from the operator reaches the caller.
+// not exist." for a control that is no key button of the form or a selection without a spatial object. The control,
+// then an empty selection, then a selection without a spatial object are judged before "The property cannot be
+// keyed.", and the operator's polls last. The built-in reasons go through translate when it is set. An exception from
+// the operator reaches the caller.
 OperatorResult key_property_field(OperatorRegistry& operators, const EvaluatedView& view, const Selection& selection,
     std::string_view control, const Translate* translate = nullptr, const ObjectTypes* types = nullptr);
 // Applies an Outliner row selection, as VS Code's lists do, to the rows that the outliner snapshot shows. A selection

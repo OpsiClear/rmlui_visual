@@ -245,7 +245,8 @@ void InspectorModule::PropertiesPane::rebuild_keeping_focus() {
     if (auto* input = dynamic_cast<Rml::ElementFormControlInput*>(control)) input->GetSelection(&start, &end, nullptr);
     rebuild();
     auto* replacement = element_->GetElementById(id);
-    if (!replacement) return;
+    // A control that went or turned disabled drops the edit, as a removed field's draft is dropped.
+    if (!replacement || replacement->HasAttribute("disabled")) return;
     updating_ = true;
     // The edit stays an edit: shown_ holds the new form's text, so the draft still commits when it differs.
     auto* replaced = control_of(replacement);
