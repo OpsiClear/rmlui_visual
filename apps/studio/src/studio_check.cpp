@@ -4559,6 +4559,16 @@ std::vector<std::string> timeline_items(const AccessibilityFrame& frame) {
     return items;
 }
 
+// Whether two documents hold the same objects in the same order, with the same types, parents and values, compared
+// without the project writer, so a value the writer drops shows.
+bool same_document(const Document& a, const Document& b) {
+    const auto objects = a.objects();
+    if (objects != b.objects()) return false;
+    return std::all_of(objects.begin(), objects.end(), [&](const std::string& id) {
+        return a.type(id) == b.type(id) && a.parent(id) == b.parent(id) && a.properties(id) == b.properties(id);
+    });
+}
+
 // Timeline. The spec's done-when, on an empty document with cube-1 added and selected, through the window's keys, the
 // content's pointer and the timeline's canvases, with the clock the check lends: I at frame 1 keys x = 0 and makes
 // Sequence 1; at frame 49, reached with Right on the focused rows, a Ctrl+drag to x = 4 keys through the commit
@@ -5040,6 +5050,41 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
     draw(studio);
     expect_idle(studio, "Timeline: the studio did not idle after the clip drag's redo");
 
+    // The window's pointer callback routes a move by where it lands, as GlfwInput does, in frames the size of the
+    // window: within timeline_clip_edge of the clip's left edge the rows show the horizontal resize cursor, and over the
+    // title bar the content loses the pointer. Presses cannot go through the window, because GlfwInput reads a
+    // button's place from the system's cursor, which a check must not move.
+    int window_width = 0, window_height = 0;
+    glfwGetWindowSize(window, &window_width, &window_height);
+    const auto window_frame = [&] {
+        draw(studio, window_width, window_height);
+        for (int frames = 0; frames < 2 && studio.frame_needed(); ++frames) draw(studio, window_width, window_height);
+    };
+    window_frame();
+    rows = timeline.canvas();
+    check(rows != nullptr, "Timeline: the timeline shows no rows at the window's size");
+    const auto edge = rows->item_bounds("clip/" + clip);
+    check(edge && edge->x > 0, "Timeline: the clip's left edge is not in the rows at the window's size");
+    const auto near_edge = canvas_pixel(studio, *rows, {edge->x + 1, edge->y + edge->height / 2});
+    const auto move = installed(window, glfwSetCursorPosCallback);
+    check(move != nullptr, "Timeline: the window has no cursor position callback");
+    const auto cursor = [&] {
+        const auto* property = rows->element()->GetLocalProperty(Rml::PropertyId::Cursor);
+        return property ? property->Get<Rml::String>() : Rml::String();
+    };
+    move(window, near_edge[0], near_edge[1]);
+    window_frame();
+    check(cursor() == "ew-resize" && studio.content->GetHoverElement() != nullptr,
+        "Timeline: a move through the window to the clip's edge did not reach the rows and show the resize cursor");
+    move(window, near_edge[0], 2);
+    window_frame();
+    check(studio.content->GetHoverElement() == nullptr && write_project(document) == points.back(),
+        "Timeline: a move through the window to the title bar left the content under the pointer");
+    draw(studio);
+    for (int frames = 0; frames < 2 && studio.frame_needed(); ++frames) draw(studio);
+    rows = timeline.canvas();
+    expect_idle(studio, "Timeline: the studio did not idle back at the check's size");
+
     // The rows publish the clip and every diamond under their accessible names, and the studio routes their requests
     // to the timeline: Select selects a diamond's keys, and Focus moves item focus to the clip.
     const auto published = timeline_items(studio.accessibility);
@@ -5157,6 +5202,7 @@ void check_timeline_files(Studio& studio, GLFWwindow* window, double& seconds) {
     const auto saved_poses = poses();
     const auto saved_picture = picture();
     const auto saved_text = write_project(document);
+    const Document saved_document(document);
 
     // Ctrl+S on an untitled document asks for a path, and the answer saves format 2 with references and times.
     ask_with(studio, GLFW_KEY_S, ctrl, "Timeline files: Ctrl+S did not ask for a path");
@@ -5192,6 +5238,8 @@ void check_timeline_files(Studio& studio, GLFWwindow* window, double& seconds) {
     ask_with(studio, GLFW_KEY_O, ctrl, "Timeline files: Ctrl+O did not ask for a path");
     retype(studio, U"timeline.rvis-project");
     finish_file_job(studio, "Timeline files: the load did not complete");
+    check(same_document(document, saved_document),
+        "Timeline files: the opened file does not hold every object and value of the saved document");
     check(write_project(document) == saved_text && studio.path == file && !undo.can_undo() && !undo.modified() &&
         timeline.sequence() == sequence && !transport.playing() &&
         transport.playhead() == frame_at_24(1) && evaluated.time() == frame_at_24(1) && timeline.selection().empty(),

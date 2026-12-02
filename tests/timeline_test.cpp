@@ -5002,7 +5002,7 @@ void commit_draft_commits_the_strip_now() {
 
 // A focused strip draft commits in the tick's own sync when the timeline selection changes without a blur, as an
 // accessibility Select does through the canvas or a host through selection(). The tick that commits it shows the moved
-// key in its layers, or asks for the frame that does, and the next frame shows it.
+// key at its new frame in its own layers and asks for no other frame, and the next frame still shows it.
 void a_draft_committed_in_the_sync_shows_at_once() {
     for (const bool routed : {true, false}) {
         ViewFixture f;
@@ -5023,10 +5023,11 @@ void a_draft_committed_in_the_sync_shows_at_once() {
         }
         f.draw();
         check(f.undo_steps() == 1, "the draft did not commit when the strip showed another key");
-        check(f.rows().item_bounds(f.diamond(36)).has_value() || f.requested, routed ?
-            "the tick that committed the draft after a routed Select neither showed the moved key nor asked for a frame" :
-            "the tick that committed the draft after a host's selection change neither showed the moved key nor asked "
-            "for a frame");
+        const auto moved = f.rows().item_bounds(f.diamond(36));
+        check(moved && std::abs(moved->x + moved->width / 2 - f.x_of(36)) < 1 && !f.requested, routed ?
+            "the tick that committed the draft after a routed Select did not show the moved key in its own layers" :
+            "the tick that committed the draft after a host's selection change did not show the moved key in its own "
+            "layers");
         f.settle();
         check(f.rows().item_bounds(f.diamond(36)).has_value() && f.shown_x(36) == 4,
             "the next frame did not show the moved key");
