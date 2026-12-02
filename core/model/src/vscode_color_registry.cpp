@@ -86,6 +86,8 @@ ColorRegistry make_registry() {
             transparent(reference("foreground"), 0.7), transparent(reference("foreground"), 0.7)});
     registry.add("disabledForeground", {hex("#cccccc80"), hex("#61616180"), hex("#a5a5a5"), hex("#7f7f7f")});
     registry.add("dropdown.background", {hex("#3c3c3c"), hex("#ffffff"), hex("#000000"), hex("#ffffff")});
+    registry.add("dropdown.border", {reference("dropdown.background"), hex("#cecece"), reference("contrastBorder"),
+            reference("contrastBorder")});
     registry.add("dropdown.foreground", {hex("#f0f0f0"), reference("foreground"), hex("#ffffff"),
             reference("foreground")});
     registry.add("editor.background", {hex("#1e1e1e"), hex("#ffffff"), hex("#000000"), hex("#ffffff")});

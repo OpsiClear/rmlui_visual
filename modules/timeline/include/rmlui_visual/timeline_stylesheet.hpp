@@ -84,7 +84,7 @@ inline constexpr char timeline_stylesheet[] = R"rcss(
     line-height: var(--line-control); border-radius: var(--radius-s); tab-index: auto; }
 .timeline-strip .property input { border: var(--border-width) var(--vscode-input-border); cursor: text;
     background-color: var(--vscode-input-background); color: var(--vscode-input-foreground); }
-.timeline-strip .property select { border: var(--border-width) var(--vscode-contrastBorder); cursor: pointer;
+.timeline-strip .property select { border: var(--border-width) var(--vscode-dropdown-border); cursor: pointer;
     background-color: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); }
 .timeline-strip select selectvalue { display: block; height: var(--line-control); overflow: hidden; }
 .timeline-strip select selectbox { display: block; box-sizing: border-box; margin-top: var(--space-1);
@@ -104,6 +104,9 @@ inline constexpr char timeline_stylesheet[] = R"rcss(
 .timeline .timeline-disclosure:focus-visible, .timeline .timeline-text-button:focus-visible,
 .timeline .timeline-sequence:focus-visible, .timeline-strip .property input:focus-visible,
 .timeline-strip .property select:focus-visible { border-color: var(--vscode-focusBorder); }
+/* A strip field shows focusBorder whenever it has focus, from a click too, as Properties' fields and VS Code's do. */
+.timeline-strip .property input:focus, .timeline-strip .property select:focus {
+    border-color: var(--vscode-focusBorder); }
 /* A header row's label is its Tab stop. Its focus ring weighs more than the row's hover and high-contrast rules. */
 .timeline .timeline-header-rows .timeline-row-label:focus-visible { border-color: var(--vscode-focusBorder); }
 )rcss";

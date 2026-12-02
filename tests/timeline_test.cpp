@@ -4059,6 +4059,37 @@ void header_rows_take_the_keyboard() {
     check_that(f.h->log.empty(), "RmlUi logged: " + (f.h->log.empty() ? std::string() : f.h->log.front()));
 }
 
+// A strip field focused without the keyboard, as by a click, shows focusBorder, as Properties' fields do, and the
+// strip's select draws dropdown.border, as VS Code's dropdowns do.
+void strip_fields_show_focus_and_dropdown_borders() {
+    ViewFixture f;
+    f.keyed();
+    f.h->context().ProcessMouseMove(1, 1, 0);
+    f.click_item(f.diamond(48));
+    auto* value = f.element("timeline-key-value");
+    auto* interpolation = f.element("timeline-key-interpolation");
+    check(value && interpolation, "the strip shows no value or interpolation");
+    const auto base = f.h->theme_color("panel.background");
+    // The left border's pixel: RmlUi rounds a fractional offset to the nearest pixel.
+    const auto border = [&f](Rml::Element& element) {
+        const auto offset = element.GetAbsoluteOffset(Rml::BoxArea::Border);
+        const auto size = element.GetBox().GetSize(Rml::BoxArea::Border);
+        return f.h->pixel(static_cast<int>(std::lround(offset.x)), static_cast<int>(offset.y + size.y / 2));
+    };
+    check(near_rgb(border(*interpolation), over(f.h->theme_color("dropdown.border"), base)),
+        "the strip's select does not draw dropdown.border");
+    // RmlUi marks a focused text field focus-visible however it took focus, a select only from the keyboard.
+    for (auto* field : {value, interpolation}) {
+        check(field->Focus(), "a strip field took no focus");
+        f.settle();
+        check(f.h->context().GetFocusElement() == field &&
+            (field == value || !field->IsPseudoClassSet("focus-visible")) &&
+            near_rgb(border(*field), over(f.h->theme_color("focusBorder"), base)),
+            "a strip field focused without the keyboard has no focus border");
+    }
+    check_that(f.h->log.empty(), "RmlUi logged: " + (f.h->log.empty() ? std::string() : f.h->log.front()));
+}
+
 // A document whose one diamond stands for the given number of keys: as many channels of cube-1's translation.x, each
 // with one key at frame 10, in one clip.
 void show_one_diamond(ViewFixture& f, int keys) {
@@ -5773,6 +5804,7 @@ std::vector<TestCase> view_cases() {
         {"accessibility_never_selects_deleted_keys", accessibility_never_selects_deleted_keys},
         {"header_rows_mute_collapse_and_select_objects", header_rows_mute_collapse_and_select_objects},
         {"header_rows_take_the_keyboard", header_rows_take_the_keyboard},
+        {"strip_fields_show_focus_and_dropdown_borders", strip_fields_show_focus_and_dropdown_borders},
         {"the_picker_chooses_the_sequence", the_picker_chooses_the_sequence},
         {"replace_resets_the_timeline", replace_resets_the_timeline},
         {"the_view_idles_and_follows_layout_and_theme", the_view_idles_and_follows_layout_and_theme},

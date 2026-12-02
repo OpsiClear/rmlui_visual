@@ -181,3 +181,6 @@ editor.inactiveSelectionBackground
 
 # Canvas diagnostics ruler ticks
 editorRuler.foreground
+
+# Timeline key strip select border
+dropdown.border
