@@ -187,6 +187,7 @@ export interface RightPanelProps {
   expanded?: boolean;
   onToggle?: () => void;
   onResize?: (widthPx: number) => void;
+  renderView?: (id: string) => JSX.Element;
 }
 
 export default function RightPanel(props: RightPanelProps) {
@@ -206,6 +207,7 @@ export default function RightPanel(props: RightPanelProps) {
   // Register a "Controls" page for the right panel — shows the server-generated GUI.
   // This gives the right panel a default icon/tab for backward compatibility.
   onMount(() => {
+    if (viewer.messageSource !== "websocket") return;
     const unregister = viewer.miniAppRegistry.register({
       id: "core.controls",
       displayName: "Controls",
@@ -238,10 +240,20 @@ export default function RightPanel(props: RightPanelProps) {
           "var(--border-width) solid var(--vscode-sideBar-border)",
       }}
       onResize={props.onResize}
-      toolbar={<RightPanelToolbar onFold={props.onToggle} />}
+      toolbar={
+        <Show when={viewer.messageSource === "websocket"}>
+          <RightPanelToolbar onFold={props.onToggle} />
+        </Show>
+      }
     >
-      <WorkbenchViewContainer store={store} containerId={container()} />
-      <PanelContentInner showGenerated={showGenerated} />
+      <WorkbenchViewContainer
+        store={store}
+        containerId={container()}
+        renderView={props.renderView}
+      />
+      <Show when={viewer.messageSource === "websocket"}>
+        <PanelContentInner showGenerated={showGenerated} />
+      </Show>
     </Panel>
   );
 }

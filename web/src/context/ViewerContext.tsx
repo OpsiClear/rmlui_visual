@@ -80,7 +80,7 @@ import {
  */
 export interface ViewerContextValue {
   // Non-mutable state
-  messageSource: "websocket" | "file_playback";
+  messageSource: "websocket" | "file_playback" | "standalone";
 
   // SolidJS stores
   sceneTreeStore: SceneTreeStore;
@@ -306,7 +306,7 @@ export function readViewerRuntimeMutable(
  */
 export type ViewerProviderProps = ParentProps<{
   initialServer?: string;
-  messageSource?: "websocket" | "file_playback";
+  messageSource?: "websocket" | "file_playback" | "standalone";
 }>;
 
 /**
@@ -335,10 +335,8 @@ export function ViewerProvider(props: ViewerProviderProps) {
   const animationEditorStore = createAnimationEditorStore();
   const timelineStore = createTimelineStore();
   const sharedStateStore = createSharedStateStore();
-  mutable.transport.sharedStates = sharedStateStore.state as Record<
-    string,
-    Record<string, any>
-  >;
+  mutable.transport.sharedStates = sharedStateStore
+    .state as typeof mutable.transport.sharedStates;
 
   // Create module registry
   const moduleRegistry = createModuleRegistry((message) => {

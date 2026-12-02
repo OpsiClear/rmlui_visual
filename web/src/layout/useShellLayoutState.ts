@@ -33,7 +33,7 @@ function getViewportLayoutMetrics(): ViewportLayoutMetrics {
 }
 
 export interface UseShellLayoutStateOptions {
-  messageSource: Accessor<"websocket" | "file_playback">;
+  messageSource: Accessor<"websocket" | "file_playback" | "standalone">;
   leftPanelVisibleFromTheme: Accessor<boolean>;
   leftPanelExpanded: Accessor<boolean>;
   setLeftPanelExpanded: (value: boolean) => void;

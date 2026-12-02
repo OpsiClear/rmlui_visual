@@ -95,9 +95,15 @@ if(RMLUI_VISUAL_BUILD_MODULES)
   endif()
 endif()
 
-add_executable(theme_loader_test theme_loader_test.cpp)
-target_link_libraries(theme_loader_test PRIVATE rmlui_visual::extensions)
-add_test(NAME theme_loader COMMAND theme_loader_test "${CMAKE_CURRENT_SOURCE_DIR}/theme_fixtures")
+if(TARGET rmlui_visual::extensions)
+  add_executable(theme_loader_test theme_loader_test.cpp)
+  target_link_libraries(theme_loader_test PRIVATE rmlui_visual::extensions)
+  add_test(NAME theme_loader COMMAND theme_loader_test "${CMAKE_CURRENT_SOURCE_DIR}/theme_fixtures")
+
+  add_executable(ui_config_test ui_config_test.cpp)
+  target_link_libraries(ui_config_test PRIVATE rmlui_visual::extensions)
+  add_test(NAME ui_config COMMAND ui_config_test "${PROJECT_SOURCE_DIR}/examples/ui_config/studio_workbench.json")
+endif()
 
 if(TARGET rmlui_visual::workbench)
   add_executable(extensions_manifest_test extensions_manifest_test.cpp)

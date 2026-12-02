@@ -99,7 +99,7 @@ export type RightPanelOpenPreference = "auto" | "open" | "closed";
 
 export interface ShellLayoutStateInput {
   viewportMetrics: ViewportLayoutMetrics;
-  messageSource: "websocket" | "file_playback";
+  messageSource: "websocket" | "file_playback" | "standalone";
   leftPanelVisibleFromTheme: boolean;
   leftPanelExpanded: boolean;
   leftPanelWidth: string;
@@ -124,13 +124,16 @@ export interface ShellLayoutState {
   showRightPanelExpandButton: boolean;
 }
 
+const hasWorkbenchChrome = (source: ShellLayoutStateInput["messageSource"]) =>
+  source === "websocket" || source === "standalone";
+
 function resolveRightPanelRequestedOpen(
   input: ShellLayoutStateInput,
   leftPanelBaseWidthPx: number,
   rightPanelBaseWidthPx: number,
 ): boolean {
   if (
-    input.messageSource !== "websocket" ||
+    !hasWorkbenchChrome(input.messageSource) ||
     !input.rightPanelVisibleFromTheme
   ) {
     return false;
@@ -147,12 +150,12 @@ function resolveRightPanelRequestedOpen(
   return shouldStartRightPanelExpanded({
     viewportWidthPx: input.viewportMetrics.width,
     rootFontSizePx: input.viewportMetrics.rootFontSizePx,
-    leftPanelVisible: input.messageSource === "websocket" &&
+    leftPanelVisible: hasWorkbenchChrome(input.messageSource) &&
       input.leftPanelVisibleFromTheme,
     leftPanelExpanded: input.leftPanelExpanded,
     leftPanelBaseWidthPx,
     hasActivityBar: input.hasActivityBar,
-    rightPanelVisible: input.messageSource === "websocket" &&
+    rightPanelVisible: hasWorkbenchChrome(input.messageSource) &&
       input.rightPanelVisibleFromTheme,
     rightPanelBaseWidthPx,
     rightPanelLayout: input.rightPanelLayout,
@@ -180,12 +183,12 @@ export function resolveShellLayoutState(
   const presentation = resolveResponsiveShellLayout({
     viewportWidthPx: input.viewportMetrics.width,
     rootFontSizePx: input.viewportMetrics.rootFontSizePx,
-    leftPanelVisible: input.messageSource === "websocket" &&
+    leftPanelVisible: hasWorkbenchChrome(input.messageSource) &&
       input.leftPanelVisibleFromTheme,
     leftPanelExpanded: input.leftPanelExpanded,
     leftPanelBaseWidthPx,
     hasActivityBar: input.hasActivityBar,
-    rightPanelVisible: input.messageSource === "websocket" &&
+    rightPanelVisible: hasWorkbenchChrome(input.messageSource) &&
       input.rightPanelVisibleFromTheme,
     rightPanelExpanded: rightPanelRequestedOpen,
     rightPanelBaseWidthPx,

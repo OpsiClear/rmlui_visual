@@ -1,4 +1,4 @@
-import { createEffect, createMemo } from "solid-js";
+import { createEffect, createMemo, type JSX, Show } from "solid-js";
 import { WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
 import { WorkbenchViewContainer } from "../workbench/components/index.ts";
 import Panel from "./Panel.tsx";
@@ -19,6 +19,7 @@ export interface LeftPanelProps {
   onToggle?: () => void;
   showToggle?: boolean;
   onResize?: (widthPx: number) => void;
+  renderView?: (id: string) => JSX.Element;
 }
 
 export function useLeftPanelActivityTitle() {
@@ -71,7 +72,8 @@ export function useLeftPanelActivityTitle() {
 }
 
 export default function LeftPanel(props: LeftPanelProps) {
-  const store = useViewer().workbenchStore;
+  const viewer = useViewer();
+  const store = viewer.workbenchStore;
   const clientState = useControlPanelClientState();
   const debug = useUiDebugLabel();
   const leftPanelActiveContainerUuid = () =>
@@ -97,10 +99,16 @@ export default function LeftPanel(props: LeftPanelProps) {
           "var(--border-width) solid var(--vscode-sideBar-border)",
       }}
     >
-      <WorkbenchViewContainer store={store} containerId={container()} />
-      <GeneratedGuiContainer
-        containerUuid={leftPanelActiveContainerUuid() || "left_panel"}
+      <WorkbenchViewContainer
+        store={store}
+        containerId={container()}
+        renderView={props.renderView}
       />
+      <Show when={viewer.messageSource === "websocket"}>
+        <GeneratedGuiContainer
+          containerUuid={leftPanelActiveContainerUuid() || "left_panel"}
+        />
+      </Show>
     </Panel>
   );
 }

@@ -414,6 +414,10 @@
   position: absolute;
   inset: 0;
 }
+.workbench-editor-view {
+  height: 100%;
+  overflow: auto;
+}
 .workbench-editor-tabs {
   background-color: var(--vscode-editorGroupHeader-tabsBackground);
   border-bottom: var(--border-width) solid
@@ -889,4 +893,145 @@ button.workbench-status-item:focus-visible {
   .workbench-panel-content
 )::-webkit-scrollbar-thumb:active {
   background: var(--vscode-scrollbarSlider-activeBackground);
+}
+
+.workbench-collection-row {
+  gap: var(--space-2);
+}
+.workbench-collection-indent,
+.workbench-collection-disclosure {
+  flex: none;
+}
+.workbench-collection-disclosure {
+  display: flex;
+  align-items: center;
+  width: var(--size-icon-s);
+}
+.workbench-collection-title,
+.workbench-collection-detail,
+.workbench-property-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workbench-collection-detail {
+  opacity: var(--opacity-description);
+}
+.workbench-collection-swatch,
+.workbench-property-swatch {
+  box-sizing: border-box;
+  width: var(--size-swatch);
+  height: var(--size-swatch);
+  flex: none;
+  border: var(--border-width) solid var(--vscode-contrastBorder);
+  border-radius: var(--radius-s);
+}
+.workbench-collection-badge {
+  flex: none;
+  padding: 0 var(--space-chip-x);
+  color: var(--vscode-badge-foreground);
+  background-color: var(--vscode-badge-background);
+  border-radius: var(--radius-badge);
+  font-size: var(--font-caption);
+  line-height: var(--line-badge);
+}
+.workbench-collection-progress {
+  width: 15%;
+  min-width: var(--size-icon-s);
+  height: var(--space-2);
+  accent-color: var(--vscode-progressBar-background);
+}
+.workbench-view-empty {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  color: var(--vscode-descriptionForeground);
+  font-size: var(--font-body);
+}
+.workbench-view-action {
+  padding: var(--space-2) var(--space-3);
+  color: var(--vscode-button-foreground);
+  background-color: var(--vscode-button-background);
+  border: var(--border-width) solid var(--vscode-button-border);
+  border-radius: var(--radius-s);
+  font: inherit;
+  cursor: pointer;
+}
+.workbench-view-action:hover:not(:disabled) {
+  background-color: var(--vscode-button-hoverBackground);
+}
+.workbench-property-panel,
+.workbench-log-view {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: var(--space-3);
+  font-size: var(--font-body);
+}
+.workbench-property-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--size-row);
+  padding-block: var(--space-1);
+}
+.workbench-property-controls,
+.workbench-property-component {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.workbench-property-component {
+  flex: 1;
+  flex-wrap: wrap;
+  font-size: var(--font-caption);
+}
+.workbench-property-input,
+.workbench-property-select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--size-control);
+  padding: 0 var(--space-2);
+  color: var(--vscode-input-foreground);
+  background-color: var(--vscode-input-background);
+  border: var(--border-width) solid var(--vscode-input-border);
+  border-radius: var(--radius-s);
+  font: inherit;
+}
+.workbench-property-select {
+  color: var(--vscode-dropdown-foreground);
+  background-color: var(--vscode-dropdown-background);
+  border-color: var(--vscode-dropdown-border);
+}
+.workbench-property-checkbox {
+  accent-color: var(--vscode-focusBorder);
+}
+.workbench-property-key {
+  flex: none;
+}
+.workbench-property-key.keyed {
+  color: var(--vscode-focusBorder);
+}
+.workbench-property-key.animated {
+  color: var(--vscode-descriptionForeground);
+}
+.workbench-view-action:disabled,
+.workbench-property-controls :disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+.workbench-view-action:focus-visible,
+.workbench-property-controls :focus-visible {
+  outline: var(--border-width) solid var(--vscode-focusBorder);
+  outline-offset: calc(var(--border-width) * -1);
+}
+.workbench-log-view {
+  font-family: monospace;
+  line-height: var(--line-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

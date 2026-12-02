@@ -1458,7 +1458,9 @@ export const Viewer3DViewport: Component<{ children?: JSX.Element }> = (
       >
         <Viewer2DCanvas />
         <ViewerCanvas>{props.children}</ViewerCanvas>
-        <EmptyStateHint />
+        <Show when={viewer.messageSource !== "standalone"}>
+          <EmptyStateHint />
+        </Show>
         <Show when={timelineOverlayOpen()}>
           <TimelineBar {...viewer.timelineOverlayController()!} />
         </Show>

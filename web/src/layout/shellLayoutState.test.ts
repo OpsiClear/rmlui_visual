@@ -157,3 +157,14 @@ Deno.test("panels hidden outside websocket mode", () => {
   assertEquals(state.showRightPanel, false);
   assertEquals(state.showRightPanelExpandButton, false);
 });
+
+Deno.test("standalone shows both workbench sidebars", () => {
+  const state = resolveShellLayoutState({
+    ...createInput(1440, 14.8, "open"),
+    messageSource: "standalone",
+  });
+
+  assertEquals(state.showLeftPanel, true);
+  assertEquals(state.showRightPanel, true);
+  assertEquals(state.showRightPanelExpandButton, false);
+});

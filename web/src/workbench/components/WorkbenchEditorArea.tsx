@@ -216,11 +216,13 @@ function EditorGroup(
         >
           {(tab) => (
             <Show when={tab.id !== "viewer3d"}>
-              {props.renderTab?.(tab) ?? (
-                <div class="workbench-editor-empty">
-                  <IconLabel text={tab.title} />
-                </div>
-              )}
+              <div class="workbench-editor-view">
+                {props.renderTab?.(tab) ?? (
+                  <div class="workbench-editor-empty">
+                    <IconLabel text={tab.title} />
+                  </div>
+                )}
+              </div>
             </Show>
           )}
         </Show>

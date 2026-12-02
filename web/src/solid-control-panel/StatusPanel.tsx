@@ -39,7 +39,8 @@ function StatusItem(props: { item: StatusBarItem; store: WorkbenchStore }) {
 }
 
 export function StatusPanel() {
-  const store = useViewer().workbenchStore;
+  const viewer = useViewer();
+  const store = viewer.workbenchStore;
   const hoverText = useHoverText();
   const ordered = createMemo(() =>
     [...store.statusBarItems()].sort((a, b) =>
@@ -55,14 +56,25 @@ export function StatusPanel() {
 
   return (
     <footer class="workbench-status-bar">
-      <ConnectionStatus />
-      <GeneratedGuiContainer
-        containerUuid="status_bar"
-        orientation="horizontal"
-        controlSize="compact-sm"
-        controlVariant="subtle"
-        controlColor="white"
-      />
+      <Show
+        when={viewer.messageSource === "standalone"}
+        fallback={
+          <>
+            <ConnectionStatus />
+            <GeneratedGuiContainer
+              containerUuid="status_bar"
+              orientation="horizontal"
+              controlSize="compact-sm"
+              controlVariant="subtle"
+              controlColor="white"
+            />
+          </>
+        }
+      >
+        <span class="workbench-status-item">
+          <IconLabel text="$(layers) Standalone" />
+        </span>
+      </Show>
       <For each={left()}>
         {(item) => <StatusItem item={item} store={store} />}
       </For>

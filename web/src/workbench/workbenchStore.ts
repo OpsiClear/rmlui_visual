@@ -8,6 +8,7 @@ import {
   setActiveEditorGroup,
   setGroupBreadcrumbs,
   splitEditorGroup,
+  updateEditorTab,
 } from "./editorGroups.ts";
 import {
   filterQuickPickItems,
@@ -557,6 +558,10 @@ export function createWorkbenchStore(
     restoreLayout: (snapshot: string) =>
       mutateLayout((layout) => layout.restore(snapshot)),
     configureLayout,
+    replaceLayout: (next: ViewLayout) => {
+      layout = next.clone();
+      publishLayout();
+    },
     onLayoutChange: (listener: LayoutListener) =>
       subscribe(layoutListeners, listener),
     titleBar,
@@ -565,6 +570,8 @@ export function createWorkbenchStore(
     activeEditorGroupId: () => groups().activeGroupId,
     openEditorTab: (tab: EditorTabItem, groupId?: string) =>
       setGroups((state) => openEditorTab(state, tab, groupId)),
+    updateEditorTab: (groupId: string, tab: EditorTabItem) =>
+      setGroups((state) => updateEditorTab(state, groupId, tab)),
     closeEditorTab: (groupId: string, tabId: string) =>
       setGroups((state) => closeEditorTab(state, groupId, tabId)),
     activateEditorTab: (groupId: string, tabId: string) =>

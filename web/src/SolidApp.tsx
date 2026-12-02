@@ -20,9 +20,19 @@ import {
   type JSX,
   type JSXElement,
   onCleanup,
+  onMount,
   Show,
 } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
+
+import {
+  applyUiConfigToRuntime,
+  detectStandaloneBootConfig,
+  loadStandaloneUiConfig,
+  resolveUiConfigTheme,
+  type UiConfig,
+} from "./config/index.ts";
+import { createWorkbenchViewRenderer } from "./workbench/views/renderWorkbenchView.tsx";
 
 // Theme system
 import { ThemeProvider, useTheme } from "./theme/index.ts";
@@ -140,7 +150,20 @@ function getInitialViewerUrlState() {
   const initialServer = servers.length >= 1
     ? servers[0]
     : getDefaultServerFromUrl();
-  const messageSource = playbackPath === null && embeddedPlaybackData === null
+  const embeddedConfig = document.getElementById("rmlui-ui-config");
+  const bootConfig = detectStandaloneBootConfig({
+    search: globalThis.location.search,
+    embeddedJsonText: embeddedConfig instanceof HTMLScriptElement &&
+        embeddedConfig.type === "application/json"
+      ? embeddedConfig.textContent
+      : null,
+    globalConfig:
+      (globalThis as typeof globalThis & { __RMLUI_UI_CONFIG__?: unknown })
+        .__RMLUI_UI_CONFIG__,
+  });
+  const messageSource = bootConfig.standalone
+    ? "standalone" as const
+    : playbackPath === null && embeddedPlaybackData === null
     ? "websocket" as const
     : "file_playback" as const;
   const effectivePlaybackPath = playbackPath ?? "__embedded__";
@@ -151,16 +174,25 @@ function getInitialViewerUrlState() {
     embeddedPlaybackData,
     embeddedDarkMode,
     messageSource,
-    appearanceStorageScope: createViewerAppearanceStorageScope({
-      path: globalThis.location.pathname,
-      messageSource,
-      server: initialServer,
-      playbackPath: messageSource === "file_playback"
-        ? effectivePlaybackPath
-        : null,
-      defaultServer: getDefaultServerFromUrl(),
-    }),
+    bootConfig,
+    appearanceStorageScope: messageSource === "standalone"
+      ? undefined
+      : createViewerAppearanceStorageScope({
+        path: globalThis.location.pathname,
+        messageSource,
+        server: initialServer,
+        playbackPath: messageSource === "file_playback"
+          ? effectivePlaybackPath
+          : null,
+        defaultServer: getDefaultServerFromUrl(),
+      }),
   };
+}
+
+function reportUiConfigDiagnostics(diagnostics: readonly string[]) {
+  for (const diagnostic of diagnostics) {
+    logger.warn(LogCategory.HANDLER, "[UI config] " + diagnostic);
+  }
 }
 
 // ======= Main component tree =======
@@ -176,6 +208,31 @@ export const Root: Component = () => {
   const dummyWindowTitle = searchParams.get("dummyWindowTitle") ??
     "localhost:8080";
   const initialThemeMode = initialViewerUrlState.embeddedDarkMode ?? "dark";
+  const boot = initialViewerUrlState.bootConfig;
+  const immediateConfig = boot.inlineConfig?.theme?.path
+    ? undefined
+    : boot.inlineConfig;
+  const [standaloneConfig, setStandaloneConfig] = createSignal(immediateConfig);
+  const standaloneTheme = createMemo(() => {
+    const config = standaloneConfig();
+    return config ? resolveUiConfigTheme(config.theme ?? {}) : undefined;
+  });
+
+  onMount(() => {
+    if (!boot.standalone || immediateConfig) {
+      reportUiConfigDiagnostics(boot.diagnostics);
+      return;
+    }
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    void loadStandaloneUiConfig(boot, document.baseURI, controller.signal).then(
+      (result) => {
+        if (controller.signal.aborted) return;
+        reportUiConfigDiagnostics(result.diagnostics);
+        setStandaloneConfig(result.config);
+      },
+    );
+  });
 
   // Inner content component (ViewerRoot wrapped in layout)
   const ViewerContent: Component = () => (
@@ -188,7 +245,10 @@ export const Root: Component = () => {
         "flex-direction": "column",
       }}
     >
-      <ViewerRoot />
+      <ViewerRoot
+        initialUrlState={initialViewerUrlState}
+        config={standaloneConfig()}
+      />
     </div>
   );
 
@@ -228,37 +288,46 @@ export const Root: Component = () => {
 
   // Single ThemeProvider wrapping all content
   return (
-    <ThemeProvider
-      defaultMode={initialThemeMode}
-      appearanceStorageScope={initialViewerUrlState.appearanceStorageScope}
-    >
-      {renderContent()}
-    </ThemeProvider>
+    <Show when={!boot.standalone || standaloneConfig()}>
+      <ThemeProvider
+        defaultMode={initialThemeMode}
+        appearanceStorageScope={initialViewerUrlState.appearanceStorageScope}
+        persistAppearance={!boot.standalone}
+        initialVSCodeTheme={standaloneTheme()?.themeJson}
+        colorCustomizations={standaloneTheme()?.colorCustomizations}
+      >
+        {renderContent()}
+      </ThemeProvider>
+    </Show>
   );
 };
 
 /**
  * Main viewer context provider component.
  */
-const ViewerRoot: Component = () => {
-  const initialViewerUrlState = getInitialViewerUrlState();
-  const { initialServer, playbackPath, messageSource, embeddedPlaybackData } =
-    initialViewerUrlState;
+const ViewerRoot: Component<{
+  initialUrlState: ReturnType<typeof getInitialViewerUrlState>;
+  config?: UiConfig;
+}> = (props) => {
+  const initial = props.initialUrlState;
 
   return (
     <ViewerProvider
-      initialServer={initialServer}
-      messageSource={messageSource}
+      initialServer={initial.initialServer}
+      messageSource={initial.messageSource}
     >
       <NotificationProvider>
-        <ViewerContents>
-          <Show when={messageSource === "websocket"}>
+        <ViewerContents
+          playbackPath={initial.playbackPath}
+          config={props.config}
+        >
+          <Show when={initial.messageSource === "websocket"}>
             <WebsocketMessageProducer />
           </Show>
-          <Show when={messageSource === "file_playback"}>
+          <Show when={initial.messageSource === "file_playback"}>
             <PlaybackFromFile
-              fileUrl={playbackPath}
-              embeddedData={embeddedPlaybackData}
+              fileUrl={initial.playbackPath}
+              embeddedData={initial.embeddedPlaybackData}
             />
           </Show>
         </ViewerContents>
@@ -546,8 +615,11 @@ const ViewerRuntimeFallback: Component<{ error: unknown }> = (props) => {
  *
  * Uses CSS Grid-based AppShell for robust, predictable panel layout.
  */
-const ViewerContents: Component<{ children?: JSX.Element }> = (props) => {
-  const initialViewerUrlState = getInitialViewerUrlState();
+const ViewerContents: Component<{
+  children?: JSX.Element;
+  playbackPath: string | null;
+  config?: UiConfig;
+}> = (props) => {
   const viewer = useViewer();
   const sendMessage = useMessageSender();
   const theme = useTheme();
@@ -602,9 +674,21 @@ const ViewerContents: Component<{ children?: JSX.Element }> = (props) => {
   // =========================================================================
 
   const workbench = viewer.workbenchStore;
+  const standalone = viewer.messageSource === "standalone";
+  const renderView = createWorkbenchViewRenderer(workbench, standalone);
+  if (standalone && props.config) {
+    const { diagnostics } = applyUiConfigToRuntime({
+      config: props.config,
+      workbenchStore: workbench,
+      setServerDefaultVSCodeTheme: theme.setServerDefaultVSCodeTheme,
+      setColorCustomizations: theme.setColorCustomizations,
+    });
+    reportUiConfigDiagnostics(diagnostics);
+  }
   const showPanel = () =>
     workbench.containersInArea("Panel").length > 0 &&
-    !workbench.panelCollapsed();
+    !workbench.panelCollapsed() &&
+    viewer.messageSource !== "file_playback";
   const leftPanelTitle = useLeftPanelActivityTitle();
   const primaryViews = createMemo(() =>
     workbench.containersInArea("PrimarySideBar").length > 0
@@ -645,10 +729,7 @@ const ViewerContents: Component<{ children?: JSX.Element }> = (props) => {
   };
 
   const shellLayout = useShellLayoutState({
-    messageSource: () =>
-      primaryViews() || secondaryViews() || hasWorkbenchActivity()
-        ? "websocket"
-        : viewer.messageSource,
+    messageSource: () => viewer.messageSource,
     leftPanelVisibleFromTheme: () =>
       hasSideRail() ||
       (!workbench.primarySideBarCollapsed() &&
@@ -665,7 +746,7 @@ const ViewerContents: Component<{ children?: JSX.Element }> = (props) => {
   });
   const showActivityBar = () => {
     const position = workbench.activityBarPosition();
-    return position !== "Hidden" &&
+    return viewer.messageSource !== "file_playback" && position !== "Hidden" &&
       (hasViserActivity() || hasWorkbenchActivity()) &&
       (position === "Top" || shellLayout.showLeftPanel());
   };
@@ -683,7 +764,7 @@ const ViewerContents: Component<{ children?: JSX.Element }> = (props) => {
       width + (hasSideRail() ? ACTIVITY_BAR_WIDTH_PX : 0),
     );
   const showStatus = () =>
-    workbench.statusBarItems().length > 0 ||
+    standalone || workbench.statusBarItems().length > 0 ||
     shouldRenderApp(
       viewer.appRegistry.getApp("core.status-bar"),
       viewer.websocketConnected(),
@@ -705,20 +786,23 @@ const ViewerContents: Component<{ children?: JSX.Element }> = (props) => {
   // =========================================================================
 
   createEffect(() => {
+    if (standalone) return;
     const vscodeThemeJson =
       controlPanelServerState()?.appearanceDefaults.vscodeThemeJson ?? null;
     theme.setServerDefaultVSCodeTheme(vscodeThemeJson);
   });
 
   createEffect(() => {
+    const source = viewer.messageSource;
+    if (source === "standalone") return;
     theme.setAppearanceStorageScope(
       createViewerAppearanceStorageScope({
         path: globalThis.location.pathname,
-        messageSource: viewer.messageSource,
+        messageSource: source,
         server: viewer.messageSource === "websocket"
           ? viewer.serverUrl()
           : null,
-        playbackPath: initialViewerUrlState.playbackPath,
+        playbackPath: props.playbackPath,
         defaultServer: getDefaultServerFromUrl(),
       }),
     );
@@ -827,7 +911,7 @@ const ViewerContents: Component<{ children?: JSX.Element }> = (props) => {
         }
         panel={
           <Show when={showPanel()}>
-            <WorkbenchPanelArea store={workbench} />
+            <WorkbenchPanelArea store={workbench} renderView={renderView} />
           </Show>
         }
         panelSize={showPanel()
@@ -848,6 +932,7 @@ const ViewerContents: Component<{ children?: JSX.Element }> = (props) => {
               onToggle={shellLayout.toggleLeftPanel}
               title={leftPanelTitle()}
               onResize={resizeLeftPanel}
+              renderView={renderView}
             />
           </Show>
         }
@@ -855,6 +940,7 @@ const ViewerContents: Component<{ children?: JSX.Element }> = (props) => {
           <WorkbenchEditorArea
             store={workbench}
             viewport={canvasContent}
+            renderTab={(tab) => renderView(tab.viewId ?? tab.id)}
             onViewportContextMenu={handleContextMenu}
           />
         }
@@ -867,6 +953,7 @@ const ViewerContents: Component<{ children?: JSX.Element }> = (props) => {
                 else shellLayout.toggleRightPanel();
               }}
               onResize={shellLayout.resizeRightPanel}
+              renderView={renderView}
             />
           </Show>
         }

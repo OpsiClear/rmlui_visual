@@ -111,6 +111,19 @@ export function openEditorTab(
   );
 }
 
+export function updateEditorTab(
+  state: EditorGroupsState,
+  groupId: string,
+  tab: EditorTabItem,
+): EditorGroupsState {
+  return updateGroup(state, groupId, (group) => ({
+    ...group,
+    tabs: group.tabs.map((item) =>
+      item.id === tab.id ? { ...item, ...tab } : item
+    ),
+  }));
+}
+
 export function activateEditorTab(
   state: EditorGroupsState,
   groupId: string,

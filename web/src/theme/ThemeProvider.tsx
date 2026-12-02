@@ -100,6 +100,7 @@ export interface ThemeProviderProps {
   initialVizTokens?: DeepPartial<VisualizationTokens>;
   /** Initial backend-provided default VS Code theme JSON (optional) */
   initialVSCodeTheme?: string;
+  persistAppearance?: boolean;
   /** Initial VS Code color customization overrides. */
   colorCustomizations?: ColorCustomizations;
   /** Optional scope used to isolate persisted appearance preferences. */
@@ -116,6 +117,9 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
   const appearanceStorageKey = () =>
     createAppearancePreferencesStorageKey(appearanceStorageScope());
   const loadAppearancePreferences = (key: string) => {
+    if (props.persistAppearance === false) {
+      return createInitialAppearancePreferences();
+    }
     try {
       const next = readStoredAppearancePreferences(
         globalThis.localStorage,
@@ -164,6 +168,7 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
         : nextPreferences;
       const storageKey = appearanceStorageKey();
 
+      if (props.persistAppearance === false) return next;
       queueMicrotask(() => {
         try {
           globalThis.localStorage?.setItem(
