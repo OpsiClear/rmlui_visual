@@ -29,13 +29,50 @@ struct Fixture {
     Selection selection;
     ModuleContext context{operators, document, selection, views, layout};
     SceneModule scene;
+    // The parameters of the last run of test.key, the key operator of keying_provider().
+    OperatorParams recorded;
 
     // A lent registry must outlive the fixture, which detaches the scene last.
     explicit Fixture(ObjectTypes* types = nullptr) {
         context.types = types;
         scene.attach(context);
+        add_key_operator();
     }
     ~Fixture() { scene.detach(context); }
+
+    // test.key records its parameters and writes the keyed component, or "all" without one, to the object's "keyed"
+    // property. Its poll refuses an object named "Locked".
+    void add_key_operator() {
+        operators.add(OperatorDefinition({"test.key", "Test Key", "Animation"}, "Keys a property.",
+                {{"object", "The object.", ParameterType::String, true},
+                    {"property", "The property.", ParameterType::String, true},
+                    {"component", "The component.", ParameterType::String, false},
+                    {"time", "The time.", ParameterType::Time, true}}),
+            [this](const Document&, const OperatorParams& params, const ActionContext&) {
+                recorded = params;
+                const auto component = params.find("component");
+                return Change().set(std::get<std::string>(params.at("object")), "keyed",
+                    component == params.end() ? std::string("all") : std::get<std::string>(component->second));
+            },
+            [](const Document& document, const OperatorParams& params, const ActionContext&) {
+                ActionStatus status;
+                const auto object = params.find("object");
+                if (object == params.end()) return status;
+                const auto* name = document.get(std::get<std::string>(object->second), object_name_property);
+                if (name && *name == DocumentValue(std::string("Locked"))) {
+                    status.enabled = false;
+                    status.disabled_reason = "The object is locked.";
+                }
+                return status;
+            });
+    }
+
+    // The field that property_fields() shows for the selection.
+    PropertyField field(std::string_view id) const {
+        for (auto& candidate : property_fields(view, selection))
+            if (candidate.id == id) return candidate;
+        throw std::runtime_error("No field " + std::string(id));
+    }
 
     // Adds cube-1 to cube-<count> with object.add and leaves no undo step, as for a document just opened.
     void add(int count) {
@@ -271,6 +308,14 @@ void name_is_disabled_for_several_objects() {
         f.name("cube-1") == "Cube 1" && f.name("cube-2") == "Cube 2", "the disabled name renamed an object");
     const auto one = property_fields(f.view, selected({"cube-2"}));
     check(one[0].enabled && one[0].draft == "Cube 2" && one[0].placeholder.empty(), "one object disables the name");
+    // A member the document did not hold yet disables the name once it is created, so the same selection's form changes
+    // shape and the pane builds it again with a disabled name, which takes no draft.
+    const auto ahead = selected({"cube-1", "cube-3"});
+    check(property_fields(f.view, ahead)[0].enabled, "one present object of two disables the name");
+    f.operators.run(add_object_operator);
+    check(!property_fields(f.view, ahead)[0].enabled, "the created member did not disable the name");
+    check(!commit_property(f.operators, f.view, ahead, "inspector-name", "Box") && f.name("cube-1") == "Cube 1",
+        "the name of the grown selection took a draft");
 }
 
 void color_commit_sets_every_selected_object() {
@@ -531,6 +576,262 @@ void a_throwing_commit_operator_changes_nothing() {
         f.transform("cube-1").translation.x == 0, "a throwing commit operator was not refused unchanged");
 }
 
+// The provider "keys": it drives cube-1's location x to 5, building the transform from the stored one, and keys
+// through test.key. Location x is keyed at time 7 and animated at other times; every other pair it reports stored.
+EvaluationProvider keying_provider() {
+    EvaluationProvider provider;
+    provider.id = "keys";
+    provider.order = 100;
+    provider.evaluate = [](const Document& document, Time, OverrideSink& sink) {
+        const auto* stored = document.get("cube-1", object_transform_property);
+        if (!stored) return;
+        auto transform = std::get<Transform>(*stored);
+        transform.translation.x = 5;
+        sink.set("cube-1", object_transform_property, transform);
+    };
+    provider.state = [](const Document&, Time time, std::string_view object, std::string_view property,
+            std::string_view component) {
+        if (object != "cube-1" || property != object_transform_property || component != "translation.x")
+            return PropertyState::Stored;
+        return time == Time{7} ? PropertyState::Keyed : PropertyState::Animated;
+    };
+    provider.key_operator = "test.key";
+    return provider;
+}
+
+void key_buttons_show_and_run_the_keying_operator() {
+    Fixture f;
+    f.add(1);
+    f.selection.select("cube-1");
+    check(f.field("inspector-location").components[0].key == PropertyKeyState::None, "a button without a keyer");
+    f.view.add_provider(keying_provider());            // drives translation.x and keys through test.key
+    check(f.field("inspector-location").components[0].key == PropertyKeyState::Animated &&
+        f.field("inspector-location").components[1].key == PropertyKeyState::Unkeyed &&
+        f.field("inspector-color").key == PropertyKeyState::Unkeyed && f.field("inspector-name").key ==
+        PropertyKeyState::None, "states");
+    f.view.set_time(Time{7});
+    check(bool(key_property_field(f.operators, f.view, f.selection, "inspector-location-y-key")), "refused");
+    check(f.recorded == OperatorParams{{"object", std::string("cube-1")}, {"property", std::string("transform")},
+        {"component", std::string("translation.y")}, {"time", Time{7}}}, "parameters");
+}
+
+// The provider "probe" keys through test.key and overrides cube-1's transform and color with their stored values, so
+// the values the form shows do not change. Its state function records each pair asked about and answers Stored.
+EvaluationProvider probing_provider(std::vector<std::string>& asked) {
+    EvaluationProvider provider;
+    provider.id = "probe";
+    provider.evaluate = [](const Document& document, Time, OverrideSink& sink) {
+        for (const auto* property : {object_transform_property, object_color_property})
+            if (const auto* stored = document.get("cube-1", property)) sink.set("cube-1", property, *stored);
+    };
+    provider.state = [&asked](const Document&, Time, std::string_view object, std::string_view property,
+            std::string_view component) {
+        asked.push_back(std::string(object) + ":" + std::string(property) + ":" + std::string(component));
+        return PropertyState::Stored;
+    };
+    provider.key_operator = "test.key";
+    return provider;
+}
+
+std::vector<PropertyKeyState> key_states(const std::vector<PropertyField>& fields) {
+    std::vector<PropertyKeyState> states;
+    for (const auto& field : fields) {
+        states.push_back(field.key);
+        for (const auto& component : field.components) states.push_back(component.key);
+    }
+    return states;
+}
+
+bool no_key_states(const std::vector<PropertyField>& fields) {
+    const auto states = key_states(fields);
+    return std::all_of(states.begin(), states.end(),
+        [](PropertyKeyState state) { return state == PropertyKeyState::None; });
+}
+
+// Each component asks the view about its own address on the object whose values the form shows: the primary, or the
+// last spatial object when the primary is not spatial. A driver without a key operator shows no key state.
+void key_states_come_from_the_shown_object() {
+    ObjectTypes types;
+    types.add("sequence", {"Sequence", true, false});
+    Fixture f(&types);
+    add_two_apart(f);
+    f.document.apply(Change().create("sequence-1", "sequence", {{object_name_property, std::string("Shot 1")}}));
+    std::vector<std::string> asked;
+    f.view.add_provider(probing_provider(asked));
+    const auto fields = property_fields(f.view, selected({"cube-1"}), nullptr, &types);
+    check(asked == std::vector<std::string>{"cube-1:transform:translation.x", "cube-1:transform:translation.y",
+        "cube-1:transform:translation.z", "cube-1:transform:rotation_degrees.x", "cube-1:transform:rotation_degrees.y",
+        "cube-1:transform:rotation_degrees.z", "cube-1:transform:scale.x", "cube-1:transform:scale.y",
+        "cube-1:transform:scale.z", "cube-1:color:"}, "the form did not ask about each component's address");
+    const auto states = key_states(fields);
+    check(states.size() == 14 && states[0] == PropertyKeyState::None && states[1] == PropertyKeyState::None &&
+        std::count(states.begin(), states.end(), PropertyKeyState::Unkeyed) == 10,
+        "the stored components are not Unkeyed, or a Vector field or the name carries a state");
+    check(f.view.remove_provider("probe"), "the probe was not removed");
+
+    f.view.add_provider(keying_provider());
+    // The primary, cube-2, is stored; cube-1 is driven, and its key sits at time 7.
+    check(find_component(property_fields(f.view, f.selection, nullptr, &types), "inspector-location", "x")->key ==
+        PropertyKeyState::Unkeyed, "the location x of a stored primary is not Unkeyed");
+    f.selection.replace({"cube-1", "cube-2"}, "cube-1");
+    check(find_component(property_fields(f.view, f.selection, nullptr, &types), "inspector-location", "x")->key ==
+        PropertyKeyState::Animated, "the location x of a driven primary is not Animated");
+    f.view.set_time(Time{7});
+    check(find_component(property_fields(f.view, f.selection, nullptr, &types), "inspector-location", "x")->key ==
+        PropertyKeyState::Keyed, "the location x of a primary keyed at the time is not Keyed");
+    // A non-spatial primary shows the last spatial object's values and states.
+    const auto with_sequence = property_fields(f.view, selected({"cube-2", "cube-1", "sequence-1"}), nullptr, &types);
+    check(find_component(with_sequence, "inspector-location", "x")->key == PropertyKeyState::Keyed &&
+        find_component(with_sequence, "inspector-location", "y")->key == PropertyKeyState::Unkeyed,
+        "a non-spatial primary did not show the last spatial object's states");
+    const auto sequence_only = property_fields(f.view, selected({"sequence-1"}), nullptr, &types);
+    check(sequence_only.size() == 1 && no_key_states(sequence_only), "a sequence shows a key state");
+    check(f.view.remove_provider("keys"), "the keyer was not removed");
+
+    // A driver without a key operator leaves every state None, even for the values it drives.
+    double x = 3;
+    f.view.add_provider(driving_cube_1(x));
+    check(f.view.keying() == nullptr && no_key_states(property_fields(f.view, f.selection, nullptr, &types)),
+        "a driver without a key operator shows key states");
+    // A keyer of another property shows the driver's states: Animated for a driven color without a state function.
+    auto keyer = keying_provider();
+    keyer.order = 50;
+    keyer.evaluate = [](const Document&, Time, OverrideSink&) {};
+    f.view.add_provider(keyer);
+    const auto driven = property_fields(f.view, f.selection, nullptr, &types);
+    check(find_field(driven, "inspector-color")->key == PropertyKeyState::Animated &&
+        find_component(driven, "inspector-location", "y")->key == PropertyKeyState::Animated &&
+        find_component(driven, "inspector-scale", "z")->key == PropertyKeyState::Animated,
+        "a driven property without a state function is not Animated");
+}
+
+// Without a keyer the form has no key state, so it writes the markup it wrote before key states. A keyer whose
+// overrides change no value adds the buttons alone: with the states set back to None the markup is the same.
+void forms_without_a_keyer_write_no_key_buttons() {
+    Fixture f;
+    add_two_apart(f);
+    double x = 3;
+    const Translate upper = [](std::string_view english) { return "~" + std::string(english); };
+    for (const auto& selection : {selected({"cube-1"}), f.selection}) {
+        for (const auto* translate : {static_cast<const Translate*>(nullptr), &upper}) {
+            const auto fields = property_fields(f.view, selection, translate);
+            const auto markup = property_panel_markup(fields);
+            check(no_key_states(fields) && markup.find("property-key") == std::string::npos &&
+                markup.find("-key\"") == std::string::npos, "a form without a keyer has a key button");
+        }
+    }
+    std::vector<std::string> asked;
+    f.view.add_provider(probing_provider(asked));
+    for (const auto& selection : {selected({"cube-1"}), f.selection}) {
+        f.view.remove_provider("probe");
+        const auto before = property_panel_markup(property_fields(f.view, selection));
+        f.view.add_provider(probing_provider(asked));
+        auto fields = property_fields(f.view, selection);
+        const auto keyed = property_panel_markup(fields);
+        for (const auto* id : {"inspector-location-x-key", "inspector-rotation-y-key", "inspector-scale-z-key",
+                "inspector-color-key"})
+            check(keyed.find("id=\"" + std::string(id) + "\"") != std::string::npos, "a key button is missing");
+        check(keyed.find("inspector-name-key") == std::string::npos && keyed.find("inspector-location-key") ==
+            std::string::npos, "the name or a Vector field has its own key button");
+        for (auto& field : fields) {
+            field.key = PropertyKeyState::None;
+            for (auto& component : field.components) component.key = PropertyKeyState::None;
+        }
+        check(property_panel_markup(fields) == before, "the key states changed more than the buttons");
+    }
+    f.view.remove_provider("probe");
+    f.view.add_provider(driving_cube_1(x));
+    const auto driven = property_panel_markup(property_fields(f.view, f.selection));
+    check(driven.find("property-key") == std::string::npos, "a driver without a key operator added a key button");
+}
+
+// Every selected spatial object is keyed at the view's time in one undo step: a vector component with its address, a
+// color without a component, which keys every component.
+void keying_a_field_keys_every_spatial_object_in_one_step() {
+    ObjectTypes types;
+    types.add("sequence", {"Sequence", true, false});
+    Fixture f(&types);
+    add_two_apart(f);
+    f.document.apply(Change().create("sequence-1", "sequence", {{object_name_property, std::string("Shot 1")}}));
+    f.undo.clear();
+    f.view.add_provider(keying_provider());
+    f.view.set_time(Time{-3});
+    const auto all = selected({"cube-1", "sequence-1", "cube-2"});
+    const auto keyed = [&](std::string_view object) -> std::string {
+        const auto* value = f.document.get(object, "keyed");
+        return value ? std::get<std::string>(*value) : std::string();
+    };
+    check(bool(key_property_field(f.operators, f.view, all, "inspector-rotation-z-key", nullptr, &types)),
+        "a rotation key was refused");
+    check(keyed("cube-1") == "rotation_degrees.z" && keyed("cube-2") == "rotation_degrees.z" &&
+        keyed("sequence-1").empty(), "the key did not reach the two cubes alone");
+    check(f.recorded == OperatorParams{{"object", std::string("cube-2")}, {"property", std::string("transform")},
+        {"component", std::string("rotation_degrees.z")}, {"time", Time{-3}}}, "the last run's parameters");
+    check(f.undo.undo_label() == "Test Key" && f.undo.undo() && keyed("cube-1").empty() && keyed("cube-2").empty() &&
+        !f.undo.can_undo(), "the keys were not one undo step named after the operator");
+    check(bool(key_property_field(f.operators, f.view, all, "inspector-color-key", nullptr, &types)),
+        "a color key was refused");
+    check(keyed("cube-1") == "all" && keyed("cube-2") == "all" && f.recorded.count("component") == 0 &&
+        std::get<std::string>(f.recorded.at("property")) == "color", "a color key named a component");
+    check(bool(key_property_field(f.operators, f.view, selected({"cube-1"}), "inspector-scale-x-key")) &&
+        keyed("cube-1") == "scale.x" && keyed("cube-2") == "all", "a scale key of one cube is wrong");
+}
+
+void keying_refuses_with_a_reason_and_changes_nothing() {
+    ObjectTypes types;
+    types.add("sequence", {"Sequence", true, false});
+    Fixture f(&types);
+    add_two_apart(f);
+    f.document.apply(Change().create("sequence-1", "sequence", {{object_name_property, std::string("Shot 1")}}));
+    f.undo.clear();
+    const auto refusal = [&](const Selection& selection, std::string_view control,
+            const Translate* translate = nullptr) {
+        const auto revision = f.document.revision();
+        const auto result = key_property_field(f.operators, f.view, selection, control, translate, &types);
+        check(f.document.revision() == revision && !f.undo.can_undo(), "a refused key changed the document");
+        return result.done ? std::string("done") : result.reason;
+    };
+    check(refusal(f.selection, "inspector-location-x-key") == "The property cannot be keyed.",
+        "a key without a keyer was not refused");
+    // The control and the selection are judged before the keyer.
+    check(refusal(f.selection, "inspector-name-key") == "The field does not exist." &&
+        refusal(Selection(), "inspector-color-key") == "Select an object." &&
+        refusal(selected({"sequence-1"}), "inspector-color-key") == "The field does not exist.",
+        "without a keyer the control or the selection was not judged first");
+    f.view.add_provider(keying_provider());
+    for (const auto* control : {"inspector-location-x", "inspector-name-key", "inspector-location-key", "-key",
+            "inspector-location-w-key", "inspector-color-key-key", ""})
+        check(refusal(f.selection, control) == "The field does not exist.", "a control that is no key button keyed");
+    check(refusal(Selection(), "inspector-color-key") == "Select an object." &&
+        refusal(selected({"cube-9"}), "inspector-color-key") == "Select an object.", "an empty selection keyed");
+    check(refusal(selected({"sequence-1"}), "inspector-color-key") == "The field does not exist.",
+        "a selection without a spatial object keyed");
+    const Translate translate = [](std::string_view english) { return "~" + std::string(english); };
+    check(refusal(Selection(), "inspector-color-key", &translate) == "~Select an object." &&
+        refusal(f.selection, "inspector-name-key", &translate) == "~The field does not exist.",
+        "the reasons were not translated");
+    // The operator refuses cube-2, so cube-1, polled first, is not keyed either.
+    f.operators.run(rename_object_operator, {{"object", std::string("cube-2")}, {"name", std::string("Locked")}});
+    f.undo.clear();
+    check(refusal(f.selection, "inspector-location-x-key") == "The object is locked." &&
+        !f.document.get("cube-1", "keyed"), "the operator's refusal did not stop every key");
+    // A key operator that throws reaches the caller, which guards it as the pane does.
+    f.operators.add({"test.throw", "Throw", "Animation"},
+        [](const Document&, const OperatorParams&, const ActionContext&) -> Change {
+            throw std::runtime_error("No keys here");
+        });
+    auto thrower = keying_provider();
+    thrower.id = "thrower";
+    thrower.order = 200;
+    thrower.key_operator = "test.throw";
+    f.view.add_provider(thrower);
+    const auto revision = f.document.revision();
+    const auto result = run_guarded(f.operators,
+        [&] { return key_property_field(f.operators, f.view, selected({"cube-1"}), "inspector-color-key"); });
+    check(!result && result.error == "No keys here" && f.document.revision() == revision,
+        "a throwing key operator was not refused unchanged");
+}
+
 // cube-1 at x = 1 in red and sequence-1, named "Shot 1", of a type registered non-spatial, which the scene's operators
 // read too. The fields and commits of a transform or a color cover the spatial objects alone.
 void properties_show_spatial_fields_for_spatial_objects() {
@@ -625,13 +926,28 @@ void fields_cost_what_the_selection_holds() {
                         {object_color_property, default_object_color}});
             }
             f.document.apply(change);
-            f.selection.select("cube-" + std::to_string(n / 2));
+            const auto selected = "cube-" + std::to_string(n / 2);
+            f.selection.select(selected);
+            // A keyer that drives the selected cube's transform, so each refresh reads its ten key states too.
+            EvaluationProvider keyer;
+            keyer.id = "keys";
+            keyer.evaluate = [selected](const Document& document, Time, OverrideSink& sink) {
+                sink.set(selected, object_transform_property, *document.get(selected, object_transform_property));
+            };
+            keyer.state = [](const Document&, Time time, std::string_view, std::string_view, std::string_view) {
+                return time.flicks % 2 ? PropertyState::Keyed : PropertyState::Animated;
+            };
+            keyer.key_operator = "test.key";
+            f.view.add_provider(std::move(keyer));
         }
         Seconds run(int refreshes) {
             const auto start = std::chrono::steady_clock::now();
             for (int i = 0; i < refreshes; ++i) {
                 f.view.set_time(Time{++time});
-                check(property_fields(f.view, f.selection, nullptr, &types).size() == 5, "the form lost a field");
+                const auto fields = property_fields(f.view, f.selection, nullptr, &types);
+                check(fields.size() == 5, "the form lost a field");
+                check(fields[1].components[0].key == (time % 2 ? PropertyKeyState::Keyed : PropertyKeyState::Animated),
+                    "the form did not read the key state");
             }
             return Seconds(std::chrono::steady_clock::now() - start);
         }
@@ -1045,6 +1361,11 @@ int main() {
         {"fields_cost_what_the_selection_holds", fields_cost_what_the_selection_holds},
         {"properties_show_spatial_fields_for_spatial_objects", properties_show_spatial_fields_for_spatial_objects},
         {"driven_routing_covers_the_spatial_objects", driven_routing_covers_the_spatial_objects},
+        {"key_buttons_show_and_run_the_keying_operator", key_buttons_show_and_run_the_keying_operator},
+        {"key_states_come_from_the_shown_object", key_states_come_from_the_shown_object},
+        {"forms_without_a_keyer_write_no_key_buttons", forms_without_a_keyer_write_no_key_buttons},
+        {"keying_a_field_keys_every_spatial_object_in_one_step", keying_a_field_keys_every_spatial_object_in_one_step},
+        {"keying_refuses_with_a_reason_and_changes_nothing", keying_refuses_with_a_reason_and_changes_nothing},
         {"outliner_rebuilds_only_when_its_rows_change", outliner_rebuilds_only_when_its_rows_change},
         {"hidden_types_and_their_subtrees_leave_the_outliner", hidden_types_and_their_subtrees_leave_the_outliner},
         {"outliner_follows_the_object_types", outliner_follows_the_object_types},

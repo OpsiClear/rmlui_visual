@@ -40,6 +40,10 @@ CollectionSnapshot outliner_snapshot(const Document& document);
 // The name covers every selected object. The location, rotation, scale and color fields cover the objects whose type
 // types holds spatial, with the primary's values or else the last spatial object's, so a selection without a spatial
 // object shows the name alone. Null types treats every type as spatial.
+// Each location, rotation and scale component and the color field carry the key state that view.state() gives for
+// the object whose values they show and that component ("translation.x" .. "scale.z", the whole color): Keyed and
+// Animated as the view says, Unkeyed for a stored value. Every key state is None while no provider keys
+// (view.keying() is null), so the form then has no key button. The name never has one.
 std::vector<PropertyField> property_fields(const EvaluatedView& view, const Selection& selection,
     const Translate* translate = nullptr, const ObjectTypes* types = nullptr);
 // Applies one committed control ("inspector-name", "inspector-location-x", ..., "inspector-color") to every
@@ -64,6 +68,18 @@ std::vector<PropertyField> property_fields(const EvaluatedView& view, const Sele
 OperatorResult commit_property(OperatorRegistry& operators, const EvaluatedView& view, const Selection& selection,
     std::string_view control, std::string_view draft, const Translate* translate = nullptr,
     const ObjectTypes* types = nullptr);
+// Keys the control's property ("inspector-location-x-key" keys transform's translation.x, "inspector-color-key" every
+// color component) of every selected spatial object at view.time(), through view.keying()->key_operator, as one undo
+// step. Refuses with "The property cannot be keyed." when no provider keys, and with the operator's reason.
+// The operator gets "object", "property", "time" and, for a vector component, "component"; a color key leaves
+// "component" out, which keys every component. Every run is polled before any runs, so a refusal of one object
+// changes nothing. It also refuses, changing nothing, "Select an object." for an empty selection and "The field does
+// not exist." for a control that is no key button of the form or a selection without a spatial object. The control,
+// then an empty selection, then a selection without a spatial object are judged before "The property cannot be
+// keyed.", and the operator's polls last. The built-in reasons go through translate when it is set. An exception from
+// the operator reaches the caller.
+OperatorResult key_property_field(OperatorRegistry& operators, const EvaluatedView& view, const Selection& selection,
+    std::string_view control, const Translate* translate = nullptr, const ObjectTypes* types = nullptr);
 // Applies an Outliner row selection, as VS Code's lists do, to the rows that the outliner snapshot shows. A selection
 // without Shift (a plain click selects the row, Ctrl toggles it) makes the row the anchor. Shift selects the rows
 // from the anchor to the row in display order, with the row as the primary, and keeps the anchor, so rows hidden
@@ -83,6 +99,11 @@ void select_outliner_row(Selection& selection, std::string& anchor, const Collec
 // ModuleContext::evaluated shows at its time, or that the module's own pass-through view shows without one; its
 // transform and color fields cover the objects of the types that ModuleContext::types holds spatial, and follow a
 // change of the registry in the next frame.
+// While the view has a keying provider, Properties shows the key buttons of property_fields() and follows their states
+// in place; a button that appears or goes builds the form again, keeping the focused field's edit and caret. A click
+// on a button, or Enter or Space on a focused one, runs key_property_field() for the objects the form shows. Pressing
+// the button takes the focus from a field first, which commits its edit as leaving the field does. The host's sheet
+// sizes and colors the buttons, and gives them a tab index to reach them from the keyboard.
 class InspectorModule final : public Module {
     class PropertiesPane;
 
@@ -123,7 +144,7 @@ public:
     // since the pane was placed, as after a time change that came after the side bars, and not again until the next
     // move, so an idle host stays idle.
     bool tick(ModuleContext& context) override;
-    // The next refused or failed Properties commit, or else the Outliner's next refused or failed Add Cube, once,
+    // The next refused or failed Properties commit or key, else the Outliner's next refused or failed Add Cube, once,
     // in the order they happened. Each call takes one, so a host that takes one per frame shows each in turn, and
     // nothing when every refusal was taken. A commit that applies drops the earlier commit refusals that carry no
     // error, whose reasons it outdates, and keeps those whose error the log must see. Its reason is a full sentence,

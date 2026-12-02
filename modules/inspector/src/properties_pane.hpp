@@ -25,6 +25,10 @@ namespace rmlui_visual {
 // focused control that holds an edit keeps the user's text; a focused control without one follows the values and
 // keeps its focus, its caret and its selected range, where a selection of the whole text stays whole. A replaced
 // document can reuse the IDs, so the form is built again at once, and its drafts are dropped without a commit.
+// A key state that changes changes its button in place. A button that appears or goes builds the form again, and the
+// focused control keeps its focus, its edit and its caret through that. A click on a key button, or Enter or Space on
+// a focused one, keys its property of the objects the form was built for through key_property_field(); pressing the
+// button moves the focus to it first, so a field's edit commits as on any blur.
 class InspectorModule::PropertiesPane final : private Rml::EventListener {
     ModuleContext& context_;
     std::unique_ptr<EvaluatedView>& fallback_;
@@ -58,6 +62,9 @@ class InspectorModule::PropertiesPane final : private Rml::EventListener {
     void remember_view();
     std::vector<PropertyField> fields(const Selection& selection) const;
     void rebuild();
+    // Builds the form again for the same objects and gives the focus, an edit and the caret back to the control with
+    // the focused one's ID. A focused field that is gone or disabled after the rebuild drops its draft uncommitted.
+    void rebuild_keeping_focus();
     void refresh_values();
     void show(Rml::ElementFormControl& control, const std::string& id, const std::string& draft,
         const std::string& placeholder);
@@ -67,6 +74,9 @@ class InspectorModule::PropertiesPane final : private Rml::EventListener {
     bool commit(const std::string& id, const std::string& draft);
     // Commits the draft of the pane's focused control, if any, unless every object the form showed is gone.
     bool commit_focused();
+    // Keys the property of the enabled key button that holds the click's target, if any.
+    void press(Rml::Element* target);
+    void key(const std::string& id);
     void ProcessEvent(Rml::Event& event) override;
 
 public:

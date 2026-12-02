@@ -18,16 +18,20 @@ namespace {
 
 constexpr auto name_control = "inspector-name";
 constexpr auto color_control = "inspector-color";
+constexpr std::string_view key_suffix = "-key";
 constexpr char axes[] = {'x', 'y', 'z'};
 
 struct Group {
     const char* id;
     const char* label;
     Vec3 Transform::*member;
+    // The transform part that the group's component addresses start with, as in "translation.x".
+    const char* part;
 };
 
-constexpr Group groups[] = {{"inspector-location", "Location", &Transform::translation},
-    {"inspector-rotation", "Rotation", &Transform::rotation_degrees}, {"inspector-scale", "Scale", &Transform::scale}};
+constexpr Group groups[] = {{"inspector-location", "Location", &Transform::translation, "translation"},
+    {"inspector-rotation", "Rotation", &Transform::rotation_degrees, "rotation_degrees"},
+    {"inspector-scale", "Scale", &Transform::scale, "scale"}};
 
 std::string format_number(double value) {
     char buffer[40];
@@ -43,6 +47,22 @@ double component(const Transform& transform, const Group& group, std::size_t axi
 }
 
 std::string control_id(const Group& group, std::size_t axis) { return std::string(group.id) + "-" + axes[axis]; }
+
+std::string component_address(const Group& group, std::size_t axis) {
+    return std::string(group.part) + "." + axes[axis];
+}
+
+// The key state of one component of the object, or of its whole property for an empty component.
+PropertyKeyState key_state(const EvaluatedView& view, bool keyed, std::string_view object, std::string_view property,
+        std::string_view component) {
+    if (!keyed) return PropertyKeyState::None;
+    switch (view.state(object, property, component)) {
+    case PropertyState::Keyed: return PropertyKeyState::Keyed;
+    case PropertyState::Animated: return PropertyKeyState::Animated;
+    case PropertyState::Stored: break;
+    }
+    return PropertyKeyState::Unkeyed;
+}
 
 // The selected objects that the document holds, in the order chosen.
 std::vector<std::string> present(const Document& document, const Selection& selection) {
@@ -215,6 +235,7 @@ std::vector<PropertyField> property_fields(const EvaluatedView& view, const Sele
     std::vector<Transform> transforms;
     for (const auto& object : objects) transforms.push_back(transform_of(view, object));
     const auto shown = transform_of(view, primary);
+    const bool keyed = view.keying() != nullptr;
     for (const auto& group : groups) {
         PropertyField field;
         field.id = group.id;
@@ -230,6 +251,7 @@ std::vector<PropertyField> property_fields(const EvaluatedView& view, const Sele
                 [&](const Transform& transform) { return component(transform, group, axis) == value; });
             if (shared) part.draft = format_number(value);
             else part.placeholder = mixed;
+            part.key = key_state(view, keyed, primary, object_transform_property, component_address(group, axis));
             field.components.push_back(std::move(part));
         }
         fields.push_back(std::move(field));
@@ -245,6 +267,7 @@ std::vector<PropertyField> property_fields(const EvaluatedView& view, const Sele
         [&](const std::string& object) { return format_color(color_of(view, object)) == value; });
     if (shared) color.draft = value;
     else color.placeholder = mixed;
+    color.key = key_state(view, keyed, primary, object_color_property, {});
     fields.push_back(std::move(color));
     return fields;
 }
@@ -303,6 +326,51 @@ OperatorResult commit_property(OperatorRegistry& operators, const EvaluatedView&
         }
     }
     return missing_field();
+}
+
+OperatorResult key_property_field(OperatorRegistry& operators, const EvaluatedView& view, const Selection& selection,
+        std::string_view control, const Translate* translate, const ObjectTypes* types) {
+    const Text text = [translate](std::string_view english) {
+        return translate && *translate ? (*translate)(english) : std::string(english);
+    };
+    const auto missing_field = [&] { return refused(text("The field does not exist.")); };
+    if (control.size() <= key_suffix.size() || control.substr(control.size() - key_suffix.size()) != key_suffix)
+        return missing_field();
+    const auto keyed = control.substr(0, control.size() - key_suffix.size());
+    std::string property, component;
+    if (keyed == color_control) property = object_color_property;
+    for (const auto& group : groups) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            if (keyed != control_id(group, axis)) continue;
+            property = object_transform_property;
+            component = component_address(group, axis);
+        }
+    }
+    if (property.empty()) return missing_field();
+    const auto objects = present(view.document(), selection);
+    if (objects.empty()) return refused(text("Select an object."));
+    const auto placed = spatial_only(view.document(), objects, types);
+    if (placed.empty()) return missing_field();
+    const auto* keying = view.keying();
+    if (!keying) return refused(text("The property cannot be keyed."));
+    // A copy, because a run may change the providers that the pointer belongs to.
+    const auto key_operator = keying->key_operator;
+    std::vector<OperatorParams> runs;
+    for (const auto& object : placed) {
+        OperatorParams params{{"object", object}, {"property", property}, {"time", view.time()}};
+        if (!component.empty()) params.emplace("component", component);
+        if (auto polled = operators.poll(key_operator, params); !polled) return polled;
+        runs.push_back(std::move(params));
+    }
+    const auto described = operators.describe(key_operator);
+    OperatorGroup group(operators, described ? described->title : key_operator);
+    OperatorResult result;
+    result.done = true;
+    for (const auto& params : runs) {
+        auto ran = operators.run(key_operator, params);
+        if (!ran && result) result = std::move(ran);
+    }
+    return result;
 }
 
 }
