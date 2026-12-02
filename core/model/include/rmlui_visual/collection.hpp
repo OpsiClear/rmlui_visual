@@ -85,6 +85,7 @@ private:
     std::vector<std::size_t> parents_, order_;
     std::vector<bool> branches_;
     bool row_actions_;
+    bool filtering_ = false;
     std::set<std::string, std::less<>> collapsed_;
     std::shared_ptr<const CollectionSnapshot> snapshot_;
 };

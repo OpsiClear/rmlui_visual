@@ -5,6 +5,7 @@
 #include <rmlui_visual/canvas_navigation.hpp>
 #include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/color_theme_loader.hpp>
+#include <rmlui_visual/collection.hpp>
 #include <rmlui_visual/context_keys.hpp>
 #include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/editor_groups.hpp>
@@ -103,6 +104,20 @@ ViewLayout sample_views() {
 }
 
 void verify_models() {
+    {
+        CollectionTree tree("tree");
+        const std::vector<CollectionRow> rows{{"P", "Parent"}, {"C", "Needle", {}, "P"}};
+        tree.replace(rows);
+        const auto filtered = tree.snapshot("needle", "Tree", "Empty", "No matches");
+        check(filtered->filtering && filtered->rows.size() == 2, "filtered tree setup");
+        tree.replace(rows);
+        check(!tree.toggle("P"), "filtered_tree_refresh_preserves_disclosure_state: toggle changed filtered state");
+        const auto unfiltered = tree.snapshot("", "Tree", "Empty", "No matches");
+        check(unfiltered->rows.size() == 2 && unfiltered->rows.front().expanded == true,
+            "clearing the filter lost the expanded parent");
+        check(tree.toggle("P") && tree.snapshot("", "Tree", "Empty", "No matches")->rows.size() == 1,
+            "unfiltered disclosure no longer works");
+    }
     {
         for (const auto alignment : {PanelAlignment::FullWidth, PanelAlignment::EditorWidth}) {
             ViewLayout legacy({});
