@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -30,10 +31,18 @@ struct Channel {
 
 // Beside each channel, so the channels that evaluate() walks stay small.
 struct ChannelRecord {
-    // The channel's ID among the clip's members.
+    // The channel's place among the clip's members.
     std::size_t member = 0;
     // Whether it counts in its pair's animated components: it has a key and lies on an unmuted track.
     bool animating = false;
+};
+
+// A channel object under a clip, readable or not, with its children as the index last read them.
+struct Member {
+    std::string id;
+    std::vector<std::string> children;
+    // The channel's place among the clip's channels, or npos for a channel the index leaves out.
+    std::size_t channel = static_cast<std::size_t>(-1);
 };
 
 struct Clip {
@@ -45,8 +54,15 @@ struct Clip {
     std::vector<ChannelRecord> records;
     // (pair slot, channel index) for every channel, sorted, so a state query finds a pair's channels by search.
     std::vector<std::pair<std::size_t, std::size_t>> by_pair;
-    // The IDs of every channel and key under the clip, so a change to one that is gone still finds its clip.
-    std::vector<std::string> members;
+    // Every channel object under the clip with its keys, so a change to one that is gone still finds its clip and
+    // channel, and the members by ID.
+    std::vector<Member> members;
+    std::unordered_map<std::string, std::size_t> member_at;
+};
+
+// The clip and the channel object that a channel object or one of its children belongs to.
+struct Owner {
+    std::string clip, channel;
 };
 
 struct Track {
@@ -113,10 +129,12 @@ struct AnimationIndex::Impl {
     std::vector<Track> tracks;
     std::unordered_map<std::string, std::size_t> track_index;
     std::unordered_map<std::string, std::unique_ptr<Clip>> clips;
-    // Channel or key ID -> its clip's ID.
-    std::unordered_map<std::string, std::string> owner;
+    // Channel or key ID -> its clip and channel.
+    std::unordered_map<std::string, Owner> owner;
     // Clip ID -> whether the clip itself was created, removed or moved, which reorders its track.
     std::unordered_map<std::string, bool> dirty;
+    // Clip ID -> the channels whose keys or own properties changed, and nothing else of the clip.
+    std::unordered_map<std::string, std::unordered_set<std::string>> dirty_channels;
     // Object -> property -> pair slot, searchable by string views.
     std::map<std::string, std::map<std::string, std::size_t, std::less<>>, std::less<>> pair_slots;
     std::vector<Pair> pairs;
@@ -197,20 +215,45 @@ struct AnimationIndex::Impl {
         clip.records.clear();
         clip.by_pair.clear();
         for (const auto& member : clip.members) {
-            const auto found = owner.find(member);
-            // A member that moved to a clip rebuilt earlier in this pass belongs to that clip now.
-            if (found != owner.end() && found->second == clip.id) owner.erase(found);
+            disown(clip.id, member.id, member.id);
+            for (const auto& child : member.children) disown(clip.id, member.id, child);
         }
         clip.members.clear();
+        clip.member_at.clear();
+    }
+
+    // Drops the ID's owner when it is still the clip and channel, because a member that moved to a clip or channel
+    // read earlier in this pass belongs to that one now.
+    void disown(const std::string& clip, const std::string& channel, const std::string& id) {
+        const auto found = owner.find(id);
+        if (found != owner.end() && found->second.clip == clip && found->second.channel == channel) owner.erase(found);
+    }
+
+    void own(const Clip& clip, const Member& member) {
+        owner[member.id] = {clip.id, member.id};
+        for (const auto& child : member.children) owner[child] = {clip.id, member.id};
+    }
+
+    // The readable keys among the children, sorted by time and by sibling order for equal times.
+    std::vector<Key> read_keys(const std::vector<std::string>& children) const {
+        std::vector<Key> keys;
+        for (const auto& key_id : children)
+            if (document.type(key_id) == key_type)
+                if (auto key = read_key(document, key_id)) keys.push_back(*key);
+        std::stable_sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) { return a.time < b.time; });
+        return keys;
+    }
+
+    bool animating(const Clip& clip, const Channel& channel) const {
+        return !channel.keys.empty() && !tracks[clip.track].mute && addressable(channel.component);
     }
 
     void fill(Clip& clip) {
         for (const auto& channel_id : document.children(clip.id)) {
             if (document.type(channel_id) != channel_type) continue;
             const auto member = clip.members.size();
-            clip.members.push_back(channel_id);
-            const auto& key_ids = document.children(channel_id);
-            for (const auto& key_id : key_ids) clip.members.push_back(key_id);
+            clip.members.push_back({channel_id, document.children(channel_id)});
+            clip.member_at[channel_id] = member;
             const auto* target = typed<Ref>(document, channel_id, target_property);
             const auto* property = typed<std::string>(document, channel_id, channel_property_property);
             if (!target || !property || property->empty()) continue;
@@ -218,21 +261,46 @@ struct AnimationIndex::Impl {
             channel.object = target->id;
             channel.property = *property;
             channel.component = typed_or(document, channel_id, component_property, std::string());
-            for (const auto& key_id : key_ids)
-                if (document.type(key_id) == key_type)
-                    if (auto key = read_key(document, key_id)) channel.keys.push_back(*key);
-            std::stable_sort(channel.keys.begin(), channel.keys.end(),
-                    [](const Key& a, const Key& b) { return a.time < b.time; });
+            channel.keys = read_keys(clip.members[member].children);
             channel.pair = acquire(channel.object, channel.property);
             ++pairs[channel.pair].tracks[clip.track];
-            const bool animating = !channel.keys.empty() && !tracks[clip.track].mute && addressable(channel.component);
-            if (animating) count_animating(channel, true);
-            clip.records.push_back({member, animating});
+            const bool counts = animating(clip, channel);
+            if (counts) count_animating(channel, true);
+            clip.members[member].channel = clip.channels.size();
+            clip.records.push_back({member, counts});
             clip.by_pair.emplace_back(channel.pair, clip.channels.size());
             clip.channels.push_back(std::move(channel));
         }
         std::sort(clip.by_pair.begin(), clip.by_pair.end());
-        for (const auto& member : clip.members) owner[member] = clip.id;
+        for (const auto& member : clip.members) own(clip, member);
+    }
+
+    // Reads one channel's keys again when nothing else about it changed: it is still a channel of the clip with the
+    // same target, property and component, readable or not as before. So a key edit costs its channel, not its clip.
+    // False, having changed nothing, when the clip must be rebuilt instead.
+    bool rebuild_channel(Clip& clip, const std::string& id) {
+        const auto at = clip.member_at.find(id);
+        if (at == clip.member_at.end() || !is_type(document, id, channel_type) || document.parent(id) != clip.id)
+            return false;
+        auto& member = clip.members[at->second];
+        const auto* target = typed<Ref>(document, id, target_property);
+        const auto* property = typed<std::string>(document, id, channel_property_property);
+        const bool readable = target && property && !property->empty();
+        if (readable != (member.channel != static_cast<std::size_t>(-1))) return false;
+        Channel* channel = readable ? &clip.channels[member.channel] : nullptr;
+        if (channel && (channel->object != target->id || channel->property != *property ||
+                channel->component != typed_or(document, id, component_property, std::string())))
+            return false;
+        for (const auto& child : member.children) disown(clip.id, id, child);
+        member.children = document.children(id);
+        own(clip, member);
+        if (!channel) return true;
+        channel->keys = read_keys(member.children);
+        auto& record = clip.records[member.channel];
+        const bool counts = animating(clip, *channel);
+        if (counts != record.animating) count_animating(*channel, counts);
+        record.animating = counts;
+        return true;
     }
 
     // Brings one clip in line with the document. Its track is reordered when the clip came, went, moved or changed
@@ -320,6 +388,7 @@ struct AnimationIndex::Impl {
         clips.clear();
         owner.clear();
         dirty.clear();
+        dirty_channels.clear();
         pair_slots.clear();
         pairs.clear();
         free_pairs.clear();
@@ -347,9 +416,18 @@ struct AnimationIndex::Impl {
     // Runs before every read, so a change that the listener has not seen yet, in any listener order, still counts.
     void refresh() {
         if (full || document.revision() != seen || document.size() != seen_size) return rebuild_all();
-        if (dirty.empty()) return;
+        if (dirty.empty() && dirty_channels.empty()) return;
         for (const auto& [id, structural] : dirty) rebuild_clip(id, structural);
+        for (const auto& [id, channels] : dirty_channels) {
+            if (dirty.count(id)) continue;
+            const auto clip = clips.find(id);
+            bool kept = clip != clips.end();
+            for (auto channel = channels.begin(); kept && channel != channels.end(); ++channel)
+                kept = rebuild_channel(*clip->second, *channel);
+            if (!kept) rebuild_clip(id, false);
+        }
         dirty.clear();
+        dirty_channels.clear();
         for (std::size_t i = 0; i < tracks.size(); ++i)
             if (tracks[i].resync) resync(i);
         if (full) return rebuild_all();
@@ -361,28 +439,43 @@ struct AnimationIndex::Impl {
         entry = entry || structural;
     }
 
-    // Marks the clips the object belonged to and belongs to now: a key's channel's clip, a channel's clip, or the clip.
+    void mark_channel(const std::string& clip, std::string channel) {
+        dirty_channels[clip].insert(std::move(channel));
+    }
+
+    // Marks what the object belonged to and belongs to now: the channel of a key or of a channel's own properties, or
+    // the clip of a channel that came, went or moved, or the clip.
     void note(const ObjectChange& change) {
         const auto& id = change.id;
         if (id == sequence || track_index.count(id)) {
             full = true;
             return;
         }
-        if (clips.count(id)) mark(id, change.created || change.removed || change.moved);
+        const bool placed = change.created || change.removed || change.moved;
+        if (clips.count(id)) mark(id, placed);
         const auto found = owner.find(id);
-        if (found != owner.end()) mark(found->second, false);
+        // A channel that stays in place changes only how its keys read.
+        const bool channel_in_place = found != owner.end() && found->second.channel == id && !placed;
+        if (found != owner.end()) {
+            if (found->second.channel == id && placed) mark(found->second.clip, false);
+            else mark_channel(found->second.clip, found->second.channel);
+        }
         if (!document.contains(id)) return;
         const auto type = document.type(id);
         if (type == track_type) {
             if (document.parent(id) == sequence) full = true;
             return;
         }
-        if (type == clip_type) return mark(id, change.created || change.removed || change.moved);
-        auto parent = document.parent(id);
-        for (int level = 0; level < 2 && !parent.empty(); ++level) {
-            if (document.type(parent) == clip_type) return mark(std::string(parent), false);
-            parent = document.parent(parent);
+        if (type == clip_type) return mark(id, placed);
+        const auto parent = document.parent(id);
+        if (parent.empty()) return;
+        if (document.type(parent) == clip_type) {
+            if (!channel_in_place || found->second.clip != parent) mark(std::string(parent), false);
+            return;
         }
+        const auto grandparent = document.parent(parent);
+        if (!grandparent.empty() && document.type(grandparent) == clip_type)
+            mark_channel(std::string(grandparent), std::string(parent));
     }
 
     void listen(const DocumentChange& change) {
@@ -506,7 +599,7 @@ struct AnimationIndex::Impl {
                 const auto& channel = clip.channels[entry->second];
                 std::optional<double> number;
                 if (pending) {
-                    const auto keyed = pending->keyed.find(clip.members[clip.records[entry->second].member]);
+                    const auto keyed = pending->keyed.find(clip.members[clip.records[entry->second].member].id);
                     if (keyed != pending->keyed.end()) number = keyed->second;
                 }
                 if (!number) number = evaluate_keys(channel.keys, content);

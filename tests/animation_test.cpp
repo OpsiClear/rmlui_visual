@@ -3796,6 +3796,35 @@ int main() {
             check(constant_cost([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }),
                     "a value walks every channel of the clip");
         }},
+        {"a_key_edit_costs_its_channel", [] {
+            // A key created, revalued and removed in a clip of n and of 8n channels, each followed by a read of the
+            // index, as a group of commits reads it after each run: a bound of 3.
+            const auto run = [](ChannelClip& clip) {
+                double sum = 0;
+                const auto start = std::chrono::steady_clock::now();
+                for (int i = 0; i < 400; ++i) {
+                    clip.document.apply(Change().create_child("channel-0", "extra", key_type, key_at(50, i)));
+                    sum += shown(clip.index, Time{50}, "cube-0").translation.x;
+                    clip.document.apply(Change().set("extra", value_property, double(i + 1)));
+                    sum += shown(clip.index, Time{50}, "cube-0").translation.x;
+                    clip.document.apply(Change().remove("extra"));
+                    sum += shown(clip.index, Time{50}, "cube-0").translation.x;
+                }
+                const auto elapsed = std::chrono::steady_clock::now() - start;
+                // Each round reads i, then i + 1, then 0.5 between the keys at 0 and 100.
+                check(sum == 79800 + 80200 + 200, "the keys were not read");
+                return Seconds(elapsed);
+            };
+            ChannelClip small(500), large(4000);
+            auto fastest_small = Seconds::max();
+            const bool constant = constant_cost([&] {
+                const auto taken = run(small);
+                fastest_small = std::min(fastest_small, taken);
+                return taken;
+            }, [&] { return run(large); });
+            check(fastest_small.count() >= 0.002, "the small run is too short to time");
+            check(constant, "a key edit refills its whole clip");
+        }},
         {"commit_costs_the_objects_own_channels", [] {
             // One object's commit among n and among 8n other animated channels in its clip: a bound of 3.
             const auto run = [](ChannelClip& clip) {
