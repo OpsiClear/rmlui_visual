@@ -44,7 +44,7 @@ decision marked "(open to the owner)" is a product call the owner may reverse; i
    `Change`. Equal numbers change nothing, so an empty change adds no undo step. It refuses with `key_property()`'s
    reasons in its order, so a time beyond `time_limit` is refused before anything is built. The gesture parameter merges
    commits outside a group; the viewport's keyed group merges a drag into one step (F1a ruling R15 keeps the time a
-   drag began at).
+   drag began at while paused; while playing each move keys the view's time at that move, Decision 11).
 2. **Commit and key operators key into the timeline's current sequence.** The schemas stay the spec's (no "sequence"
    parameter); the current sequence is view state, as the selection is for the scene's operators. Cost: an F5 agent
    cannot pick a sequence until a parameter is added.
@@ -94,17 +94,20 @@ decision marked "(open to the owner)" is a product call the owner may reverse; i
     drift. It floors to the sequence's frame grid (`frame_floor`, `frame_time`). Loop is on by default. At the range end
     a loop wraps; without a loop playback stops on the last frame, and Play from the last frame starts at the first.
     Speed is fixed at 1: the spec's "rate" has no setter until an action needs one.
-11. **A driven edit pauses playback when its commit operator runs.** The execute of `animation.set_transform` and
-    `animation.set_color` first pauses the transport and, when the playhead differs from the run's "time", seeks it to
-    that time without snapping; then it builds the change. The viewport pins a drag's time when the drag begins and
-    its first commit runs a moment later, so without the seek the frame shown would not be the frame keyed. The pause
-    and the seek are view state: no undo step, and the view's time changes once (later runs of the same drag find the
-    transport paused at that time and change nothing). A poll never pauses, so a refused run (a time beyond
-    `time_limit`, say) does not pause either. `commit_operator(property)` only names the operator and has no side
-    effect, so the inspector, a tooltip or an agent may ask for it any number of times while playing. The key actions,
-    `animation.key_property` and the `key.*` operators do not pause, and neither do undriven drags. (open to the owner)
-    The recorded recommendation was "pause when any drag starts"; this pauses only edits that key. Cost: one call in the
-    viewport's drag start.
+11. **An edit during playback does not pause (Blender).** The execute of `animation.set_transform` and
+    `animation.set_color` never pauses: while playing it keys the run's "time" and leaves the playhead playing where it
+    is; while paused, when the playhead differs from the run's "time", it seeks there without snapping and then builds
+    the change, so the frame shown is the frame keyed. The seek is view state: no undo step. Callers that edit during
+    playback pass the view's current time with each edit, so each edit keys the frame shown when it was made. A viewport
+    drag of a driven object while playing records, as Blender's auto-keying does: each move re-reads the object's
+    evaluated pose at the view's current time, applies the drag's accumulated offset and commits at that time, all in
+    the drag's one undo step; while paused the time does not move, so a drag keys one time as before. This replaces
+    the F1a rule that a drag keys the time it began at for the playing case; its test becomes: while playing, each
+    run's time is the view's time at that move and its untouched components equal the evaluated values at that time.
+    A poll never seeks, so a refused run (a time beyond `time_limit`, say) does not seek either.
+    `commit_operator(property)` only names the operator and has no side effect, so the inspector, a tooltip or an agent
+    may ask for it any number of times while playing. The key actions, `animation.key_property` and the `key.*`
+    operators neither pause nor seek. (open to the owner)
 12. **Inexact rates.** A sequence whose rate is not `exact()` (only a hand-edited file holds one) shows frames through
     `frame_at()`. Play, the frame and key steps and First/Last Frame are disabled with "A frame rate must give whole
     flicks per frame."; seeks on the ruler take the unsnapped time.
@@ -382,11 +385,13 @@ test executable re-runs CMake's configure for the tree that builds it.
 1. **A driven edit where only some components animate, or during playback.**
    - A Properties commit of Location Y on a cube whose X alone is keyed writes Y to the stored transform and keys
      nothing; a commit of X keys X at the view's time; one commit is one undo step and undoes exactly.
-   - While playing, the commit operator's run pauses the transport and seeks it to the committed time, so the frame
-     shown is the frame keyed; asking for the operator's name or polling it never pauses, and a refused run does not.
+   - While playing, the commit operator's run keys its own time and leaves the transport playing; paused, it seeks
+     the playhead to the committed time, so the frame shown is the frame keyed; asking for the operator's name or
+     polling it never seeks, and a refused run does not.
    - Tests: Task 1 `commit_keys_changed_animated_components_and_stores_the_rest`; Task 8
      `driven_commits_key_through_the_timeline`; Task 10 `asking_for_the_commit_operator_never_pauses`,
-     `a_driven_edit_pauses_and_seeks_to_its_time`, `a_refused_commit_does_not_pause`; Task 17 step 2b.
+     `a_driven_edit_records_while_playing_and_seeks_when_paused`, `a_refused_commit_does_not_pause`; Task 17 step
+     2b.
 2. **A drag that ends without a release over the canvas.**
    - Escape, a focus loss, a hidden view or a replace in the middle of a key or clip drag leaves the document and undo
      untouched, removes the drag layer and puts the items back.
@@ -1099,8 +1104,8 @@ public:
   nothing); builds the index on the current sequence and adds `animation_provider(index)` to the lent view (or its
   fallback) with `commit_operator` returning `animated_transform_operator` for `transform`, `animated_color_operator`
   for `color` and "" otherwise, and `key_operator = key_property_operator`; registers the three operators below.
-  Detach removes all of it. `commit_operator` is a pure lookup with no side effect (Decision 11); the pause on a
-  commit operator's run arrives with the transport in Task 10.
+  Detach removes all of it. `commit_operator` is a pure lookup with no side effect (Decision 11); the seek of a
+  paused transport on a commit operator's run arrives with the transport in Task 10.
 - Operators (schemas in the spec's table):
   - `animation.set_transform`: "object" String required, "transform" Transform required, "time" Time required,
     "gesture" Integer; execute and poll through `commit_value()`; merge key `animation.set_transform:<gesture>`.
@@ -1296,8 +1301,8 @@ const Transport& transport() const;
   replace, a change of the current sequence or its range or rate calls `set_range()`; an opened project shows its
   first sequence at its start (Decision 9).
 - The execute of `animation.set_transform` and `animation.set_color` (Task 8) gains Decision 11's first step: it calls
-  the module's private `pause_for_edit(Time time)`, which pauses the transport and, when the playhead differs, calls
-  `seek(time, false)` and `evaluated.set_time(time)` once; then it builds the change. Their polls and
+  the module's private `seek_for_edit(Time time)`, which does nothing while playing and, paused, when the playhead
+  differs, calls `seek(time, false)` and `evaluated.set_time(time)` once; then it builds the change. Their polls and
   `commit_operator()` do not call it, and neither do `animation.key_property`, the `key.*` operators or the key
   actions.
 - The actions of the table in "Decisions" with Decision 12's and 13's states.
@@ -1350,23 +1355,9 @@ void asking_for_the_commit_operator_never_pauses() {
     check(bool(f.operators.poll("animation.set_transform", params)), "the poll refused");
     check(f.timeline.transport().playing(), "asking for the operator or polling it paused playback");
 }
-void a_driven_edit_pauses_and_seeks_to_its_time() {
-    Fixture f(clock);
-    f.add_cube_keyed_at({0, 0}, {48, 4});
-    f.play_to(30);
-    const auto pinned = f.frame(30);                   // a drag begins at frame 30 and its first commit comes later
-    f.play_to(33);
-    Transform moved = f.shown(30);
-    moved.translation.x = 9;
-    check(bool(f.operators.run("animation.set_transform", {{"object", std::string("cube-1")}, {"transform", moved},
-        {"time", pinned}, {"gesture", std::int64_t(1)}})), "the commit was refused");
-    check(!f.timeline.transport().playing() && f.timeline.transport().playhead() == pinned &&
-        f.view.time() == pinned && f.shown_x(30) == 9, "not paused at the keyed frame");
-    const auto steps = f.undo_steps();
-    moved.translation.x = 10;                          // the drag's next move: same time, no second seek
-    check(bool(f.operators.run("animation.set_transform", {{"object", std::string("cube-1")}, {"transform", moved},
-        {"time", pinned}, {"gesture", std::int64_t(1)}})) && f.view.time() == pinned && f.undo_steps() == steps,
-        "the second move seeked again or added a step");
+void a_driven_edit_records_while_playing_and_seeks_when_paused() {
+    // playing: each commit keys its own time and playback goes on; two moves of one gesture at frames 30 and 33
+    // are one step; paused, a commit at another time seeks there unsnapped
 }
 void a_refused_commit_does_not_pause() {
     Fixture f(clock);
@@ -1380,9 +1371,9 @@ void a_refused_commit_does_not_pause() {
 void key_actions_do_not_pause() {
     // playing at frame 30: timeline.key_transform and animation.key_property key frame 30 and playback goes on
 }
-void a_properties_commit_pauses_at_the_shown_frame() {
+void a_properties_commit_keys_the_shown_frame_while_playing() {
     // playing at frame 30: commit_property of Location X (the inspector asks commit_operator, then runs it) keys frame
-    // 30, pauses there, and the transport is not paused by the inspector's earlier calls to commit_operator
+    // 30, playback goes on, and the transport is not paused by the inspector's earlier calls to commit_operator
 }
 void key_actions_read_the_selection() {
     // select cube-1 without a tick in between: key_transform is enabled at once and keys nine components at the
@@ -1810,9 +1801,10 @@ void a_right_click_raises_the_context_menu() {
   2. At frame 48 (`timeline.next_frame` 48 times through Right on the focused canvas), a Ctrl+drag to x = 4 keys
      through `animation.set_transform`: one step.
   2b. While playing from frame 0, a Ctrl+drag of cube-1 that begins at frame 12 and moves after the clock advanced
-     two more frames: the first move's commit pauses playback and seeks back to frame 12, the cube is drawn where the
-     drag put it at frame 12, the drag is one step, and the studio idles afterwards. Opening the palette and Properties
-     while playing (both ask for the commit operator) leave playback running.
+     two more frames records: playback goes on, each move keys the view's time at that move (frames 12 and 14) with
+     the pose evaluated there plus the drag's offset, its untouched components equal to the evaluated values at that
+     time, the drag is one step, and the studio idles after a pause. Opening the palette and Properties while playing
+     (both ask for the commit operator) leave playback running.
   3. Play: with the fake clock advanced by 1/24 s per frame, each of 24 frames is drawn with `frame_needed()` true and
      the playhead one frame further; pause: `idles()` and a pixel-stable idle frame.
   4. Seek by ruler clicks to frames 0, 24 and 48: the cube's tint centroid at x = 0, 2 and 4 within 1 px.
@@ -1918,7 +1910,7 @@ void a_right_click_raises_the_context_menu() {
 and the reason text (Decisions 1–4; Tasks 1, 8); delete and references (Decision 6); shown timeline types in the
 scene, Properties and Set Parent (Decision 5; Task 4); the timeline selection, unsaved playhead, frame playback, Bezier
 default and flat Bezier handles (Decisions 8–10, 33; Tasks 3, 9, 10); the transport, idle behaviour, the lent clock,
-pausing on a drag, loop and inexact rates (Decisions 10–12; Task 10); the canvas's limits (Decisions 15–22; Not in
+no pause on an edit, loop and inexact rates (Decisions 10–12; Task 10); the canvas's limits (Decisions 15–22; Not in
 this plan); the inspector's cost helper and the logic_error note (Task 4); `scene.selectionCount` (Decision 13); the
 studio's editor tabs (Decision 37); per-type names (Decision 31); the Quick Pick helper and `jobs`/`settings` (Not in
 this plan); `StudioAnimation` deleted with the attach (Decision 36); `neighbor()` (Decision 14); the two-context blur
@@ -1930,7 +1922,7 @@ trailing `types` parameters (4, 8, 11, 16); `TimeAxis`/`TimeTick` (5, 12, 13); `
 `PropertyKeyState`, `PropertyFrameRate`, `time_draft`, `property_flicks_per_second` (7, 11, 15);
 `TimelineModule`, `TimelineOptions`, `selection()`, `transport()`, `sequence()`, `take_refusal()`,
 `take_menu_request()`, `canvas()`, `ruler()`, `describe_accessibility()`, `handle_accessibility()` (8–17);
-`Transport`/`SequenceRange` and `Transport::seek(Time, bool snap = true)` (10, 13, 17); the private `pause_for_edit(Time)` (10, called from the commit operators of 8); `TimelineRows`, `TimelineScene`, `timeline_scene`, `ruler_layer`,
+`Transport`/`SequenceRange` and `Transport::seek(Time, bool snap = true)` (10, 13, 17); the private `seek_for_edit(Time)` (10, called from the commit operators of 8); `TimelineRows`, `TimelineScene`, `timeline_scene`, `ruler_layer`,
 `playhead_layer` (12–14); `key_fields`, `commit_key_field`, `TimelineMenuRequest` (15, 16); `key_property_field`
 (11, 16); `StudioOptions::clock`, `timeline_action`, `StudioShown::editors` (16, 17).
 
@@ -1950,7 +1942,8 @@ tasks. Code blocks are signatures and assertions; no function body is given.
 - The test counts are 22 in `build` (adding `time_axis`) and 33 in `build-dawn` (adding `time_axis` and `timeline`).
 - Decision 11 moved the pause from `commit_operator()` to the commit operators' execute, with a seek to the committed
   time; Tasks 8, 10 and 17 and Review Focus 1 follow it, with tests that a name lookup, a poll and a refused run never
-  pause.
+  pause. The standards alignment then removed the pause: an edit during playback keys its own time and plays on
+  (Blender), and only a paused transport seeks to a commit's time.
 - Global Constraints list every host-facing source change with its header, target and whether it is installed, and
   Task 18 writes the migration bullets from that table.
 - Task 7 regenerates the icons with `uv run` from the pinned commit, commits the outputs, keeps the notice and applies

@@ -1941,53 +1941,67 @@ void asking_for_the_commit_operator_never_pauses() {
     check(f.timeline.transport().playing(), "asking for the operator or polling it paused playback");
 }
 
-void a_driven_edit_pauses_and_seeks_to_its_time() {
+// An edit during playback does not pause, as in Blender: each commit keys its own time, the playhead plays on and the
+// view keeps showing it. A drag that records while playing commits at the time of each move, one undo step for the
+// gesture. Paused, a commit at another time seeks the playhead there without snapping, so the frame shown is the frame
+// keyed.
+void a_driven_edit_records_while_playing_and_seeks_when_paused() {
     Fixture f;
     f.add_cube_keyed_at({0, 0}, {48, 4});
     f.play_to(30);
-    // A drag begins at frame 30 and its first commit comes later.
-    const auto pinned = frame(30);
-    f.play_to(33);
     Transform moved = f.shown("cube-1", frame(30));
     moved.translation.x = 9;
     check(bool(f.operators.run("animation.set_transform", {{"object", std::string("cube-1")}, {"transform", moved},
-        {"time", pinned}, {"gesture", std::int64_t(1)}})), "the commit was refused");
-    check(!f.timeline.transport().playing() && f.timeline.transport().playhead() == pinned &&
-        f.view.time() == pinned && f.shown_x(30) == 9, "not paused at the keyed frame");
-    check(f.context_keys.get(timeline_playing_key) == ContextValue(false) && !f.timeline.tick(f.context),
-        "the pause was not published");
-    // Counting steps undoes and redoes them, after which a gesture starts a new step, so the count comes at the end.
-    // The drag's next move: the same time, no second seek.
+        {"time", frame(30)}, {"gesture", std::int64_t(1)}})), "the commit was refused");
+    check(f.timeline.transport().playing() && f.timeline.transport().playhead() == frame(30) &&
+        f.view.time() == frame(30) && f.shown_x(30) == 9, "the commit paused, or did not key the frame shown");
+    check(f.context_keys.get(timeline_playing_key) == ContextValue(true), "the playing key changed");
+    // The drag's next move comes at a later frame and keys there, in the same step; playback goes on.
+    f.play_to(33);
+    moved = f.shown("cube-1", frame(33));
     moved.translation.x = 10;
     check(bool(f.operators.run("animation.set_transform", {{"object", std::string("cube-1")}, {"transform", moved},
-        {"time", pinned}, {"gesture", std::int64_t(1)}})) && f.view.time() == pinned && f.undo_steps() == 1,
-        "the second move seeked again or added a step");
-    check(f.shown_x(30) == 10 && f.shown_x(0) == 0 && f.shown_x(48) == 4, "the keys");
-    // A commit at a time between frames seeks there without snapping.
+        {"time", frame(33)}, {"gesture", std::int64_t(1)}})) && f.timeline.transport().playing() &&
+        f.view.time() == frame(33), "the second move paused or moved the view");
+    f.play_to(36);
+    check(f.shown_x(30) == 9 && f.shown_x(33) == 10 && f.shown_x(0) == 0 && f.shown_x(48) == 4, "the keys");
+    // A commit at a time other than the playhead keys that time and leaves the playhead playing where it is.
+    moved = f.shown("cube-1", frame(20));
+    moved.translation.x = -1;
+    check(bool(f.commit("cube-1", moved, frame(20))) && f.timeline.transport().playing() &&
+        f.timeline.transport().playhead() == frame(36) && f.view.time() == frame(36) && f.shown_x(20) == -1,
+        "a commit at another time moved the playhead while playing");
+    // The color commit does not pause either.
+    check(bool(f.key("cube-1", "", frame(0), object_color_property)), "the color key");
+    check(bool(f.operators.run(animated_color_operator, {{"object", std::string("cube-1")},
+        {"color", DocumentColor{0.5, 0.25, 0, 1}}, {"time", frame(36)}})) && f.timeline.transport().playing() &&
+        f.timeline.transport().playhead() == frame(36), "a color commit paused");
+    check(f.timeline.tick(f.context), "playback stopped asking for frames");
+    // Counting steps undoes and redoes them, after which a gesture starts a new step, so the count comes at the end.
+    check(f.undo_steps() == 4, "the drag was not one step, or a commit added none");
+    // Paused, a commit at a time between frames seeks there without snapping.
+    check(f.actions.invoke(play_pause_action) && !f.timeline.transport().playing(), "pause");
     const auto between = frame(40) + Time{7};
     moved = f.shown("cube-1", between);
     moved.translation.x = 3;
     check(bool(f.operators.run(animated_transform_operator, {{"object", std::string("cube-1")}, {"transform", moved},
-        {"time", between}})) && f.timeline.transport().playhead() == between && f.view.time() == between,
-        "an unsnapped commit snapped");
-    // The color commit pauses too.
-    check(f.actions.invoke(play_pause_action) && f.timeline.transport().playing(), "play again");
-    check(bool(f.key("cube-1", "", frame(0), object_color_property)), "the color key");
-    check(f.timeline.transport().playing(), "a key paused playback");
+        {"time", between}})) && !f.timeline.transport().playing() && f.timeline.transport().playhead() == between &&
+        f.view.time() == between, "a paused commit did not seek unsnapped to its time");
     check(bool(f.operators.run(animated_color_operator, {{"object", std::string("cube-1")},
-        {"color", DocumentColor{0.5, 0.25, 0, 1}}, {"time", frame(20)}})) && !f.timeline.transport().playing() &&
+        {"color", DocumentColor{0.25, 0.25, 0, 1}}, {"time", frame(20)}})) && !f.timeline.transport().playing() &&
         f.timeline.transport().playhead() == frame(20) && f.view.time() == frame(20),
-        "a color commit did not pause at its time");
+        "a paused color commit did not seek to its time");
 }
 
-// The view shows the playhead, which the range holds: a commit beyond the range keys its own time and shows the
-// range's last flick.
+// The view shows the playhead, which the range holds: paused, a commit beyond the range keys its own time and shows
+// the range's last flick.
 void a_commit_outside_the_range_shows_the_playhead() {
     Fixture f;
     f.add_cube_keyed_at({0, 0}, {48, 4});
     const auto last_flick = frame(240) - Time{1};
     // An unchanged value records nothing, so the view's revision moves only with its time: once, to the clamped time.
     f.play_to(30);
+    check(f.actions.invoke(play_pause_action) && !f.timeline.transport().playing(), "pause");
     const auto unchanged = f.shown("cube-1", frame(300));
     auto revision = f.view.revision();
     check(bool(f.commit("cube-1", unchanged, frame(300))) && !f.undo.can_undo(), "unchanged");
@@ -2089,7 +2103,7 @@ void key_actions_do_not_pause() {
     f.play_to(40);
 }
 
-void a_properties_commit_pauses_at_the_shown_frame() {
+void a_properties_commit_keys_the_shown_frame_while_playing() {
     Fixture f;
     f.add_cube_keyed_at({0, 0}, {48, 4});
     f.selection.replace({"cube-1"});
@@ -2099,8 +2113,8 @@ void a_properties_commit_pauses_at_the_shown_frame() {
     check(f.timeline.transport().playing(), "building the fields paused playback");
     check(bool(commit_property(f.operators, f.view, f.selection, "inspector-location-x", "9", nullptr, &f.types)),
         "the commit was refused");
-    check(!f.timeline.transport().playing() && f.timeline.transport().playhead() == frame(30) &&
-        f.view.time() == frame(30), "the commit did not pause at the frame shown");
+    check(f.timeline.transport().playing() && f.timeline.transport().playhead() == frame(30) &&
+        f.view.time() == frame(30), "the commit paused or moved the playhead");
     check(f.shown_x(30) == 9 && f.shown_x(0) == 0 && f.shown_x(48) == 4 && f.undo_steps() == 1, "the key");
 }
 
@@ -5228,14 +5242,16 @@ int main(int argc, char** argv) {
         {"ticks_ask_for_frames_only_while_playing", ticks_ask_for_frames_only_while_playing},
         {"playback_runs_with_the_view_hidden", playback_runs_with_the_view_hidden},
         {"asking_for_the_commit_operator_never_pauses", asking_for_the_commit_operator_never_pauses},
-        {"a_driven_edit_pauses_and_seeks_to_its_time", a_driven_edit_pauses_and_seeks_to_its_time},
+        {"a_driven_edit_records_while_playing_and_seeks_when_paused",
+            a_driven_edit_records_while_playing_and_seeks_when_paused},
         {"a_commit_outside_the_range_shows_the_playhead", a_commit_outside_the_range_shows_the_playhead},
         {"a_new_document_shows_the_playhead", a_new_document_shows_the_playhead},
         {"a_commit_without_a_sequence_moves_nothing", a_commit_without_a_sequence_moves_nothing},
         {"a_refused_commit_does_not_pause", a_refused_commit_does_not_pause},
         {"new_keys_are_bezier_with_flat_handles", new_keys_are_bezier_with_flat_handles},
         {"key_actions_do_not_pause", key_actions_do_not_pause},
-        {"a_properties_commit_pauses_at_the_shown_frame", a_properties_commit_pauses_at_the_shown_frame},
+        {"a_properties_commit_keys_the_shown_frame_while_playing",
+            a_properties_commit_keys_the_shown_frame_while_playing},
         {"key_actions_read_the_selection", key_actions_read_the_selection},
         {"key_steps_work_at_any_frame_rate", key_steps_work_at_any_frame_rate},
         {"next_and_previous_key_seek", next_and_previous_key_seek},

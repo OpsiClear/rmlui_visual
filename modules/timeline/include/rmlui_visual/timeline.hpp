@@ -228,11 +228,13 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 // document without a sequence, the playhead and the view are at 0; a commit without a sequence moves neither. tick()
 // reads the clock only while playing, sets the view's time only when the frame changed, and returns whether it is
 // playing; it does not depend on any view, so playback goes on while the timeline is hidden.
-// The run of animation.set_transform or animation.set_color first pauses playback and, when the playhead is not at the
-// run's "time", seeks there without snapping, so the frame shown is the frame keyed. The range clamps the seek: a run
-// whose time lies outside it still keys its own time, while the playhead and the view stop at the range's edge. Their
-// polls, asking for their names, animation.key_property, the other timeline operators and the key actions never pause,
-// and a refused run never reaches the pause.
+// No edit pauses playback, as in Blender. While playing, a run of animation.set_transform or animation.set_color keys
+// its own "time" and leaves the playhead playing where it is, so a caller that records during playback passes the
+// view's time at each edit: a drag re-reads the shown value at that time for each move and commits there, all moves in
+// the drag's one undo step. While paused, a run whose "time" is not the playhead first seeks there without snapping, so
+// the frame shown is the frame keyed. The range clamps the seek: a run whose time lies outside it still keys its own
+// time, while the playhead and the view stop at the range's edge. Their polls never seek, and a refused run never
+// reaches the seek.
 // A throwing attach registers nothing. Detach removes the types from the registry attach used, the provider from the
 // view attach used, the operators, the actions, the context keys and the document listener, clears the timeline
 // selection and pauses the transport.

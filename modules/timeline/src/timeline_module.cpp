@@ -184,16 +184,14 @@ struct TimelineModule::Impl final : TimelineViewHost {
         publish();
     }
 
-    // The run of a commit operator, before it builds its change: the frame shown is the frame keyed, as far as the
-    // range lets the playhead go. The change keys the run's own time either way. Without a sequence there is no
-    // playhead to move, so the run changes neither it nor the view.
-    void pause_for_edit(Time time) {
-        transport.pause();
-        if (transport.range()) {
-            if (transport.playhead() != time) transport.seek(time, false);
-            show();
-        }
-        publish();
+    // The run of a commit operator, before it builds its change. An edit never pauses, as in Blender: while playing
+    // the playhead plays on and the run keys its own time, which a recording drag takes from the view at each move.
+    // Paused, the frame shown is the frame keyed, as far as the range lets the playhead go. The change keys the run's
+    // own time either way. Without a sequence there is no playhead to move, so the run changes neither it nor the view.
+    void seek_for_edit(Time time) {
+        if (transport.playing() || !transport.range()) return;
+        if (transport.playhead() != time) transport.seek(time, false);
+        show();
     }
 
     ActionStatus transport_status(bool needs_exact_rate) const {
@@ -515,7 +513,7 @@ void TimelineModule::attach(ModuleContext& context) {
         view->add_provider(std::move(provider));
         impl.view = view;
         impl.operators = add_timeline_operators(context, impl.index, impl.selection,
-            [&impl](Time time) { impl.pause_for_edit(time); });
+            [&impl](Time time) { impl.seek_for_edit(time); });
         // The actions and keys read the context through the module from here on.
         impl.context = &context;
         impl.add_actions(context.actions);

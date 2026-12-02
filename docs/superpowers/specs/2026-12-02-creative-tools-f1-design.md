@@ -362,6 +362,10 @@ carried by it.
   end, loop wraps; otherwise play stops on the last frame. `tick` returns true while playing, so
   the host draws every frame, paced by presentation; paused, it returns false and the host idles.
   Every playhead change calls `evaluated.set_time`. Times show as frames; timecode waits.
+- **Edits during playback.** **Call:** an edit never pauses (Blender). A commit keys its own time,
+  the view's time when the edit was made, and playback goes on; a viewport drag of a driven object
+  records, keying each move at the view's time then with the pose evaluated there plus the drag's
+  offset, in one undo step. Paused, a commit at another time seeks the playhead there.
 
 ## 8. Views
 
