@@ -59,6 +59,19 @@ std::string capitalized(std::string text) {
     return text;
 }
 
+// A document ID as one part of a row or item ID: '%' becomes "%25" and '/' "%2F", so parts joined with '/' never
+// run into each other.
+std::string id_part(std::string_view id) {
+    std::string out;
+    out.reserve(id.size());
+    for (const char c : id) {
+        if (c == '%') out += "%25";
+        else if (c == '/') out += "%2F";
+        else out += c;
+    }
+    return out;
+}
+
 bool animation_track(const Document& document, const std::string& track) {
     const auto* kind = stored<std::string>(document, track, kind_property);
     return !kind || *kind == animation_track_kind;
@@ -255,7 +268,7 @@ TimelineRows timeline_rows(const Document& document, std::string_view sequence,
                 });
             });
         TimelineRow row;
-        row.id = "track/" + track;
+        row.id = "track/" + id_part(track);
         row.kind = TimelineRowKind::Track;
         row.track = track;
         row.label = name_of(document, track);
@@ -267,7 +280,7 @@ TimelineRows timeline_rows(const Document& document, std::string_view sequence,
         if (!open) return;
         for (const auto& target : targets) {
             TimelineRow object;
-            object.id = "object/" + track + "/" + target.object;
+            object.id = "object/" + id_part(track) + "/" + id_part(target.object);
             object.kind = TimelineRowKind::Object;
             object.track = track;
             object.object = target.object;
@@ -280,7 +293,7 @@ TimelineRows timeline_rows(const Document& document, std::string_view sequence,
             if (!shown) continue;
             for (const auto& property : target.properties) {
                 TimelineRow row;
-                row.id = "property/" + track + "/" + target.object + "/" + property;
+                row.id = "property/" + id_part(track) + "/" + id_part(target.object) + "/" + id_part(property);
                 row.kind = TimelineRowKind::Property;
                 row.track = track;
                 row.object = target.object;
@@ -330,13 +343,14 @@ TimelineScene timeline_scene(const Document& document, std::string_view sequence
         if (!animation_track(document, track)) return;
         const auto* mute = stored<bool>(document, track, mute_property);
         const bool muted = mute && *mute;
-        const auto* track_row = find_row("track/" + track);
+        const auto track_part = id_part(track);
+        const auto* track_row = find_row("track/" + track_part);
         each_child(document, track, clip_type, [&](const std::string& clip) {
             const auto window = clip_window(document, clip);
             if (!window) return;
             left = std::min(left, x(window->start));
             right = std::max(right, x(window->end));
-            const auto clip_id = "clip/" + clip;
+            const auto clip_id = "clip/" + id_part(clip);
             if (left_out.count(clip) || left_out.count(clip_id)) return;
             if (track_row) {
                 const auto& row = rows.rows[*track_row];
@@ -347,7 +361,7 @@ TimelineScene timeline_scene(const Document& document, std::string_view sequence
                 rect.style.selected_fill = selected_color;
                 rect.style.selected_stroke = selected_stroke_color;
                 rect.accessible_name = name_of(document, clip);
-                auto label = item_of("label/" + clip, CanvasShape::Text, box, label_color);
+                auto label = item_of("label/" + id_part(clip), CanvasShape::Text, box, label_color);
                 label.text = rect.accessible_name;
                 label.size_dp = label_size;
                 label.hit_testable = false;
@@ -358,9 +372,10 @@ TimelineScene timeline_scene(const Document& document, std::string_view sequence
             each_child(document, clip, channel_type, [&](const std::string& channel) {
                 const auto parts = channel_of(document, channel);
                 if (!parts) return;
-                const auto* object_row = find_row("object/" + track + "/" + *parts->target);
+                const auto object_part = track_part + "/" + id_part(*parts->target);
+                const auto* object_row = find_row("object/" + object_part);
                 const auto* property_row = object_row ?
-                    find_row("property/" + track + "/" + *parts->target + "/" + *parts->property) : nullptr;
+                    find_row("property/" + object_part + "/" + id_part(*parts->property)) : nullptr;
                 if (!object_row) return;
                 for (const auto& key : document.children(channel)) {
                     if (document.type(key) != key_type || left_out.count(key)) continue;

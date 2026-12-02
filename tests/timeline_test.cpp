@@ -23,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -2582,6 +2583,54 @@ void layers_rebuild_what_changed() {
     s.document.unsubscribe(token);
 }
 
+void scene_ids_escape_document_ids() {
+    SceneDocument s;
+    Change change;
+    for (const auto* object : {"b/c", "c", "x%2Fy", "x/y"})
+        change.create(object, cube_object_type, {{object_transform_property, Transform{}}});
+    s.document.apply(change);
+    // Joined raw, track "a" with object "b/c" and track "a/b" with object "c" give one row ID, and so do the objects
+    // "x%2Fy" and "x/y" once a slash is written as %2F.
+    s.track("a", "A");
+    s.track("a/b", "A B");
+    s.clip("a", "clip/a", frame(0), frame(240));
+    s.clip("a/b", "clip-ab", frame(0), frame(240));
+    s.clip("track-1", "clip-1", frame(0), frame(240));
+    s.channel("clip/a", "ch-a", "b/c", "p", "");
+    s.channel("clip-ab", "ch-ab", "c", "p", "");
+    s.channel("clip-1", "ch-pct", "x%2Fy", "p", "");
+    s.channel("clip-1", "ch-slash", "x/y", "p", "");
+    s.key("ch-a", "key-a", frame(24));
+    s.key("ch-ab", "key-ab", frame(24));
+    s.key("ch-pct", "key-pct", frame(24));
+    s.key("ch-slash", "key-slash", frame(24));
+    const auto rows = timeline_rows(s.document, "seq", {});
+    check(rows.rows.size() == 11, "eleven rows");
+    std::unordered_set<std::string> row_ids;
+    for (const auto& row : rows.rows) check_that(row_ids.insert(row.id).second, "duplicate row ID " + row.id);
+    const auto scene = timeline_scene(s.document, "seq", rows);
+    // Canvas::set_layer() refuses an item ID that any layer of the canvas already holds.
+    std::unordered_set<std::string> item_ids;
+    for (const auto& [name, layer] : scene_layers(scene))
+        for (const auto& item : **layer) check_that(item_ids.insert(item.id).second, "duplicate item ID " + item.id);
+    const std::vector<std::tuple<std::string, std::string, std::string>> expected{{"a", "b/c", "key-a"},
+        {"a/b", "c", "key-ab"}, {"track-1", "x%2Fy", "key-pct"}, {"track-1", "x/y", "key-slash"}};
+    for (const auto& [track, object, key] : expected) {
+        std::size_t found = 0;
+        for (const auto& row : rows.rows) {
+            if (row.track != track || row.object != object) continue;
+            const auto& prefix = row.kind == TimelineRowKind::Property ? "keys/" : "summary/";
+            const auto id = prefix + row.id + "/" + at(24);
+            check_that(members_of(scene, id) == std::vector<std::string>{key}, key + " is not alone on its row");
+            check_that(item_in(scene, id).points[0].y == row.top + row.height / 2, key + " is not on its row");
+            ++found;
+        }
+        check_that(found == 2, key + " has no object and property row");
+    }
+    check(members_of(scene, "clip/" + std::string("clip%2Fa")) == std::vector<std::string>{"clip/a"},
+        "a clip ID with a slash is escaped");
+}
+
 }
 
 int main() {
@@ -2648,5 +2697,6 @@ int main() {
         {"the_ruler_labels_frames_and_keeps_tick_ids", the_ruler_labels_frames_and_keeps_tick_ids},
         {"scene_items_use_theme_colors_and_one_text_size", scene_items_use_theme_colors_and_one_text_size},
         {"layers_rebuild_what_changed", layers_rebuild_what_changed},
+        {"scene_ids_escape_document_ids", scene_ids_escape_document_ids},
     });
 }

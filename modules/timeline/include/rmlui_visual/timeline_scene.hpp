@@ -33,7 +33,9 @@ inline constexpr int timeline_rows_order = 0, timeline_clips_order = 1, timeline
 
 enum class TimelineRowKind { Track, Object, Property };
 
-// Row IDs: "track/<track>", "object/<track>/<object>" and "property/<track>/<object>/<property>".
+// Row IDs: "track/<track>", "object/<track>/<object>" and "property/<track>/<object>/<property>". In row and item IDs
+// every document ID and property name is escaped, '%' as "%25" and '/' as "%2F", so distinct rows and items never share
+// an ID. Map an ID back to document IDs through the rows' fields and TimelineScene::members, never by splitting it.
 struct TimelineRow {
     std::string id;
     TimelineRowKind kind = TimelineRowKind::Track;
