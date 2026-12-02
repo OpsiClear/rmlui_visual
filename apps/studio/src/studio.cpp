@@ -188,16 +188,23 @@ void install_window_wakes(Studio& studio) {
     wake.close = glfwSetWindowCloseCallback(window, close_requested);
 }
 
+template <auto Installed, class Callback>
+void restore_window_callback(GLFWwindow* window, Callback (*set)(GLFWwindow*, Callback), Callback previous) {
+    const auto current = set(window, previous);
+    if (current != Installed) set(window, current);
+}
+
 void remove_window_wakes(Studio& studio) {
     const auto found = window_wakes().find(studio.window);
     if (found == window_wakes().end() || found->second.studio != &studio) return;
     const auto& wake = found->second;
-    glfwSetWindowRefreshCallback(studio.window, wake.refresh);
-    glfwSetWindowSizeCallback(studio.window, wake.size);
-    glfwSetFramebufferSizeCallback(studio.window, wake.framebuffer);
-    glfwSetWindowContentScaleCallback(studio.window, wake.scale);
-    glfwSetWindowFocusCallback(studio.window, wake.focus);
-    glfwSetWindowCloseCallback(studio.window, wake.close);
+    restore_window_callback<wake_on<&WindowWake::refresh>>(studio.window, glfwSetWindowRefreshCallback, wake.refresh);
+    restore_window_callback<wake_on<&WindowWake::size, int, int>>(studio.window, glfwSetWindowSizeCallback, wake.size);
+    restore_window_callback<wake_on<&WindowWake::framebuffer, int, int>>(studio.window,
+        glfwSetFramebufferSizeCallback, wake.framebuffer);
+    restore_window_callback<content_scale_changed>(studio.window, glfwSetWindowContentScaleCallback, wake.scale);
+    restore_window_callback<wake_on<&WindowWake::focus, int>>(studio.window, glfwSetWindowFocusCallback, wake.focus);
+    restore_window_callback<close_requested>(studio.window, glfwSetWindowCloseCallback, wake.close);
     window_wakes().erase(found);
 }
 

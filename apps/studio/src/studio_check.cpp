@@ -6059,6 +6059,41 @@ void check_window_density(GLFWwindow* window, const std::vector<unsigned char>& 
     check(errors.empty(), "Window density: the device reported an error");
 }
 
+void check_callback_teardown(GLFWwindow* window, const std::vector<unsigned char>& font,
+        std::vector<std::string>& logged) {
+    const auto refresh = +[](GLFWwindow*) {};
+    const auto size = +[](GLFWwindow*, int, int) {};
+    const auto scale = +[](GLFWwindow*, float, float) {};
+    const auto focus = +[](GLFWwindow*, int) {};
+    const auto old_refresh = installed(window, glfwSetWindowRefreshCallback);
+    const auto old_size = installed(window, glfwSetWindowSizeCallback);
+    const auto old_framebuffer = installed(window, glfwSetFramebufferSizeCallback);
+    const auto old_scale = installed(window, glfwSetWindowContentScaleCallback);
+    const auto old_focus = installed(window, glfwSetWindowFocusCallback);
+    const auto old_close = installed(window, glfwSetWindowCloseCallback);
+    {
+        StudioOptions options;
+        options.offscreen = true;
+        options.log = [&logged](std::string_view message) { logged.emplace_back(message); };
+        Studio studio(window, font, std::move(options));
+        glfwSetWindowRefreshCallback(window, refresh);
+        glfwSetWindowSizeCallback(window, size);
+        glfwSetFramebufferSizeCallback(window, size);
+        glfwSetWindowContentScaleCallback(window, scale);
+        glfwSetWindowFocusCallback(window, focus);
+        glfwSetWindowCloseCallback(window, refresh);
+    }
+    const auto saved_refresh = glfwSetWindowRefreshCallback(window, old_refresh);
+    const auto saved_size = glfwSetWindowSizeCallback(window, old_size);
+    const auto saved_framebuffer = glfwSetFramebufferSizeCallback(window, old_framebuffer);
+    const auto saved_scale = glfwSetWindowContentScaleCallback(window, old_scale);
+    const auto saved_focus = glfwSetWindowFocusCallback(window, old_focus);
+    const auto saved_close = glfwSetWindowCloseCallback(window, old_close);
+    check(saved_refresh == refresh && saved_size == size && saved_framebuffer == size && saved_scale == scale &&
+        saved_focus == focus && saved_close == refresh,
+        "Callback teardown: destroying Studio replaced a callback installed by a newer owner");
+}
+
 }
 
 int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font) {
@@ -6071,6 +6106,7 @@ int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font)
     TeardownProbe teardown;
     try {
         check_window_density(window, font, logged);
+        check_callback_teardown(window, font, logged);
         StudioOptions options;
         options.offscreen = true;
         options.log = [&logged](std::string_view message) { logged.emplace_back(message); };
