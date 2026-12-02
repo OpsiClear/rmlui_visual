@@ -2636,7 +2636,7 @@ float Workbench::place_view_header(const std::vector<ViewHeaderItem>& all_items,
                 previous.draggable == next.draggable && previous.expanded == next.expanded &&
                 previous.editor == next.editor && previous.pinned == next.pinned &&
                 previous.dirty == next.dirty && previous.disabled_reason == next.disabled_reason &&
-                previous.first_section == next.first_section;
+                previous.first_section == next.first_section && previous.single_view() == next.single_view();
         });
     const float scale = p.frame.scale * p.frame.framebuffer_scale;
     const bool fit = !same_state || header.compact != compact || header.box.width != width ||

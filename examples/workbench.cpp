@@ -3175,6 +3175,35 @@ void verify_host_owned_tabs(GLFWwindow* window, const std::vector<unsigned char>
     check_no_messages();
 }
 
+void verify_header_membership(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    Workbench workbench(window, check_options(font));
+    workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
+    ViewLayout layout(std::vector<ViewContribution>{});
+    for (const std::string id : {"a", "b"}) {
+        layout.add_container(id, ViewArea::Panel, id);
+        layout.add_view({id + "-view", ViewArea::Panel, true, id}, id);
+    }
+    layout.reveal("a-view");
+    ViewHeader header(layout, ViewArea::Panel);
+    const auto place = [&] {
+        workbench.place_view_header(header.present(), 100, 100, 500, 100, "members", true, ViewArea::Panel);
+    };
+    place();
+    layout.add_view({"b-second", ViewArea::Panel, true, "Second"}, "b");
+    place();
+    workbench.set_container_drop_zones({{ViewArea::SecondarySideBar, {700, 0, 100, 600}}});
+    workbench.set_view_drop_zones({{"a", {700, 0, 100, 600}}});
+    const auto from = workbench.bounds(view_mount_control_id("members", view_header_id(ViewHeaderAction::Container, "b")));
+    check(from.width > 0, "The inactive container tab is missing");
+    workbench.input({from.x + from.width / 2, from.y + from.height / 2, 0, true}, &layout);
+    workbench.input({750, 300}, &layout);
+    workbench.input({750, 300, 0, false, true}, &layout);
+    const auto placement = workbench.take_container_placement();
+    check(placement && placement->container == "b" && !workbench.take_view_placement(),
+        "A container membership change left its tab dragging one view");
+    check_no_messages();
+}
+
 void verify_sash_pointer(GLFWwindow* window, const std::vector<unsigned char>& font) {
     Workbench workbench(window, check_options(font));
     workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
@@ -4621,6 +4650,7 @@ int main(int argc, char** argv) {
             verify_custom_backend(window.get(), font);
             verify_sash_pointer(window.get(), font);
             verify_host_owned_tabs(window.get(), font);
+            verify_header_membership(window.get(), font);
             verify_popup_shadows(window.get(), font);
             verify_lists_and_breadcrumbs(window.get(), font);
             verify_icons(window.get(), font);
