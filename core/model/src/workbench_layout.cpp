@@ -122,8 +122,9 @@ WorkbenchLayout WorkbenchLayout::compose(Rect viewport, WorkbenchInsets insets, 
 }
 
 void WorkbenchLayout::place_sidebars(float primary_width, float secondary_width) {
-    const float left = std::min(nonnegative(primary_width), dock_area.width);
-    const float right = std::min(nonnegative(secondary_width), dock_area.width - left);
+    const bool swapped = sidebar_position == SideBarPosition::Right;
+    const float left = std::min(nonnegative(swapped ? secondary_width : primary_width), dock_area.width);
+    const float right = std::min(nonnegative(swapped ? primary_width : secondary_width), dock_area.width - left);
     const Rect left_rect{dock_area.x, work_area.y, left, work_area.height};
     editor = {dock_area.x + left, work_area.y, dock_area.width - left - right, work_area.height};
     const Rect right_rect{editor.x + editor.width, work_area.y, right, work_area.height};
@@ -140,7 +141,7 @@ void WorkbenchLayout::restore_sidebars(std::optional<float> primary_fraction, st
     const bool swapped = sidebar_position == SideBarPosition::Right;
     const float left = sidebar_width(swapped ? secondary_fraction : primary_fraction, work_area.width, dock_area.width);
     const float right = sidebar_width(swapped ? primary_fraction : secondary_fraction, work_area.width, dock_area.width - left);
-    place_sidebars(left, right);
+    place_sidebars(swapped ? right : left, swapped ? left : right);
 }
 
 Rect WorkbenchLayout::panel_space(PanelAlignment alignment) const {

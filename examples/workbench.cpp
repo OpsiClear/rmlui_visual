@@ -104,6 +104,18 @@ ViewLayout sample_views() {
 
 void verify_models() {
     {
+        for (const auto position : {SideBarPosition::Left, SideBarPosition::Right}) {
+            WorkbenchLayout layout({0, 0, 1000, 800});
+            layout.sidebar_position = position;
+            layout.place_sidebars(300, 100);
+            check(layout.primary_sidebar.width == 300 && layout.secondary_sidebar.width == 100,
+                "explicit_sidebar_widths_follow_sidebar_identity: widths were exchanged");
+            layout.restore_sidebars(.3f, .1f);
+            check(layout.primary_sidebar.width == 300 && layout.secondary_sidebar.width == 100,
+                "restored sidebar widths were exchanged");
+        }
+    }
+    {
         Grid grid("A");
         check(grid.split("A", SplitDirection::Right, "B", .7f), "constrained grid setup");
         const auto leaves = grid.layout({0, 0, 116, 100}, 1);
