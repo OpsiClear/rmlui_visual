@@ -104,6 +104,24 @@ ViewLayout sample_views() {
 
 void verify_models() {
     {
+        for (const auto alignment : {PanelAlignment::FullWidth, PanelAlignment::EditorWidth}) {
+            ViewLayout legacy({});
+            legacy.add_container("Output", ViewArea::Panel);
+            legacy.add_view({"Log", ViewArea::Panel}, "Output");
+            legacy.set_panel_alignment(alignment);
+            const auto saved = legacy.serialize();
+            check(saved.find(alignment == PanelAlignment::FullWidth ? "rmlui-visual-layout/1" : "rmlui-visual-layout/2") == 0,
+                "legacy snapshot setup");
+            ViewLayout current({});
+            current.add_container("Output", ViewArea::Panel, {}, {}, true);
+            current.add_view({"Log", ViewArea::Panel}, "Output");
+            current.add_container("New", ViewArea::Panel, {}, {}, true);
+            current.add_view({"NewLog", ViewArea::Panel}, "New");
+            check(current.restore(saved) && !current.stacked("Output") && current.stacked("New"),
+                "legacy_layout_restores_named_containers_as_tabs: legacy container used new defaults");
+        }
+    }
+    {
         ViewLayout views({});
         views.add_container("Temporary", ViewArea::PrimarySideBar);
         views.add_container("Permanent", ViewArea::PrimarySideBar);

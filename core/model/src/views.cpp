@@ -797,7 +797,7 @@ bool ViewLayout::restore(std::string_view serialized) {
         }
         if (!container || !missing.members.empty()) layout.missing_containers_.push_back(std::move(missing));
         if (container) {
-            if (stacks) layout.containers_[*container].stacked = stacked;
+            layout.containers_[*container].stacked = stacked;
             const auto view = layout.find(preferred_id);
             if (view && layout.views_[*view].container == *container)
                 layout.containers_[*container].preferred = view;
