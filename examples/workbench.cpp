@@ -3534,6 +3534,14 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
     workbench.update(Frame{900, 600}, states);
     workbench.place_toolbar(240, 0, 660);
     auto* workspace = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
+    const auto detached = workspace->CreateElement("div");
+    for (auto* element : {detached.get(), static_cast<Rml::Element*>(workspace)}) {
+        bool rejected = false;
+        try { design_metric(*element, "--space-description"); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        check(rejected, "The dp metric accessor accepted an em token without the stylesheet");
+        check(design_metric(*element, "--size-tab-min") == 36, "The dp metric default differs from its stylesheet");
+    }
     const auto* surface = workspace->GetProperty("--vscode-sideBar-background");
     check(workbench.bounds("reset").height == 40 && surface && surface->Get<Rml::String>() == "#0a0b0c" &&
         workbench.theme_color("sideBar.background") == parse_theme_color("#123456"),
