@@ -2617,6 +2617,20 @@ void layers_rebuild_what_changed() {
     s.document.unsubscribe(token);
 }
 
+// Each drawn clip names its label's item, its own ID escaped, so a reader never splits or guesses an ID.
+void clips_name_their_labels() {
+    SceneDocument s;
+    s.clip("track-1", "a/b%c", frame(0), frame(10));
+    s.clip("track-1", "plain", frame(20), frame(10));
+    const auto rows = timeline_rows(s.document, "seq", {});
+    const auto scene = timeline_scene(s.document, "seq", rows, {"plain"});
+    const auto label = scene.labels.find("clip/a%2Fb%25c");
+    check(label != scene.labels.end() && label->second == "label/a%2Fb%25c", "the escaped clip's label");
+    check(find_item(scene.clips, label->second) && find_item(scene.clips, label->second)->shape == CanvasShape::Text,
+        "the label item is not in the clips layer");
+    check(scene.labels.size() == 1 && !scene.labels.count("clip/plain"), "a left-out clip names a label");
+}
+
 void scene_ids_escape_document_ids() {
     SceneDocument s;
     Change change;
@@ -3842,8 +3856,9 @@ void show_two_clips(ViewFixture& f, std::int64_t second = 60) {
     f.settle();
 }
 
-// Every key of cubes c-0, c-1, ..., 20 each at frames 0, 3, ..., 57 of translation.x in clip-1, [0, 240), selected.
-void show_selected_keys(ViewFixture& f, int keys) {
+// The keys of cubes c-0, c-1, ..., 20 each at frames 0, 3, ..., 57 of translation.x in clip-1, [0, 240), with the
+// first `selected` of them selected, or all of them.
+void show_selected_keys(ViewFixture& f, int keys, int selected = -1) {
     SceneDocument s;
     constexpr int per_channel = 20;
     Change change;
@@ -3861,7 +3876,9 @@ void show_selected_keys(ViewFixture& f, int keys) {
     }
     s.document.apply(change);
     f.document.replace(std::move(s.document));
-    f.timeline.selection().add_all(f.keys());
+    auto chosen = f.keys();
+    if (selected >= 0) chosen.resize(static_cast<std::size_t>(selected));
+    f.timeline.selection().add_all(chosen);
     f.settle();
 }
 
@@ -4000,6 +4017,9 @@ void interrupted_drags_change_nothing() {
             const auto steps = f.undo_steps();
             f.drag_by(f.centre(item), 12, 0, false);
             check_that(f.rows().item_bounds("drag/" + item) && !f.rows().item_bounds(item), what + "no preview");
+            if (kind == "clip")
+                check_that(f.rows().item_bounds("drag/label/" + f.clip()) && !f.rows().item_bounds("label/" + f.clip()),
+                    what + "the label did not move to the drag layer");
             if (interruption == "Escape") {
                 f.h->context().ProcessKeyDown(Rml::Input::KI_ESCAPE, 0);
                 f.h->context().ProcessKeyUp(Rml::Input::KI_ESCAPE, 0);
@@ -4141,6 +4161,254 @@ void a_marquee_over_many_keys_is_linear() {
     check_that(ratio < linear_bound, "a box grows faster than the keys: " + std::to_string(ratio));
 }
 
+// While playback moves the playhead, a still pointer keeps the delta it shows, and the release commits that one.
+void the_release_commits_the_shown_delta() {
+    ViewFixture f;
+    f.keyed();
+    f.ruler_click(30);
+    const auto from = f.centre(f.diamond(48));
+    const double scale = f.rows().view().scale_x;
+    f.drag_through({from, {from.x - 6 * scale, from.y}, {f.x_of(30), from.y}}, 0, false);
+    const auto preview = f.rows().item_bounds("drag/" + f.diamond(48));
+    check(preview && near_px(preview->x + preview->width / 2, f.x_of(30), f.ratio()), "the key did not snap to 30");
+    check(f.actions.invoke(play_pause_action), "play");
+    f.now += 1.0 / 24 + 0.001;
+    f.draw();
+    check(f.timeline.transport().playhead() == f.frame(31), "playback did not reach frame 31");
+    f.h->context().ProcessMouseButtonUp(0, 0);
+    f.draw();
+    check(f.actions.invoke(play_pause_action), "pause");
+    f.settle();
+    check(f.rows().item_bounds(f.diamond(30)) && !f.rows().item_bounds(f.diamond(31)),
+        "the release did not commit the delta it showed");
+}
+
+// Clips that overlap, as a hand-edited file may hold them: a [0, 10), b [20, 40) and c [30, 50) on track-1. Dragged
+// left, c stops at a's end instead of sliding over it, and the release, where c still overlaps b, is refused once.
+void overlapping_clips_stop_a_drag_and_refuse_once() {
+    ViewFixture f;
+    SceneDocument s;
+    s.clip("track-1", "a", frame(0), frame(10));
+    s.clip("track-1", "b", frame(20), frame(20));
+    s.clip("track-1", "c", frame(30), frame(20));
+    f.document.replace(std::move(s.document));
+    f.settle();
+    const auto bytes = f.bytes();
+    f.drag_by(f.centre("clip/c"), -40, 0, false);
+    const auto preview = f.rows().item_bounds("drag/clip/c");
+    check_that(preview && near_px(preview->x, f.x_of(10), f.ratio()),
+        "the drag did not stop at a's end: " + std::to_string(preview ? preview->x : -1) + " for " +
+        std::to_string(f.x_of(10)));
+    f.h->context().ProcessMouseButtonUp(0, 0);
+    f.settle();
+    const auto refused = f.timeline.take_refusal();
+    check(refused && refused->reason == "Clips on one track cannot overlap." && !f.timeline.take_refusal(),
+        "the overlap was not refused once");
+    check(f.bytes() == bytes && f.undo_steps() == 0 && f.rows().item_bounds("clip/c") &&
+        !f.rows().item_bounds("drag/clip/c"), "a refused clip drag changed something");
+}
+
+// A change to what the timeline draws ends a drag without a commit and says so once.
+void a_change_during_a_drag_cancels_it_once() {
+    ViewFixture f;
+    f.keyed();
+    const auto first = f.keys_at(f.diamond(0)).front();
+    check(bool(f.operators.run(set_key_value_operator, {{"key", first}, {"value", 2.0}})), "a step to undo");
+    f.settle();
+    for (const std::string how : {"undo", "edit"}) {
+        const auto steps = f.undo_steps();
+        const auto from = f.centre(f.diamond(48));
+        f.drag_by(from, 6, 0, false);
+        check_that(f.rows().item_bounds("drag/" + f.diamond(48)).has_value(), how + ": no preview");
+        if (how == "undo") check(f.undo.undo(), "undo during the drag");
+        else check(bool(f.operators.run(set_key_value_operator, {{"key", first}, {"value", 3.0}})), "an edit");
+        const auto bytes = f.bytes();
+        f.draw();
+        f.move_to(f.rows(), {from.x + 12 * f.rows().view().scale_x, from.y});
+        f.draw();
+        f.h->context().ProcessMouseButtonUp(0, 0);
+        f.settle();
+        check_that(f.bytes() == bytes && f.undo_steps() == (how == "undo" ? steps - 1 : steps + 1),
+            how + ": the drag committed after the change");
+        const auto refused = f.timeline.take_refusal();
+        check_that(refused && refused->reason == "The drag was cancelled because the timeline changed." &&
+            !f.timeline.take_refusal(), how + ": the cancel was not reported once");
+        check_that(f.rows().item_bounds(f.diamond(48)) && !f.rows().item_bounds("drag/" + f.diamond(48)),
+            how + ": the items did not come back");
+    }
+}
+
+// Escape on a press that has not moved yet clears the selection and disarms the press.
+void escape_disarms_an_unmoved_press() {
+    ViewFixture f;
+    f.keyed();
+    f.click_item(f.diamond(0));
+    const auto bytes = f.bytes();
+    const auto steps = f.undo_steps();
+    const auto at = f.centre(f.diamond(48));
+    f.move_to(f.rows(), at);
+    f.h->context().ProcessMouseButtonDown(0, 0);
+    f.draw();
+    f.h->context().ProcessKeyDown(Rml::Input::KI_ESCAPE, 0);
+    f.h->context().ProcessKeyUp(Rml::Input::KI_ESCAPE, 0);
+    f.draw();
+    check(f.timeline.selection().empty(), "Escape did not clear the selection");
+    f.move_to(f.rows(), {at.x + 12 * f.rows().view().scale_x, at.y});
+    f.draw();
+    check(!f.rows().item_bounds("drag/" + f.diamond(48)) && f.timeline.selection().empty(),
+        "a move after Escape started a drag");
+    f.h->context().ProcessMouseButtonUp(0, 0);
+    f.settle();
+    check(f.bytes() == bytes && f.undo_steps() == steps, "the disarmed press changed the document");
+    // Released where it began, the escaped press selects nothing either.
+    f.move_to(f.rows(), at);
+    f.h->context().ProcessMouseButtonDown(0, 0);
+    f.draw();
+    f.h->context().ProcessKeyDown(Rml::Input::KI_ESCAPE, 0);
+    f.h->context().ProcessKeyUp(Rml::Input::KI_ESCAPE, 0);
+    f.h->context().ProcessMouseButtonUp(0, 0);
+    f.settle();
+    check(f.timeline.selection().empty(), "the escaped press clicked");
+}
+
+void a_key_dropped_onto_another_replaces_it_until_undo() {
+    ViewFixture f;
+    f.keyed();
+    f.drag_diamond(48, 0);
+    check(f.key_count() == 1 && f.shown_x(0) == 4 && !f.rows().item_bounds(f.diamond(48)),
+        "the dropped key did not replace the key at frame 0");
+    check(f.undo.undo(), "undo");
+    f.settle();
+    check(f.key_count() == 2 && f.shown_x(0) == 0 && f.shown_x(48) == 4 && f.rows().item_bounds(f.diamond(0)) &&
+        f.rows().item_bounds(f.diamond(48)), "undo did not restore the replaced key");
+}
+
+// k2 in clip-1, [0, 48), and k3 in clip-2, [60, 100), dragged together stop at the tighter of their windows.
+void keys_of_several_clips_stop_at_the_tightest_window() {
+    ViewFixture f;
+    show_two_clips(f);
+    const auto& d = f.document;
+    for (const auto& [frames, k2, k3] : {std::tuple<int, int, int>{40, 47, 93}, {-30, 14, 60}}) {
+        f.click_item(f.diamond(24));
+        f.click_item(f.diamond(70), Rml::Input::KM_SHIFT);
+        f.drag_by(f.centre(f.diamond(24)), frames);
+        check_that(sequence_time(d, "k2") == frame(k2) && sequence_time(d, "k3") == frame(k3) && f.undo_steps() == 1,
+            "a drag by " + std::to_string(frames) + " did not stop at the tightest window");
+        check(f.undo.undo(), "undo");
+        f.settle();
+    }
+}
+
+// At 11 fps nothing snaps, and a key stops on its clip's last flick.
+void an_inexact_rate_drags_unsnapped() {
+    ViewFixture f;
+    SceneDocument s;
+    const Time second{flicks_per_second};
+    s.document.apply(Change().set("seq", frame_rate_numerator_property, std::int64_t(11))
+        .set("seq", duration_property, second * 10));
+    s.clip("track-1", "clip-1", Time{}, second * 10);
+    s.channel("clip-1", "x", "cube-1", object_transform_property, "translation.x");
+    s.key("x", "k", second);
+    f.document.replace(std::move(s.document));
+    f.settle();
+    const auto diamond = "keys/property/track-1/cube-1/transform/" + std::to_string(second.flicks);
+    constexpr FrameRate rate{11, 1};
+    f.drag_by(f.centre(diamond), 2.5);
+    const auto moved = stored_time(f.document, "k", time_property);
+    // No time of an 11 fps frame is a whole number of flicks times 11 / flicks_per_second.
+    check_that(std::abs(frame_at(moved, rate) - 13.5) < 0.35 && (moved.flicks * 11) % flicks_per_second != 0,
+        "an 11 fps drag snapped: " + std::to_string(frame_at(moved, rate)));
+    check(f.undo.undo(), "undo");
+    f.settle();
+    f.drag_by(f.centre(diamond), 200);
+    check(stored_time(f.document, "k", time_property) == second * 10 - Time{1},
+        "the key did not stop on the last flick");
+}
+
+// A Down, its Drags and its Up that reach one tick commit as a drag drawn frame by frame does.
+void a_drag_in_one_batch_commits() {
+    ViewFixture f;
+    f.keyed();
+    const auto from = f.centre(f.diamond(48));
+    const double scale = f.rows().view().scale_x;
+    f.move_to(f.rows(), from);
+    f.h->context().ProcessMouseButtonDown(0, 0);
+    for (int i = 1; i <= 3; ++i) f.move_to(f.rows(), {from.x + 4 * i * scale, from.y});
+    f.h->context().ProcessMouseButtonUp(0, 0);
+    f.settle();
+    check(f.undo_steps() == 1 && f.rows().item_bounds(f.diamond(60)) && !f.rows().item_bounds("drag/" + f.diamond(48)),
+        "a drag in one batch");
+}
+
+// Another button pressed and released during a drag changes nothing about it.
+void a_second_button_leaves_a_drag_alone() {
+    ViewFixture f;
+    f.keyed();
+    const auto from = f.centre(f.diamond(48));
+    const double scale = f.rows().view().scale_x;
+    f.drag_through({from, {from.x + 3 * scale, from.y}, {from.x + 6 * scale, from.y}}, 0, false);
+    f.h->context().ProcessMouseButtonDown(1, 0);
+    f.draw();
+    f.h->context().ProcessMouseButtonUp(1, 0);
+    f.draw();
+    check(f.rows().item_bounds("drag/" + f.diamond(48)).has_value(), "the second button ended the drag");
+    f.move_to(f.rows(), {from.x + 12 * scale, from.y});
+    f.draw();
+    f.h->context().ProcessMouseButtonUp(0, 0);
+    f.settle();
+    check(f.undo_steps() == 1 && f.rows().item_bounds(f.diamond(60)) && !f.timeline.take_refusal(),
+        "the drag did not commit after a second button");
+}
+
+void a_zoom_under_a_still_pointer_chooses_the_cursor_again() {
+    ViewFixture f;
+    f.keyed();
+    const auto box = *f.rows().item_bounds("clip/" + f.clip());
+    const CanvasPoint edge{box.x + 2, box.y + box.height / 2};
+    f.move_to(f.rows(), edge);
+    f.draw();
+    check(f.cursor() == "ew-resize", "the fixture's cursor");
+    const double scale = f.rows().view().scale_x;
+    f.wheel(f.rows(), edge, -6, Rml::Input::KM_CTRL);
+    check(f.rows().view().scale_x > 2 * scale && f.cursor().empty(), "a zoom under a still pointer kept the cursor");
+}
+
+// Each move of a drag costs the dragged items, not the scene: 1,000 dragged keys among 1,000 and among 8,000.
+void a_preview_costs_the_dragged_keys() {
+    ViewFixture f;
+    constexpr int dragged = 1000, moves = 20;
+    const auto diamond = "keys/property/track-1/c-0/transform/" + at(3);
+    bool held = false;
+    CanvasPoint from;
+    const auto release = [&] {
+        if (!held) return;
+        f.h->context().ProcessMouseButtonUp(0, 0);
+        f.settle();
+        held = false;
+    };
+    const auto press = [&](int keys) {
+        release();
+        show_selected_keys(f, keys, dragged);
+        from = f.centre(diamond);
+        f.drag_through({from, {from.x + 6, from.y}}, 0, false);
+        check(f.rows().item_bounds("drag/" + diamond).has_value(), "no preview");
+        held = true;
+    };
+    std::size_t shown = 0;
+    const auto move = [&] {
+        for (int i = 2; i < 2 + moves; ++i) {
+            f.move_to(f.rows(), {from.x + i * f.rows().view().scale_x, from.y});
+            shown += f.timeline.tick(f.context);
+        }
+    };
+    const auto small = timed([&] { press(dragged); }, move), large = timed([&] { press(8 * dragged); }, move);
+    check(fastest(small).count() >= 0.002, "the small moves are too short to time");
+    const auto ratio = cost_ratio(small, large, constant_runs);
+    release();
+    check(shown > 0, "the moves showed nothing");
+    check_that(ratio < constant_bound, "a drag's move grows with the scene: " + std::to_string(ratio));
+}
+
 void edges_set_the_resize_cursor() {
     ViewFixture f;
     f.keyed();
@@ -4201,6 +4469,18 @@ std::vector<TestCase> view_cases() {
         {"interrupted_drags_change_nothing", interrupted_drags_change_nothing},
         {"a_drag_of_many_keys_commits_once", a_drag_of_many_keys_commits_once},
         {"a_selection_change_ends_a_drag", a_selection_change_ends_a_drag},
+        {"the_release_commits_the_shown_delta", the_release_commits_the_shown_delta},
+        {"overlapping_clips_stop_a_drag_and_refuse_once", overlapping_clips_stop_a_drag_and_refuse_once},
+        {"a_change_during_a_drag_cancels_it_once", a_change_during_a_drag_cancels_it_once},
+        {"escape_disarms_an_unmoved_press", escape_disarms_an_unmoved_press},
+        {"a_key_dropped_onto_another_replaces_it_until_undo", a_key_dropped_onto_another_replaces_it_until_undo},
+        {"keys_of_several_clips_stop_at_the_tightest_window", keys_of_several_clips_stop_at_the_tightest_window},
+        {"an_inexact_rate_drags_unsnapped", an_inexact_rate_drags_unsnapped},
+        {"a_drag_in_one_batch_commits", a_drag_in_one_batch_commits},
+        {"a_second_button_leaves_a_drag_alone", a_second_button_leaves_a_drag_alone},
+        {"a_zoom_under_a_still_pointer_chooses_the_cursor_again",
+            a_zoom_under_a_still_pointer_chooses_the_cursor_again},
+        {"a_preview_costs_the_dragged_keys", a_preview_costs_the_dragged_keys},
         {"a_marquee_over_many_keys_is_linear", a_marquee_over_many_keys_is_linear},
         {"edges_set_the_resize_cursor", edges_set_the_resize_cursor},
     };
@@ -4308,6 +4588,7 @@ int main(int argc, char** argv) {
         {"scene_items_use_theme_colors_and_one_text_size", scene_items_use_theme_colors_and_one_text_size},
         {"layers_rebuild_what_changed", layers_rebuild_what_changed},
         {"scene_ids_escape_document_ids", scene_ids_escape_document_ids},
+        {"clips_name_their_labels", clips_name_their_labels},
         {"scene_text_goes_through_translate", scene_text_goes_through_translate},
     };
     for (auto& view_case : view_cases()) cases.push_back(std::move(view_case));

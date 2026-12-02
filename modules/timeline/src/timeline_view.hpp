@@ -86,7 +86,8 @@ class TimelineView final : private Rml::EventListener {
         std::string item;
         // The trimmed clip, or the clip under the pointer.
         std::string clip;
-        CanvasPoint down;
+        // The Down's content point, and the view point of the last Drag, whose delta the drag layer shows.
+        CanvasPoint down, last;
         // The times that snap, the range the delta keeps to and the delta shown.
         std::vector<Time> anchors;
         Time low, high, delta;
@@ -144,6 +145,8 @@ class TimelineView final : private Rml::EventListener {
     Marquee marquee_;
     ItemDrag drag_;
     std::size_t drag_pushes_ = 0;
+    // Escape ended the press in progress, so its Click selects nothing.
+    bool press_escaped_ = false;
     // The pointer over the rows canvas as the last Move saw it, and the view and scene the cursor was chosen for.
     std::optional<CanvasPoint> pointer_;
     CanvasView cursor_view_;

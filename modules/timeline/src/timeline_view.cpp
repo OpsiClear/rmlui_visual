@@ -657,9 +657,17 @@ void TimelineView::key(const CanvasEvent& event) {
     if (event.key == CanvasKey::Delete) {
         run(delete_timeline_items_operator, {}, false);
     } else if (event.key == CanvasKey::Escape) {
-        if (drag_.active) end_drag();
-        else if (marquee_.active) cancel_marquee();
-        else host_.timeline_selection().clear();
+        // Escape ends the press in progress: an armed one too, which a later move would otherwise start.
+        press_escaped_ = drag_.armed || marquee_.armed;
+        if (drag_.active) {
+            end_drag();
+        } else if (marquee_.active) {
+            cancel_marquee();
+        } else {
+            drag_ = {};
+            cancel_marquee();
+            host_.timeline_selection().clear();
+        }
     }
 }
 
@@ -764,9 +772,12 @@ bool TimelineView::start_drag() {
         drag_.anchors = drag_.kind == DragKind::Clips ? std::vector<Time>{pressed->start, pressed->end} :
             std::vector<Time>{drag_.kind == DragKind::Start ? pressed->start : pressed->end};
     }
-    // The edges of the clips that stay, which a drag snaps to, and per track of a dragged clip the windows of the
-    // clips that stay, which stop it.
-    std::unordered_map<std::string, std::vector<std::pair<Time, Time>>> stays;
+    // The edges of the clips that stay, which a drag snaps to, and per track the starts and the ends of the clips
+    // that stay, which stop a dragged clip, those that overlap it included.
+    struct Edges {
+        std::vector<Time> starts, ends;
+    };
+    std::unordered_map<std::string, Edges> stays;
     for (const auto& track : document.children(host_.current_sequence())) {
         if (document.type(track) != track_type) continue;
         for (const auto& clip : document.children(track)) {
@@ -775,24 +786,29 @@ bool TimelineView::start_drag() {
             if (!span) continue;
             drag_.edges.push_back(span->start);
             drag_.edges.push_back(span->end);
-            if (!keys) stays[track].emplace_back(span->start, span->end);
+            if (keys) continue;
+            auto& edges = stays[track];
+            edges.starts.push_back(span->start);
+            edges.ends.push_back(span->end);
         }
     }
     std::sort(drag_.edges.begin(), drag_.edges.end());
-    for (auto& [track, windows] : stays) std::sort(windows.begin(), windows.end());
+    for (auto& [track, edges] : stays) {
+        std::sort(edges.starts.begin(), edges.starts.end());
+        std::sort(edges.ends.begin(), edges.ends.end());
+    }
     if (!keys) {
-        // The free time before and after each dragged clip on its track.
+        // How far a dragged clip moves before it meets a clip that stays: the nearest end at or before its start,
+        // and the nearest start at or after its end, on its track.
         const auto gaps = [&](const std::string& clip, const ClipSpan& span) {
             std::pair<Time, Time> gap{Time{} - unbounded, unbounded};
             const auto found = stays.find(std::string(document.parent(clip)));
             if (found == stays.end()) return gap;
-            const auto& windows = found->second;
-            const auto by_start = [](const std::pair<Time, Time>& window, Time time) { return window.first < time; };
-            const auto next = std::lower_bound(windows.begin(), windows.end(), span.end, by_start);
-            if (next != windows.end()) gap.second = next->first - span.end;
-            auto previous = std::lower_bound(windows.begin(), windows.end(), span.start, by_start);
-            if (previous != windows.begin() && (--previous)->second <= span.start)
-                gap.first = previous->second - span.start;
+            const auto& [starts, ends] = found->second;
+            const auto next = std::lower_bound(starts.begin(), starts.end(), span.end);
+            if (next != starts.end()) gap.second = *next - span.end;
+            const auto previous = std::upper_bound(ends.begin(), ends.end(), span.start);
+            if (previous != ends.begin()) gap.first = *std::prev(previous) - span.start;
             return gap;
         };
         if (body) {
@@ -842,19 +858,23 @@ void TimelineView::collect_drag_items() {
         entry.diamond = diamond;
         drag_.items.push_back(std::move(entry));
     };
-    if (!keys)
-        for (const auto* layer : {&scene.clips, &scene.clips_outside}) {
-            const auto& items = **layer;
-            for (std::size_t i = 0; i < items.size(); ++i) {
-                const auto found = scene.members.find(items[i].id);
+    if (!keys) {
+        // The dragged clips, then their labels, which the scene names.
+        std::unordered_set<std::string> labels;
+        for (const auto* layer : {&scene.clips, &scene.clips_outside})
+            for (const auto& item : **layer) {
+                const auto found = scene.members.find(item.id);
                 if (found == scene.members.end() || found->second.size() != 1 ||
                         !drag_.left_out.count(found->second.front()))
                     continue;
-                add(items[i], {}, false);
-                // The scene puts each clip's label right after it.
-                if (i + 1 < items.size() && items[i + 1].shape == CanvasShape::Text) add(items[i + 1], {}, false);
+                add(item, {}, false);
+                if (const auto label = scene.labels.find(item.id); label != scene.labels.end())
+                    labels.insert(label->second);
             }
-        }
+        for (const auto* layer : {&scene.clips, &scene.clips_outside})
+            for (const auto& item : **layer)
+                if (labels.count(item.id)) add(item, {}, false);
+    }
     // The diamonds of the dragged keys, or of the keys of the dragged clips, which move with them.
     const auto dragged = [&](const std::string& key) {
         return keys ? drag_.left_out.count(key) > 0 :
@@ -961,7 +981,15 @@ void TimelineView::end_drag() {
 }
 
 void TimelineView::commit_drag(const CanvasEvent& event) {
-    const auto delta = drag_delta(event);
+    // The release commits the delta the drag layer shows; a release elsewhere shows its own delta first.
+    if (event.view.x != drag_.last.x || event.view.y != drag_.last.y) {
+        const auto moved = drag_delta(event);
+        if (moved != drag_.delta) {
+            drag_.delta = moved;
+            show_drag();
+        }
+    }
+    const auto delta = drag_.delta;
     const auto kind = drag_.kind;
     const auto clip = drag_.clip;
     const auto start = drag_.start, end = drag_.end, offset = drag_.offset;
@@ -1023,6 +1051,7 @@ void TimelineView::rows_event(const CanvasEvent& event) {
     case CanvasEventType::Down:
         cancel_marquee();
         end_drag();
+        press_escaped_ = false;
         if (event.button != 0) break;
         if (event.item.empty()) {
             marquee_.start = marquee_.end = event.content;
@@ -1043,6 +1072,7 @@ void TimelineView::rows_event(const CanvasEvent& event) {
             const bool first = !drag_.active;
             if (first && !start_drag()) break;
             const auto delta = drag_delta(event);
+            drag_.last = event.view;
             if (first || delta != drag_.delta) {
                 drag_.delta = delta;
                 show_drag();
@@ -1077,7 +1107,7 @@ void TimelineView::rows_event(const CanvasEvent& event) {
         if (marquee_.armed) cancel_marquee();
         break;
     case CanvasEventType::Click:
-        if (event.button != 0) break;
+        if (event.button != 0 || press_escaped_) break;
         if (layers_.scene().members.count(event.item)) choose_item(event.item, event.shift, event.ctrl);
         else if (!event.shift && !event.ctrl) host_.timeline_selection().clear();
         break;
@@ -1110,8 +1140,13 @@ void TimelineView::document_changed(const Document& document, const DocumentChan
         return;
     }
     if ((drag_.active || !scene_dirty_) && layers_.affected_by(document, change)) {
-        // A change under a drag can move or remove what it drags, so the drag ends without a commit.
-        if (drag_.active) end_drag();
+        // A change under a drag can move or remove what it drags, so the drag ends without a commit, and says so.
+        if (drag_.active) {
+            end_drag();
+            OperatorResult cancelled;
+            cancelled.reason = text("The drag was cancelled because the timeline changed.");
+            host_.report(std::move(cancelled));
+        }
         scene_dirty_ = true;
     }
     if (picker_dirty_) return;

@@ -205,9 +205,11 @@ struct TimelineOptions {
 //   timeline_snap_distance, else to a whole frame; Alt, or a rate that is not exact, leaves it unsnapped. Every
 //   dragged item moves by the same time, clamped so that a key stays inside its clip, a clip stops at the clips that
 //   stay on its track and a trim keeps a frame. The release commits once, one undo step: key.move or clip.move for the
-//   selection, or clip.set_range for a trim; a refused commit waits in take_refusal(). Escape, a lost focus, a hidden
-//   pane, a change to what the timeline draws, a replace and detach end a drag without a commit, and a drag does not
-//   pause playback. The pointer within timeline_clip_edge of a clip's edge shows the horizontal resize cursor.
+//   selection, or clip.set_range for a trim, by the delta the drag layer shows; a refused commit waits in
+//   take_refusal(). Escape, a lost focus, a hidden pane, a change of the timeline selection, a replace and detach end a
+//   drag without a commit; so does a change to what the timeline draws, which take_refusal() reports once as "The drag
+//   was cancelled because the timeline changed." Escape also ends a press that has not moved. A drag does not pause
+//   playback. The pointer within timeline_clip_edge of a clip's edge shows the horizontal resize cursor.
 // - while the rows canvas has keyboard focus, which publishes timeline.focus: Space, Left, Right, Home, End, Up and
 //   Down run Play/Pause, Previous Frame, Next Frame, First Frame, Last Frame, Next Key and Previous Key; Ctrl with an
 //   arrow, Home or End moves item focus (without a focused item, Ctrl+End takes the last item and the others the

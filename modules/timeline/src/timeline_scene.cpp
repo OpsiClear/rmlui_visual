@@ -392,6 +392,7 @@ TimelineScene timeline_scene(const Document& document, std::string_view sequence
                 rect.style.selected_stroke = selected_stroke_color;
                 rect.accessible_name = name_of(document, clip);
                 auto label = item_of("label/" + id_part(clip), CanvasShape::Text, box, label_color);
+                scene.labels[clip_id] = label.id;
                 label.text = rect.accessible_name;
                 label.size_dp = label_size;
                 label.hit_testable = false;
@@ -516,6 +517,7 @@ void TimelineLayers::update(const Document& document, std::string_view sequence,
     keep_or_replace(scene_.keys, std::move(scene.keys), builds_.keys);
     keep_or_replace(scene_.outside, std::move(scene.outside), builds_.outside);
     scene_.members = std::move(scene.members);
+    scene_.labels = std::move(scene.labels);
     sequence_ = std::string(sequence);
     descendants_.clear();
     targets_.clear();

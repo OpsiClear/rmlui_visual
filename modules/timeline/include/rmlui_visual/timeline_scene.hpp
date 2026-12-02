@@ -93,6 +93,8 @@ struct TimelineScene {
     CanvasLayer rows, clips, clips_outside, keys, outside;
     // The document objects an item stands for: a clip's ID, a diamond's keys. Only drawn items are listed.
     std::unordered_map<std::string, std::vector<std::string>> members;
+    // The item ID of each drawn clip's label, by the clip's item ID.
+    std::unordered_map<std::string, std::string> labels;
     // The items whose members are all selected, in no set order. Costs the members of the items.
     std::vector<std::string> selected_items(const Selection& selection) const;
 };
