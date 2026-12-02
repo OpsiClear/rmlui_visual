@@ -671,6 +671,50 @@ Change random_change(const Document& document, std::mt19937& random, int kind) {
     return change;
 }
 
+// The times where an edit of the sequence shows: every key's sequence time and every clip's start and end, each also
+// one flick before and after, and the midpoints between consecutive ones, sorted. Only times within time_limit count,
+// so no sum overflows. More than cap times are thinned evenly, keeping the first and the last.
+std::vector<std::int64_t> edge_times(const Document& document, std::string_view sequence, std::size_t cap) {
+    std::vector<std::int64_t> edges;
+    const auto add = [&](std::int64_t time) {
+        for (const std::int64_t near : {time - 1, time, time + 1}) edges.push_back(near);
+    };
+    const auto time_of = [&](std::string_view id, std::string_view property) -> std::optional<std::int64_t> {
+        const auto* value = document.get(id, property);
+        const auto* time = value ? std::get_if<Time>(value) : nullptr;
+        if (!time || !within_time_limit(*time)) return std::nullopt;
+        return time->flicks;
+    };
+    if (!document.contains(sequence)) return edges;
+    for (const auto& track : document.children(sequence)) {
+        if (document.type(track) != track_type) continue;
+        for (const auto& clip : document.children(track)) {
+            if (document.type(clip) != clip_type) continue;
+            const auto start = time_of(clip, start_property), duration = time_of(clip, duration_property);
+            if (!start) continue;
+            add(*start);
+            if (duration) add(*start + *duration);
+            const auto offset = time_of(clip, offset_property).value_or(0);
+            for (const auto& channel : document.children(clip)) {
+                if (document.type(channel) != channel_type) continue;
+                for (const auto& key : document.children(channel))
+                    if (document.type(key) == key_type)
+                        if (const auto time = time_of(key, time_property)) add(*start - offset + *time);
+            }
+        }
+    }
+    std::sort(edges.begin(), edges.end());
+    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+    const auto count = edges.size();
+    for (std::size_t i = 1; i < count; ++i) edges.push_back(edges[i - 1] + (edges[i] - edges[i - 1]) / 2);
+    std::sort(edges.begin(), edges.end());
+    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+    if (edges.size() <= cap || cap < 2) return edges;
+    std::vector<std::int64_t> thinned;
+    for (std::size_t i = 0; i < cap; ++i) thinned.push_back(edges[i * (edges.size() - 1) / (cap - 1)]);
+    return thinned;
+}
+
 // Applies one random edit and counts its kind when it changed something. After an undo, a redo follows half the time.
 void apply_random_edit(Document& document, RandomEdits& edits) {
     auto& random = edits.random;
@@ -1813,6 +1857,8 @@ int main() {
         }},
         {"incremental_index_matches_a_rebuild", [] {
             RandomEdits edits;
+            // About 250 times a round, at most 440 with this seed; the cap bounds the test's time.
+            constexpr std::size_t edge_samples = 512;
             auto document = build();
             document.apply(Change().create("cube-2", "cube", {{"transform", Transform{}}, {"label", std::string("a")}})
                     .create_child("sequence-1", "track-2", track_type, {{mute_property, false}}));
@@ -1821,7 +1867,10 @@ int main() {
             for (int i = 0; i < 1200; ++i) {
                 apply_random_edit(document, edits);
                 AnimationIndex fresh(document, "sequence-1");
-                for (const std::int64_t t : {-10, 0, 37, 100, 171, 260, 345, 480, 615, 750, 880, 999}) {
+                // Sampled where this round's keys and clip edges show, so a stale part of the index cannot hide
+                // between fixed sample times.
+                const auto times = edge_times(document, "sequence-1", edge_samples);
+                for (const std::int64_t t : times) {
                     const auto evaluated = sample(live, t);
                     check(evaluated == sample(fresh, t), "the incremental index diverged");
                     // value() lays over the stored value what evaluate() sets for the pair, or nothing.
