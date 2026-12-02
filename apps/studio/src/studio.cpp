@@ -635,14 +635,16 @@ bool save_to(Studio& studio, const std::filesystem::path& file, Then then) {
     const auto snapshot = std::make_shared<const Document>(studio.document);
     const auto state = studio.undo.state();
     const auto generation = studio.generation;
-    studio.file_job = studio.jobs.submit<bool>([snapshot, file](JobProgress&) {
+    const auto committed = std::make_shared<std::atomic<bool>>(false);
+    studio.file_job = studio.jobs.submit<bool>([snapshot, file, committed](JobProgress&) {
         save_project(*snapshot, file);
+        *committed = true;
         return true;
-    }, [&studio, file, state, generation, then](JobResult<bool> result) {
+    }, [&studio, file, state, generation, then, committed](JobResult<bool> result) {
         studio.file_operation = FileOperation::None;
-        if (result.cancelled) return;
         complete(studio, [&] {
-            if (!result.value) {
+            if (!*committed) {
+                if (result.cancelled) return;
                 studio.file_alert = fill(translated(studio, "Could not save {file}: {reason}"),
                     {{"file", file_name(file)}, {"reason", sentence(result.error)}});
                 refuse(studio, studio.file_alert);
@@ -655,7 +657,7 @@ bool save_to(Studio& studio, const std::filesystem::path& file, Then then) {
             studio.undo.mark_saved(state);
             if (!studio.file_alert.empty() && studio.alert == studio.file_alert) studio.alert.clear();
             studio.file_alert.clear();
-            if (then) then();
+            if (then && !result.cancelled) then();
         });
         after_file_job(studio);
     });
@@ -1222,8 +1224,8 @@ bool Studio::open(const std::filesystem::path& file) {
     file_job = jobs.submit<Document>([target](JobProgress&) { return load_project(target); },
         [this, target, state, revision](JobResult<Document> result) {
             file_operation = FileOperation::None;
-            if (result.cancelled) return;
             complete(*this, [&] {
+                if (result.cancelled) return;
                 const auto name = file_name(target);
                 if (!result.value) {
                     return refuse(*this, fill(translated(*this, "Could not open {file}: {reason}"),

@@ -2271,6 +2271,42 @@ void check_exit(Studio& studio, GLFWwindow* window, const std::filesystem::path&
     draw(studio);
 }
 
+void check_cancelled_jobs(Studio& studio, GLFWwindow* window, const std::filesystem::path& saved,
+        const std::filesystem::path& directory) {
+    const auto before = write_project(studio.document);
+    const auto generation = studio.generation;
+    {
+        JobGate gate(studio.jobs);
+        check(studio.open(saved), "Cancelled jobs: the load did not start");
+        request_close(window);
+        studio.file_job.cancel();
+        gate.release();
+        finish_file_job(studio, "Cancelled jobs: the cancelled load did not complete");
+    }
+    check(!studio.close_pending && glfwWindowShouldClose(window) && studio.generation == generation &&
+        write_project(studio.document) == before,
+        "Cancelled jobs: the cancelled load stranded a deferred close or changed the document");
+    glfwSetWindowShouldClose(window, GLFW_FALSE);
+    draw(studio);
+    check(studio.actions.invoke(add_object_operator), "Cancelled jobs: Add Cube did not run");
+    const auto snapshot = write_project(studio.document);
+    const auto target = directory / "cancelled-save.rvis-project";
+    check(studio.save_as(target), "Cancelled jobs: Save As did not start");
+    studio.file_job.wait();
+    studio.file_job.cancel();
+    request_close(window);
+    finish_file_job(studio, "Cancelled jobs: the cancelled save did not complete");
+    check(studio.path == target && !studio.undo.modified() && !studio.close_pending &&
+        glfwWindowShouldClose(window) && write_project(load_project(target)) == snapshot,
+        "Cancelled jobs: a committed cancelled save did not reconcile its path, saved state and close");
+    glfwSetWindowShouldClose(window, GLFW_FALSE);
+    draw(studio);
+    check(studio.open(saved), "Cancelled jobs: the subsequent load did not start");
+    finish_file_job(studio, "Cancelled jobs: the subsequent load did not complete");
+    check(!glfwWindowShouldClose(window) && !studio.close_pending,
+        "Cancelled jobs: a later completion replayed the deferred close");
+}
+
 // Loads that land while the user works. A load applies when the undo state did not change while the file loaded, and
 // nothing left over from before it then edits the new document. It is refused when the document changed meanwhile.
 void check_loads(Studio& studio, std::vector<std::string>& logged, const std::filesystem::path& saved,
@@ -3355,6 +3391,7 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
 
     check_exit(studio, window, dir);
     check_loads(studio, logged, saved, saved_text);
+    check_cancelled_jobs(studio, window, saved, dir);
     expect_settles(studio, "Files: the studio did not idle after the file steps");
 }
 
