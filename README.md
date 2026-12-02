@@ -1152,10 +1152,11 @@ interpolation applies, and keys at one time step to the last of them. A handle
 time beyond its segment is clamped into it, so time stays monotonic along the
 curve, and its value offset scales by the same factor, as Blender corrects a
 handle, so the handle keeps its direction. The stored handle stays as it is,
-so undoing the move of a neighbour gives the curve back exactly. A Bezier segment whose handle values are 0, the flat handles new keys
-get, stays between its two values and moves monotonically from one to the
-other. Keys beyond `time_limit` are left out, and a time beyond it, or a list
-with no key inside it, gives nothing.
+so undoing the move of a neighbour gives the curve back exactly. A Bezier
+segment whose handle values are 0, the flat handles new keys get, stays
+between its two values and moves monotonically from one to the other. Keys
+beyond `time_limit` are left out, and a time beyond it, or a list with no key
+inside it, gives nothing.
 
 Animation lives in the document as objects of five types, each a child of the
 one before. The header names each type and property with a constant:
@@ -1515,11 +1516,13 @@ outlives every attached module:
   shown, in pre-order. `revision()` advances on every add and remove, and a
   moved-from registry is empty with revision 0. The host may change the
   registry between frames, and null lists and selects every object and treats
-  every type as spatial. The timeline requires a registry. Set Parent refuses a hidden parent. A spatial object
-  has a transform, a color and a parent in the scene's sense: Set Transform,
+  every type as spatial. The timeline requires a registry. Set Parent refuses
+  a hidden parent. A spatial object has a transform, a color and a parent in
+  the scene's sense: Set Transform,
   Set Color, Set Parent and Clear Parent skip or refuse a non-spatial object,
-  Properties shows only its name, and a viewport's Ctrl+drag leaves it in
-  place. Nothing else reads the registry: the selection takes any ID, Delete
+  Properties shows only its name, a viewport's Ctrl+drag leaves it in place,
+  and the timeline's Key Property, Key Transform and Key Color refuse or skip
+  it. Nothing else reads the registry: the selection takes any ID, Delete
   and Rename act on any object, Delete removes hidden descendants with their
   parent, and a viewport draws what its renderer draws;
 - the `EvaluatedView` (see [Evaluated values](#evaluated-values)) whose values
@@ -1709,8 +1712,9 @@ the contract:
   ticking the modules, so the rows show it in the same frame. The inspector's
   tick asks for another frame after a row collapses or expands, after a change
   of the type registry rebuilt the Outliner, after Properties commits a draft
-  while it is placed, and once after a refusal was queued. Properties refreshes its values in place when the
-  host places the pane and again in the tick, so a view, a time or a type
+  while it is placed, and once after a refusal was queued. Properties
+  refreshes its values in place when the host places the pane and again in
+  the tick, so a view, a time or a type
   registry that moved after the side bars, as an earlier module's tick moves
   the time, shows in the same frame without another one. When the tick cannot
   show it in place, as when the selection changed after the pane was placed,
