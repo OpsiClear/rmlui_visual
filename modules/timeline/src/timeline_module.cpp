@@ -142,23 +142,21 @@ struct TimelineModule::Impl {
         published = true;
     }
 
-    // The one place the module sets the view's time: to the playhead, when they differ and there is a range to hold
-    // the playhead. Without a sequence the view keeps the time the host gave it.
+    // The one place the module sets the view's time: to the playhead, when the two differ.
     void show() {
-        if (transport.range() && view->time() != transport.playhead()) view->set_time(transport.playhead());
+        if (view->time() != transport.playhead()) view->set_time(transport.playhead());
     }
 
     // Follows the current sequence's range after a change; a new current sequence pauses first. The one playhead
-    // stays where it is when the new range holds it.
+    // stays where it is when the new range holds it, and the view shows it.
     void follow(bool pause) {
-        const auto before = transport.playhead();
         if (pause) transport.pause();
         transport.set_range(sequence_range(context->document, index->sequence()));
-        if (transport.playhead() != before) show();
+        show();
         publish();
     }
 
-    // A replaced document starts paused at its first sequence's start.
+    // A replaced document starts paused at its first sequence's start, or at 0 without a sequence.
     void restart() {
         const bool loop = transport.loop();
         transport = Transport();
@@ -170,11 +168,14 @@ struct TimelineModule::Impl {
     }
 
     // The run of a commit operator, before it builds its change: the frame shown is the frame keyed, as far as the
-    // range lets the playhead go. The change keys the run's own time either way.
+    // range lets the playhead go. The change keys the run's own time either way. Without a sequence there is no
+    // playhead to move, so the run changes neither it nor the view.
     void pause_for_edit(Time time) {
         transport.pause();
-        if (transport.playhead() != time) transport.seek(time, false);
-        show();
+        if (transport.range()) {
+            if (transport.playhead() != time) transport.seek(time, false);
+            show();
+        }
         publish();
     }
 

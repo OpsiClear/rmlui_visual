@@ -1768,6 +1768,35 @@ void a_commit_outside_the_range_shows_the_playhead() {
 }
 
 // Without a sequence there is no playhead to move: a commit writes the stored value and the view keeps its time.
+// A new document starts the playhead at 0 and the view with it, so a key and a later edit at the view's time agree.
+void a_new_document_shows_the_playhead() {
+    Fixture f;
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    check(f.actions.invoke(next_key_action) && f.view.time() == frame(48), "the view at frame 48");
+    f.view.set_time(frame(100));
+    f.document.replace(Document());
+    check(f.timeline.transport().playhead() == Time{} && f.view.time() == Time{}, "New left the view elsewhere");
+    f.add(1);
+    f.selection.replace({"cube-1"});
+    check(f.actions.invoke(key_transform_action) && f.sequences() == 1 && f.timeline.transport().playhead() == Time{} &&
+        f.view.time() == Time{}, "the key action");
+    for (const auto& key : f.keys())
+        check(std::get<Time>(*f.document.get(key, time_property)) == Time{}, "a key off frame 0");
+    // An edit at the view's time, as Properties sends it, keys frame 0 and grows no clip.
+    auto moved = f.shown("cube-1", f.view.time());
+    moved.translation.x = 3;
+    check(bool(f.commit("cube-1", moved, f.view.time())) && f.key_count() == 9 && f.shown_x(0) == 3 &&
+        std::get<Time>(*f.document.get(f.first(clip_type), duration_property)) == frame(240),
+        "the edit did not key frame 0");
+
+    // Attached to an empty document, the module puts the view at the playhead.
+    Fixture g;
+    g.timeline.detach(g.context);
+    g.view.set_time(frame(100));
+    g.timeline.attach(g.context);
+    check(g.timeline.transport().playhead() == Time{} && g.view.time() == Time{}, "attach left the view elsewhere");
+}
+
 void a_commit_without_a_sequence_moves_nothing() {
     Fixture f;
     f.add(1);
@@ -2112,6 +2141,7 @@ int main() {
         {"asking_for_the_commit_operator_never_pauses", asking_for_the_commit_operator_never_pauses},
         {"a_driven_edit_pauses_and_seeks_to_its_time", a_driven_edit_pauses_and_seeks_to_its_time},
         {"a_commit_outside_the_range_shows_the_playhead", a_commit_outside_the_range_shows_the_playhead},
+        {"a_new_document_shows_the_playhead", a_new_document_shows_the_playhead},
         {"a_commit_without_a_sequence_moves_nothing", a_commit_without_a_sequence_moves_nothing},
         {"a_refused_commit_does_not_pause", a_refused_commit_does_not_pause},
         {"key_actions_do_not_pause", key_actions_do_not_pause},

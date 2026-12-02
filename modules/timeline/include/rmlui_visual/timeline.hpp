@@ -156,9 +156,11 @@ struct TimelineOptions {
 // followed on every change of the sequence's properties; a new current sequence pauses and keeps the playhead when its
 // range holds it, else moves it to the start, and a replace pauses at the start of the new document's first sequence.
 // The view always shows the playhead: every move of the playhead, by an action, a range change, a commit or tick(),
-// sets the view's time to the playhead at once, and nothing else sets it. Without a sequence the module leaves the
-// view's time alone. tick() reads the clock only while playing, sets the view's time only when the frame changed, and
-// returns whether it is playing; it does not depend on any view, so playback goes on while the timeline is hidden.
+// and every attach, replace and change of the current sequence's range set the view's time to the playhead at once,
+// and nothing else sets it. After a replace by, or an attach to, a document without a sequence, the playhead and the
+// view are at 0; a commit without a sequence moves neither. tick() reads the clock only while playing, sets the view's
+// time only when the frame changed, and returns whether it is playing; it does not depend on any view, so playback
+// goes on while the timeline is hidden.
 // The run of animation.set_transform or animation.set_color first pauses playback and, when the playhead is not at the
 // run's "time", seeks there without snapping, so the frame shown is the frame keyed. The range clamps the seek: a run
 // whose time lies outside it still keys its own time, while the playhead and the view stop at the range's edge. Their
