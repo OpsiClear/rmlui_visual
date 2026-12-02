@@ -5578,6 +5578,35 @@ void queued_and_held_drafts_survive_a_hide_and_detach() {
     check(f.undo_steps() == 3 && !f.timeline.take_refusal(), "a draft committed twice, or was refused");
 }
 
+// When the key whose field has focus goes, as an undo of its creation takes it, the strip's fields go and keyboard
+// focus moves to the rows canvas instead of leaving the timeline.
+void a_field_that_goes_gives_focus_to_the_rows() {
+    ViewFixture f;
+    f.keyed();
+    const auto key = f.key_at(48);
+    f.click_item(f.diamond(48));
+    auto* value = form_control(f, "timeline-key-value");
+    check(value && value->Focus(), "the value field took no focus");
+    f.settle();
+    check(bool(f.operators.run(delete_timeline_items_operator, {{"item", key}})), "delete");
+    f.settle();
+    check(!f.element("timeline-key-value") && f.h->context().GetFocusElement() == f.rows().element() &&
+        f.context_keys.truthy(timeline_focus_key), "the rows canvas did not take the focus of a field that went");
+    // An undo that takes the key the strip shows does the same.
+    const auto channel = std::string(f.document.parent(f.key_at(0)));
+    check(bool(f.operators.run(insert_key_operator, {{"channel", channel}, {"time", f.frame(30)}, {"value", 2.0}})),
+        "Insert Key");
+    f.settle();
+    f.click_item(f.diamond(30));
+    auto* again = form_control(f, "timeline-key-value");
+    check(again && again->Focus(), "the value field took no focus again");
+    f.settle();
+    check(f.undo.undo() && !f.key_at(30).size(), "undo of Insert Key");
+    f.settle();
+    check(f.h->context().GetFocusElement() == f.rows().element() && f.context_keys.truthy(timeline_focus_key),
+        "an undo that took the key took the focus out of the timeline");
+}
+
 void a_draft_commits_to_the_key_it_was_typed_for() {
     ViewFixture f;
     f.keyed();
@@ -5800,6 +5829,7 @@ std::vector<TestCase> view_cases() {
         {"a_menu_anchor_follows_the_framebuffer_scale", a_menu_anchor_follows_the_framebuffer_scale},
         {"a_focused_draft_commits_before_a_hide_or_detach", a_focused_draft_commits_before_a_hide_or_detach},
         {"queued_and_held_drafts_survive_a_hide_and_detach", queued_and_held_drafts_survive_a_hide_and_detach},
+        {"a_field_that_goes_gives_focus_to_the_rows", a_field_that_goes_gives_focus_to_the_rows},
         {"a_draft_commits_to_the_key_it_was_typed_for", a_draft_commits_to_the_key_it_was_typed_for},
         {"strip_fields_are_tab_stops", strip_fields_are_tab_stops},
         {"a_menu_request_follows_document_changes", a_menu_request_follows_document_changes},

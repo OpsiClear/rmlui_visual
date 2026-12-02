@@ -1738,8 +1738,11 @@ std::string TimelineView::commit_draft() {
 }
 
 void TimelineView::build_strip(const std::vector<PropertyField>& fields, bool keep_focus) {
-    // A rebuild for the same key, when the interpolation adds or removes the handles, keeps the focused field.
+    // A rebuild for the same key, when the interpolation adds or removes the handles, keeps the focused field. A
+    // focused field that goes, as when its key goes, gives keyboard focus to the rows canvas, so it stays in the
+    // timeline.
     std::string focused_id;
+    const bool had_focus = focused_strip_control() != nullptr;
     if (auto* focused = keep_focus ? form_control(focused_strip_control()) : nullptr) focused_id = focused->GetId();
     updating_ = true;
     strip_fields_->SetInnerRML(fields.empty() ? std::string() : property_panel_markup(fields));
@@ -1750,9 +1753,15 @@ void TimelineView::build_strip(const std::vector<PropertyField>& fields, bool ke
             if (control->GetValue() != field.draft) control->SetValue(field.draft);
             strip_shown_[field.id] = control->GetValue();
         }
+    bool refocused = false;
     if (!focused_id.empty())
-        if (auto* again = strip_->GetElementById(focused_id)) again->Focus();
+        if (auto* again = strip_->GetElementById(focused_id)) refocused = again->Focus();
     updating_ = false;
+    // The canvas reports the focus in the next tick's events, so the view publishes it now, in this frame.
+    if (had_focus && !refocused && rows_ && rows_->element() && rows_->element()->Focus() && !focused_) {
+        focused_ = true;
+        host_.set_focused(true);
+    }
 }
 
 void TimelineView::refresh_strip(const std::vector<PropertyField>& fields) {

@@ -303,7 +303,8 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 //   take_refusal() and the field shows the key's value again. A draft that a blur or Enter queued commits too when a
 //   hide or detach comes before that tick. Only an edit commits. Escape reverts the field's draft.
 //   Values follow the document in place, and a focused field that holds an edit keeps the user's text and caret; the
-//   fields are built again only when the key or the set of fields changes. A replace drops the drafts. The fields are
+//   fields are built again only when the key or the set of fields changes, and a focused field that goes, as when an
+//   undo takes its key, gives keyboard focus to the rows canvas. A replace drops the drafts. The fields are
 //   Tab stops, a disabled one excepted; keys typed in them never reach the rows canvas.
 // - the ruler: a press or a drag seeks to the nearest frame, or to the time under the pointer with Alt or at a rate
 //   that is not exact, and a press gives the rows canvas keyboard focus; its wheel acts on the rows.
