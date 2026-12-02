@@ -1131,13 +1131,13 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         // the document, so only a later change of the view asks for another frame.
         if (module == &inspector) shown.evaluated = context.evaluated ? context.evaluated->revision() : 0;
     }
-    // The refusals of the inspector, the viewport and the timeline become the alert, one of each per frame so that each
+    // The refusals of the inspector, the viewport and the timeline become the alert, one per frame so that each
     // shows in turn. They are taken after the ticks, which queue refusals of their own, such as a timeline drag's
     // release, so each frame takes what its input and its ticks refused, and the changed alert asks for the frame that
     // shows it.
     if (const auto refusal = inspector.take_refusal()) report(*this, *refusal);
-    if (const auto refusal = viewport.take_refusal()) report(*this, *refusal);
-    if (const auto refusal = timeline.take_refusal()) report(*this, *refusal);
+    else if (const auto refusal = viewport.take_refusal()) report(*this, *refusal);
+    else if (const auto refusal = timeline.take_refusal()) report(*this, *refusal);
     // The editor groups go after the input and the ticks, so the viewports render what they changed in this frame,
     // which is what the viewport's tick asked for. The controller handles the tab gestures and the tab menu of the
     // groups that the last frame placed. Without the editors no view shows.

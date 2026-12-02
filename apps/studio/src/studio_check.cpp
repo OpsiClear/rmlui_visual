@@ -921,6 +921,28 @@ void check_driven_drag(Studio& studio) {
     check(studio.actions.invoke("edit.undo") && studio.undo.state() == state &&
         transform_of(studio, "cube-2") == beside,
         "Driven drag: the drag was not one undo step");
+    studio.selection.select("cube-2");
+    draw(studio);
+    auto* location = field(studio, "inspector-location-x");
+    check(location != nullptr, "Mixed refusals: Location X is missing");
+    const auto mixed_reports = studio.reports;
+    press_enter(*location, "abc");
+    studio.selection.add("cube-1");
+    ctrl_drag(*view->element(), composited(studio, project(*view, beside.translation)), 120);
+    draw_once(studio);
+    check(studio.alert == "Enter a finite number.",
+        "Mixed refusals: the viewport overwrote the inspector's refusal before it could be displayed");
+    const auto displays = [&](std::string_view reason) {
+        auto* item = workbench_document().GetElementById(status_control_id("studio.alert"));
+        return item && item->GetInnerRML().find(reason) != std::string::npos;
+    };
+    draw_once(studio);
+    check(displays("Enter a finite number."), "Mixed refusals: the inspector's reason never reached the status item");
+    draw_once(studio);
+    check(displays("The property is animated. Edit its keys instead.") && studio.reports == mixed_reports + 2,
+        "Mixed refusals: the viewport's reason did not follow the inspector's exactly once");
+    check(studio.actions.invoke("edit.undo") && studio.undo.state() == state &&
+        transform_of(studio, "cube-2") == beside, "Mixed refusals: the second drag did not undo");
     check(studio.evaluated.remove_provider("check.drive"), "Driven drag: the provider was not removed");
     expect_settles(studio, "Driven drag: the studio did not idle after the provider went");
 }
