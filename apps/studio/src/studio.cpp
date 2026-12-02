@@ -752,9 +752,13 @@ void request_exit(Studio& studio) {
         return;
     }
     if (!commit_focused_field(studio)) return;
-    if (!studio.undo.modified()) return glfwSetWindowShouldClose(studio.window, GLFW_TRUE);
+    const auto close = [&studio] {
+        studio.exit_approved = true;
+        glfwSetWindowShouldClose(studio.window, GLFW_TRUE);
+    };
+    if (!studio.undo.modified()) return close();
     studio.exit_question = true;
-    ask_unsaved(studio, [&studio] { glfwSetWindowShouldClose(studio.window, GLFW_TRUE); },
+    ask_unsaved(studio, close,
         [&studio] { request_exit(studio); }, [&studio] { studio.exit_question = false; });
 }
 
@@ -771,6 +775,12 @@ void close_requested(GLFWwindow* window) {
     glfwSetWindowShouldClose(window, GLFW_FALSE);
     // An exception must not leave GLFW's callback, so it shows as the alert.
     complete(studio, [&] { request_exit(studio); });
+}
+
+// The custom window control sets the flag without GLFW's close callback. Check it before the loop can exit.
+void follow_close(Studio& studio) {
+    if (!glfwWindowShouldClose(studio.window)) studio.exit_approved = false;
+    else if (!studio.exit_approved) close_requested(studio.window);
 }
 
 // The studio's file commands, which are actions only: nothing they do is an operator, and their questions keep what
@@ -1020,6 +1030,7 @@ Studio::~Studio() { shut_down(*this); }
 
 bool Studio::draw_frame(int width, int height, int framebuffer_width, int framebuffer_height) {
     woken = false;
+    follow_close(*this);
     jobs.drain();
     if (width <= 0 || height <= 0 || framebuffer_width <= 0 || framebuffer_height <= 0) return false;
     if (!gpu.begin_frame(framebuffer_width, framebuffer_height)) return false;
@@ -1131,6 +1142,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     workbench.render(framebuffer_width, framebuffer_height, *content);
     workbench.render_quick_pick(framebuffer_width, framebuffer_height);
     gpu.end_frame();
+    follow_close(*this);
     return true;
 }
 

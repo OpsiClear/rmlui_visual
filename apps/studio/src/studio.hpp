@@ -194,6 +194,8 @@ struct Studio {
     bool close_pending = false;
     // Whether Exit's question about unsaved changes is open, so another close request does not ask again.
     bool exit_question = false;
+    // A close flag set after Exit's draft and unsaved checks, rather than by the custom window control.
+    bool exit_approved = false;
     // The alert of the last failed save, which the next successful save clears while it still shows.
     std::string file_alert;
     SceneModule scene;

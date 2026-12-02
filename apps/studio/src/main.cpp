@@ -24,7 +24,7 @@ constexpr int window_width = 1280, window_height = 800;
 // framebuffer, so the loop waits for events, and a frame that the surface could not take is tried again shortly.
 int run_studio(GLFWwindow* window, const std::vector<unsigned char>& font) {
     Studio studio(window, font);
-    while (!glfwWindowShouldClose(window)) {
+    for (;;) {
         int width = 0, height = 0, framebuffer_width = 0, framebuffer_height = 0;
         glfwGetWindowSize(window, &width, &height);
         glfwGetFramebufferSize(window, &framebuffer_width, &framebuffer_height);

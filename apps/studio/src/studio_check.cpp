@@ -396,6 +396,15 @@ void check_title_bar(Studio& studio) {
     }
 #ifdef _WIN32
     check(workbench.bounds(window_close_id).width > 0, "Title bar: the custom title bar has no window controls");
+    check(studio.undo.modified(), "Custom close: the document has no unsaved changes");
+    const auto before_close = write_project(studio.document);
+    click(studio, workbench.bounds(window_close_id));
+    check(!glfwWindowShouldClose(studio.window) && studio.prompt.active(),
+        "Custom close: unsaved work did not keep the window open and ask to save");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio);
+    check(!glfwWindowShouldClose(studio.window) && !studio.prompt.active() &&
+        write_project(studio.document) == before_close, "Custom close: cancel changed the document or closed");
 #endif
     for (const char* tool : {add_object_operator, "edit.undo", "edit.redo"})
         check(shows_icon(tool), "Title bar: a toolbar button does not show its icon");
