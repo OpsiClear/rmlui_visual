@@ -1875,6 +1875,20 @@ void check_idle(Studio& studio, GLFWwindow* window) {
     draw(studio);
     check(idles(studio), "Type wakes: the frame after the removal left another frame to draw");
 
+    const auto background = studio.workbench.theme_color("editor.background");
+    check(background.has_value(), "Theme wakes: the theme has no editor background");
+    studio.workbench.set_color_customizations({{"editor.background",
+        ThemeColor{255 - background->r, 255 - background->g, 255 - background->b, 1}}});
+    check(studio.frame_needed(), "Theme wakes: a stylesheet change left the studio asleep");
+    draw(studio);
+    check(shows(frame_pixel(studio, composited(studio, {2, 2})), theme_color(studio, "editor.background")),
+        "Theme wakes: the viewport did not follow the new editor background");
+    expect_settles(studio, "Theme wakes: the customized frame did not settle");
+    studio.workbench.set_color_customizations({});
+    check(studio.frame_needed(), "Theme wakes: removing a customization left the studio asleep");
+    draw(studio);
+    expect_settles(studio, "Theme wakes: the restored frame did not settle");
+
     bool completed = false;
     auto job = studio.jobs.submit<int>([](JobProgress&) { return 7; },
         [&completed](JobResult<int> result) { completed = result.value == 7; });

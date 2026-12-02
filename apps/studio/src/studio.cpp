@@ -1184,7 +1184,8 @@ double loop_wait(bool frame_needed, double delay, bool delay_was_invalid) {
 bool Studio::frame_needed() const { return idle_timeout() == 0; }
 
 double Studio::idle_timeout() const {
-    const bool changed = frame_requested || woken || !same(shown, shown_now(*this));
+    const bool changed = frame_requested || woken || theme_sheet != workbench.theme_stylesheet() ||
+        !same(shown, shown_now(*this));
     return loop_wait(changed, update_delay(*this), delay_was_invalid);
 }
 
