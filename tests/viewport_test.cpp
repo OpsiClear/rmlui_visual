@@ -566,6 +566,39 @@ int main() {
             viewport.detach(f.context);
             check_no_device_errors();
         }},
+        {"drag_materializes_a_missing_transform", [] {
+            Fixture f;
+            f.document.apply(Change().unset("cube-1", object_transform_property));
+            f.undo.clear();
+            f.selection.select("cube-1");
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            Rml::Dictionary parameters;
+            parameters["ctrl_key"] = 1;
+            parameters["mouse_x"] = 80;
+            parameters["mouse_y"] = 60;
+            dispatch(*view.element(), "dragstart", parameters);
+            bool changed = false, identity_created = false;
+            const auto token = f.document.subscribe([&](const DocumentChange&) {
+                changed = true;
+                identity_created = identity_created || f.transform("cube-1") == Transform{};
+            });
+            parameters["mouse_x"] = 110;
+            dispatch(*view.element(), "drag", parameters);
+            dispatch(*view.element(), "dragend", parameters);
+            f.document.unsubscribe(token);
+            check(changed && f.document.get("cube-1", object_transform_property),
+                "Movement did not create the missing transform");
+            check(!identity_created, "Engagement materialized the identity transform");
+            check(f.transform("cube-1").translation != Vec3{}, "Movement created an identity transform");
+            check(f.undo.undo() && !f.undo.can_undo() && !f.document.get("cube-1", object_transform_property),
+                "Undo did not restore the absent transform");
+            viewport.detach(f.context);
+            check_no_device_errors();
+        }},
         {"camera_centers_its_target", [] {
             ViewportCamera camera;
             camera.yaw_degrees = 0;

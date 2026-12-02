@@ -295,8 +295,8 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
                 const auto* value = shown.get(object, object_transform_property);
                 const auto* transform = value ? std::get_if<Transform>(value) : nullptr;
                 const auto to_parent = inverse_linear(parent_world_matrix(shown, object));
-                if (!transform || !to_parent) continue;
-                DragStart start{object, *transform, *to_parent, set_transform_operator};
+                if ((value && !transform) || !to_parent) continue;
+                DragStart start{object, transform ? *transform : Transform{}, *to_parent, set_transform_operator};
                 if (const auto* driver = shown.driver(object, object_transform_property)) {
                     // A provider's commit_operator may throw, and the drag runs inside RmlUi's event dispatch.
                     auto asked = run_guarded(operators, [&] {
@@ -396,7 +396,7 @@ void ViewportModule::move_objects(ViewportView& view, const Vec3& offset, bool f
         } else {
             const auto* current = shown.get(start.object, object_transform_property);
             const auto* stored = current ? std::get_if<Transform>(current) : nullptr;
-            if (stored && *stored == moved) continue;
+            if ((stored && *stored == moved) || (!current && moved == Transform{})) continue;
         }
         Run run{start.commit, {{"object", start.object}, {"transform", moved}}, index, moved};
         if (start.driven) {
