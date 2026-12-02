@@ -2422,6 +2422,10 @@ void verify_custom_title_bar(GLFWwindow* window, const std::vector<unsigned char
         check(hit_center(maximize) == HTMAXBUTTON, "The maximize button is not HTMAXBUTTON");
         check(hit_center(close) == HTCLIENT, "The close button is not client area");
         check(hit((35 * frame.scale + pill.x) / 2, 1) == HTTOP, "The bar's top edge does not resize");
+        glfwSetWindowAttrib(window, GLFW_RESIZABLE, GLFW_FALSE);
+        const auto fixed_hit = hit((35 * frame.scale + pill.x) / 2, 1);
+        glfwSetWindowAttrib(window, GLFW_RESIZABLE, GLFW_TRUE);
+        check(fixed_hit == HTCAPTION, "A fixed-size caption still reports a resize hit");
         const LONG left_edge = (custom.outer.left + custom.origin.x) / 2;
         const LONG middle = (custom.outer.top + custom.outer.bottom) / 2;
         check(SendMessageW(native, WM_NCHITTEST, 0, MAKELPARAM(left_edge, middle)) == HTLEFT,
