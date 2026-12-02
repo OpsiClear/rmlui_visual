@@ -7,7 +7,10 @@
 #include "check.hpp"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdlib>
 #include <memory>
+#include <new>
 #include <optional>
 #include <random>
 #include <stdexcept>
@@ -19,6 +22,22 @@
 #include <vector>
 
 using namespace rmlui_visual;
+
+namespace {
+
+// Every allocation in this executable, so a test can see that a selection lookup makes none.
+std::size_t allocations = 0;
+
+}
+
+void* operator new(std::size_t size) {
+    ++allocations;
+    if (void* memory = std::malloc(size ? size : 1)) return memory;
+    throw std::bad_alloc();
+}
+
+void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 
 namespace {
 
@@ -675,6 +694,31 @@ int main() {
             check(selection.primary() == "x", "a primary outside the members was kept");
             selection.replace({});
             check(selection.empty() && selection.primary().empty(), "an empty replace left members");
+        }},
+        {"a_selection_lookup_allocates_nothing", [] {
+            // IDs longer than any small-string buffer, looked up by view, by a member's own string and by a miss.
+            Selection selection;
+            std::vector<std::string> ids;
+            for (int i = 0; i < 64; ++i) ids.push_back("an-object-id-longer-than-a-small-string-" + std::to_string(i));
+            selection.replace(ids);
+            selection.toggle(ids[10]);
+            selection.add(ids[10]);
+            const std::string missing = "an-object-id-longer-than-a-small-string-missing";
+            const auto copy = selection;
+            const auto before = allocations;
+            std::size_t found = 0;
+            for (const auto& id : ids) found += selection.contains(std::string_view(id)) + copy.contains(id);
+            found += selection.contains(missing) + copy.contains(std::string_view(missing).substr(0, 20));
+            check(allocations == before, "a lookup allocated");
+            check(found == 2 * ids.size(), "a lookup missed a member or found a stranger");
+            // A copy's index is its own, so it outlives the selection it was copied from.
+            Selection survivor;
+            {
+                Selection original;
+                original.replace(ids);
+                survivor = original;
+            }
+            for (const auto& id : ids) check(survivor.contains(id), "a copy lost a member");
         }},
         {"contains_after_middle_removal", [] {
             Selection selection;

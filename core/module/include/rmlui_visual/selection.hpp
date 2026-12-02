@@ -15,18 +15,26 @@ struct DocumentChange;
 // View state that modules share: an ordered set of object IDs with a primary. It is never undoable and never stored
 // in the Document.
 class Selection {
-    std::vector<std::string> order_;                          // each ID once, in the order chosen
-    std::unordered_map<std::string, std::size_t> position_;   // ID -> index in order_
-    std::string primary_;                                     // empty, or a member
+    // The index keys each entry by a view of the ID the entry itself holds, so a lookup by view builds no string.
+    struct Entry {
+        std::string id;
+        std::size_t index = 0;
+    };
+    using Index = std::unordered_map<std::string_view, Entry>;
+
+    std::vector<std::string> order_;   // each ID once, in the order chosen
+    Index position_;                   // ID -> index in order_
+    std::string primary_;              // empty, or a member
     std::uint64_t revision_ = 0;
 
+    static void put(Index& index, const std::string& id, std::size_t at);
     void changed();
     void reindex(std::size_t from);
 
 public:
     Selection() = default;
-    Selection(const Selection&) = default;
-    Selection& operator=(const Selection&) = default;
+    Selection(const Selection& other);
+    Selection& operator=(const Selection& other);
     // A moved-from selection is empty with revision 0, as a new one is, so equal revisions keep implying equal members.
     Selection(Selection&& other);
     Selection& operator=(Selection&& other);

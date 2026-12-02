@@ -14,6 +14,17 @@ std::atomic<std::uint64_t> selection_revisions{0};
 
 }
 
+Selection::Selection(const Selection& other)
+        : order_(other.order_), primary_(other.primary_), revision_(other.revision_) {
+    position_.reserve(order_.size());
+    reindex(0);
+}
+
+Selection& Selection::operator=(const Selection& other) {
+    if (this != &other) *this = Selection(other);
+    return *this;
+}
+
 Selection::Selection(Selection&& other)
         : order_(std::move(other.order_)), position_(std::move(other.position_)), primary_(std::move(other.primary_)),
         revision_(std::exchange(other.revision_, 0)) {
@@ -34,20 +45,32 @@ Selection& Selection::operator=(Selection&& other) {
     return *this;
 }
 
+void Selection::put(Index& index, const std::string& id, std::size_t at) {
+    const auto found = index.find(id);
+    if (found != index.end()) {
+        found->second.index = at;
+        return;
+    }
+    // The key first views the caller's string, then the entry's own copy, which stays put while the node lives.
+    auto node = index.extract(index.emplace(id, Entry{id, at}).first);
+    node.key() = node.mapped().id;
+    index.insert(std::move(node));
+}
+
 void Selection::changed() { revision_ = ++selection_revisions; }
 
 void Selection::reindex(std::size_t from) {
-    for (auto index = from; index < order_.size(); ++index) position_[order_[index]] = index;
+    for (auto index = from; index < order_.size(); ++index) put(position_, order_[index], index);
 }
 
-bool Selection::contains(std::string_view id) const { return position_.find(std::string(id)) != position_.end(); }
+bool Selection::contains(std::string_view id) const { return position_.find(id) != position_.end(); }
 
 void Selection::select(std::string id) {
     if (id.empty()) return clear();
     if (order_.size() == 1 && order_.front() == id && primary_ == id) return;
     order_.assign(1, id);
     position_.clear();
-    position_.emplace(id, 0);
+    put(position_, id, 0);
     primary_ = std::move(id);
     changed();
 }
@@ -56,7 +79,7 @@ void Selection::toggle(std::string id) {
     if (id.empty()) return;
     const auto found = position_.find(id);
     if (found == position_.end()) return add(std::move(id));
-    const auto index = found->second;
+    const auto index = found->second.index;
     position_.erase(found);
     order_.erase(order_.begin() + static_cast<std::ptrdiff_t>(index));
     reindex(index);
@@ -68,12 +91,12 @@ void Selection::add(std::string id) {
     if (id.empty()) return;
     const auto found = position_.find(id);
     if (found != position_.end()) {
-        if (found->second + 1 == order_.size() && primary_ == id) return;
-        const auto index = found->second;
+        if (found->second.index + 1 == order_.size() && primary_ == id) return;
+        const auto index = found->second.index;
         order_.erase(order_.begin() + static_cast<std::ptrdiff_t>(index));
         reindex(index);
     }
-    position_[id] = order_.size();
+    put(position_, id, order_.size());
     order_.push_back(id);
     primary_ = std::move(id);
     changed();
@@ -81,12 +104,12 @@ void Selection::add(std::string id) {
 
 void Selection::replace(std::vector<std::string> ids, std::string primary) {
     std::vector<std::string> order;
-    std::unordered_map<std::string, std::size_t> position;
+    Index position;
     order.reserve(ids.size());
     position.reserve(ids.size());
     for (auto& id : ids) {
         if (id.empty() || position.count(id)) continue;
-        position.emplace(id, order.size());
+        put(position, id, order.size());
         order.push_back(std::move(id));
     }
     if (primary.empty() || !position.count(primary)) primary = order.empty() ? std::string() : order.back();
@@ -114,9 +137,9 @@ void Selection::add_all(const std::vector<std::string>& ids, std::string primary
         order.push_back(ids[index]);
         final_id = ids[index];
     }
-    std::unordered_map<std::string, std::size_t> position;
+    Index position;
     position.reserve(order.size());
-    for (std::size_t index = 0; index < order.size(); ++index) position.emplace(order[index], index);
+    for (std::size_t index = 0; index < order.size(); ++index) put(position, order[index], index);
     if (primary.empty() || !position.count(primary)) primary = final_id.empty() ? primary_ : std::move(final_id);
     if (order == order_ && primary == primary_) return;
     order_ = std::move(order);
@@ -162,8 +185,8 @@ bool Selection::prune(const Document& document, const DocumentChange& change) {
         if (!object.removed || (object.created && document.contains(object.id))) continue;
         const auto found = position_.find(object.id);
         if (found == position_.end()) continue;
-        first = std::min(first, found->second);
-        order_[found->second].clear();
+        first = std::min(first, found->second.index);
+        order_[found->second.index].clear();
         position_.erase(found);
     }
     bool pruned = first != order_.size();
