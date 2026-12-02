@@ -791,6 +791,7 @@ struct OverlayMount {
         root->RemoveProperty("top");
         root->RemoveProperty("width");
         root->RemoveProperty("height");
+        root->GetOwnerDocument()->UpdateDocument();
         const auto box = root->GetBox().GetSize(Rml::BoxArea::Border);
         const float w = box.x > 0 ? box.x / ratio : 280.f * scale;
         const float h = box.y > 0 ? box.y / ratio : 80.f * scale;

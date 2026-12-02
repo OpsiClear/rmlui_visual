@@ -3338,6 +3338,17 @@ void verify_sash_pointer(GLFWwindow* window, const std::vector<unsigned char>& f
     const auto event = workbench.take_overlay_event();
     check(!captured && workbench.take_sash_deltas().empty() && event && event->dismissed && !workbench.take_overlay_event(),
         "A sash captured the notification close button above it");
+    notice.anchor = OverlayAnchor::Explicit;
+    notice.explicit_rect = {100, 100, 280, 160};
+    workbench.place_overlay(notice, {0, 0, 900, 600});
+    notice.anchor = OverlayAnchor::BottomRight;
+    const auto anchored = workbench.place_overlay(notice, {0, 0, 900, 600});
+    const auto repeated = workbench.place_overlay(notice, {0, 0, 900, 600});
+    notice.id = "fresh-anchor";
+    const auto fresh = workbench.place_overlay(notice, {0, 0, 900, 600});
+    check(std::abs(anchored.y + anchored.height - 588) < .5f && anchored.y == repeated.y &&
+        anchored.y == fresh.y && anchored.height == fresh.height,
+        "An anchored overlay kept the size of its previous explicit allocation");
     check_no_messages();
 }
 
