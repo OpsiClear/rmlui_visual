@@ -42,15 +42,8 @@ int run_studio(GLFWwindow* window, const std::vector<unsigned char>& font) {
     return 0;
 }
 
-}
-
-int main(int argc, char** argv) {
-    if (argc < 2 || argc > 3 || (argc == 3 && std::string_view(argv[2]) != "--check")) {
-        std::fprintf(stderr, "Usage: rmlui_visual_studio font-file [--check]\n");
-        return 2;
-    }
-    const bool check = argc == 3;
-    std::ifstream file(std::filesystem::u8path(argv[1]), std::ios::binary);
+int run_with_font(const std::filesystem::path& path, bool check) {
+    std::ifstream file(path, std::ios::binary);
     const std::vector<unsigned char> font{std::istreambuf_iterator<char>(file), {}};
     if (font.empty()) {
         std::fprintf(stderr, "Supply a readable TTF or OTF font file\n");
@@ -79,4 +72,31 @@ int main(int argc, char** argv) {
     }
     glfwTerminate();
     return status;
+}
+
+}
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+    using Argument = std::wstring_view;
+    constexpr auto check_switch = L"--check";
+#else
+int main(int argc, char** argv) {
+    using Argument = std::string_view;
+    constexpr auto check_switch = "--check";
+#endif
+    if (argc < 2 || argc > 3 || (argc == 3 && Argument(argv[2]) != check_switch)) {
+        std::fprintf(stderr, "Usage: rmlui_visual_studio font-file [--check]\n");
+        return 2;
+    }
+    try {
+#ifdef _WIN32
+        return run_with_font(std::filesystem::path(argv[1]), argc == 3);
+#else
+        return run_with_font(std::filesystem::u8path(argv[1]), argc == 3);
+#endif
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        return 1;
+    }
 }
