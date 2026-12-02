@@ -4237,6 +4237,21 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
         "Timeline view: a Focus request did not focus the clip and the rows, or Invoke did not select the diamond");
     expect_settles(studio, "Timeline view: the requests left frames to draw");
 
+    const std::string focus_before(rows.focused_item());
+    const auto selection_before = timeline.selection().objects();
+    studio.open_palette();
+    check(!studio.route_accessibility({AccessibleAction::Focus, "host/canvas/timeline/item/" + last, ""}) &&
+        !studio.route_accessibility({AccessibleAction::Invoke, control, ""}) &&
+        rows.focused_item() == focus_before && timeline.selection().objects() == selection_before,
+        "Modal accessibility: background canvas requests were accepted while the picker owned input");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio);
+    studio.frame.blocked = true;
+    check(!studio.route_accessibility({AccessibleAction::Focus, control, ""}) &&
+        !studio.route_accessibility({AccessibleAction::Invoke, control, ""}),
+        "Modal accessibility: background canvas requests were accepted while the frame was blocked");
+    studio.frame.blocked = false;
+
     // A theme switch recolors the timeline in the frame it takes effect.
     studio.frame.light = true;
     draw(studio);

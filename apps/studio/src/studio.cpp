@@ -1287,6 +1287,7 @@ void Studio::detach(Module& module) {
 }
 
 bool Studio::route_accessibility(const AccessibilityRequest& request) {
+    if (frame.blocked || workbench.quick_pick_open()) return false;
     constexpr std::string_view canvas_controls = "host/canvas/";
     if (request.id.compare(0, canvas_controls.size(), canvas_controls) != 0) return false;
     if (!timeline.handle_accessibility(request)) return false;
