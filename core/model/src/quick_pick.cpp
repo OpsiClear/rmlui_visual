@@ -32,15 +32,15 @@ bool fuzzy_match(std::string_view term, std::string_view title) {
 
 void QuickPick::update(std::string_view query, const std::vector<CommandContribution>& commands,
         QuickPickPresentation presentation) {
+    if (query_ != query) {
+        query_ = query;
+        selection_.clear();
+    }
     checked_.erase(std::remove_if(checked_.begin(), checked_.end(), [&](const std::string& id) {
         return std::none_of(commands.begin(), commands.end(), [&](const auto& command) {
             return command.enabled && command.id == id;
         });
     }), checked_.end());
-    if (query_ != query) {
-        query_ = query;
-        selection_.clear();
-    }
     const auto text = fold_search_text(query_);
     const auto terms = search_words(text);
     struct Match { std::size_t index; int rank; std::string label; };

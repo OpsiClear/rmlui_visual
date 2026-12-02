@@ -105,6 +105,18 @@ ViewLayout sample_views() {
 void verify_models() {
     {
         QuickPick pick;
+        std::vector<CommandContribution> commands{{"needle", "Needle"}, {"spare", "Spare"}, {"match", "Needle"}};
+        pick.update("", commands);
+        check(pick.toggle(0, commands) && pick.toggle(1, commands), "borrowed query setup");
+        const std::string_view query = pick.checked().front();
+        commands.erase(commands.begin());
+        pick.update(query, commands);
+        check(pick.results() == std::vector<std::size_t>{1} && pick.selected() == 1,
+            "quick_pick_owns_query_before_pruning_checks: query changed while pruning");
+        check(pick.checked() == std::vector<std::string>{"spare"}, "checked IDs were not pruned");
+    }
+    {
+        QuickPick pick;
         std::vector<CommandContribution> commands{{"A", "A"}, {"B", "B"}};
         pick.update("", commands);
         commands.pop_back();
