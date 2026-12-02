@@ -158,20 +158,39 @@ std::vector<std::string> carried(const Document& document, std::vector<std::stri
     return kept;
 }
 
+bool of_type(const Document& document, std::string_view id, const char* type) {
+    if (!document.contains(id)) return false;
+    const auto found = document.type(id);
+    return type ? found == type : timeline_item(found);
+}
+
 // The items a run acts on: the ID parameter's item; else ActionContext::item alone when the timeline selection does not
-// hold it; else the selection's members of the type, or every timeline item for a null type, in the order chosen. An
-// item whose ancestor is also acted on is carried by it. It reads the selection and the items' ancestors only.
+// hold it, or nothing when that item is not of the type; else the selection's members of the type, or every timeline
+// item for a null type, in the order chosen. An item whose ancestor is also acted on is carried by it. It reads the
+// selection and the items' ancestors only.
 std::vector<std::string> targets(const Document& document, const OperatorParams& params, const ActionContext& context,
         const Selection& selection, std::string_view parameter, const char* type) {
     if (const auto* named = string_parameter(params, parameter)) return {*named};
-    if (!context.item.empty() && !selection.contains(context.item)) return {context.item};
-    std::vector<std::string> chosen;
-    for (const auto& id : selection.objects()) {
-        if (!document.contains(id)) continue;
-        const auto found = document.type(id);
-        if (type ? found == type : timeline_item(found)) chosen.push_back(id);
+    if (!context.item.empty() && !selection.contains(context.item)) {
+        if (!of_type(document, context.item, type)) return {};
+        return {context.item};
     }
+    std::vector<std::string> chosen;
+    for (const auto& id : selection.objects())
+        if (of_type(document, id, type)) chosen.push_back(id);
     return carried(document, std::move(chosen));
+}
+
+constexpr auto shared_channel_reason = "Two keys of one channel cannot move to one time.";
+
+// Whether two of the keys share a channel, where set_key_times() would keep only one of them at one time.
+bool share_a_channel(const Document& document, const std::vector<std::string>& keys) {
+    std::unordered_set<std::string_view> seen_keys, channels;
+    for (const auto& key : keys) {
+        if (!seen_keys.insert(key).second || !document.contains(key) || document.type(key) != key_type) continue;
+        if (!channels.insert(document.parent(key)).second) return true;
+    }
+    return false;
 }
 
 // What a run acts on, or the reason it has nothing to act on.
@@ -410,7 +429,10 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             if (!time) return std::optional<AnimationEdit>();
             std::vector<KeyTime> times;
             for (const auto& key : ids) times.push_back({key, *time});
-            return std::optional<AnimationEdit>(set_key_times(document, times));
+            auto edit = set_key_times(document, times);
+            if (edit.refusal.empty() && share_a_channel(document, ids))
+                edit = AnimationEdit{Change(), shared_channel_reason};
+            return std::optional<AnimationEdit>(std::move(edit));
         }, true);
     add({move_keys_operator, text("Move Keys"), category},
         "Moves keys by one time, where a key dropped onto another key replaces it.",

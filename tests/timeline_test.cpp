@@ -998,6 +998,56 @@ void operators_act_on_the_timeline_selection() {
         "Delete read the object selection");
 }
 
+void set_key_time_keeps_the_keys_of_a_channel_apart() {
+    const Translate translate = [](std::string_view english) { return "T:" + std::string(english); };
+    Keyed f(&translate);
+    const auto before = f.bytes();
+    // By the drop rule only one of two keys of a channel at one time would survive, so the run is refused.
+    f.timeline.selection().replace({f.first_key, f.second_key});
+    const auto apart = "T:Two keys of one channel cannot move to one time.";
+    const OperatorParams params{{"time", frame(24)}};
+    const auto polled = f.operators.poll(set_key_time_operator, params);
+    const auto ran = f.operators.run(set_key_time_operator, params);
+    check(!polled && polled.reason == apart && !ran && ran.reason == apart, "two keys of one channel were aligned");
+    check(f.bytes() == before && !f.undo.can_undo() && f.key_count() == 2, "a refused run changed the document");
+    // The same run on one key, or on keys of different channels, is accepted.
+    check(bool(f.operators.run(set_key_time_operator, {{"key", f.second_key}, {"time", frame(24)}})), "one key");
+    f.undo.undo();
+    check(bool(f.key("cube-1", "translation.y", frame(10))) && f.count(channel_type) == 2, "the y key");
+    std::string y_key;
+    for (const auto& key : f.keys())
+        if (key != f.first_key && key != f.second_key) y_key = key;
+    f.timeline.selection().replace({f.first_key, y_key});
+    check(bool(f.operators.run(set_key_time_operator, {{"time", frame(5)}})) &&
+        f.stored_time(f.first_key, time_property) == frame(5) && f.stored_time(y_key, time_property) == frame(5) &&
+        f.key_count() == 3, "keys of different channels did not align");
+}
+
+void a_context_item_of_another_type_selects_nothing() {
+    Keyed f;
+    // The selection holds a key, but an unselected context item of another type stands for nothing of the operator's
+    // type, and the selection does not stand in for it.
+    f.timeline.selection().replace({f.first_key, f.second_key});
+    const auto values = f.key_values();
+    ActionContext item;
+    item.item = f.clip;
+    check(f.operators.run(set_key_value_operator, {{"value", 2.0}}, item).reason == "Select a key." &&
+        f.key_values() == values, "a clip as context item fell back to the selected keys");
+    check(f.actions.status(set_key_value_operator, item).disabled_reason == "Select a key.", "the status");
+    f.timeline.selection().replace({f.clip, f.track});
+    item.item = f.second_key;
+    check(f.operators.run(set_clip_range_operator, {{"start", Time{}}, {"duration", frame(1)}}, item).reason ==
+        "Select a clip." && f.operators.run(set_track_mute_operator, {{"mute", true}}, item).reason ==
+        "Select a track.", "a key as context item");
+    for (const char* other : {"cube-1", "missing"}) {
+        item.item = other;
+        check_that(f.operators.run(delete_timeline_items_operator, {}, item).reason ==
+            "Select a key, clip or track." && f.operators.run(set_key_value_operator, {{"value", 2.0}}, item).reason ==
+            "Select a key.", std::string(other) + " as context item did not select nothing");
+    }
+    check(f.key_values() == values && !f.undo.can_undo(), "a refused run changed the document");
+}
+
 void delete_carries_selected_descendants() {
     Keyed f;
     const auto before = f.bytes();
@@ -1295,7 +1345,7 @@ void polls_follow_the_selection_the_document_and_the_item() {
     item.item = f.clip;
     check(status(delete_timeline_items_operator, item).enabled, "an unselected context item");
     item.item = "cube-1";
-    check(status(delete_timeline_items_operator, item).disabled_reason == "The item does not exist.",
+    check(status(delete_timeline_items_operator, item).disabled_reason == "Select a key, clip or track.",
         "a context item that is not a timeline item");
     check(status(delete_timeline_items_operator).disabled_reason == "Select a key, clip or track.", "item back");
     // A document change that removes nothing but makes an item a timeline item is seen too.
@@ -1399,6 +1449,8 @@ int main() {
         {"a_group_of_commits_over_one_clip_costs_its_runs", a_group_of_commits_over_one_clip_costs_its_runs},
         {"every_timeline_operator_is_one_undoable_step", every_timeline_operator_is_one_undoable_step},
         {"operators_act_on_the_timeline_selection", operators_act_on_the_timeline_selection},
+        {"set_key_time_keeps_the_keys_of_a_channel_apart", set_key_time_keeps_the_keys_of_a_channel_apart},
+        {"a_context_item_of_another_type_selects_nothing", a_context_item_of_another_type_selects_nothing},
         {"delete_carries_selected_descendants", delete_carries_selected_descendants},
         {"the_selection_prunes_and_clears_on_replace", the_selection_prunes_and_clears_on_replace},
         {"selections_stay_apart", selections_stay_apart},

@@ -80,15 +80,18 @@ struct TimelineOptions {
 //   track.set_mute         "Mute Track". "track" and "mute" (required). set_tracks_mute().
 //   clip.add               "Add Clip". "track", "start" and "duration", all required. add_clip().
 //   clip.set_range         "Set Clip Range". "clip", "start" and "duration" (required), "offset" and "gesture".
-//                          set_clip_ranges().
+//                          set_clip_ranges(). Without "clip", every clip it acts on gets the one start and duration.
 //   clip.move              "Move Clips". "clip", "delta" (required) and "gesture". Every clip it acts on moves by the
 //                          delta with its keys, in one set_clip_ranges() judged on the end state, so a drag of many
 //                          clips is one run and one sort of each track.
 //   clip.split             "Split Clip". "clip" and "time" (required). split_clip(); several clips are each split
-//                          against a copy of the document with the earlier splits applied.
+//                          against a copy of the document with the earlier splits applied, so a run over several
+//                          clips copies the document once for each build, its poll and its execute.
 //   key.insert             "Insert Key". "channel", "time" (a content time of the clip) and "value", all required,
 //                          and "interpolation" (constant, linear or bezier; linear when omitted). insert_key().
 //   key.set_time           "Set Key Time". "key", "time" (required, a content time) and "gesture". set_key_times().
+//                          Keys of different channels align at the time; two keys of one channel, of which the drop
+//                          rule would keep one, are refused with "Two keys of one channel cannot move to one time."
 //   key.move               "Move Keys". "key", "delta" (required) and "gesture". Every key it acts on moves by the
 //                          delta in one set_key_times(), where a key dropped onto another replaces it.
 //   key.set_value          "Set Key Value" (palette 5, 1). "key", "value" (required) and "gesture". set_key_values().
@@ -98,9 +101,10 @@ struct TimelineOptions {
 //                          (required). set_key_handles().
 //   timeline.delete        "Delete Timeline Items" (palette 5, 3; timeline.context 1, 0). "item". delete_items().
 //   An operator with a "track", "clip", "key" or "item" parameter acts on the item it names. Without it, it acts on
-//   ActionContext::item alone when the timeline selection does not hold that item, or else on the members of the
-//   timeline selection of its type (any sequence, track, clip, channel or key for timeline.delete) in the order they
-//   were chosen; an item whose ancestor is also acted on is carried by it. With nothing to act on it refuses with the
+//   ActionContext::item alone when the timeline selection does not hold that item (a context item of another type, or
+//   one the document lacks, gives it nothing to act on), or else on the members of the timeline selection of its type
+//   (any sequence, track, clip, channel or key for timeline.delete) in the order they were chosen; an item whose
+//   ancestor is also acted on is carried by it. With nothing to act on it refuses with the
 //   builder's "Select a track.", "Select a clip.", "Select a key." or "Select a key, clip or track." The sequence
 //   operators act on the current sequence without "sequence" and refuse with "Add a sequence first." without one.
 //   Runs that share a "gesture" merge into one undo step. No timeline operator changes the object selection or selects
