@@ -618,8 +618,7 @@ bool commit_focused_field(Studio& studio) {
         return false;
     }
     auto* focused = studio.content ? studio.content->GetFocusElement() : nullptr;
-    if (!dynamic_cast<Rml::ElementFormControl*>(focused)) return true;
-    focused->Blur();
+    if (dynamic_cast<Rml::ElementFormControl*>(focused)) focused->Blur();
     const auto refusal = studio.inspector.take_refusal();
     if (!refusal) return true;
     report(studio, *refusal);

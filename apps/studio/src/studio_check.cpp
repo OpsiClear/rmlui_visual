@@ -2260,6 +2260,15 @@ void check_exit(Studio& studio, GLFWwindow* window, const std::filesystem::path&
         studio.alert == "Enter a finite number.", "Exit: a refused draft closed or did not say why");
     studio.alert.clear();
     draw(studio);
+    location = field(studio, "inspector-location-x");
+    check(location && location->Focus(), "Refused blur: Location X did not take focus");
+    location->SetValue("abc");
+    content_document(studio).Focus();
+    request_close(window);
+    check(!closing() && !studio.prompt.active() && studio.alert == "Enter a finite number.",
+        "Refused blur: a close before drawing lost a queued validation refusal");
+    studio.alert.clear();
+    draw(studio);
 }
 
 // Loads that land while the user works. A load applies when the undo state did not change while the file loaded, and
