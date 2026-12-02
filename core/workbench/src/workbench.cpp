@@ -1642,7 +1642,7 @@ struct Workbench::Impl final : Rml::EventListener {
         const auto at = headers.find(drag.container);
         return at != headers.end() && at->second.visible &&
             std::any_of(at->second.items.begin(), at->second.items.end(), [&](const auto& item) {
-                return item.enabled && item.editor_tab() == drag.view && item.pinned == drag.pinned;
+                return item.enabled && item.draggable && item.editor_tab() == drag.view && item.pinned == drag.pinned;
             });
     }
 
@@ -3538,7 +3538,7 @@ void Workbench::input(const Input& input, const ViewLayout* views) {
         p.container_drag.reset();
         if (hit) {
             const auto header = p.header_at(input.x, input.y);
-            if (header.item && !header.item->editor_tab().empty()) {
+            if (header.item && header.item->draggable && !header.item->editor_tab().empty()) {
                 p.view_drag = Impl::ViewDrag{std::string(header.item->editor_tab()), std::string(header.mount),
                     input.x, input.y, false, false, true, header.item->pinned};
             } else if (const auto single = header.item ? header.item->single_view() : std::string_view{};
@@ -3546,7 +3546,7 @@ void Workbench::input(const Input& input, const ViewLayout* views) {
                     views->container(single) == header.item->container_tab()) {
                 // A single-view container's tab stands for its view, so dragging it moves the view.
                 p.view_drag = Impl::ViewDrag{std::string(single), std::string(views->container(single)), input.x, input.y};
-            } else if (views && header.item && !header.item->container_tab().empty()) {
+            } else if (views && header.item && header.item->draggable && !header.item->container_tab().empty()) {
                 p.container_drag = Impl::ContainerDrag{std::string(header.item->container_tab()), input.x, input.y};
             } else if (views && header.item && header.item->draggable && views->visible(header.item->view_tab())) {
                 const auto view = header.item->view_tab();

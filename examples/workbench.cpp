@@ -3142,6 +3142,39 @@ void verify_custom_backend(GLFWwindow* window, const std::vector<unsigned char>&
 // Popups cast VS Code's widget shadows on a backend with layers: --vscode-shadow-xl around the Quick Pick and
 // --vscode-shadow-lg around a menu, as drop-shadow filters. Each fades out within its blur and leaves the popup's own
 // pixels, bounds and hit-testing as they were. Only an open popup pushes a layer.
+void verify_host_owned_tabs(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    Workbench workbench(window, check_options(font));
+    workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
+    ViewLayout layout(std::vector<ViewContribution>{});
+    for (const std::string id : {"a", "b"}) {
+        layout.add_container(id, ViewArea::Panel, id);
+        layout.add_view({id + "-view", ViewArea::Panel, true, id}, id);
+    }
+    ViewHeader header(layout, ViewArea::Panel);
+    auto panel = header.present();
+    for (auto& item : panel) item.draggable = false;
+    auto editors = editor_tab_header({{"one", "One", true}, {"two", "Two"}}, "More", "Close", false);
+    for (auto& item : editors) item.draggable = false;
+    workbench.place_view_header(panel, 100, 100, 500, 100, "panel", true, ViewArea::Panel);
+    workbench.place_view_header(editors, 100, 300, 500, 100, "editors", true);
+    const auto drag = [&](std::string_view mount, ViewHeaderAction kind, const char* first, const char* second) {
+        const auto from = workbench.bounds(view_mount_control_id(mount, view_header_id(kind, first)));
+        const auto to = workbench.bounds(view_mount_control_id(mount, view_header_id(kind, second)));
+        check(from.width > 0 && to.width > 0, "The host-owned tabs are missing");
+        workbench.input({from.x + from.width / 2, from.y + from.height / 2, 0, true}, &layout);
+        workbench.input({to.x + to.width / 2, to.y + to.height / 2}, &layout);
+        const bool active = workbench.view_drag_active();
+        const auto marker = workbench.view_drop_indicator();
+        workbench.input({to.x + to.width / 2, to.y + to.height / 2, 0, false, true}, &layout);
+        check(!active && marker.width == 0 && !workbench.take_view_placement() &&
+            !workbench.take_container_placement() && workbench.take_editor_tab_gestures().empty(),
+            "A host-owned tab started a workbench drag");
+    };
+    drag("panel", ViewHeaderAction::Container, "a", "b");
+    drag("editors", ViewHeaderAction::View, "one", "two");
+    check_no_messages();
+}
+
 void verify_sash_pointer(GLFWwindow* window, const std::vector<unsigned char>& font) {
     Workbench workbench(window, check_options(font));
     workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
@@ -4587,6 +4620,7 @@ int main(int argc, char** argv) {
             verify_contrast_outlines(window.get(), font);
             verify_custom_backend(window.get(), font);
             verify_sash_pointer(window.get(), font);
+            verify_host_owned_tabs(window.get(), font);
             verify_popup_shadows(window.get(), font);
             verify_lists_and_breadcrumbs(window.get(), font);
             verify_icons(window.get(), font);
