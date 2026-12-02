@@ -104,6 +104,30 @@ ViewLayout sample_views() {
 
 void verify_models() {
     {
+        const auto session = [](bool tools) {
+            ViewLayout layout({});
+            layout.add_container("Home", ViewArea::PrimarySideBar);
+            layout.add_view({"V", ViewArea::PrimarySideBar}, "Home");
+            if (tools) {
+                layout.add_container("Tools", ViewArea::PrimarySideBar);
+                layout.add_view({"A", ViewArea::PrimarySideBar}, "Tools");
+                layout.add_view({"B", ViewArea::PrimarySideBar}, "Tools");
+            }
+            return layout;
+        };
+        auto first = session(true);
+        check(first.move_view("V", "Tools", 1), "portable placement setup");
+        auto absent = session(false);
+        check(absent.restore(first.serialize()) && absent.container("V") == "Home", "missing container fallback");
+        auto restored = session(true);
+        check(restored.restore(absent.serialize()) && restored.container("V") == "Tools" &&
+            restored.views("Tools") == std::vector<std::string_view>{"A", "V", "B"},
+            "known_view_returns_to_restored_container: saved placement was lost");
+        check(absent.move_view("V", "Home", 0), "explicit fallback placement");
+        check(restored.restore(absent.serialize()) && restored.container("V") == "Home",
+            "explicit placement did not clear the dormant destination");
+    }
+    {
         for (const bool inherited : {false, true}) {
             ContextKeyService ready, blocked;
             ready.set("ready", true);
