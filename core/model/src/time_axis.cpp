@@ -67,11 +67,14 @@ std::vector<TimeTick> ticks_at(double start, double end, const TickStep& step, d
 }
 
 float TimeAxis::x(double frame) const {
-    return float(double(left) + (frame - first_frame) / frames_per_dp);
+    const double difference = frame - first_frame;
+    const double offset = std::isfinite(difference) ? difference / frames_per_dp
+        : frame / frames_per_dp - first_frame / frames_per_dp;
+    return float(double(left) + offset);
 }
 
 double TimeAxis::frame_at(float x) const {
-    return first_frame + (double(x) - double(left)) * frames_per_dp;
+    return std::fma(double(x) - double(left), frames_per_dp, first_frame);
 }
 
 void TimeAxis::zoom_at(float x, double factor) {
@@ -85,14 +88,14 @@ void TimeAxis::zoom_at(float x, double factor) {
 }
 
 void TimeAxis::scroll(float dp) {
-    const double first = first_frame + double(dp) * frames_per_dp;
+    const double first = std::fma(double(dp), frames_per_dp, first_frame);
     if (std::isfinite(first)) first_frame = first;
 }
 
 std::vector<TimeTick> TimeAxis::ticks(float min_spacing_dp, double frames_per_second) const {
     if (!std::isfinite(first_frame) || !std::isfinite(frames_per_dp) || !(frames_per_dp > 0)) return {};
     if (!std::isfinite(left) || !std::isfinite(width) || !(width >= 0)) return {};
-    const double start = first_frame, end = first_frame + double(width) * frames_per_dp;
+    const double start = first_frame, end = std::fma(double(width), frames_per_dp, first_frame);
     if (!std::isfinite(end)) return {};
     const double spacing = std::max(min_spacing_dp > 0 ? double(min_spacing_dp) : 0.0,
             double(width) / double(time_axis_max_ticks - 1));
