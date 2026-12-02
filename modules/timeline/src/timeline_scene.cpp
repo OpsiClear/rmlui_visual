@@ -30,7 +30,8 @@ constexpr float ruler_label_gap = 3;     // dp
 constexpr float ruler_minor_top = 16;    // dp
 constexpr float ruler_label_bottom = 16; // dp
 constexpr FrameRate fallback_rate{24, 1};
-constexpr std::int64_t fallback_frames = 240;
+// What a sequence without a valid range plays: frames 1 to 250 at 24 fps, what a new sequence covers.
+constexpr std::int64_t fallback_first_frame = 1, fallback_frames = 250;
 
 constexpr auto clip_color = "charts.blue";
 constexpr auto muted_color = "disabledForeground";
@@ -172,7 +173,7 @@ SequenceSpan sequence_span(const Document& document, const std::string& sequence
     const auto* duration = stored<Time>(document, sequence, duration_property);
     const bool valid = start && duration && duration->flicks > 0 && within_time_limit(*start) &&
         within_time_limit(*duration) && within_time_limit(*start + *duration);
-    const Time from = valid ? *start : Time{};
+    const Time from = valid ? *start : *frame_time(fallback_first_frame, fallback_rate);
     const Time length = valid ? *duration : *frame_time(fallback_frames, fallback_rate);
     span.low = from - length;
     span.high = from + length + length;

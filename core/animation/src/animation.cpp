@@ -510,9 +510,10 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
             }
     }
 
-    // The sequence's range when the index could hold a clip of it, else 240 frames at 24 fps from 0.
+    // The sequence's range when the index could hold a clip of it, else frames 1 to 250 at 24 fps.
+    const auto default_start = *frame_time(default_first_frame, default_rate);
     const auto default_duration = *frame_time(default_frames, default_rate);
-    Window range{Time{}, default_duration, Time{}};
+    Window range{default_start, default_start + default_duration, Time{}};
     // Whether the track is one of the sequence's unmuted animation tracks, the tracks that take keys.
     const auto keyable = [&](std::string_view track) {
         return !sequence.empty() && document.contains(track) && document.type(track) == track_type &&
@@ -695,7 +696,7 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
     };
     if (sequence.empty())
         sequence = create({}, sequence_type, {{frame_rate_numerator_property, default_rate.numerator},
-                {frame_rate_denominator_property, default_rate.denominator}, {start_property, Time{}},
+                {frame_rate_denominator_property, default_rate.denominator}, {start_property, default_start},
                 {duration_property, default_duration}}, "Sequence");
     if (std::any_of(placements.begin(), placements.end(), [](const Placement& p) { return p.clip.empty(); })) {
         auto track = last_track;

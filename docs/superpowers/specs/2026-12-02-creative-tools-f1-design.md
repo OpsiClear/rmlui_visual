@@ -229,7 +229,7 @@ public:
 |---|---|---|---|---|---|
 | `sequence` | root | `name` | string | "Sequence N" | non-empty after trim |
 | | | `frame_rate_numerator`, `_denominator` | int | 24, 1 | > 0; a frame is whole flicks |
-| | | `start`, `duration` | Time | 0, 240 frames | duration > 0; within `time_limit` |
+| | | `start`, `duration` | Time | frame 1, 250 frames (frames 1–250, Blender) | duration > 0; within `time_limit` |
 | `track` | `sequence` | `name` | string | "Track N" | |
 | | | `kind` | string | "animation" | `animation` (F4 adds `video`, `audio`) |
 | | | `mute` | bool | false | |
@@ -468,12 +468,12 @@ can resize and hide. Cost if wrong: the Animation page arrives a phase later.
 ## 11. Studio
 
 - The studio lends the `EvaluatedView` and the `ObjectTypes` and attaches the timeline module. New
-  documents stay empty; the first Insert Key creates a sequence (24 fps, 240 frames), a track, a
+  documents stay empty; the first Insert Key creates a sequence (24 fps, frames 1 to 250), a track, a
   clip and a channel in that key's step. The timeline is in the bottom panel, open by default, and
   the View menu gains "Timeline". The context menu uses the existing menu path.
-- **Done when** `rmlui_visual_studio --check`: with cube-1 selected, I at frame 0 keys x = 0, and
-  at frame 48 a Ctrl+drag to x = 4 keys through the commit operator; play draws each frame and pause
-  idles (`idles()`) on a pixel-stable frame; seeking to 0, 24 and 48 puts the cube, read from
+- **Done when** `rmlui_visual_studio --check`: with cube-1 selected, I at frame 1 keys x = 0, and
+  at frame 49 a Ctrl+drag to x = 4 keys through the commit operator; play draws each frame and pause
+  idles (`idles()`) on a pixel-stable frame; seeking to 1, 25 and 49 puts the cube, read from
   pixels, at x = 0, 2 and 4; loop wraps; Save and Open restore the sequence, references, times and
   pixels from version 2; every edit undoes to the empty document and redoes; deleting cube-1
   deletes its channels and undo restores them; a key drag and a clip drag are one step each.

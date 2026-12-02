@@ -190,8 +190,8 @@ struct KeyRequest {
     std::string sequence;                   // empty: the first root sequence, or a new one
     Interpolation interpolation = Interpolation::Bezier;
 };
-// Keys the components at the time. Creates what is missing, in one change: a sequence of 24 fps and 240 frames
-// from 0, an animation track, a clip covering the sequence (or the first clip, extended to cover the time),
+// Keys the components at the time. Creates what is missing, in one change: a sequence of 24 fps over frames 1 to 250
+// (Blender's defaults), an animation track, a clip covering the sequence (or the first clip, extended to cover the time),
 // and a channel per component. A key at the same content time gets the new value.
 // - It keys every listed component without comparing it with the value shown; the caller compares against the
 //   evaluated value and lists what changed. A component listed twice is keyed once. It never writes stored values:
@@ -206,7 +206,7 @@ struct KeyRequest {
 //   b. else to a channel of the component that writes nothing at the time, in the clip that holds the time on its
 //      track: the last such track, so a component stays on its track;
 //   c. else to a new channel on the last unmuted animation track, in the clip that holds the time there, else in a new
-//      clip that covers the sequence's range (or 240 frames at 24 fps from 0 when the sequence has no valid range)
+//      clip that covers the sequence's range (or frames 1 to 250 at 24 fps when the sequence has no valid range)
 //      and the time; a track is created when none qualifies.
 //   Channels are found through the references to the object, so the cost follows the object's channels; the last
 //   track is found from the end of the sequence, and the tracks are walked once only when the object's channels lie

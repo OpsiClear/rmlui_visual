@@ -146,9 +146,14 @@ struct Fixture {
         const auto* value = document.get(object, property);
         return value ? std::get<Transform>(*value) : Transform{};
     }
-    // cube-1 with its x translation keyed at two frames, with no undo steps and the playhead at the start.
+    // cube-1 with its x translation keyed at two frames, with no undo steps and the playhead at the start. The keys go
+    // into the first sequence, made when there is none, whose range becomes 240 frames from frame 0, so frames count
+    // from the start; a new sequence covers frames 1 to 250 (new_sequences_cover_frames_1_to_250).
     void add_cube_keyed_at(std::pair<std::int64_t, double> first, std::pair<std::int64_t, double> second) {
         add(1);
+        if (!sequences()) document.apply(add_sequence(document).change);
+        const auto sequence = this->first(sequence_type);
+        document.apply(Change().set(sequence, start_property, Time{}).set(sequence, duration_property, frame(240)));
         Transform start;
         start.translation.x = first.second;
         check(bool(operators.run(set_transform_operator, {{"object", std::string("cube-1")}, {"transform", start}})),
@@ -349,8 +354,9 @@ void key_property_keys_the_selection_in_one_step() {
     Fixture f;
     f.add(2);
     f.selection.replace({"cube-1", "cube-2"});
+    // At frame 1, where the new sequence starts and the playhead goes.
     check(bool(f.operators.run("animation.key_property", {{"property", std::string("transform")},
-        {"time", Time{0}}})) && f.sequences() == 1 && f.undo_steps() == 1, "one sequence in one step");
+        {"time", frame(1)}})) && f.sequences() == 1 && f.undo_steps() == 1, "one sequence in one step");
     check(f.key_count() == 18 && f.count(channel_type) == 18, "every component of both cubes is not keyed");
     check(f.view.state("cube-1", object_transform_property) == PropertyState::Keyed &&
         f.view.state("cube-2", object_transform_property) == PropertyState::Keyed, "the cubes are not keyed");
@@ -2024,33 +2030,37 @@ void a_commit_outside_the_range_shows_the_playhead() {
 }
 
 // Without a sequence there is no playhead to move: a commit writes the stored value and the view keeps its time.
-// A new document starts the playhead at 0 and the view with it, so a key and a later edit at the view's time agree.
+// A new document starts the playhead at frame 1, where a new sequence starts (frames 1 to 250 at 24 fps, as in
+// Blender), and the view with it, so a key and a later edit at the view's time agree.
 void a_new_document_shows_the_playhead() {
     Fixture f;
     f.add_cube_keyed_at({0, 0}, {48, 4});
     check(f.actions.invoke(next_key_action) && f.view.time() == frame(48), "the view at frame 48");
     f.view.set_time(frame(100));
     f.document.replace(Document());
-    check(f.timeline.transport().playhead() == Time{} && f.view.time() == Time{}, "New left the view elsewhere");
+    check(f.timeline.transport().playhead() == frame(1) && f.view.time() == frame(1), "New left the view elsewhere");
     f.add(1);
     f.selection.replace({"cube-1"});
-    check(f.actions.invoke(key_transform_action) && f.sequences() == 1 && f.timeline.transport().playhead() == Time{} &&
-        f.view.time() == Time{}, "the key action");
+    check(f.actions.invoke(key_transform_action) && f.sequences() == 1 &&
+        f.timeline.transport().playhead() == frame(1) && f.view.time() == frame(1), "the key action");
+    const auto sequence = f.timeline.sequence();
+    check(f.stored_time(sequence, start_property) == frame(1) && f.stored_time(sequence, duration_property) ==
+        frame(250), "the new sequence does not cover frames 1 to 250");
     for (const auto& key : f.keys())
-        check(std::get<Time>(*f.document.get(key, time_property)) == Time{}, "a key off frame 0");
-    // An edit at the view's time, as Properties sends it, keys frame 0 and grows no clip.
+        check(std::get<Time>(*f.document.get(key, time_property)) == Time{}, "a key off the clip's first frame");
+    // An edit at the view's time, as Properties sends it, keys frame 1 and grows no clip.
     auto moved = f.shown("cube-1", f.view.time());
     moved.translation.x = 3;
-    check(bool(f.commit("cube-1", moved, f.view.time())) && f.key_count() == 9 && f.shown_x(0) == 3 &&
-        std::get<Time>(*f.document.get(f.first(clip_type), duration_property)) == frame(240),
-        "the edit did not key frame 0");
+    check(bool(f.commit("cube-1", moved, f.view.time())) && f.key_count() == 9 && f.shown_x(1) == 3 &&
+        f.stored_time(f.first(clip_type), start_property) == frame(1) &&
+        f.stored_time(f.first(clip_type), duration_property) == frame(250), "the edit did not key frame 1");
 
     // Attached to an empty document, the module puts the view at the playhead.
     Fixture g;
     g.timeline.detach(g.context);
     g.view.set_time(frame(100));
     g.timeline.attach(g.context);
-    check(g.timeline.transport().playhead() == Time{} && g.view.time() == Time{}, "attach left the view elsewhere");
+    check(g.timeline.transport().playhead() == frame(1) && g.view.time() == frame(1), "attach left the view elsewhere");
 }
 
 void a_commit_without_a_sequence_moves_nothing() {
@@ -2061,7 +2071,7 @@ void a_commit_without_a_sequence_moves_nothing() {
     moved.translation.x = 5;
     check(bool(f.commit("cube-1", moved, frame(20))) && f.stored(object_transform_property).translation.x == 5 &&
         f.sequences() == 0, "the stored write");
-    check(!f.timeline.transport().playing() && f.timeline.transport().playhead() == Time{} &&
+    check(!f.timeline.transport().playing() && f.timeline.transport().playhead() == frame(1) &&
         f.view.time() == frame(12), "a commit without a sequence moved the playhead or the view");
 }
 
@@ -2122,15 +2132,17 @@ void key_actions_read_the_selection() {
     f.add(2);
     for (const char* id : {key_transform_action, key_color_action})
         check(f.actions.status(id).disabled_reason == "T:Select an object to key.", "nothing selected");
-    // Selected without a tick in between, as a click and a K in one frame.
+    // Selected without a tick in between, as a click and an I in one frame.
     f.selection.replace({"cube-1"});
     check(f.actions.status(key_transform_action).enabled && f.actions.status(key_color_action).enabled, "selected");
     check(f.actions.invoke(key_transform_action) && f.key_count() == 9 && f.sequences() == 1 &&
         f.undo_steps() == 1 && f.undo.undo_label() == "T:Key Property", "Key Transform did not key nine components");
     check(f.actions.invoke(last_frame_action) && f.actions.invoke(key_color_action) && f.key_count() == 13,
         "Key Color did not key four components");
+    // The last frame is frame 250 of the new sequence; the clip starts at frame 1, so its content time is frame 249.
+    check(f.timeline.transport().playhead() == frame(250), "the last frame of a new sequence");
     std::size_t at_last = 0;
-    for (const auto& key : f.keys()) at_last += std::get<Time>(*f.document.get(key, time_property)) == frame(239);
+    for (const auto& key : f.keys()) at_last += std::get<Time>(*f.document.get(key, time_property)) == frame(249);
     check(at_last == 4, "the color keys are not at the playhead");
     // A selection without a spatial object, or of objects that are gone, has nothing to key.
     f.selection.replace({f.timeline.sequence(), "missing"});
@@ -2138,6 +2150,28 @@ void key_actions_read_the_selection() {
         !f.actions.invoke(key_color_action), "a sequence was keyed");
     f.selection.replace({f.timeline.sequence(), "cube-2"});
     check(f.actions.invoke(key_transform_action) && f.key_count() == 22, "the spatial member was not keyed");
+}
+
+// A new sequence covers frames 1 to 250 at 24 fps, Blender's defaults, whether Add Sequence or a first key makes it,
+// and the transport plays exactly those frames.
+void new_sequences_cover_frames_1_to_250() {
+    Fixture f;
+    check(bool(f.operators.run(add_sequence_operator)) && f.sequences() == 1, "Add Sequence");
+    const auto sequence = f.timeline.sequence();
+    check(f.stored_time(sequence, start_property) == frame(1) && f.stored_time(sequence, duration_property) ==
+        frame(250), "Add Sequence did not cover frames 1 to 250");
+    const auto& transport = f.timeline.transport();
+    check(transport.playhead() == frame(1) && f.view.time() == frame(1) && f.actions.invoke(last_frame_action) &&
+        transport.playhead() == frame(250) && f.actions.invoke(first_frame_action) && transport.playhead() == frame(1),
+        "the transport does not play frames 1 to 250");
+    f.document.replace(Document());
+    f.add(1);
+    f.selection.replace({"cube-1"});
+    check(f.actions.invoke(key_transform_action) && f.sequences() == 1, "the first key");
+    const auto keyed = f.timeline.sequence();
+    check(f.stored_time(keyed, start_property) == frame(1) && f.stored_time(keyed, duration_property) == frame(250) &&
+        transport.range() && transport.range()->start == frame(1) && transport.range()->duration == frame(250),
+        "the first key's sequence does not cover frames 1 to 250");
 }
 
 // Keys that the key actions and the timeline's operators create are Bezier with flat handles a third of each
@@ -2156,7 +2190,8 @@ void new_keys_are_bezier_with_flat_handles() {
         if (std::get<std::string>(*f.document.get(f.document.parent(key), component_property)) == "translation.x")
             first = key;
     const std::string channel(f.document.parent(first));
-    check(bool(f.key("cube-1", "translation.x", frame(48))), "the second key was refused");
+    // The key action keyed frame 1, where a new sequence starts; 48 frames later the thirds are 16 frames.
+    check(bool(f.key("cube-1", "translation.x", frame(49))), "the second key was refused");
     const auto handle = [&](const std::string& key, const char* property) {
         const auto* value = f.document.get(key, property);
         return value ? std::get<Time>(*value) : Time{};
@@ -2168,6 +2203,7 @@ void new_keys_are_bezier_with_flat_handles() {
         handle(second, left_time_property) == Time{-frame(16).flicks} &&
         handle(second, right_time_property) == frame(16) && handle(first, right_time_property) == frame(16),
         "the second key and its neighbour do not have flat third handles");
+    // key.insert takes a content time: 24 lies halfway between the keys at content times 0 and 48.
     check(bool(f.operators.run(insert_key_operator, {{"channel", channel}, {"time", frame(24)},
         {"value", 2.0}})), "key.insert was refused");
     std::string third;
@@ -2348,10 +2384,10 @@ void playback_follows_the_sequence() {
     f.document.replace(Document());
     check(!f.timeline.transport().playing() && !f.timeline.transport().range() && f.timeline.sequence().empty() &&
         !f.timeline.tick(f.context), "New kept playing");
-    // A sequence without a valid range plays 240 frames at 24 fps from 0.
+    // A sequence without a valid range plays what a new sequence covers: frames 1 to 250 at 24 fps.
     f.document.apply(Change().create("sequence-d", sequence_type, {{duration_property, Time{-5}}}));
-    check(f.timeline.transport().range() && f.timeline.transport().range()->duration == frame(240) &&
-        f.timeline.transport().range()->start == Time{}, "a sequence without a valid range");
+    check(f.timeline.transport().range() && f.timeline.transport().range()->duration == frame(250) &&
+        f.timeline.transport().range()->start == frame(1), "a sequence without a valid range");
 }
 
 // The transport's polls and ticks read the sequence, never its keys, so a palette and playback cost the same with
@@ -3134,7 +3170,7 @@ struct ViewFixture : ViewHost, Fixture {
     std::string clip() const { return first(clip_type); }
     // A sequence added from the view, and cube-1 keyed at frames 0 and 48, with nothing selected in the timeline.
     void keyed() {
-        click_button("Add Sequence");
+        // The sequence comes with the keys, so the frames fit its range of 240 frames from frame 0.
         add_cube_keyed_at({0, 0}, {48, 4});
         timeline.selection().clear();
         settle();
@@ -3827,17 +3863,19 @@ void the_first_shown_frame_is_fitted_and_resizes_follow() {
     f.layout.set_collapsed(ViewArea::Panel, false);
     f.draw();
     const auto width = f.rows().view_size().x;
-    check(width > 0 && std::abs(f.rows().view().scale_x - width / 240) < 1e-9, "the first shown frame is not fitted");
+    check(width > 0 && std::abs(f.rows().view().scale_x - width / 250) < 1e-9, "the first shown frame is not fitted");
     check(f.ruler().item_bounds("ruler.label/0").has_value() && f.ruler().item_bounds("ruler.tick/0").has_value(),
         "the first shown frame has no ruler");
     f.settle();
     // A narrower pane takes the ruler's ticks past its new edge in the same frame.
-    const double scale = f.rows().view().scale_x, reach = 80 / scale, step = 5;
-    const double old_last = width / scale + reach;
+    // The frames start at the range's first frame, frame 1 of a new sequence. Ticks every 5 or 10 frames both lie on
+    // multiples of 10.
+    const double scale = f.rows().view().scale_x, reach = 80 / scale, step = 10, origin = f.rows().view().origin.x;
+    const double old_last = origin + width / scale + reach;
     f.h->set_size(800, 700);
     f.draw();
     const auto narrower = f.rows().view_size().x;
-    const double new_last = narrower / scale + reach;
+    const double new_last = origin + narrower / scale + reach;
     check(narrower < width - 100, "the pane did not narrow");
     const double gone = std::ceil((new_last + step) / step) * step;
     check(gone < old_last - step, "the fixture's tick choice");
@@ -3848,7 +3886,7 @@ void the_first_shown_frame_is_fitted_and_resizes_follow() {
     f.settle();
     check_that(f.ruler().item_bounds(id).has_value() == false && f.ruler().item_bounds("ruler.tick/0").has_value(),
         "the fixture's ruler");
-    const double half_last = narrower / 2 / scale + reach;
+    const double half_last = origin + narrower / 2 / scale + reach;
     const double halved = std::ceil((half_last + step) / step) * step;
     std::snprintf(id, sizeof id, "ruler.tick/%.0f", halved);
     check_that(f.ruler().item_bounds(id).has_value(), std::string("the fixture's tick choice: ") + id);
@@ -5257,6 +5295,7 @@ int main(int argc, char** argv) {
         {"a_commit_without_a_sequence_moves_nothing", a_commit_without_a_sequence_moves_nothing},
         {"a_refused_commit_does_not_pause", a_refused_commit_does_not_pause},
         {"new_keys_are_bezier_with_flat_handles", new_keys_are_bezier_with_flat_handles},
+        {"new_sequences_cover_frames_1_to_250", new_sequences_cover_frames_1_to_250},
         {"key_actions_do_not_pause", key_actions_do_not_pause},
         {"a_properties_commit_keys_the_shown_frame_while_playing",
             a_properties_commit_keys_the_shown_frame_while_playing},

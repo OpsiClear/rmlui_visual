@@ -38,6 +38,9 @@ class Transport {
     void move_to(Time time);
 
 public:
+    Transport() = default;
+    // Paused at the playhead, without a range, until set_range() gives one.
+    explicit Transport(Time playhead) : playhead_(playhead) {}
     // A new range keeps the playhead when it lies inside, else moves it to the start; none pauses. A range whose
     // duration is not positive, or whose start, duration or end lies beyond time_limit, counts as none. A rate that is
     // not exact keeps the range for seeks but pauses playback. While playing, a new range anchors playback again.

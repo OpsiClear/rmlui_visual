@@ -2122,14 +2122,16 @@ int main() {
                     is("clip-4", clip_type, "track-3") && is("channel-3", channel_type, "clip-4") &&
                     is("channel-4", channel_type, "clip-4") && is("key-3", key_type, "channel-3") &&
                     is("key-4", key_type, "channel-4") && document.size() == 9, "the IDs do not follow type-N");
-            const auto frames_240 = *frame_time(240, {24, 1});
+            // Blender's defaults: frames 1 to 250 at 24 fps. The key at 0 lies before the range, so the clip starts
+            // there and reaches the range's end.
+            const auto first_frame = *frame_time(1, {24, 1}), frames_250 = *frame_time(250, {24, 1});
             check(document.properties("sequence-3") == Properties{{"name", std::string("Sequence 1")},
                     {frame_rate_numerator_property, std::int64_t(24)}, {frame_rate_denominator_property,
-                    std::int64_t(1)}, {start_property, Time{0}}, {duration_property, frames_240}}, "the sequence");
+                    std::int64_t(1)}, {start_property, first_frame}, {duration_property, frames_250}}, "the sequence");
             check(document.properties("track-3") == Properties{{"name", std::string("Track 1")},
                     {kind_property, std::string(animation_track_kind)}, {mute_property, false}}, "the track");
             check(document.properties("clip-4") == Properties{{"name", std::string("Clip 1")},
-                    {start_property, Time{0}}, {duration_property, frames_240}, {offset_property, Time{0}}},
+                    {start_property, Time{0}}, {duration_property, frame(251)}, {offset_property, Time{0}}},
                     "the clip");
             check(document.properties("channel-4") == channel_of("cube-1", "scale.y"), "the channel");
             check(document.properties("key-4") == Properties{{time_property, Time{0}}, {value_property, 1.0},
@@ -3016,10 +3018,10 @@ int main() {
             document.apply(edit.change);
             const auto sequence = document.roots().front();
             check(name(document, sequence) == "Sequence 1" && document.children(sequence).size() == 1, "shape");
-            check(time_of(document, sequence, duration_property) == *frame_time(240, {24, 1}), "range");
+            check(time_of(document, sequence, duration_property) == *frame_time(250, {24, 1}), "range");
             check(string_of(document, document.children(sequence)[0], kind_property) == animation_track_kind, "kind");
             const auto track = document.children(sequence)[0];
-            check(time_of(document, sequence, start_property) == Time{} &&
+            check(time_of(document, sequence, start_property) == *frame_time(1, {24, 1}) &&
                     stored_or(document, sequence, frame_rate_numerator_property, std::int64_t(0)) == 24 &&
                     stored_or(document, sequence, frame_rate_denominator_property, std::int64_t(0)) == 1,
                     "the start and the rate");
@@ -3425,7 +3427,7 @@ int main() {
             check(split_clip(document, "missing", far).refusal == no_clip, "a clip before the time");
             check(split_clip(document, "clip-a", far).refusal == beyond, "a time beyond before one outside");
             // An edit that changes nothing builds an empty change without a reason.
-            for (const auto& edit : {set_sequence_range(document, setup.sequence, Time{0}, frame(240)),
+            for (const auto& edit : {set_sequence_range(document, setup.sequence, frame(1), frame(250)),
                          set_sequence_rate(document, setup.sequence, {24, 1}),
                          set_tracks_mute(document, {setup.track}, false),
                          set_clip_ranges(document, {{"clip-a", Time{0}, frame(48)}})})

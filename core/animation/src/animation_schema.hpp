@@ -15,9 +15,10 @@
 
 namespace rmlui_visual {
 
-// What a new sequence, or a clip in a sequence without a valid range, starts with: 240 frames at 24 fps from 0.
+// What a new sequence, or a clip in a sequence without a valid range, starts with: frames 1 to 250 at 24 fps, as
+// Blender's scenes do. The range is half-open, so it starts at frame 1 and lasts 250 frames.
 inline constexpr FrameRate default_rate{24, 1};
-inline constexpr std::int64_t default_frames = 240;
+inline constexpr std::int64_t default_first_frame = 1, default_frames = 250;
 
 // The property's value when it holds that type, else null.
 template <typename Value>

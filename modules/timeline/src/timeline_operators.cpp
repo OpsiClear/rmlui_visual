@@ -299,7 +299,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
     };
 
     add({add_sequence_operator, text("Add Sequence"), category, "", "", {{"palette", 5, 0}}},
-        "Adds a root sequence of 24 fps and 240 frames from 0 with one animation track.",
+        "Adds a root sequence of 24 fps over frames 1 to 250 with one animation track.",
         {parameter("name", "The new sequence's name; when omitted or blank, Sequence N.", Type::String)}, named,
         [](const Document& document, const OperatorParams& params, const std::vector<std::string>&) {
             const auto* name = string_parameter(params, "name");

@@ -219,16 +219,17 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 // - with ModuleContext::keys, publishes timeline.playing, timeline.loop, timeline.focus and timeline.hasSequence, at
 //   once when they change and in tick().
 // The transport is view state: none of it enters the document or undo. The module keeps one playhead. Its range is the
-// current sequence's start, duration and rate, or 240 frames at 24 fps from 0 when the sequence has no valid range,
+// current sequence's start, duration and rate, or frames 1 to 250 at 24 fps when the sequence has no valid range,
 // followed on every change of the sequence's properties; a new current sequence pauses and keeps the playhead when its
 // range holds it, else moves it to the start, and a replace pauses at the start of the new document's first sequence.
 // The view always shows the playhead: every move of the playhead, by an action, a range change, a commit or tick(),
 // and every attach, replace and change of the current sequence's range set the view's time to the playhead at once,
 // and nothing else sets it. While the module is attached it owns the view's time: a host's own set_time() on that view
 // holds only until the next followed change or action sets it to the playhead. After a replace by, or an attach to, a
-// document without a sequence, the playhead and the view are at 0; a commit without a sequence moves neither. tick()
-// reads the clock only while playing, sets the view's time only when the frame changed, and returns whether it is
-// playing; it does not depend on any view, so playback goes on while the timeline is hidden.
+// document without a sequence, the playhead and the view are at frame 1 of 24 fps, where a new sequence starts, so the
+// first key lands on the frame shown; a commit without a sequence moves neither. tick() reads the clock only while
+// playing, sets the view's time only when the frame changed, and returns whether it is playing; it does not depend on
+// any view, so playback goes on while the timeline is hidden.
 // No edit pauses playback, as in Blender. While playing, a run of animation.set_transform or animation.set_color keys
 // its own "time" and leaves the playhead playing where it is, so a caller that records during playback passes the
 // view's time at each edit: a drag re-reads the shown value at that time for each move and commits there, all moves in

@@ -26,8 +26,9 @@ namespace rmlui_visual {
 // named "Sequence N", "Track N" or "Clip N", with N one more than the root sequences, the sequence's tracks or the
 // track's clips, stepped past a name one of them has.
 
-// A root sequence of 24 fps and 240 frames from 0 with one animation track. The name is trimmed of spaces, and an
-// empty or blank one gives "Sequence N", which costs a scan of the document's roots.
+// A root sequence of 24 fps over frames 1 to 250, Blender's defaults (start 1 frame, duration 250 frames), with one
+// animation track. The name is trimmed of spaces, and an empty or blank one gives "Sequence N", which costs a scan of the
+// document's roots.
 AnimationEdit add_sequence(const Document& document, std::string_view name = {});
 // Sets the sequence's range. Clips and keys keep their times.
 AnimationEdit set_sequence_range(const Document& document, std::string_view sequence, Time start, Time duration);

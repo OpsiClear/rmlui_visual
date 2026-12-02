@@ -71,7 +71,8 @@ AnimationEdit add_sequence(const Document& document, std::string_view name) {
     change.create(sequence, sequence_type, {
             {animation_name_property, given.empty() ? fresh_name(document, {}, sequence_type, "Sequence") : given},
             {frame_rate_numerator_property, default_rate.numerator},
-            {frame_rate_denominator_property, default_rate.denominator}, {start_property, Time{}},
+            {frame_rate_denominator_property, default_rate.denominator},
+            {start_property, *frame_time(default_first_frame, default_rate)},
             {duration_property, *frame_time(default_frames, default_rate)}});
     create_track(change, ids, document, sequence, {});
     return {std::move(change), {}};

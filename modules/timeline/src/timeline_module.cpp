@@ -42,9 +42,14 @@ constexpr auto no_sequence_reason = "Add a sequence first.";
 constexpr auto inexact_rate_reason = "A frame rate must give whole flicks per frame.";
 constexpr auto select_object_reason = "Select an object to key.";
 constexpr auto no_row_reason = "Open the menu on an object or property row.";
-// What a sequence without a valid range plays: 240 frames at 24 fps from 0.
-constexpr std::int64_t fallback_frames = 240;
+// What a sequence without a valid range plays: frames 1 to 250 at 24 fps, what a new sequence covers (Blender's
+// defaults). Without a sequence the playhead rests on its first frame, so the first key lands on the frame shown.
+constexpr std::int64_t fallback_first_frame = 1, fallback_frames = 250;
 constexpr FrameRate fallback_rate{24, 1};
+
+Time first_frame_time() {
+    return *frame_time(fallback_first_frame, fallback_rate);
+}
 
 // The first root of type "sequence" in document order, or empty. Costs the roots before it.
 std::string first_sequence(const Document& document) {
@@ -85,7 +90,7 @@ const Value* stored(const Document& document, std::string_view id, std::string_v
 }
 
 // The sequence's range, or nothing without a sequence. A sequence without a valid start and duration plays the
-// fallback frames from 0, and one without both rate parts plays at the fallback rate.
+// fallback frames from frame 1, and one without both rate parts plays at the fallback rate.
 std::optional<SequenceRange> sequence_range(const Document& document, const std::string& sequence) {
     if (sequence.empty() || !document.contains(sequence)) return std::nullopt;
     SequenceRange range;
@@ -96,7 +101,7 @@ std::optional<SequenceRange> sequence_range(const Document& document, const std:
     const auto* duration = stored<Time>(document, sequence, duration_property);
     const bool valid = start && duration && duration->flicks > 0 && within_time_limit(*start) &&
         within_time_limit(*duration) && within_time_limit(*start + *duration);
-    range.start = valid ? *start : Time{};
+    range.start = valid ? *start : first_frame_time();
     range.duration = valid ? *duration : *frame_time(fallback_frames, fallback_rate);
     return range;
 }
@@ -173,10 +178,10 @@ struct TimelineModule::Impl final : TimelineViewHost {
         publish();
     }
 
-    // A replaced document starts paused at its first sequence's start, or at 0 without a sequence.
+    // A replaced document starts paused at its first sequence's start, or at frame 1 without a sequence.
     void restart() {
         const bool loop = transport.loop();
-        transport = Transport();
+        transport = Transport(first_frame_time());
         transport.set_loop(loop);
         transport.set_range(sequence_range(context->document, index->sequence()));
         transport.stop();
@@ -554,7 +559,7 @@ void TimelineModule::attach(ModuleContext& context) {
         throw;
     }
     impl.types = context.types;
-    impl.transport = Transport();
+    impl.transport = Transport(first_frame_time());
     impl.transport.set_range(sequence_range(context.document, impl.index->sequence()));
     impl.show();
     impl.publish();
@@ -586,7 +591,7 @@ void TimelineModule::detach(ModuleContext& context) {
     impl.refusals.clear();
     impl.menu_runs.clear();
     impl.selection.clear();
-    impl.transport = Transport();
+    impl.transport = Transport(first_frame_time());
     impl.context = nullptr;
 }
 

@@ -87,7 +87,10 @@ decision marked "(open to the owner)" is a product call the owner may reverse; i
    is not selected, with the F0 carry rule.
 9. **Current sequence.** The first root `sequence` in document order, until the header's sequence picker or the view's
    "Add Sequence" button chooses another; it follows creates, removals, moves and replaces as `StudioAnimation` did. A
-   palette run of `sequence.add` does not switch. None of it persists (spec section 7).
+   palette run of `sequence.add` does not switch. None of it persists (spec section 7). A new sequence, from
+   `sequence.add` or a first key, covers frames 1 to 250 at 24 fps (Blender's defaults: start 1 frame, duration 250
+   frames), as does the fallback range of a sequence without a valid one; without a sequence the playhead rests on
+   frame 1, so the first key lands on the frame shown. Stored sequences keep their ranges.
 10. **The clock is lent.** `TimelineOptions::clock` returns seconds on a monotonic clock; empty uses
     `std::chrono::steady_clock` inside the module, and headless code reads no clock. Playback is anchored: `play(now)`
     records the playhead and the clock, and each `advance(now)` computes the playhead from the anchor, so frames never
@@ -592,7 +595,8 @@ modify `core/animation/CMakeLists.txt`, `tests/animation_test.cpp`.
   inverse.
 
 ```cpp
-// A root sequence of 24 fps and 240 frames from 0 with one animation track. An empty or blank name is "Sequence N".
+// A root sequence of 24 fps over frames 1 to 250 (Blender's defaults) with one animation track. An empty or blank
+// name is "Sequence N".
 AnimationEdit add_sequence(const Document& document, std::string_view name = {});
 AnimationEdit set_sequence_range(const Document& document, std::string_view sequence, Time start, Time duration);
 // Keeps every time in flicks; nothing is retimed.
@@ -1796,21 +1800,21 @@ void a_right_click_raises_the_context_menu() {
 - Consumes: Task 16's studio; `tint_centroid()`, `shows_at()`, `expect_idle()`, `idle_frame_is_stable()`,
   `ctrl_drag()`, `finish_file_job()`.
 - Produces: the spec's done-when, in this order, on an empty document with cube-1 added and selected:
-  1. I at frame 0 keys x = 0: one step that creates `Sequence 1` (24 fps, 240 frames), one track, one clip and nine
-     channels; the Outliner shows cube-1 and the sequence.
-  2. At frame 48 (`timeline.next_frame` 48 times through Right on the focused canvas), a Ctrl+drag to x = 4 keys
+  1. I at frame 1, where an empty document's playhead rests, keys x = 0: one step that creates `Sequence 1` (24 fps,
+     frames 1 to 250), one track, one clip and nine channels; the Outliner shows cube-1 and the sequence.
+  2. At frame 49 (`timeline.next_frame` 48 times through Right on the focused canvas), a Ctrl+drag to x = 4 keys
      through `animation.set_transform`: one step.
-  2b. While playing from frame 0, a Ctrl+drag of cube-1 that begins at frame 12 and moves after the clock advanced
-     two more frames records: playback goes on, each move keys the view's time at that move (frames 12 and 14) with
+  2b. While playing from frame 1, a Ctrl+drag of cube-1 that begins at frame 13 and moves after the clock advanced
+     two more frames records: playback goes on, each move keys the view's time at that move (frames 13 and 15) with
      the pose evaluated there plus the drag's offset, its untouched components equal to the evaluated values at that
      time, the drag is one step, and the studio idles after a pause. Opening the palette and Properties while playing
      (both ask for the commit operator) leave playback running.
   3. Play: with the fake clock advanced by 1/24 s per frame, each of 24 frames is drawn with `frame_needed()` true and
      the playhead one frame further; pause: `idles()` and a pixel-stable idle frame.
-  4. Seek by ruler clicks to frames 0, 24 and 48: the cube's tint centroid at x = 0, 2 and 4 within 1 px.
-  5. Loop: from frame 239 one more frame of clock gives frame 0; with Loop off, playback stops on 239 and idles.
+  4. Seek by ruler clicks to frames 1, 25 and 49: the cube's tint centroid at x = 0, 2 and 4 within 1 px.
+  5. Loop: from frame 250 one more frame of clock gives frame 1; with Loop off, playback stops on 250 and idles.
   6. Playback with the panel collapsed still moves the cube.
-  7. A key drag (frame 48 to 60) and a clip drag (by 12 frames) are one step each, and each undoes.
+  7. A key drag (frame 49 to 61) and a clip drag (by 12 frames) are one step each, and each undoes.
   8. Save and Open: the file holds version 2, `"ref"` and `"time"`; the sequence, the references, the times and the
      pixels at frame 24 return; the timeline shows the first sequence at its start, paused ("Timeline files").
   9. New while playing, with a timeline selection and a drag in progress: no sequence, "No sequence yet.", paused,
