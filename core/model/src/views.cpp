@@ -115,7 +115,10 @@ void ViewLayout::add_view(ViewContribution view, std::string_view container) {
     members.reserve(members.size() + 1);
     const auto index = views_.size();
     const auto open = view.open_by_default;
-    views_.push_back({std::move(view), *parent, *parent, index, open});
+    std::size_t position = 0;
+    for (const auto& sibling : views_)
+        if (sibling.default_container == *parent) position = std::max(position, sibling.default_position + 1);
+    views_.push_back({std::move(view), *parent, *parent, position, open});
     members.push_back(index);
 }
 

@@ -104,6 +104,19 @@ ViewLayout sample_views() {
 
 void verify_models() {
     {
+        ViewLayout views({});
+        views.add_container("Temporary", ViewArea::PrimarySideBar);
+        views.add_container("Permanent", ViewArea::PrimarySideBar);
+        views.add_view({"T1", ViewArea::PrimarySideBar}, "Temporary");
+        views.add_view({"T2", ViewArea::PrimarySideBar}, "Temporary");
+        views.add_view({"A", ViewArea::PrimarySideBar}, "Permanent");
+        check(views.remove_container("Temporary"), "sibling order setup");
+        views.add_view({"B", ViewArea::PrimarySideBar}, "Permanent");
+        views.reset();
+        check(views.views("Permanent") == std::vector<std::string_view>{"A", "B"},
+            "removing_another_container_preserves_default_sibling_order: reset reordered siblings");
+    }
+    {
         for (const auto position : {SideBarPosition::Left, SideBarPosition::Right}) {
             ViewLayout views({{"Primary", ViewArea::PrimarySideBar}, {"Secondary", ViewArea::SecondarySideBar}});
             views.set_sidebar_position(position);
