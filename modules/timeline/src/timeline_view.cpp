@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -236,6 +237,9 @@ void TimelineView::create_canvases() {
         canvas->element()->SetProperty("width", "100%");
         canvas->element()->SetProperty("height", "100%");
     }
+    // The rows canvas is the timeline's one keyboard focus target: the ruler takes neither Tab nor a press's focus.
+    ruler_->element()->SetProperty("tab-index", "none");
+    ruler_->element()->SetProperty("focus", "none");
     navigation_ = {};
     navigation_.drag_pans = false;
     rows_->set_view(view_);
@@ -408,13 +412,23 @@ void TimelineView::apply(const Command& command) {
     }
 }
 
+void TimelineView::remove_from_selection(const std::vector<std::string>& members) {
+    auto& selection = host_.timeline_selection();
+    const std::unordered_set<std::string_view> gone(members.begin(), members.end());
+    std::vector<std::string> kept;
+    kept.reserve(selection.size());
+    for (const auto& id : selection.objects())
+        if (!gone.count(id)) kept.push_back(id);
+    const std::string primary(selection.primary());
+    selection.replace(std::move(kept), gone.count(primary) ? std::string() : primary);
+}
+
 void TimelineView::choose(const std::vector<std::string>& members, bool shift, bool ctrl) {
     auto& selection = host_.timeline_selection();
     if (ctrl) {
         const bool all = !members.empty() && std::all_of(members.begin(), members.end(),
             [&](const std::string& id) { return selection.contains(id); });
-        if (all)
-            for (const auto& id : members) selection.toggle(id);
+        if (all) remove_from_selection(members);
         else selection.add_all(members);
     } else if (shift) {
         selection.add_all(members);
@@ -502,7 +516,10 @@ void TimelineView::ruler_event(const CanvasEvent& event) {
         if (navigate_canvas(*rows_, navigation_, event)) view_ = rows_->view();
         break;
     case CanvasEventType::Down:
-        if (event.button == 0) seek_at(event.content.x, event.alt);
+        if (event.button != 0) break;
+        seek_at(event.content.x, event.alt);
+        // The press moved RmlUi's focus off the rows canvas, which keeps the timeline's keys.
+        if (rows_->element()) rows_->element()->Focus();
         break;
     case CanvasEventType::Drag: seek_at(event.content.x, event.alt); break;
     default: break;
@@ -857,13 +874,12 @@ bool TimelineView::tick() {
 
 void TimelineView::describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const {
     if (!rows_ || !placed_) return;
-    ruler_->describe_accessibility(frame, "", framebuffer_scale);
     rows_->describe_accessibility(frame, "", framebuffer_scale);
 }
 
 bool TimelineView::handle_accessibility(const AccessibilityRequest& request) {
     if (!rows_ || !placed_) return false;
-    if (!rows_->handle_accessibility(request)) return ruler_->handle_accessibility(request);
+    if (!rows_->handle_accessibility(request)) return false;
     const auto prefix = std::string("host/canvas/") + timeline_canvas_id + "/item/";
     if (request.id.compare(0, prefix.size(), prefix) != 0) return true;
     const auto& members = layers_.scene().members;
@@ -873,10 +889,7 @@ bool TimelineView::handle_accessibility(const AccessibilityRequest& request) {
     switch (request.action) {
     case AccessibleAction::Select: selection.replace(found->second); break;
     case AccessibleAction::AddSelection: selection.add_all(found->second); break;
-    case AccessibleAction::RemoveSelection:
-        for (const auto& id : found->second)
-            if (selection.contains(id)) selection.toggle(id);
-        break;
+    case AccessibleAction::RemoveSelection: remove_from_selection(found->second); break;
     default: break;
     }
     return true;

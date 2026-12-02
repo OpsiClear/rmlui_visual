@@ -199,9 +199,10 @@ struct TimelineOptions {
 // - while the rows canvas has keyboard focus, which publishes timeline.focus: Space, Left, Right, Home, End, Up and
 //   Down run Play/Pause, Previous Frame, Next Frame, First Frame, Last Frame, Next Key and Previous Key; Ctrl with an
 //   arrow, Home or End moves item focus, which the pane outlines in focusBorder; Enter selects the focused item as a
-//   click does; Delete runs timeline.delete; Escape clears the timeline selection.
+//   click does; Delete runs timeline.delete; Escape clears the timeline selection. The rows canvas is the timeline's
+//   one keyboard focus target: the ruler is no Tab stop and publishes no controls.
 // - the ruler: a press or a drag seeks to the nearest frame, or to the time under the pointer with Alt or at a rate
-//   that is not exact; its wheel acts on the rows.
+//   that is not exact, and a press gives the rows canvas keyboard focus; its wheel acts on the rows.
 // - the header column: a disclosure collapses or expands a row, the mute toggle runs track.set_mute, a track's row
 //   selects the track in the timeline selection and an object's or a property's row selects the object in the object
 //   selection.
@@ -235,10 +236,10 @@ public:
     const Transport& transport() const;
     // The next refused or failed run of the timeline's own input, once, oldest first.
     std::optional<OperatorResult> take_refusal();
-    // The accessibility controls of the canvases while the view shows; the host passes the frame on to
+    // The accessibility controls of the rows canvas while the view shows; the host passes the frame on to
     // Workbench::publish_accessibility().
     void describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const;
-    // Handles a request for one of the canvases' controls: Select, AddSelection and RemoveSelection change the
+    // Handles a request for one of the rows canvas's controls: Select, AddSelection and RemoveSelection change the
     // timeline selection by the item's members as the canvas moves item focus to it; Invoke activates. False for any
     // other control.
     bool handle_accessibility(const AccessibilityRequest& request);

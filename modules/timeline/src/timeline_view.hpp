@@ -112,6 +112,7 @@ class TimelineView final : private Rml::EventListener {
     void destroy_canvases();
     void lay_out();
     void apply(const Command& command);
+    void remove_from_selection(const std::vector<std::string>& members);
     void ruler_event(const CanvasEvent& event);
     void rows_event(const CanvasEvent& event);
     void key(const CanvasEvent& event);

@@ -5,11 +5,16 @@ namespace rmlui_visual {
 // The timeline pane's sheet, which a host appends to its content document's sheet after
 // Workbench::theme_stylesheet(), whose metric tokens, --vscode-* colors and icon rule it reads, and replaces with it
 // when the theme changes. The pane positions the header column, the ruler and the rows in C++, so the sheet sets
-// only their fixed edges.
+// only their fixed edges. A host's content document carries none of the workbench's theme or keyboard classes, so the
+// high-contrast outlines read contrastActiveBorder, which only a high-contrast theme gives a color, and keyboard focus
+// is RmlUi's :focus-visible, which focus moved by the keyboard sets. The pane's own sizes are variables on the pane,
+// defined from the workbench's metric tokens.
 inline constexpr char timeline_stylesheet[] = R"rcss(
 .timeline { display: flex; flex-direction: column; box-sizing: border-box; font-size: var(--font-body);
-    color: var(--vscode-foreground); background-color: var(--vscode-panel-background); }
-.timeline button { tab-index: auto; cursor: pointer; }
+    color: var(--vscode-foreground); background-color: var(--vscode-panel-background);
+    --timeline-frame-width: var(--size-tab-min); --timeline-sequence-width: var(--size-menu-min); }
+.timeline button { box-sizing: border-box; border: var(--border-width) transparent; tab-index: auto;
+    cursor: pointer; }
 .timeline-toolbar { display: flex; flex-direction: row; align-items: center; flex: 0 0 auto; box-sizing: border-box;
     height: var(--size-header); padding: 0 var(--space-3);
     border-bottom: var(--border-width) var(--vscode-panel-border); }
@@ -18,12 +23,13 @@ inline constexpr char timeline_stylesheet[] = R"rcss(
     color: var(--vscode-icon-foreground); }
 .timeline-button:hover { background-color: var(--vscode-toolbar-hoverBackground); }
 .timeline-button.checked { background-color: var(--vscode-toolbar-activeBackground); }
-.timeline-frame { display: block; flex: 0 0 auto; min-width: var(--size-tab-min); margin: 0 var(--space-4);
+.timeline button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; }
+.timeline-frame { display: block; flex: 0 0 auto; min-width: var(--timeline-frame-width); margin: 0 var(--space-4);
     line-height: var(--line-control); color: var(--vscode-foreground); }
-.timeline-sequence { display: block; flex: 0 0 auto; box-sizing: border-box; width: var(--size-menu-min);
+.timeline-sequence { display: block; flex: 0 0 auto; box-sizing: border-box; width: var(--timeline-sequence-width);
     height: var(--size-control); line-height: var(--line-control); padding: 0 var(--space-2);
-    border-radius: var(--radius-s); background-color: var(--vscode-dropdown-background);
-    color: var(--vscode-dropdown-foreground); }
+    border: var(--border-width) transparent; border-radius: var(--radius-s); tab-index: auto;
+    background-color: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); }
 .timeline-sequence selectvalue { display: block; height: var(--line-control); overflow: hidden; }
 .timeline-sequence selectbox { display: block; box-sizing: border-box; margin-top: var(--space-1);
     padding: var(--space-1) 0; border-radius: var(--radius-s); background-color: var(--vscode-dropdown-background);
@@ -59,6 +65,11 @@ inline constexpr char timeline_stylesheet[] = R"rcss(
 .timeline-ruler { display: block; position: absolute; top: 0; right: 0; box-sizing: border-box;
     border-bottom: var(--border-width) var(--vscode-panel-border); }
 .timeline-rows { display: block; position: absolute; right: 0; bottom: 0; }
+/* High contrast outlines the hovered or checked control, which its hover and check fills leave unseen. Outside high
+   contrast, contrastActiveBorder has no color and the border stays clear. Keyboard focus, below, outlines over it. */
+.timeline button:hover, .timeline .timeline-button.checked, .timeline .timeline-mute.checked,
+.timeline .timeline-sequence:hover { border-color: var(--vscode-contrastActiveBorder); }
+.timeline button:focus-visible, .timeline .timeline-sequence:focus-visible { border-color: var(--vscode-focusBorder); }
 )rcss";
 
 }

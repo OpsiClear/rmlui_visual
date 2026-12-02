@@ -3044,8 +3044,8 @@ void accessibility_changes_the_timeline_selection() {
         return std::any_of(frame.controls.begin(), frame.controls.end(),
             [&](const AccessibleControl& control) { return control.id == id; });
     };
-    check(published("host/canvas/timeline") && published("host/canvas/timeline-ruler") && published(item),
-        "the canvases' controls");
+    check(published("host/canvas/timeline") && !published("host/canvas/timeline-ruler") && published(item),
+        "the rows canvas publishes its controls and the ruler none");
     check(f.timeline.handle_accessibility({AccessibleAction::AddSelection, item, ""}), "AddSelection was refused");
     f.settle();
     check(f.selected() == f.keys_at(f.diamond(48)) && f.rows().focused_item() == f.diamond(48),
@@ -3306,6 +3306,153 @@ void an_inexact_rate_draws_and_seeks_unsnapped() {
     check(f.h->log.empty(), "RmlUi logged an error or a warning");
 }
 
+// Keyboard focus has one target: a press on the ruler seeks and hands focus to the rows canvas, and Tab skips the
+// ruler.
+void the_rows_canvas_keeps_keyboard_focus() {
+    ViewFixture f;
+    f.keyed();
+    f.focus_rows();
+    f.ruler_click(24);
+    check(f.timeline.transport().playhead() == f.frame(24) && f.context_keys.truthy(timeline_focus_key),
+        "a ruler click took keyboard focus from the rows");
+    check(f.h->context().GetFocusElement() == f.rows().element(), "the rows canvas lost keyboard focus");
+    f.key_press(Rml::Input::KI_SPACE);
+    check(f.timeline.transport().playing() && f.timeline.transport().playhead() == f.frame(24),
+        "Space after a ruler click did not play from the frame");
+    f.key_press(Rml::Input::KI_SPACE);
+    f.key_press(Rml::Input::KI_RIGHT);
+    check(f.timeline.transport().playhead() == f.frame(25) && f.context_keys.truthy(timeline_focus_key),
+        "Right after a ruler click did not step");
+    // Without prior focus too, a ruler press gives the rows canvas focus.
+    f.rows().element()->Blur();
+    f.settle();
+    f.ruler_click(30);
+    check(f.context_keys.truthy(timeline_focus_key), "a ruler click did not focus the rows");
+    // Tab from the last header button reaches the rows canvas, not the ruler.
+    Rml::Element* last = nullptr;
+    f.find([&](Rml::Element& e) {
+        if (e.GetTagName() == "button" && e.GetParentNode() && e.GetParentNode()->IsClassSet("timeline-row"))
+            last = &e;
+        return false;
+    });
+    check(last != nullptr, "no header button");
+    last->Focus();
+    f.settle();
+    f.h->context().ProcessKeyDown(Rml::Input::KI_TAB, 0);
+    f.settle();
+    check(f.h->context().GetFocusElement() == f.rows().element(), "Tab from the header did not reach the rows");
+    AccessibilityFrame frame;
+    f.timeline.describe_accessibility(frame, 1);
+    check(std::none_of(frame.controls.begin(), frame.controls.end(),
+        [](const AccessibleControl& control) { return control.id.rfind("host/canvas/timeline-ruler", 0) == 0; }),
+        "the ruler publishes controls");
+}
+
+// The pixel at the middle of an element's left border.
+std::array<std::uint8_t, 4> left_border(ViewFixture& f, Rml::Element& element) {
+    const auto offset = element.GetAbsoluteOffset(Rml::BoxArea::Border);
+    const auto size = element.GetBox().GetSize(Rml::BoxArea::Border);
+    return f.h->pixel(static_cast<int>(offset.x), static_cast<int>(offset.y + size.y / 2));
+}
+
+bool same_rgb(const std::array<std::uint8_t, 4>& a, const std::array<std::uint8_t, 4>& b) {
+    return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+}
+
+bool near_rgb(const std::array<std::uint8_t, 4>& a, const std::array<std::uint8_t, 4>& b) {
+    for (int i = 0; i < 3; ++i)
+        if (std::abs(int(a[i]) - int(b[i])) > 2) return false;
+    return true;
+}
+
+// A color drawn with its alpha over an opaque background.
+std::array<std::uint8_t, 4> over(const std::array<std::uint8_t, 4>& color, const std::array<std::uint8_t, 4>& below) {
+    std::array<std::uint8_t, 4> out{0, 0, 0, 255};
+    for (int i = 0; i < 3; ++i)
+        out[i] = static_cast<std::uint8_t>(std::lround((color[i] * color[3] + below[i] * (255 - color[3])) / 255.0));
+    return out;
+}
+
+void high_contrast_and_keyboard_focus_show() {
+    ViewFixture f;
+    f.keyed();
+    f.h->set_theme(BuiltinTheme::HighContrastDark);
+    f.h->context().ProcessMouseMove(1, 1, 0);
+    f.settle();
+    auto* loop = f.element("timeline-loop");
+    check(f.timeline.transport().loop() && loop->IsClassSet("checked"), "the loop button is not checked");
+    const auto outline = f.h->theme_color("contrastActiveBorder");
+    check(outline[3] != 0, "the theme has no contrastActiveBorder");
+    const auto checked = left_border(f, *loop);
+    check(same_rgb(checked, outline), "the checked loop button has no contrast outline");
+    check(f.actions.invoke(loop_action), "loop off");
+    f.settle();
+    check(!same_rgb(left_border(f, *loop), checked), "the unchecked loop button looks checked");
+    // Hover outlines a button.
+    auto* play = f.element("timeline-play");
+    const auto at = play->GetAbsoluteOffset(Rml::BoxArea::Border) + play->GetBox().GetSize(Rml::BoxArea::Border) / 2.f;
+    f.h->context().ProcessMouseMove(static_cast<int>(at.x), static_cast<int>(at.y), 0);
+    f.settle();
+    check(same_rgb(left_border(f, *play), outline), "a hovered button has no contrast outline");
+    f.h->context().ProcessMouseMove(1, 1, 0);
+    // Keyboard focus outlines a toolbar button in focusBorder, in any theme.
+    f.h->set_theme(BuiltinTheme::Dark2026);
+    f.element("timeline-previous")->Focus();
+    f.settle();
+    f.h->context().ProcessKeyDown(Rml::Input::KI_TAB, Rml::Input::KM_SHIFT);
+    f.settle();
+    auto* first = f.element("timeline-first");
+    check(f.h->context().GetFocusElement() == first, "Shift+Tab did not focus the first button");
+    check(near_rgb(left_border(f, *first), over(f.h->theme_color("focusBorder"), f.h->theme_color("panel.background"))),
+        "a focused button has no focus outline");
+    check(f.h->log.empty(), "RmlUi logged an error or a warning");
+}
+
+// A document whose one diamond stands for the given number of keys: as many channels of cube-1's translation.x, each
+// with one key at frame 10, in one clip.
+void show_one_diamond(ViewFixture& f, int keys) {
+    SceneDocument s;
+    Change change;
+    change.create_child("track-1", "clip-1", clip_type, {{start_property, Time{}}, {duration_property, frame(240)}});
+    for (int c = 0; c < keys; ++c) {
+        const auto channel = "ch-" + std::to_string(c);
+        change.create_child("clip-1", channel, channel_type, {{target_property, Ref{"cube-1"}},
+            {channel_property_property, std::string(object_transform_property)},
+            {component_property, std::string("translation.x")}});
+        change.create_child(channel, channel + "-k", key_type, {{time_property, frame(10)}, {value_property, 1.0}});
+    }
+    s.document.apply(change);
+    f.document.replace(std::move(s.document));
+    f.settle();
+}
+
+void ctrl_deselecting_a_large_diamond_is_linear() {
+    ViewFixture f;
+    const auto diamond = "keys/property/track-1/cube-1/transform/" + std::to_string(frame(10).flicks);
+    const auto select = [&](int keys) {
+        show_one_diamond(f, keys);
+        f.click_item(diamond);
+        check_that(f.timeline.selection().size() == static_cast<std::size_t>(keys), "the diamond's keys");
+    };
+    // Ctrl takes the keys out, then puts them back, twice.
+    const auto toggle = [&] {
+        for (int i = 0; i < 2; ++i) {
+            f.click_item(diamond, Rml::Input::KM_CTRL);
+            check(f.timeline.selection().empty(), "Ctrl did not deselect the diamond");
+            f.click_item(diamond, Rml::Input::KM_CTRL);
+        }
+    };
+    constexpr int keys = 4000;
+    const auto small = timed([&] { select(keys); }, toggle), large = timed([&] { select(8 * keys); }, toggle);
+    check(fastest(small, linear_runs).count() >= 0.002, "the small toggle is too short to time");
+    const auto ratio = cost_ratio(small, large, linear_runs);
+    check_that(ratio < linear_bound, "a Ctrl toggle grows faster than the keys: " + std::to_string(ratio));
+    // An accessibility RemoveSelection takes the same path.
+    select(keys);
+    check(f.timeline.handle_accessibility({AccessibleAction::RemoveSelection, "host/canvas/timeline/item/" + diamond,
+        ""}) && f.timeline.selection().empty(), "RemoveSelection did not remove the diamond's keys");
+}
+
 std::vector<TestCase> view_cases() {
     return {
         {"the_view_draws_rows_and_follows_the_playhead", the_view_draws_rows_and_follows_the_playhead},
@@ -3320,6 +3467,9 @@ std::vector<TestCase> view_cases() {
         {"a_far_key_keeps_hits_cheap", a_far_key_keeps_hits_cheap},
         {"an_idle_tick_costs_no_keys", an_idle_tick_costs_no_keys},
         {"an_inexact_rate_draws_and_seeks_unsnapped", an_inexact_rate_draws_and_seeks_unsnapped},
+        {"the_rows_canvas_keeps_keyboard_focus", the_rows_canvas_keeps_keyboard_focus},
+        {"high_contrast_and_keyboard_focus_show", high_contrast_and_keyboard_focus_show},
+        {"ctrl_deselecting_a_large_diamond_is_linear", ctrl_deselecting_a_large_diamond_is_linear},
     };
 }
 
@@ -3337,7 +3487,15 @@ int main(int argc, char** argv) {
             return 77;
         }
         dawn_gpu = gpu.get();
-        const int result = run_cases("timeline_test --dawn", view_cases());
+        // Each case fails on a device error it raised, which Dawn reports without stopping the case.
+        auto cases = view_cases();
+        for (auto& view_case : cases)
+            view_case.run = [run = std::move(view_case.run)] {
+                run();
+                const auto errors = dawn_gpu->take_errors();
+                if (!errors.empty()) throw std::runtime_error("Device error: " + errors.front());
+            };
+        const int result = run_cases("timeline_test --dawn", cases);
         dawn_gpu = nullptr;
         return result;
 #else
