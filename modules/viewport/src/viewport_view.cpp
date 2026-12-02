@@ -60,10 +60,12 @@ public:
 
 private:
     void OnRender() override {
-        if (render) render(*this);
+        const auto callback = render;
+        if (callback) callback(*this);
     }
     void ProcessEvent(Rml::Event& event) override {
-        if (input) input(event);
+        const auto callback = input;
+        if (callback) callback(event);
     }
 };
 
@@ -107,6 +109,7 @@ struct ViewportView::Impl {
     bool ignore_drag = false;
     // Whether the view is placed and not hidden since.
     bool shown = false;
+    bool closed = false;
     // focus() asked for keyboard focus before the surface could take it, so the next place() gives it.
     bool focus_pending = false;
     // B arms a box for the next drag.
@@ -320,6 +323,7 @@ struct ViewportView::Impl {
                 return;
             }
             engage();
+            if (closed) return;
         }
         const double dx = position.x - last.x, dy = position.y - last.y;
         last = position;
@@ -345,6 +349,7 @@ struct ViewportView::Impl {
             const auto& to = moved.target;
             const auto& from = camera.target;
             object_drag({to.x - from.x, to.y - from.y, to.z - from.z}, gesture, finished);
+            if (closed) return;
         }
         if (finished) mode = DragMode::None;
     }
@@ -405,6 +410,7 @@ struct ViewportView::Impl {
             // RmlUi sends the mouseup before the drag's end, and to the element under the pointer, so a press whose
             // release missed the surface ends here.
             drag(event, true);
+            if (closed) return;
             pressed = false;
             break;
         case Rml::EventId::Mousescroll: {
@@ -429,9 +435,12 @@ struct ViewportView::Impl {
 };
 
 ViewportView::ViewportView(GpuDevice& gpu, DawnBackend& backend, ViewportRenderer& renderer)
-    : impl_(std::make_unique<Impl>(gpu, backend, renderer)) {}
+    : impl_(std::make_shared<Impl>(gpu, backend, renderer)) {}
 
-ViewportView::~ViewportView() = default;
+ViewportView::~ViewportView() {
+    impl_->closed = true;
+    impl_->unmount();
+}
 
 void ViewportView::mount(Rml::Element& parent, std::string id) {
     auto& impl = *impl_;
@@ -444,8 +453,13 @@ void ViewportView::mount(Rml::Element& parent, std::string id) {
     auto element = instancer.InstanceElement(pane, surface_tag, {});
     element->SetInstancer(&instancer);
     auto& surface = static_cast<SurfaceElement&>(*element);
-    surface.render = [&impl](Rml::Element& target) { impl.draw(target); };
-    surface.input = [&impl](Rml::Event& event) { impl.process(event); };
+    const std::weak_ptr<Impl> state = impl_;
+    surface.render = [state](Rml::Element& target) {
+        if (const auto impl = state.lock(); impl && !impl->closed) impl->draw(target);
+    };
+    surface.input = [state](Rml::Event& event) {
+        if (const auto impl = state.lock(); impl && !impl->closed) impl->process(event);
+    };
     auto* added = pane->AppendChild(std::move(element));
     impl.surface = added->GetObserverPtr();
     auto marquee = added->GetOwnerDocument()->CreateElement("div");

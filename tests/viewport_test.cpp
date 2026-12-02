@@ -475,6 +475,34 @@ int main() {
         return 1;
     }
     return run_cases("viewport_test.cpp", {
+        {"object_drag_can_close_its_view", [] {
+            HostContent content;
+            CountingRenderer renderer;
+            auto view = std::make_unique<ViewportView>(gpu(), content.backend, renderer);
+            view->mount(*content.host, "temporary");
+            view->place({0, 0, target_width, target_height}, 1);
+            content.context->Update();
+            int calls = 0;
+            auto lifetime = std::make_shared<int>(0);
+            const std::weak_ptr<int> alive = lifetime;
+            view->on_object_drag([&, lifetime](const Vec3&, std::int64_t, bool) {
+                ++calls;
+                view.reset();
+                check(!alive.expired(), "The active drag callback was destroyed before it returned");
+            });
+            lifetime.reset();
+            auto* surface = view->element();
+            Rml::Dictionary parameters;
+            parameters["ctrl_key"] = 1;
+            parameters["mouse_x"] = 40;
+            parameters["mouse_y"] = 40;
+            dispatch(*surface, "dragstart", parameters);
+            parameters["mouse_x"] = 60;
+            dispatch(*surface, "drag", parameters);
+            check(!view && calls == 1, "Closing the view did not stop the drag notification");
+            content.context->Update();
+            check_no_device_errors();
+        }},
         {"camera_centers_its_target", [] {
             ViewportCamera camera;
             camera.yaw_degrees = 0;

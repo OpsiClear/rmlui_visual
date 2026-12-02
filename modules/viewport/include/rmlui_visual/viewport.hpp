@@ -89,7 +89,7 @@ struct ViewportPointer {
 // view takes when it is clicked or focus() gives it. An armed box disarms when the view loses focus.
 class ViewportView {
     struct Impl;
-    std::unique_ptr<Impl> impl_;
+    std::shared_ptr<Impl> impl_;
 
 public:
     // The world-space offset since the drag began, on the view plane through the camera's target, the drag's
