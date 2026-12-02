@@ -43,6 +43,18 @@ constexpr float command_center_compact_dp = 272; // dp: narrower pills show the 
 
 std::atomic_bool runtime_in_use{false};
 
+template <typename Draw>
+void render_frame(RenderBackend& backend, int width, int height, Draw draw) {
+    backend.begin_frame(width, height);
+    try { draw(); }
+    catch (...) {
+        try { backend.end_frame(); }
+        catch (...) {}
+        throw;
+    }
+    backend.end_frame();
+}
+
 bool valid_id(std::string_view id) {
     return !id.empty() && id.find_first_not_of(
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == std::string_view::npos;
@@ -3323,9 +3335,7 @@ void Workbench::render_quick_pick(int width, int height) {
     if (!quick_pick_open()) return;
     auto& p = *impl_;
     p.quick_pick->update_context();
-    p.backend->begin_frame(width, height);
-    p.quick_pick->render();
-    p.backend->end_frame();
+    render_frame(*p.backend, width, height, [&] { p.quick_pick->render(); });
 }
 
 bool Workbench::keyboard_active() const {
@@ -3761,21 +3771,19 @@ void Workbench::render(int width, int height) {
     p.sync_list_focus();
     // A class or property set after the frame's last update, such as select_collection_rows() sets, is drawn now.
     p.context->Update();
-    p.backend->begin_frame(width, height);
-    p.context->Render();
-    p.backend->end_frame();
+    render_frame(*p.backend, width, height, [&] { p.context->Render(); });
 }
 
 void Workbench::render(int width, int height, Rml::Context& content) {
     auto& p = *impl_;
     p.sync_list_focus();
     p.context->Update();
-    p.backend->begin_frame(width, height);
-    p.backend->clear();
-    if (!p.frame.blocked) content.Render();
-    p.context->Render();
-    if (p.frame.blocked) content.Render();
-    p.backend->end_frame();
+    render_frame(*p.backend, width, height, [&] {
+        p.backend->clear();
+        if (!p.frame.blocked) content.Render();
+        p.context->Render();
+        if (p.frame.blocked) content.Render();
+    });
 }
 
 }

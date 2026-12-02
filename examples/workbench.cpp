@@ -1788,7 +1788,7 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
 
 struct BackendCounts {
     int frames = 0, ended = 0, clears = 0, draws = 0, layers = 0, width = 0, height = 0;
-    bool destroyed = false;
+    bool destroyed = false, throw_clear = false;
     int malformed_textures = 0, icon_textures = 0;
 };
 
@@ -1837,7 +1837,10 @@ public:
         counts_->height = height;
     }
     void end_frame() override { ++counts_->ended; }
-    void clear() override { ++counts_->clears; }
+    void clear() override {
+        ++counts_->clears;
+        if (std::exchange(counts_->throw_clear, false)) throw std::runtime_error("Clear failed");
+    }
 };
 
 // "$(name)" in a glyph or label renders a Material Symbols icon; other text stays literal.
@@ -3113,8 +3116,15 @@ void verify_custom_backend(GLFWwindow* window, const std::vector<unsigned char>&
         check(counts->draws > 0, "The workbench drew nothing through its backend");
         auto* content = Rml::CreateContext("backend-content", {900, 600});
         workbench.render(900, 600, *content);
+        counts->throw_clear = true;
+        bool failed = false;
+        try { workbench.render(900, 600, *content); }
+        catch (const std::runtime_error& error) { failed = std::string_view(error.what()) == "Clear failed"; }
+        check(failed && counts->frames == counts->ended, "A render exception left the backend frame open");
+        workbench.render(900, 600, *content);
+        check(counts->frames == counts->ended, "The render after a backend exception did not complete");
         Rml::RemoveContext("backend-content");
-        check(counts->clears == 1, "Rendering host content did not clear through the backend");
+        check(counts->clears == 3, "Rendering host content did not clear through the backend");
     }
     check(counts->destroyed, "The workbench did not destroy its backend");
     for (const std::size_t bytes : {8u, 16u}) {
