@@ -3310,7 +3310,24 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
     std::puts("Host stylesheet redefined a design token");
 }
 
+void replacement_picker_starts_empty(Workbench& workbench) {
+    workbench.open_quick_pick({"First", "No results"});
+    workbench.place_quick_pick({{"old", "Old", {}, {}}}, {0, 0, 900, 600});
+    workbench.open_quick_pick({"Replacement", "No results"});
+    check(workbench.quick_pick_bounds("old").width == 0, "Replacement picker retained old row bounds");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+    check(!workbench.take_quick_pick_result(), "Replacement picker accepted a previous session's command");
+    check(workbench.quick_pick_bounds("old").width == 0, "Replacement picker retained old row bounds");
+    workbench.publish_accessibility();
+    workbench.place_quick_pick({{"new", "New", {}, {}}}, {0, 0, 900, 600});
+    workbench.update_quick_pick({"Updated", "No results"}, {}, "absent");
+    check(workbench.quick_pick_bounds("new").width == 0, "Picker update retained reset row bounds");
+    workbench.publish_accessibility();
+    workbench.close_quick_pick();
+}
+
 void verify(Workbench& workbench, std::vector<ControlState> states) {
+    replacement_picker_starts_empty(workbench);
     verify_models();
     verify_title_row_model();
     Frame frame{900,600};
