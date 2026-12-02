@@ -17,6 +17,7 @@
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/render_backend.hpp>
 #include <rmlui_visual/rml_panes.hpp>
+#include <rmlui_visual/settings.hpp>
 #include <rmlui_visual/split_view.hpp>
 #include <rmlui_visual/title_bar.hpp>
 #include <rmlui_visual/view_stack.hpp>
@@ -104,6 +105,17 @@ ViewLayout sample_views() {
 }
 
 void verify_models() {
+    {
+        for (const auto& invalid : {std::string(1025, 'x'), std::string("x\0y", 3)}) {
+            bool rejected = false;
+            try { Settings settings({{"choice", "Choice", {}, std::string("ok"), {"ok", invalid}}}); }
+            catch (const std::invalid_argument&) { rejected = true; }
+            check(rejected, "setting_rejects_unselectable_choices: an invalid choice was advertised");
+        }
+        const std::string limit(1024, 'x');
+        Settings valid({{"choice", "Choice", {}, std::string("ok"), {"ok", limit}}});
+        check(valid.set(SettingScope::User, "choice", limit), "a choice at the size limit was rejected");
+    }
     {
         CollectionTree tree("tree");
         const std::vector<CollectionRow> rows{{"P", "Parent"}, {"C", "Needle", {}, "P"}};
