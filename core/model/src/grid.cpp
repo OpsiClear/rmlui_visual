@@ -1,5 +1,7 @@
 #include <rmlui_visual/grid.hpp>
 
+#include "constrained_sizes.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -61,36 +63,11 @@ void collect_leaves(const Grid::Node* node, std::vector<std::string>& out) {
 }
 
 std::vector<float> branch_sizes(const std::vector<float>& weights, float available, float min_px = 0.f) {
-    std::vector<float> sizes(weights.size(), 0.f);
-    if (weights.empty() || available <= 0.f) return sizes;
-    const float floor_px = std::min(available / static_cast<float>(weights.size()), std::max(0.f, min_px));
-    float unlocked_sum = 0.f;
-    for (const float w : weights) unlocked_sum += std::max(0.01f, w);
-    if (unlocked_sum <= 0.f) unlocked_sum = static_cast<float>(weights.size());
-    std::vector<bool> locked(weights.size(), false);
-    float remaining = available;
-    if (floor_px > 0.f) {
-        for (std::size_t pass = 0; pass < weights.size(); ++pass) {
-            bool clamped = false;
-            const float denom = unlocked_sum > 0.f ? unlocked_sum : 1.f;
-            for (std::size_t i = 0; i < weights.size(); ++i) {
-                if (locked[i]) continue;
-                const float w = std::max(0.01f, weights[i]);
-                if (remaining * (w / denom) < floor_px) {
-                    sizes[i] = floor_px;
-                    locked[i] = true;
-                    remaining = std::max(0.f, remaining - floor_px);
-                    unlocked_sum -= w;
-                    clamped = true;
-                }
-            }
-            if (!clamped) break;
-        }
-    }
-    const float denom = unlocked_sum > 0.f ? unlocked_sum : 1.f;
-    for (std::size_t i = 0; i < weights.size(); ++i)
-        if (!locked[i]) sizes[i] = remaining * (std::max(0.01f, weights[i]) / denom);
-    return sizes;
+    std::vector<detail::SizeConstraint> constraints;
+    constraints.reserve(weights.size());
+    for (const auto weight : weights)
+        constraints.push_back({weight, std::max(0.f, min_px), std::numeric_limits<float>::max()});
+    return detail::constrained_sizes(constraints, available);
 }
 
 void layout_node(const Grid::Node* node, Rect bounds, float scale, float min_leaf_size, std::string_view path,

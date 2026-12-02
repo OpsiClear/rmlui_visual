@@ -104,6 +104,32 @@ ViewLayout sample_views() {
 
 void verify_models() {
     {
+        Grid grid("A");
+        check(grid.split("A", SplitDirection::Right, "B", .7f), "constrained grid setup");
+        const auto leaves = grid.layout({0, 0, 116, 100}, 1);
+        check(leaves.size() == 2 && std::abs(leaves[0].bounds.width - 48) < .01f &&
+            std::abs(leaves[1].bounds.width - 62) < .01f,
+            "constrained_splits_fill_feasible_space: grid left unused space");
+        for (const bool reverse : {false, true}) {
+            std::vector<SplitPane> panes{{"A", 40, 40, 1}, {"B", 60, 100, 3}};
+            if (reverse) std::reverse(panes.begin(), panes.end());
+            SplitView split(Orientation::Horizontal, panes);
+            const auto layout = split.layout({0, 0, 116, 100}, 1);
+            check(layout.panes.size() == 2 && std::abs(layout.panes[reverse ? 1 : 0].second.width - 40) < .01f &&
+                std::abs(layout.panes[reverse ? 0 : 1].second.width - 70) < .01f,
+                "constrained_splits_fill_feasible_space: split exceeded a feasible bound");
+            panes = {{"A", 70, 100, 1}, {"B", 0, 20, 1}};
+            if (reverse) std::reverse(panes.begin(), panes.end());
+            SplitView opposed(Orientation::Horizontal, panes);
+            const auto bounded = opposed.layout({0, 0, 106, 100}, 1);
+            check(std::abs(bounded.panes[reverse ? 1 : 0].second.width - 80) < .01f &&
+                std::abs(bounded.panes[reverse ? 0 : 1].second.width - 20) < .01f,
+                "opposing minimum and maximum constraints were locked too early");
+        }
+        SplitView zero(Orientation::Horizontal, {{"A", 0, 0, 1}, {"B", 0, 0, 1}});
+        check(zero.layout({0, 0, 106, 100}, 1).panes.front().second.width == 0, "zero bounds became nonfinite");
+    }
+    {
         ViewLayout views({{"Log", ViewArea::Panel}});
         views.set_panel_alignment(PanelAlignment::EditorWidth);
         for (const float delta : {0.f, -10.f}) {
