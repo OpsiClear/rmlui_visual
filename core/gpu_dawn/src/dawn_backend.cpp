@@ -199,6 +199,7 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
     GpuDevice& gpu;
     wgpu::Device device;
     wgpu::Queue queue;
+    std::uint32_t max_texture_dimension = 0;
     // Group 0 holds a draw's uniforms and group 1 its texture, as in geometry_shader.
     wgpu::BindGroupLayout layouts[2];
     Pipelines pipelines;
@@ -239,6 +240,10 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
     int layers = 0;
 
     explicit Impl(GpuDevice& owner) : gpu(owner), device(owner.device()), queue(owner.queue()) {
+        wgpu::Limits limits;
+        if (device.GetLimits(&limits) != wgpu::Status::Success)
+            throw std::runtime_error("Dawn device limit query failed");
+        max_texture_dimension = limits.maxTextureDimension2D;
         wgpu::BindGroupLayoutEntry uniform_entry;
         uniform_entry.binding = 0;
         uniform_entry.visibility = wgpu::ShaderStage::Vertex;
@@ -478,7 +483,9 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
     }
 
     Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i size) override {
-        if (size.x <= 0 || size.y <= 0 || source.size() != static_cast<std::size_t>(size.x) * size.y * 4) return 0;
+        if (size.x <= 0 || size.y <= 0 || static_cast<std::uint32_t>(size.x) > max_texture_dimension ||
+                static_cast<std::uint32_t>(size.y) > max_texture_dimension ||
+                source.size() != static_cast<std::size_t>(size.x) * size.y * 4) return 0;
         textures.emplace(next_handle, BoundTexture{create_texture(source.data(), size), {}});
         return next_handle++;
     }

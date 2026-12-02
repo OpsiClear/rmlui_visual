@@ -284,6 +284,27 @@ int main(int argc, char** argv) {
             check(pixels == std::vector<std::uint8_t>{255, 0, 0, 255}, "Multisampled pixels were not resolved");
             check_no_device_errors();
         }},
+        {"oversized_textures_are_rejected_before_submission", [] {
+            WGPULimits limits = WGPU_LIMITS_INIT;
+            check(wgpuDeviceGetLimits(gpu().device(), &limits) == WGPUStatus_Success, "No device limits");
+            const int side = static_cast<int>(limits.maxTextureDimension2D) + 1;
+            const bool acquired = gpu().begin_frame(side, 1);
+            const bool empty = !gpu().frame().texture;
+            gpu().end_frame();
+            DawnBackend backend(gpu());
+            auto& render = backend.render_interface();
+            const std::vector<Rml::byte> pixels(static_cast<std::size_t>(side) * 4, 255);
+            const auto texture = render.GenerateTexture(pixels, {side, 1});
+            if (texture) render.ReleaseTexture(texture);
+            const auto errors = gpu().take_errors();
+            check(!acquired && empty && !texture, "An oversized texture was published as valid");
+            check(errors.empty(), "An oversized texture reached the device");
+            const auto quad = compile(backend, rect(0, 0, 16, 16, red));
+            draw(backend, 16, 16, black, [&] { render.RenderGeometry(quad, {}, 0); });
+            check(near(at(8, 8), 255, 0, 0, 255), "A valid frame did not recover after an oversized request");
+            render.ReleaseGeometry(quad);
+            check_no_device_errors();
+        }},
         {"offscreen_frame_clears", [] {
             check(gpu().begin_frame(64, 32, {0.2f, 0.4f, 0.6f, 1}) && gpu().frame().width == 64, "No offscreen frame");
             gpu().end_frame();
