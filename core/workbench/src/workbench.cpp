@@ -2589,7 +2589,7 @@ bool Workbench::contains(float x, float y) const {
     const auto& p = *impl_;
     const auto hit = [=](const Rect& box) { return point_in(box, x, y); };
     for (std::size_t i = 0; i < p.buttons.size(); ++i) {
-        if (hit(p.bounds(i))) return true;
+        if (p.visible(i) && hit(p.button_bounds(p.buttons[i]))) return true;
     }
     if (p.activity_supplied && hit(p.element_bounds(p.activity_element))) return true;
     if (hit(p.button_bounds(p.toolbar_title)) || hit(p.button_bounds(p.toolbar_more))) return true;

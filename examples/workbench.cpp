@@ -3263,6 +3263,19 @@ void verify_menu_collapse_focus(GLFWwindow* window, const std::vector<unsigned c
     check_no_messages();
 }
 
+void verify_clipped_activity(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto options = check_options(font);
+    options.controls = {{"first", Section::Activity, 0, "A"}, {"second", Section::Activity, 0, "B"},
+        {"third", Section::Activity, 0, "C"}, {"fourth", Section::Activity, 0, "D"}};
+    Workbench workbench(window, std::move(options));
+    workbench.update(Frame{900, 600}, std::vector<ControlState>(4));
+    workbench.place_rail(0, 0, 60);
+    check(workbench.bounds("third").height == 0, "The third activity is not clipped out of the rail");
+    check(!workbench.contains(20, 120), "A clipped activity captured host content");
+    check(workbench.contains(20, 20), "The visible activity lost its hit target");
+    check_no_messages();
+}
+
 void verify_sash_pointer(GLFWwindow* window, const std::vector<unsigned char>& font) {
     Workbench workbench(window, check_options(font));
     workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
@@ -4712,6 +4725,7 @@ int main(int argc, char** argv) {
             verify_header_membership(window.get(), font);
             verify_menu_identity(window.get(), font);
             verify_menu_collapse_focus(window.get(), font);
+            verify_clipped_activity(window.get(), font);
             verify_popup_shadows(window.get(), font);
             verify_lists_and_breadcrumbs(window.get(), font);
             verify_icons(window.get(), font);
