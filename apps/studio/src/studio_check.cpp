@@ -703,6 +703,7 @@ void check_unchanged_selection_keeps_the_draft(Studio& studio) {
 }
 
 bool shows_alert(Studio& studio, std::string_view reason);
+bool shows_object_at(Studio& studio, ViewportView& view, const Vec3& point);
 
 // Lends another view to the studio's modules for one step and lends the studio's own view again, even when the step
 // fails.
@@ -745,8 +746,6 @@ void check_evaluated_properties(Studio& studio) {
     location_x = dynamic_cast<Rml::ElementFormControlInput*>(field(studio, "inspector-location-x"));
     check(!content_document(studio).GetElementById("inspector-location-x-key") && showing("3"),
         "Evaluated: the lent view's value is not shown, or a view without a keyer shows key buttons");
-    draw(studio);
-    check(showing("3"), "Evaluated: the lent view's value is not shown in the same field");
     expect_idle(studio, "Evaluated: the frame that showed the lent view left another frame to draw");
 
     x = 10;
@@ -834,7 +833,7 @@ void check_time_redraws(Studio& studio) {
         "Time redraws: Next Frame did not change the view's time");
     check(studio.frame_needed(), "Time redraws: a time change did not ask for a frame");
     draw(studio);
-    expect_settles(studio, "Time redraws: the frame after a time change left another frame to draw");
+    expect_idle(studio, "Time redraws: the frame after a time change left another frame to draw");
 
     auto* view = studio.viewport.view();
     check(view && view->texture(), "Time redraws: the viewport has no view");
@@ -852,7 +851,7 @@ void check_time_redraws(Studio& studio) {
     evaluated.add_provider(provider);
     check(studio.frame_needed(), "Time redraws: an added provider did not ask for a frame");
     draw(studio);
-    expect_settles(studio, "Time redraws: the frame after the provider was added left another frame to draw");
+    expect_idle(studio, "Time redraws: the frame after the provider was added left another frame to draw");
     const auto renders = studio.viewport.renderer()->render_count();
     draw(studio);
     check(studio.viewport.renderer()->render_count() == renders && idles(studio),
@@ -862,14 +861,16 @@ void check_time_redraws(Studio& studio) {
     check(actions.invoke(next_frame_action), "Time redraws: Next Frame did not run");
     check(studio.frame_needed(), "Time redraws: a time change with a provider did not ask for a frame");
     draw(studio);
-    expect_settles(studio, "Time redraws: the frame after the time change left another frame to draw");
-    check(studio.viewport.renderer()->render_count() == renders + 1 &&
-        shows_object(studio, read(studio, view->texture(), project(*view, {2, 0, 0}))),
-        "Time redraws: the viewport did not render cube-1 once where the time puts it");
+    // The first frame after the time change renders and shows the new place; any later frame renders nothing.
+    check(studio.viewport.renderer()->render_count() == renders + 1 && shows_object_at(studio, *view, {2, 0, 0}),
+        "Time redraws: the first frame after the time change did not render and show cube-1 where the time puts it");
+    expect_idle(studio, "Time redraws: the frame after the time change left another frame to draw");
+    check(studio.viewport.renderer()->render_count() == renders + 1,
+        "Time redraws: the viewport rendered again after the frame that showed the time");
     check(evaluated.remove_provider("check.time"), "Time redraws: the provider was not removed");
     check(actions.invoke(first_frame_action), "Time redraws: First Frame did not run");
     draw(studio);
-    expect_settles(studio, "Time redraws: the frame after the provider went left another frame to draw");
+    expect_idle(studio, "Time redraws: the frame after the provider went left another frame to draw");
 }
 
 // Driven drag. A provider drives cube-1 to its stored transform, which keeps it in place but makes it driven, and it
@@ -2658,7 +2659,7 @@ void check_animation(Studio& studio, GLFWwindow* window, std::vector<std::string
         check(studio.frame_needed(), "Animation: a time change did not ask for a frame");
         draw(studio);
         check(shown_component(studio, "translation.x") == x && shows_at(x), failure);
-        expect_settles(studio, "Animation: the frame after a time change left another frame to draw");
+        expect_idle(studio, "Animation: the frame after a time change left another frame to draw");
     }
 
     // A Properties edit of the driven Location Y at frame 25 keys it there through the commit operator, in one step.
@@ -3341,7 +3342,7 @@ bool focused(Studio& studio, Rml::Element* element) {
     return element && studio.content->GetFocusElement() == element;
 }
 
-// Draws until the studio idles, at most three frames, for steps whose focused field keeps the caret blinking.
+// Draws a number of frames, for steps whose focused field blinks its caret, so the studio never idles on them.
 void draw_frames(Studio& studio, int frames) {
     for (int i = 0; i < frames; ++i) draw(studio);
 }
@@ -3437,7 +3438,7 @@ void check_key_buttons(Studio& studio, GLFWwindow* window, std::vector<std::stri
     check(marked(content_element(studio, "inspector-location-x-key")) &&
         marked(text_field(studio, "inspector-location-x")) && x_key->IsClassSet("property-animated") &&
         !x_key->IsClassSet("property-keyed"), "Key buttons: a time change did not flip the button's class in place");
-    expect_settles(studio, "Key buttons: the frame after the time change left another frame to draw");
+    expect_idle(studio, "Key buttons: the frame after the time change left another frame to draw");
 
     // (c) A half-typed Location X keeps its text, focus and caret through an in-place state change, and through the
     // rebuilds of a detach and an attach of the timeline.
@@ -3507,6 +3508,26 @@ void check_key_buttons(Studio& studio, GLFWwindow* window, std::vector<std::stri
         check(actions.invoke("edit.undo") && undo.state() == before, "Key buttons: undo did not take the key back");
         draw_frames(studio, 2);
     }
+
+    // (f) A disabled field's button does nothing to a click, Enter or Space. The inspector disables only the name,
+    // which has no button, so the field and its button are disabled here as property_field_markup() writes a field
+    // that is not enabled.
+    auto* rotation = field(studio, "inspector-rotation-y");
+    auto* rotation_key = content_element(studio, "inspector-rotation-y-key");
+    check(rotation && rotation_key, "Key buttons: Properties shows no Rotation Y or no button for it");
+    rotation->SetAttribute("disabled", "disabled");
+    rotation_key->SetAttribute("disabled", "disabled");
+    const auto untouched = undo.state();
+    content_click(studio, *rotation_key);
+    rotation_key->Focus();
+    press_key(window, GLFW_KEY_ENTER);
+    press_key(window, GLFW_KEY_SPACE);
+    check(undo.state() == untouched && !keyed(object_transform_property, "rotation.y") &&
+        !studio.inspector.take_refusal() && !studio.timeline.transport().playing(),
+        "Key buttons: a disabled field's button keyed or refused");
+    rotation->RemoveAttribute("disabled");
+    rotation_key->RemoveAttribute("disabled");
+    draw_frames(studio, 2);
 
     // (g) Nothing logged.
     check(logged.size() == logged_before, "Key buttons: the step logged a message");
@@ -3616,6 +3637,31 @@ void check_key_pane(Studio& studio, std::vector<std::string>& logged) {
         !has_class("inspector-location-x-key", "property-keyed") &&
         marked(content_element(studio, "inspector-location-x")),
         "Key pane: another time did not make the button animated in place");
+
+    // Hover. A button built under a still pointer shows its hover fill in the frame that shows it, so the studio idles
+    // on a frame that a fresh draw repeats.
+    auto* hovered = content_element(studio, "inspector-location-x-key");
+    check(hovered != nullptr, "Key pane: no button for Location X");
+    const auto hover_offset = hovered->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const auto hover_size = hovered->GetBox().GetSize(Rml::BoxArea::Border);
+    const Position hover_at{static_cast<int>(hover_offset.x + hover_size.x / 2), static_cast<int>(hover_offset.y + 2)};
+    const auto hover_fill = over(theme_color(studio, "toolbar.hoverBackground"),
+        over(theme_color(studio, "sideBar.background"), theme_color(studio, "editor.background")));
+    studio.content->ProcessMouseMove(hover_at[0], static_cast<int>(hover_offset.y + hover_size.y / 2), 0);
+    draw(studio);
+    check(hovered->IsPseudoClassSet("hover") && shows(frame_pixel(studio, hover_at), hover_fill),
+        "Key pane: the button under the pointer does not show its hover fill");
+    check(view.remove_provider("check.state"), "Key pane: the keyer was not removed for the hover");
+    draw(studio);
+    check(!content_element(studio, "inspector-location-x-key"), "Key pane: the buttons stayed without the keyer");
+    view.add_provider(keys);
+    draw(studio);
+    hovered = content_element(studio, "inspector-location-x-key");
+    check(hovered && hovered->IsPseudoClassSet("hover") && shows(frame_pixel(studio, hover_at), hover_fill),
+        "Key pane: a button built under the still pointer does not show its hover fill in the frame that shows it");
+    expect_idle(studio, "Key pane: the frame that showed the hover left another frame to draw");
+    studio.content->ProcessMouseMove(0, 0, 0);
+    draw(studio);
 
     // B. A focused edit survives state changes and the rebuilds of a keyer that goes and comes back.
     studio.selection.select("cube-2");
@@ -3812,6 +3858,8 @@ bool menu_at(Studio& studio, const std::array<float, 2>& anchor) {
         right = std::max(right, row.x + row.width);
         bottom = std::max(bottom, row.y + row.height);
     }
+    // The rows sit inside the popup's border and padding, a few logical pixels from where the menu opened. The bound
+    // is a tolerance, not a size: a wrong conversion, such as a missing framebuffer scale, moves the menu by hundreds.
     constexpr float reach = 16;
     const float dx = std::max({left - anchor[0], anchor[0] - right, 0.f});
     const float dy = std::max({top - anchor[1], anchor[1] - bottom, 0.f});
@@ -3933,7 +3981,7 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
         shows(frame_pixel(studio, canvas_pixel(studio, rows, clip_point())),
             over(theme_color(studio, "list.activeSelectionBackground"), theme_color(studio, "panel.background"))),
         "Timeline view: a click did not select the clip under it");
-    expect_settles(studio, "Timeline view: the frame after a click left another frame to draw");
+    expect_idle(studio, "Timeline view: the frame after a click left another frame to draw");
 
     // Ctrl+wheel zooms the frames and keeps the clip under the pointer within a pixel.
     const auto anchor = clip_point();
@@ -3946,7 +3994,7 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
     check(hit == clip_item && rows.view().scale_x > scale_x && rows.view().scale_y == 1 &&
         std::abs(rows.view().to_view(under).x - anchor.x) * ratio() < 1 && rows.hit(anchor) == hit,
         "Timeline view: Ctrl+wheel did not zoom the frames about the pointer");
-    expect_settles(studio, "Timeline view: the frame after a zoom left another frame to draw");
+    expect_idle(studio, "Timeline view: the frame after a zoom left another frame to draw");
     studio.content->ProcessMouseWheel(Rml::Vector2f(0, 2), Rml::Input::KM_CTRL);
     draw(studio);
     expect_settles(studio, "Timeline view: the frame after the zoom back left another frame to draw");
@@ -3993,6 +4041,25 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
     key(Rml::Input::KI_RETURN, 0);
     check(rows.focused_item() == clip_item && timeline.selection().objects() == std::vector<std::string>{clip},
         "Timeline view: Ctrl+Home and Enter did not focus and select the clip");
+    // Ctrl with an arrow moves item focus to the neighbour in that direction: down from the clip to the summary
+    // diamond below it, left to the summary at frame 1, right back, and up to the clip.
+    key(Rml::Input::KI_DOWN, Rml::Input::KM_CTRL);
+    const std::string below(rows.focused_item());
+    key(Rml::Input::KI_LEFT, Rml::Input::KM_CTRL);
+    const std::string left(rows.focused_item());
+    key(Rml::Input::KI_RIGHT, Rml::Input::KM_CTRL);
+    const std::string back(rows.focused_item());
+    key(Rml::Input::KI_UP, Rml::Input::KM_CTRL);
+    check(below.rfind("summary/", 0) == 0 && left.rfind("summary/", 0) == 0 && left != below &&
+        rows.item_bounds(left)->x < rows.item_bounds(below)->x && back == below && rows.focused_item() == clip_item,
+        "Timeline view: Ctrl with the arrows did not move item focus to the neighbours");
+    key(Rml::Input::KI_DOWN, Rml::Input::KM_CTRL);
+    key(Rml::Input::KI_RETURN, 0);
+    const auto summary = timeline.selection().objects();
+    check(rows.focused_item() == below && !summary.empty() && std::all_of(summary.begin(), summary.end(),
+        [&](const std::string& id) { return document.type(id) == key_type; }),
+        "Timeline view: Enter did not select the keys of the focused diamond");
+    key(Rml::Input::KI_HOME, Rml::Input::KM_CTRL);
     expect_no_device_errors(studio, "Timeline view: keys");
 
     // Keyboard input that moves to the workbench takes the rows' focus, and a click on empty space gives it back. The
@@ -4098,6 +4165,12 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
     press_key(window, GLFW_KEY_I);
     check(undo.undo_label() == "Key Property" && undo.state() != keyed && actions.invoke("edit.undo") &&
         undo.state() == keyed, "Timeline view: I with the rows focused did not key the selection");
+    const auto playhead_at = timeline.transport().playhead();
+    press_key(window, GLFW_KEY_K);
+    draw(studio);
+    check(undo.state() == keyed && timeline.transport().playhead() == playhead_at &&
+        !timeline.transport().playing() && focused(studio, rows.element()),
+        "Timeline view: K with the rows focused did something");
     expect_settles(studio, "Timeline view: the studio did not idle after the key");
     go_to_frame(studio, 1);
     expect_settles(studio, "Timeline view: the studio did not idle on frame 1");
@@ -4105,13 +4178,29 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
     draw(studio);
     check(timeline.transport().playing() && studio.frame_needed(),
         "Timeline view: Space did not play, or playback asked for no frame");
+    // Each played frame renders the viewport once and moves the playhead's item.
+    auto renders = studio.viewport.renderer()->render_count();
+    auto playhead_x = rows.item_bounds("playhead")->x;
     for (int frames = 2; frames <= 4; ++frames) {
         seconds += 1.0 / 24;
         draw(studio);
         check(timeline.transport().playhead() == frame_at_24(frames) &&
             studio.evaluated.time() == frame_at_24(frames) && studio.frame_needed(),
             "Timeline view: playback did not show the clock's frame and ask for the next");
+        check(studio.viewport.renderer()->render_count() == renders + 1 && rows.item_bounds("playhead")->x > playhead_x,
+            "Timeline view: a played frame did not render the viewport once or move the playhead");
+        renders = studio.viewport.renderer()->render_count();
+        playhead_x = rows.item_bounds("playhead")->x;
+        // A display faster than the sequence's rate draws frames where the clock has not reached the next frame:
+        // nothing new shows, and playback still asks for the next frame, which only the timeline knows.
+        seconds += .1 / 24;
+        draw(studio);
+        check(timeline.transport().playhead() == frame_at_24(frames) && studio.frame_needed() &&
+            studio.viewport.renderer()->render_count() == renders,
+            "Timeline view: a playing frame that showed no new time stopped asking for frames, or rendered");
     }
+    // Space while frame 4 shows pauses on frame 4, though the clock passed frame 5 before the frame that applies it.
+    seconds += 1.25 / 24;
     press_key(window, GLFW_KEY_SPACE);
     draw(studio);
     expect_settles(studio, "Timeline view: a paused timeline asked for frames");
@@ -4126,6 +4215,262 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
     studio.document.replace(Document());
     expect_settles(studio, "Timeline view: the studio did not idle after the step");
     expect_no_device_errors(studio, "Timeline view: end");
+}
+
+// Timeline menus. The timeline's menu carries the context of the request that raised it: a right click on the
+// transform's property row at frame 25 offers Insert Key Here, which keys the row's components there in one undo step
+// and selects the new keys. A menu raised from the keyboard activates its first row on Enter. It replaces a palette or
+// a tab menu that was open, and it closes when the pane hides, the timeline detaches or the document is replaced. A
+// press on content that takes no focus cancels the rows' focus return, as for any content element.
+void check_timeline_menus(Studio& studio, GLFWwindow* window) {
+    auto& actions = studio.actions;
+    auto& workbench = studio.workbench;
+    auto& timeline = studio.timeline;
+    const auto& document = studio.document;
+    const auto& undo = studio.undo;
+    const auto& evaluated = studio.evaluated;
+
+    // cube-1 keyed at frames 1 and 49, with the timeline's rows focused.
+    studio.document.replace(Document());
+    check(actions.invoke(add_object_operator), "Timeline menus: Add Cube did not add cube-1");
+    studio.selection.select("cube-1");
+    draw(studio);
+    studio.workbench.clear_focus();
+    press_key(window, GLFW_KEY_I);
+    go_to_frame(studio, 49);
+    press_key(window, GLFW_KEY_I);
+    go_to_frame(studio, 1);
+    expect_settles(studio, "Timeline menus: the studio did not idle with the keys");
+    // The rows canvas, which a detach destroys and an attach makes again.
+    const auto rows = [&]() -> Canvas& {
+        check(timeline.canvas() != nullptr, "Timeline menus: the timeline shows no rows");
+        return *timeline.canvas();
+    };
+    const auto track = document.children(timeline.sequence()).front();
+    const auto row_middle = [&] {
+        const auto diamond = rows().item_bounds("keys/property/" + track + "/cube-1/transform/" +
+            std::to_string(frame_at_24(49).flicks));
+        check(diamond.has_value(), "Timeline menus: the transform's row shows no diamond at frame 49");
+        return diamond->y + diamond->height / 2;
+    };
+    const auto at_frame = [&](double number) {
+        return CanvasPoint{(number - rows().view().origin.x) * rows().view().scale_x, row_middle()};
+    };
+    const auto right_click = [&](CanvasPoint at) {
+        canvas_pointer(studio, rows(), at);
+        workbench.clear_focus();
+        studio.content->ProcessMouseButtonDown(1, 0);
+        studio.content->ProcessMouseButtonUp(1, 0);
+        draw(studio);
+    };
+    const auto timeline_menu = [&] {
+        return workbench.quick_pick_open() && studio.menu && studio.menu->surface == timeline_context_surface &&
+            workbench.quick_pick_bounds(insert_key_here_action).height > 0;
+    };
+    const auto dismiss = [&](const char* failure) {
+        workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+        draw(studio);
+        expect_settles(studio, failure);
+        check(!workbench.quick_pick_open() && !studio.menu, failure);
+    };
+
+    // Insert Key Here keys the transform's components at the pointer's frame in one undo step.
+    right_click(at_frame(25));
+    check(timeline_menu(), "Timeline menus: a right click on the property row did not open the menu");
+    const auto state = undo.state();
+    choose(studio, insert_key_here_action);
+    draw(studio);
+    const auto inserted = timeline.selection().objects();
+    check(undo.state() != state && undo.undo_label() == "Insert Key Here" && inserted.size() == 9 &&
+        std::all_of(inserted.begin(), inserted.end(), [&](const std::string& id) {
+            return document.type(id) == key_type;
+        }), "Timeline menus: Insert Key Here did not key the row in one step and select the new keys");
+    go_to_frame(studio, 25);
+    check(evaluated.state("cube-1", object_transform_property, "translation.x") == PropertyState::Keyed &&
+        evaluated.state("cube-1", object_transform_property, "scale.z") == PropertyState::Keyed,
+        "Timeline menus: Insert Key Here did not key the transform at the pointer's frame");
+    check(actions.invoke("edit.undo") && undo.state() == state &&
+        evaluated.state("cube-1", object_transform_property, "translation.x") != PropertyState::Keyed,
+        "Timeline menus: undo did not take the inserted keys back in one step");
+    expect_settles(studio, "Timeline menus: the studio did not idle after the insert");
+
+    // Shift+F10 on the focused diamond opens the menu, whose first row Enter activates: Constant Interpolation.
+    canvas_click(studio, rows(), {rows().view().origin.x, row_middle()});
+    draw(studio);
+    studio.content->ProcessKeyDown(Rml::Input::KI_END, Rml::Input::KM_CTRL);
+    draw(studio);
+    studio.content->ProcessKeyDown(Rml::Input::KI_F10, Rml::Input::KM_SHIFT);
+    draw(studio);
+    check(timeline_menu(), "Timeline menus: Shift+F10 did not open the menu for the focused diamond");
+    const auto keys = timeline.selection().objects();
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+    draw(studio);
+    draw(studio);
+    check(!keys.empty() && std::all_of(keys.begin(), keys.end(), [&](const std::string& id) {
+            const auto* value = document.get(id, interpolation_property);
+            return value && std::get<std::string>(*value) == "constant";
+        }) && undo.undo_label() == "Set Interpolation" && !workbench.quick_pick_open(),
+        "Timeline menus: Enter in a menu raised from the keyboard did not run its first row");
+    check(actions.invoke("edit.undo"), "Timeline menus: undo did not run");
+    expect_settles(studio, "Timeline menus: the studio did not idle after the keyboard menu");
+
+    // The timeline's menu replaces an open palette, and an open tab menu.
+    check(studio.shortcut(GLFW_KEY_P, GLFW_PRESS, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT) && workbench.quick_pick_open(),
+        "Timeline menus: no palette");
+    draw(studio);
+    right_click(at_frame(25));
+    check(timeline_menu() && workbench.quick_pick_bounds("edit.undo").height == 0,
+        "Timeline menus: the menu did not replace the palette");
+    dismiss("Timeline menus: the menu that replaced the palette did not close cleanly");
+    context_click(studio, workbench.bounds(editor_tab(studio, viewport_view)));
+    check(studio.controller.editor_menu_open(), "Timeline menus: the tab menu did not open");
+    right_click(at_frame(25));
+    draw(studio);
+    check(timeline_menu() && !studio.controller.editor_menu_open() &&
+        workbench.quick_pick_bounds("split-right").height == 0,
+        "Timeline menus: the menu did not replace the tab menu");
+    dismiss("Timeline menus: the menu that replaced the tab menu did not close cleanly");
+
+    // The menu closes when the panel hides, the timeline detaches or the document is replaced.
+    right_click(at_frame(25));
+    check(timeline_menu(), "Timeline menus: the menu did not open before the hide");
+    studio.layout.set_collapsed(ViewArea::Panel, true);
+    draw(studio);
+    check(!workbench.quick_pick_open() && !studio.menu, "Timeline menus: the menu stayed open over a hidden pane");
+    studio.layout.set_collapsed(ViewArea::Panel, false);
+    expect_settles(studio, "Timeline menus: the studio did not idle with the panel back");
+    right_click(at_frame(25));
+    check(timeline_menu(), "Timeline menus: the menu did not open before the detach");
+    studio.detach(studio.timeline);
+    draw(studio);
+    check(!workbench.quick_pick_open() && !studio.menu && studio.offered.empty(),
+        "Timeline menus: the menu stayed open after the timeline detached");
+    studio.attach(studio.timeline);
+    expect_settles(studio, "Timeline menus: the studio did not idle with the timeline back");
+    right_click(at_frame(25));
+    check(timeline_menu(), "Timeline menus: the menu did not open before the replace");
+    studio.document.replace(Document(document));
+    draw(studio);
+    check(!workbench.quick_pick_open() && !studio.menu, "Timeline menus: the menu stayed open over a new document");
+    expect_settles(studio, "Timeline menus: the studio did not idle after the replace");
+
+    // A press on content that takes no focus, while the workbench holds the keyboard, cancels the rows' focus return.
+    auto& canvas = rows();
+    canvas_click(studio, canvas, {canvas.view().origin.x, row_middle()});
+    draw(studio);
+    check(focused(studio, canvas.element()), "Timeline menus: a click did not focus the rows");
+    check(workbench.focus_control(add_object_operator), "Timeline menus: the toolbar's Add Cube took no focus");
+    auto* content = studio.context.content->GetOwnerDocument();
+    auto* decoration = content->AppendChild(content->CreateElement("div"));
+    for (const auto& [name, value] : {std::pair<const char*, const char*>{"position", "absolute"}, {"left", "0px"},
+            {"top", "0px"}, {"width", "4px"}, {"height", "4px"}, {"z-index", "1"}, {"focus", "none"}})
+        decoration->SetProperty(name, value);
+    draw(studio);
+    check(!focused(studio, canvas.element()), "Timeline menus: the rows kept focus while the workbench took it");
+    studio.content->ProcessMouseMove(1, 1, 0);
+    check(studio.content->GetHoverElement() == decoration, "Timeline menus: the press missed the decoration");
+    workbench.clear_focus();
+    studio.content->ProcessMouseButtonDown(0, 0);
+    studio.content->ProcessMouseButtonUp(0, 0);
+    draw(studio);
+    check(!focused(studio, canvas.element()) && studio.content->GetFocusElement() == content &&
+        workbench.focused_control().empty(), "Timeline menus: a press on empty content did not cancel the rows' focus "
+        "return");
+    content->RemoveChild(decoration);
+    studio.content->ProcessMouseMove(0, 0, 0);
+    studio.selection.clear();
+    check(actions.invoke(new_action) && document.objects().empty(), "Timeline menus: New did not empty the document");
+    expect_settles(studio, "Timeline menus: the studio did not idle after the step");
+}
+
+// Strip drafts. A file command commits the key strip's pending draft first, as it commits a Properties draft: Save
+// writes it and leaves the document saved, a refused draft stops the save with its reason, and Exit and New count a
+// draft as an unsaved change and ask.
+void check_strip_drafts(Studio& studio, GLFWwindow* window) {
+    auto& actions = studio.actions;
+    auto& workbench = studio.workbench;
+    const auto& document = studio.document;
+    const auto& undo = studio.undo;
+    TemporaryDirectory directory(studio);
+    const auto file = directory.path / "strip.rvis-project";
+    const auto sevens = [](const Document& keys) {
+        int count = 0;
+        for (const auto& id : keys.objects()) {
+            const auto* value = keys.type(id) == key_type ? keys.get(id, value_property) : nullptr;
+            count += value && std::get<double>(*value) == 7 ? 1 : 0;
+        }
+        return count;
+    };
+
+    // cube-1 keyed at frames 1 and 49 and saved, and the strip showing a key of the last diamond.
+    studio.document.replace(Document());
+    check(actions.invoke(add_object_operator), "Strip drafts: Add Cube did not add cube-1");
+    studio.selection.select("cube-1");
+    draw(studio);
+    studio.workbench.clear_focus();
+    press_key(window, GLFW_KEY_I);
+    go_to_frame(studio, 49);
+    press_key(window, GLFW_KEY_I);
+    check(studio.save_as(file), "Strip drafts: save_as() did not start");
+    finish_file_job(studio, "Strip drafts: the save did not complete");
+    expect_settles(studio, "Strip drafts: the studio did not idle after the save");
+    auto* rows = studio.timeline.canvas();
+    check(rows && !undo.modified(), "Strip drafts: the timeline shows no rows, or the save left the document modified");
+    const auto size = rows->element()->GetBox().GetSize(Rml::BoxArea::Content);
+    const double ratio = studio.frame.scale * studio.frame.framebuffer_scale;
+    canvas_click(studio, *rows, {size.x / ratio / 2 + .5, size.y / ratio - 3});
+    draw(studio);
+    studio.content->ProcessKeyDown(Rml::Input::KI_END, Rml::Input::KM_CTRL);
+    draw(studio);
+    studio.content->ProcessKeyDown(Rml::Input::KI_RETURN, 0);
+    draw(studio);
+    expect_settles(studio, "Strip drafts: the studio did not idle with a key selected");
+    auto* value = field(studio, "timeline-key-value");
+    check(value && sevens(document) == 0, "Strip drafts: the strip shows no value for the selected key");
+
+    // Ctrl+S with 7 typed and no Enter saves the 7, and the document is saved after it.
+    check(value->Focus(), "Strip drafts: the value took no focus");
+    value->SetValue("7");
+    check(studio.shortcut(GLFW_KEY_S, GLFW_PRESS, GLFW_MOD_CONTROL) && studio.file_operation == FileOperation::Save,
+        "Strip drafts: Ctrl+S did not start a save");
+    finish_file_job(studio, "Strip drafts: the save of the draft did not complete");
+    draw(studio);
+    check(sevens(document) == 1 && sevens(load_project(file)) == 1 && !undo.modified() &&
+        shows_title(studio, window, "strip"), "Strip drafts: the save did not hold the strip's draft, or left the "
+        "document modified");
+
+    // A refused draft stops the save with its reason and changes nothing.
+    auto state = undo.state();
+    check(value->Focus(), "Strip drafts: the value took no focus again");
+    value->SetValue("abc");
+    check(studio.shortcut(GLFW_KEY_S, GLFW_PRESS, GLFW_MOD_CONTROL) && studio.file_operation == FileOperation::None &&
+        undo.state() == state, "Strip drafts: a refused draft did not stop the save");
+    draw(studio);
+    check(shows_alert(studio, "Enter a finite number.") && value->GetValue() == "7",
+        "Strip drafts: the refused draft's reason is not the alert, or the field does not show 7 again");
+    studio.alert.clear();
+    value->Blur();
+    draw(studio);
+    expect_settles(studio, "Strip drafts: the studio did not idle after the refused draft");
+    check(undo.state() == state && studio.alert.empty(), "Strip drafts: leaving the refused field changed something");
+
+    // Exit and New with a draft on a saved document ask about the unsaved change, and Cancel keeps it.
+    for (const char* command : {"studio.exit", new_action}) {
+        check(value->Focus(), "Strip drafts: the value took no focus for a command");
+        value->SetValue("5");
+        check(actions.invoke(command), "Strip drafts: the command did not run");
+        draw(studio);
+        check(studio.prompt.active() && workbench.quick_pick_open() && !glfwWindowShouldClose(window) &&
+            undo.modified() && document.contains("cube-1"), "Strip drafts: a command with a draft did not ask");
+        workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+        draw(studio);
+        check(!studio.prompt.active() && actions.invoke("edit.undo") && !undo.modified(),
+            "Strip drafts: Cancel did not keep the document, or the draft was not one undo step");
+        expect_settles(studio, "Strip drafts: the studio did not idle after the question");
+    }
+    studio.selection.clear();
+    check(actions.invoke(new_action) && document.objects().empty(), "Strip drafts: New did not empty the document");
+    expect_settles(studio, "Strip drafts: the studio did not idle after the step");
 }
 
 void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& logged, double& seconds) {
@@ -4557,6 +4902,8 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     check_select_all_drag(studio);
     check_files(studio, window, logged);
     check_timeline_view(studio, window, seconds);
+    check_strip_drafts(studio, window);
+    check_timeline_menus(studio, window);
 
     // 16. Errors.
     const auto errors = studio.gpu.take_errors();

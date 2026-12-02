@@ -608,10 +608,15 @@ void replace_document(Studio& studio, Document&& next, const std::filesystem::pa
 }
 
 // Commits the draft of a focused field in the content, such as a Properties field, as leaving the field does, so a
-// save holds what the field shows, and New, Open and Exit count a typed draft as an unsaved change. Returns false, with
-// the reason shown as the alert, when the draft was refused. A refusal that was queued before and not shown yet aborts
-// the command too.
+// save holds what the field shows, and New, Open and Exit count a typed draft as an unsaved change. The timeline's key
+// strip commits in its next tick, so its pending draft, focused or queued by a blur, commits through commit_draft()
+// first. Returns false, with the reason shown as the alert, when a draft was refused. A Properties refusal that was
+// queued before and not shown yet aborts the command too.
 bool commit_focused_field(Studio& studio) {
+    if (auto refusal = studio.timeline.commit_draft(); !refusal.empty()) {
+        refuse(studio, std::move(refusal));
+        return false;
+    }
     auto* focused = studio.content ? studio.content->GetFocusElement() : nullptr;
     if (!dynamic_cast<Rml::ElementFormControl*>(focused)) return true;
     focused->Blur();
@@ -797,12 +802,15 @@ TitleBarContent title_bar(std::string_view caption, std::string_view compact_cap
     return title;
 }
 
+void follow_timeline_menu(Studio& studio);
+
 // Places the open Quick Pick: the prompt's question or the Command Palette over the command center, or a menu below
 // its title. A menu groups its actions by placement group, which it draws as separators. The collapsed menu bar's
 // menu lists the menus. The editor tab menu is the controller's to place.
 void place_pick(Studio& studio) {
     auto& workbench = studio.workbench;
     follow_prompt(studio);
+    follow_timeline_menu(studio);
     if (!workbench.quick_pick_open() || studio.controller.editor_menu_open()) return;
     const auto& frame = studio.frame;
     const auto margin = palette_margin * frame.scale;
@@ -919,6 +927,19 @@ void open_timeline_menu(Studio& studio) {
         return;
     }
     studio.menu = MenuBarRequest{{}, request->surface, request->anchor, false};
+    studio.menu_generation = studio.generation;
+}
+
+// The timeline's menu acts on what its request named, so it closes when the pane hides, the timeline detaches or the
+// document is replaced, as the timeline drops a request not yet taken then.
+void follow_timeline_menu(Studio& studio) {
+    if (!studio.menu || studio.menu->surface != timeline_context_surface) return;
+    const auto& attached = studio.attached;
+    const bool attached_now = std::find(attached.begin(), attached.end(), &studio.timeline) != attached.end();
+    if (attached_now && studio.layout.visible(timeline_view) && studio.menu_generation == studio.generation) return;
+    if (studio.workbench.quick_pick_open()) studio.workbench.close_quick_pick();
+    studio.offered.clear();
+    studio.menu.reset();
 }
 
 // RmlUi keeps one focus element per context, so the content keeps its focus while keyboard input goes to the
@@ -1092,6 +1113,11 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         [this](std::string_view id) { return selection.contains(id); }, outliner_view);
     place_pick(*this);
 
+    content->Update();
+    // Update() finds the element under a still pointer with the layout from before it, so content that this frame's
+    // ticks built under the pointer would gain its hover state only in a later update, which no frame asks for, and
+    // the loop would idle on a frame without it. A second update finds the hover with this frame's layout and styles
+    // it in this frame; with nothing new under the pointer it walks clean elements only. It costs nothing when idle.
     content->Update();
     accessibility = {};
     timeline.describe_accessibility(accessibility, frame.framebuffer_scale);

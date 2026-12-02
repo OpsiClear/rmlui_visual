@@ -163,6 +163,8 @@ struct Studio {
     // The request of the menu that the Quick Pick shows, if it shows one: a menu bar menu, or the timeline's menu,
     // whose request names no menu bar menu and whose anchor is where the timeline asked for it.
     std::optional<MenuBarRequest> menu;
+    // The document generation that the timeline's open menu was opened in.
+    std::uint64_t menu_generation = 0;
     // The theme sheet at the head of the content document, which follows the workbench's theme.
     std::string theme_sheet;
     // Built-in labels stay in English.

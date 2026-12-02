@@ -8,8 +8,9 @@ namespace rmlui_visual {
 // paints the panel's colors, and the Properties pane, in a side bar, holds the workbench's property_panel_markup(),
 // whose color swatch and key buttons take their sizes from here. A key button is a row-high square and a Tab stop whose
 // glyph takes the color of its key state; the theme sheet's icon rule draws and centers the glyph, and the library's
-// button.has-icon rule sets its display. The viewport's box selection marquee has the focus border's outline over the
-// translucent selection fill.
+// button.has-icon rule sets its display. A hovered button takes the toolbar's hover fill and, in high contrast, the
+// contrastActiveBorder outline, which has no color outside high contrast. The viewport's box selection marquee has the
+// focus border's outline over the translucent selection fill.
 inline constexpr char studio_stylesheet[] = R"rcss(
 body { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; font-size: var(--font-body);
     color: var(--vscode-foreground); background-color: var(--vscode-editor-background); }
@@ -32,6 +33,8 @@ body { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0
 .property-key { flex: none; box-sizing: border-box; width: var(--size-row); height: var(--size-row);
     border: var(--border-width) transparent; border-radius: var(--radius-s); color: var(--vscode-icon-foreground);
     cursor: pointer; tab-index: auto; }
+.property-key:hover { background-color: var(--vscode-toolbar-hoverBackground);
+    border-color: var(--vscode-contrastActiveBorder); }
 .property-key:focus-visible { border-color: var(--vscode-focusBorder); }
 .property-key.property-animated { color: var(--vscode-charts-green); }
 .property-key.property-keyed { color: var(--vscode-charts-yellow); }
