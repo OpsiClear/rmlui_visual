@@ -1727,7 +1727,11 @@ the contract:
   is refused with "The field does not exist." when there is none. It shows the
   primary's values, relative to its parent. A value that differs
   across the selected objects shows an empty field with the placeholder "Mixed",
-  where colors compare as their `#RRGGBBAA` text. With several objects selected,
+  where colors compare as their `#RRGGBBAA` text. Building the form, which
+  Properties does after every time change during playback, is linear in the
+  selection: it reads each selected object's transform and color once, and
+  stops comparing a component or the color at its first difference. With
+  several objects selected,
   the name is disabled with the placeholder "Multiple objects". A commit sets
   the field, or the vector component, on every selected object that still
   exists, keeps each object's other components, and makes one undo step. An

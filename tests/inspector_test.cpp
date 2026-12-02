@@ -965,6 +965,42 @@ void fields_cost_what_the_selection_holds() {
     check(constant, "a refresh grows with the document");
 }
 
+// Properties refreshes after every time change while the time plays, so with many objects selected a refresh reads
+// each of them: 1,000 against 8,000 selected cubes, linear against quadratic. The colors differ only in the last
+// object, so every color is compared.
+void a_refresh_is_linear_in_the_selection() {
+    struct Setup {
+        ObjectTypes types;
+        Fixture f{&types};
+        std::int64_t time = 0;
+        explicit Setup(int n) {
+            Change change;
+            std::vector<std::string> ids;
+            for (int i = 1; i <= n; ++i) {
+                ids.push_back("cube-" + std::to_string(i));
+                change.create(ids.back(), "cube", {{object_transform_property, Transform()},
+                    {object_color_property, i == n ? DocumentColor{1, 0, 0, 1} : default_object_color}});
+            }
+            f.document.apply(change);
+            f.selection.replace(ids, ids.front());
+        }
+        Seconds run(int refreshes) {
+            const auto start = std::chrono::steady_clock::now();
+            for (int i = 0; i < refreshes; ++i) {
+                f.view.set_time(Time{++time});
+                const auto fields = property_fields(f.view, f.selection, nullptr, &types);
+                check(fields.size() == 5 && fields[1].components[0].draft == "0" && fields[4].draft.empty(),
+                    "the form did not show the shared location and the mixed color");
+            }
+            return Seconds(std::chrono::steady_clock::now() - start);
+        }
+    };
+    constexpr int n = 1000, refreshes = 40;
+    Setup small(n), large(8 * n);
+    check(linear_cost([&] { return small.run(refreshes); }, [&] { return large.run(refreshes); }),
+        "a refresh grows faster than the selection");
+}
+
 using Objects = std::vector<std::string>;
 
 CollectionInteraction row_click(std::string row, bool ctrl = false, bool shift = false) {
@@ -1374,6 +1410,7 @@ int main() {
         {"a_driven_commit_runs_the_drivers_commit_operator", a_driven_commit_runs_the_drivers_commit_operator},
         {"a_throwing_commit_operator_changes_nothing", a_throwing_commit_operator_changes_nothing},
         {"fields_cost_what_the_selection_holds", fields_cost_what_the_selection_holds},
+        {"a_refresh_is_linear_in_the_selection", a_refresh_is_linear_in_the_selection},
         {"properties_show_spatial_fields_for_spatial_objects", properties_show_spatial_fields_for_spatial_objects},
         {"driven_routing_covers_the_spatial_objects", driven_routing_covers_the_spatial_objects},
         {"key_buttons_show_and_run_the_keying_operator", key_buttons_show_and_run_the_keying_operator},

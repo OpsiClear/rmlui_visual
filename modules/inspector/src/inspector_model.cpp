@@ -2,8 +2,11 @@
 #include <rmlui_visual/scene.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -95,6 +98,18 @@ Transform transform_of(const EvaluatedView& view, std::string_view object) {
 
 DocumentColor color_of(const EvaluatedView& view, std::string_view object) {
     return shown_value(view, object, object_color_property, default_object_color);
+}
+
+// A color as the four bytes format_color() shows, rounded and clamped the same way, so two colors compare as their
+// text does without building it.
+std::uint32_t color_bytes(const DocumentColor& color) {
+    std::uint32_t bytes = 0;
+    for (const double channel : {color.r, color.g, color.b, color.a}) {
+        const std::uint32_t byte = !(channel > 0) ? 0 : channel >= 1 ? 255 :
+            static_cast<std::uint32_t>(std::lround(channel * 255));
+        bytes = bytes << 8 | byte;
+    }
+    return bytes;
 }
 
 const PropertyField* find_field(const std::vector<PropertyField>& fields, std::string_view id) {
@@ -229,14 +244,32 @@ std::vector<PropertyField> property_fields(const EvaluatedView& view, const Sele
     // The transform and color fields cover the spatial objects alone, with the primary's values or else the last one's.
     const auto objects = spatial_only(view.document(), present_objects, types);
     if (objects.empty()) return fields;
-    const auto mixed = text("Mixed");
+    const auto mixed_text = text("Mixed");
     const auto chosen = std::find(objects.begin(), objects.end(), selection.primary());
     const auto& primary = chosen != objects.end() ? *chosen : objects.back();
-    std::vector<Transform> transforms;
-    for (const auto& object : objects) transforms.push_back(transform_of(view, object));
     const auto shown = transform_of(view, primary);
+    // One pass over the objects finds the components that differ from the primary's, and stops once all of them do.
+    // The view's values stay put while it is read, so they are compared where they are.
+    constexpr std::size_t group_count = sizeof(groups) / sizeof(groups[0]);
+    std::array<bool, group_count * 3> mixed{};
+    std::size_t shared = mixed.size();
+    const Transform identity;
+    for (const auto& object : objects) {
+        const auto* value = view.get(object, object_transform_property);
+        const auto* stored = value ? std::get_if<Transform>(value) : nullptr;
+        const auto& transform = stored ? *stored : identity;
+        for (std::size_t g = 0; g < group_count; ++g)
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                auto& differs = mixed[g * 3 + axis];
+                if (differs || component(transform, groups[g], axis) == component(shown, groups[g], axis)) continue;
+                differs = true;
+                --shared;
+            }
+        if (shared == 0) break;
+    }
     const bool keyed = view.keying() != nullptr;
-    for (const auto& group : groups) {
+    for (std::size_t g = 0; g < group_count; ++g) {
+        const auto& group = groups[g];
         PropertyField field;
         field.id = group.id;
         field.label = text(group.label);
@@ -246,11 +279,8 @@ std::vector<PropertyField> property_fields(const EvaluatedView& view, const Sele
             PropertyComponent part;
             part.suffix = std::string(1, axes[axis]);
             part.label = std::string(1, static_cast<char>(axes[axis] - 'a' + 'A'));
-            const auto value = component(shown, group, axis);
-            const bool shared = std::all_of(transforms.begin(), transforms.end(),
-                [&](const Transform& transform) { return component(transform, group, axis) == value; });
-            if (shared) part.draft = format_number(value);
-            else part.placeholder = mixed;
+            if (!mixed[g * 3 + axis]) part.draft = format_number(component(shown, group, axis));
+            else part.placeholder = mixed_text;
             part.key = key_state(view, keyed, primary, object_transform_property, component_address(group, axis));
             field.components.push_back(std::move(part));
         }
@@ -261,12 +291,17 @@ std::vector<PropertyField> property_fields(const EvaluatedView& view, const Sele
     color.id = color_control;
     color.label = text("Color");
     color.kind = PropertyKind::Color;
-    // Colors compare as the text the field shows, so stored values that read the same are not Mixed.
-    const auto value = format_color(color_of(view, primary));
-    const bool shared = std::all_of(objects.begin(), objects.end(),
-        [&](const std::string& object) { return format_color(color_of(view, object)) == value; });
-    if (shared) color.draft = value;
-    else color.placeholder = mixed;
+    // Colors compare as the text the field shows, so stored values that read the same are not Mixed, and the first
+    // that differs ends the comparison.
+    const auto value = color_of(view, primary);
+    const auto bytes = color_bytes(value);
+    const bool shared_color = std::all_of(objects.begin(), objects.end(), [&](const std::string& object) {
+        const auto* shown_color = view.get(object, object_color_property);
+        const auto* stored = shown_color ? std::get_if<DocumentColor>(shown_color) : nullptr;
+        return color_bytes(stored ? *stored : default_object_color) == bytes;
+    });
+    if (shared_color) color.draft = format_color(value);
+    else color.placeholder = mixed_text;
     color.key = key_state(view, keyed, primary, object_color_property, {});
     fields.push_back(std::move(color));
     return fields;

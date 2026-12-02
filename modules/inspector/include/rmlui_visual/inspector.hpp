@@ -32,7 +32,8 @@ CollectionSnapshot outliner_snapshot(const Document& document);
 // The form for the selection: name, location, rotation and scale as Vector fields with X, Y and Z, then color, with
 // the values that the view shows at its time. Empty for an empty selection. A value that differs across the objects
 // shows an empty draft with the placeholder "Mixed", where colors compare as their #RRGGBBAA text. Several objects
-// disable the name, with the placeholder "Multiple objects".
+// disable the name, with the placeholder "Multiple objects". Costs the selection: each selected object's transform and
+// color are read once, and a component or the color stops being compared at its first difference.
 // The form covers the selected objects that the document holds, so a stale selection shows the remaining ones, and
 // it shows the primary's values (local to its parent), or the last remaining object's when the primary is gone.
 // An object without a transform shows the identity, and one without a color default_object_color. The labels and
