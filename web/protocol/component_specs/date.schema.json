@@ -1,0 +1,44 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://viser.studio/schemas/date",
+  "title": "DateSpec",
+  "description": "Date picker component specification",
+  "allOf": [
+    { "$ref": "_base.schema.json" }
+  ],
+  "properties": {
+    "type": { "const": "GuiDateMessage" },
+    "label": {
+      "type": "string",
+      "description": "Date picker label"
+    },
+    "value": {
+      "type": ["string", "null"],
+      "description": "Selected date in ISO format (YYYY-MM-DD)"
+    },
+    "min_date": {
+      "type": ["string", "null"],
+      "description": "Minimum selectable date",
+      "default": null
+    },
+    "max_date": {
+      "type": ["string", "null"],
+      "description": "Maximum selectable date",
+      "default": null
+    },
+    "clearable": {
+      "type": "boolean",
+      "description": "Whether date can be cleared",
+      "default": true
+    },
+    "placeholder": {
+      "type": ["string", "null"],
+      "description": "Placeholder text",
+      "default": null
+    },
+    "hint": {
+      "$ref": "_base.schema.json#/definitions/hint"
+    }
+  },
+  "required": ["id", "label", "value"]
+}

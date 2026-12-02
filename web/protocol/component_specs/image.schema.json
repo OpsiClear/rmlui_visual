@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://viser.studio/schemas/image",
+  "title": "ImageSpec",
+  "description": "Image display component specification",
+  "allOf": [
+    { "$ref": "_base.schema.json" }
+  ],
+  "properties": {
+    "type": { "const": "GuiImageMessage" },
+    "media_type": {
+      "type": "string",
+      "description": "MIME type of the image",
+      "enum": ["image/jpeg", "image/png", "image/gif", "image/webp"]
+    },
+    "data": {
+      "type": "string",
+      "description": "Base64 encoded image data (binary in actual transmission)"
+    },
+    "render_width": {
+      "type": "string",
+      "description": "CSS width for rendering",
+      "default": "auto"
+    },
+    "render_height": {
+      "type": "string",
+      "description": "CSS height for rendering",
+      "default": "auto"
+    }
+  },
+  "required": ["id", "media_type", "data"]
+}

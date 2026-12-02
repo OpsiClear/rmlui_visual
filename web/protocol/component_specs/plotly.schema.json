@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://viser.studio/schemas/plotly",
+  "title": "PlotlySpec",
+  "description": "Plotly chart component specification",
+  "allOf": [
+    { "$ref": "_base.schema.json" }
+  ],
+  "properties": {
+    "type": { "const": "GuiPlotlyMessage" },
+    "plotly_json_str": {
+      "type": "string",
+      "description": "JSON string of Plotly figure specification"
+    }
+  },
+  "required": ["id", "plotly_json_str"]
+}

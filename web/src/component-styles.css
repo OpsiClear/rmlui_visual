@@ -1,0 +1,1293 @@
+/**
+ * Component Styles
+ * Base styles and overrides for Kobalte UI components and VS Code-style elements.
+ * VS Code theme colors are applied via ThemeProvider at runtime.
+ */
+
+/* ================================================
+   GLOBAL RESET
+   ================================================ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+input,
+textarea,
+select {
+  box-sizing: border-box;
+}
+
+button {
+  box-sizing: border-box;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* ================================================
+   VS CODE ACTIVITY BAR STYLES
+   ================================================ */
+
+/* Activity bar container - the entire left bar */
+.activity-bar-container {
+  width: var(--viser-component-activityBar-width);
+  min-width: var(--viser-component-activityBar-width);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 4px;
+  background-color: var(--vscode-activityBar-background);
+  color: var(--vscode-activityBar-foreground);
+  border-right: 1px solid var(--vscode-activityBar-border);
+  box-sizing: border-box;
+}
+
+/* Reset padding inside activity bar container from GuiContainer */
+.activity-bar-container > div {
+  padding-top: 0 !important;
+}
+
+/* Activity bar item wrapper - contains indicator + button */
+.activity-bar-item-wrapper {
+  position: relative;
+  width: var(--viser-component-activityBar-itemSize);
+  height: var(--viser-component-activityBar-itemSize);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+/* Tooltip trigger wrapper - inherit size from parent */
+.activity-bar-tooltip-trigger {
+  display: contents;
+}
+
+/* Activity bar button - VS Code style (compact) */
+.activity-bar-button {
+  width: calc(var(--viser-component-activityBar-itemSize) - 8px);
+  height: calc(var(--viser-component-activityBar-itemSize) - 8px);
+  background-color: transparent;
+  border: none;
+  outline: none;
+  padding: 0;
+  margin: 0;
+  border-radius: var(--viser-radius-sm);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, color 0.15s ease;
+  /* Prevent hover background from bleeding outside button bounds */
+  overflow: hidden;
+}
+
+.activity-bar-button:hover:not(:disabled) {
+  background-color: var(--vscode-activityBar-hoverBackground);
+}
+
+.activity-bar-button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.activity-bar-button:disabled {
+  opacity: var(--viser-opacity-disabled, 0.5);
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* Activity bar icon - sizing and colors */
+.activity-bar-button .activity-bar-icon {
+  width: var(--viser-component-activityBar-iconSize);
+  height: var(--viser-component-activityBar-iconSize);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--vscode-activityBar-inactiveForeground);
+  transition: color 0.15s ease;
+}
+
+.activity-bar-button:hover:not(:disabled) .activity-bar-icon {
+  color: var(--vscode-activityBar-hoverForeground);
+}
+
+.activity-bar-button.active .activity-bar-icon {
+  color: var(--vscode-activityBar-foreground);
+}
+
+/* Active state - background highlight instead of vertical bar */
+.activity-bar-button.active {
+  background-color: var(
+    --vscode-activityBar-activeBackground,
+    rgba(255, 255, 255, 0.1)
+  );
+}
+
+/* Hide the indicator bar (no longer used) */
+.activity-bar-indicator {
+  display: none;
+}
+
+/* ================================================
+   KOBALTE SELECT (DROPDOWN) STYLES
+   ================================================ */
+
+.kobalte-select-trigger {
+  border-radius: var(--viser-radius-sm);
+  padding: 0 0.375rem;
+  letter-spacing: -0.3px;
+  min-height: var(--viser-component-input-height);
+  height: var(--viser-component-input-height);
+  width: 100%;
+  border: 1px solid var(--vscode-contrastBorder);
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--viser-typography-fontSize-sm);
+}
+
+.kobalte-select-trigger:hover {
+  border-color: var(--vscode-focusBorder);
+}
+
+.kobalte-select-trigger:focus-visible {
+  outline: none;
+  border-color: var(--vscode-focusBorder);
+  box-shadow: 0 0 0 2px
+    color-mix(in srgb, var(--vscode-focusBorder) 20%, transparent);
+}
+
+.kobalte-select-trigger[data-disabled] {
+  opacity: var(--viser-opacity-disabled, 0.5);
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.kobalte-select-content {
+  background-color: var(--vscode-dropdown-listBackground) !important;
+  color: var(--vscode-dropdown-foreground) !important;
+  border: 1px solid var(--vscode-contrastBorder);
+  border-radius: var(--viser-radius-sm);
+  max-height: 400px;
+  overflow: hidden;
+  z-index: var(--viser-zIndex-dropdown, 1000);
+  padding: 0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  min-width: var(--kb-popper-anchor-width);
+  opacity: 1 !important;
+}
+
+.kobalte-select-content ul[role="listbox"],
+ul.viser-dropdown-listbox-reset {
+  margin: 0 !important;
+  padding: 0 !important;
+  padding-inline-start: 0 !important;
+  list-style: none !important;
+  max-height: 350px;
+  overflow-y: auto;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.kobalte-select-content li[role="option"],
+ul.viser-dropdown-listbox-reset > li,
+.viser-select-item {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 2px 6px;
+  margin: 0;
+  min-height: var(--viser-component-input-height);
+  cursor: pointer;
+  border-radius: var(--viser-radius-xs);
+  font-size: var(--viser-typography-fontSize-sm);
+  background: transparent;
+  color: var(--vscode-dropdown-foreground);
+  transition: background-color 0.1s ease;
+  box-sizing: border-box;
+}
+
+.viser-select-item:hover,
+.viser-select-item[data-highlighted],
+.kobalte-select-content li[role="option"]:hover,
+.kobalte-select-content li[role="option"][data-highlighted] {
+  background-color: var(--vscode-list-hoverBackground) !important;
+}
+
+.viser-select-item[data-selected],
+.kobalte-select-content li[role="option"][data-selected] {
+  background-color: var(--vscode-list-activeSelectionBackground) !important;
+  color: var(--vscode-list-activeSelectionForeground) !important;
+}
+
+.viser-select-item-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  margin: 0;
+}
+
+.viser-select-item-indicator {
+  display: none;
+  align-items: center;
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--vscode-button-background);
+}
+
+.viser-select-item[data-selected] .viser-select-item-indicator,
+.kobalte-select-content
+  li[role="option"][data-selected]
+  .viser-select-item-indicator {
+  display: flex;
+}
+
+/* ================================================
+   KOBALTE DROPDOWN MENU STYLES
+   ================================================ */
+
+[data-kb-menu-content] {
+  z-index: var(--viser-zIndex-dropdown, 1000);
+  position: relative;
+  min-width: max-content;
+  box-sizing: border-box;
+}
+
+[data-kb-menu-item] {
+  display: flex;
+  align-items: center;
+  padding: 0.3em 0.6em;
+  cursor: pointer;
+  border-radius: 2px;
+  font-size: var(--viser-typography-fontSize-sm);
+  outline: none;
+  background: transparent;
+  border: none;
+  width: 100%;
+  text-align: left;
+  transition: background-color 0.1s ease;
+  color: var(--vscode-menu-foreground);
+  box-sizing: border-box;
+}
+
+[data-kb-menu-item]:hover,
+[data-kb-menu-item][data-highlighted] {
+  background-color: var(--vscode-menu-selectionBackground);
+  color: var(--vscode-menu-selectionForeground);
+}
+
+[data-kb-menu-item][data-disabled] {
+  opacity: var(--viser-opacity-disabled, 0.5);
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+[data-kb-menu-item]:focus-visible {
+  background-color: var(--vscode-menu-selectionBackground);
+  color: var(--vscode-menu-selectionForeground);
+  outline: none;
+}
+
+/* ================================================
+   KOBALTE PORTAL/Z-INDEX
+   Aligned with the design-token z-index scale:
+     dropdown  1000  context menus, selects
+     modal     2000  dialogs (ViserDialog, CodeEditorDialog)
+     popover   3000  popovers inside dialogs (color, date)
+     tooltip   9500  always topmost
+   ================================================ */
+
+/* Popper wrappers (tooltips rendered by Kobalte) — use popover layer so they
+   appear above dialogs but below our custom HoverTooltip (9500). */
+[data-kb-popper-content-wrapper] {
+  z-index: var(--viser-zIndex-popover, 3000) !important;
+}
+
+/* Select listboxes — dropdown layer */
+[data-kb-select-content] {
+  z-index: var(--viser-zIndex-dropdown, 1000) !important;
+}
+
+[data-kb-menu-content-wrapper],
+[data-kb-select-content-wrapper],
+[data-kb-dropdown-menu-content-wrapper] {
+  z-index: var(--viser-zIndex-dropdown, 1000) !important;
+  position: fixed !important;
+}
+
+/* Kobalte dialog overlays — modal layer */
+[data-kb-dialog-overlay],
+[data-kb-alert-dialog-overlay] {
+  z-index: var(--viser-zIndex-modal, 2000) !important;
+}
+
+/* Kobalte popover content wrappers (color swatch, date picker) — popover layer */
+[data-kb-popover-content-wrapper] {
+  z-index: var(--viser-zIndex-popover, 3000) !important;
+}
+
+/* Animation for dropdown opening */
+[data-kb-select-content][data-expanded] {
+  animation: kobalte-content-show 0.15s ease-out;
+}
+
+[data-kb-menu-content][data-expanded] {
+  animation: kobalte-content-show 0.15s ease-out;
+}
+
+@keyframes kobalte-content-show {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ================================================
+   VS CODE MENU STYLES
+   ================================================ */
+
+.vscode-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  padding: 0.25em 0.5em;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 4px;
+  font-size: var(--viser-typography-fontSize-sm);
+  font-weight: 400;
+  color: var(--vscode-titleBar-activeForeground);
+  transition: background-color 0.05s ease;
+  height: 100%;
+  min-height: 22px;
+  line-height: 1;
+}
+
+.vscode-menu-trigger:hover {
+  background-color: var(--vscode-menubar-selectionBackground);
+  color: var(--vscode-menubar-selectionForeground);
+}
+
+.vscode-menu-trigger:active,
+.vscode-menu-trigger[data-expanded] {
+  background-color: var(--vscode-menu-selectionBackground);
+  color: var(--vscode-menu-selectionForeground);
+}
+
+.vscode-menu-trigger:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: -2px;
+}
+
+.vscode-menu-trigger:disabled {
+  opacity: var(--viser-opacity-disabled, 0.5);
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* VS Code-style menu items inside dropdowns */
+.vscode-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 22px;
+  padding: 0 26px 0 8px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: var(--viser-typography-fontSize-sm);
+  font-family: inherit;
+  text-align: left;
+  color: var(--vscode-menu-foreground) !important;
+  transition: none;
+  gap: 4px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.vscode-menu-item:hover,
+.vscode-menu-item:focus-visible,
+.vscode-menu-item[data-highlighted] {
+  background-color: var(--vscode-menu-selectionBackground);
+  color: var(--vscode-menu-selectionForeground) !important;
+}
+
+.vscode-menu-item:disabled {
+  opacity: var(--viser-opacity-disabled, 0.5);
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.vscode-menu-item:disabled:hover {
+  background-color: transparent;
+  color: var(--vscode-menu-foreground) !important;
+}
+
+.vscode-menu-item-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  margin-right: 4px;
+}
+
+.vscode-menu-item-icon svg {
+  width: 16px;
+  height: 16px;
+  color: currentColor;
+  background: transparent !important;
+  border: none !important;
+}
+
+/* Lucide icons are stroke-based - apply currentColor to all stroke elements */
+.vscode-menu-item-icon svg path,
+.vscode-menu-item-icon svg circle,
+.vscode-menu-item-icon svg rect,
+.vscode-menu-item-icon svg line,
+.vscode-menu-item-icon svg polyline {
+  stroke: currentColor;
+}
+
+/* General icon wrapper */
+.vscode-icon-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vscode-icon-wrapper svg {
+  width: 100%;
+  height: 100%;
+  color: currentColor;
+  background: transparent !important;
+  border: none !important;
+}
+
+/* Lucide icons are stroke-based - apply currentColor to all stroke elements */
+.vscode-icon-wrapper svg path,
+.vscode-icon-wrapper svg circle,
+.vscode-icon-wrapper svg rect,
+.vscode-icon-wrapper svg line,
+.vscode-icon-wrapper svg polyline {
+  stroke: currentColor;
+}
+
+.vscode-menu-item-label {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vscode-menu-item-shortcut {
+  margin-left: auto;
+  padding-left: 20px;
+  font-size: var(--viser-typography-fontSize-sm);
+  opacity: 0.8;
+  color: var(--vscode-menu-foreground);
+}
+
+/* VS Code menu separator */
+.vscode-menu-separator {
+  height: 1px;
+  margin: 4px 12px;
+  background-color: var(--vscode-menu-separatorBackground);
+}
+
+/* Submenu arrow indicator */
+.vscode-menu-item-arrow {
+  margin-left: auto;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* VS Code-style dropdown menu content */
+.vscode-menu-content {
+  background-color: var(--vscode-menu-background) !important;
+  color: var(--vscode-menu-foreground) !important;
+  border: 1px solid var(--vscode-menu-border);
+  border-radius: 4px;
+  padding: 4px 0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  min-width: 220px;
+  max-width: 600px;
+  width: auto;
+  box-sizing: border-box;
+  z-index: var(--viser-zIndex-dropdown, 1000) !important;
+}
+
+/* VS Code-style submenu trigger */
+.vscode-submenu-trigger {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 22px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: var(--viser-typography-fontSize-sm);
+  font-family: inherit;
+  text-align: left;
+  color: var(--vscode-menu-foreground) !important;
+  transition: none;
+  gap: 4px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.vscode-submenu-trigger:hover,
+.vscode-submenu-trigger:focus-visible,
+.vscode-submenu-trigger[data-highlighted] {
+  background-color: var(--vscode-menu-selectionBackground);
+  color: var(--vscode-menu-selectionForeground) !important;
+}
+
+.vscode-submenu-trigger:disabled {
+  opacity: var(--viser-opacity-disabled, 0.5);
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* VS Code-style submenu content */
+.vscode-submenu-content {
+  background-color: var(--vscode-menu-background) !important;
+  color: var(--vscode-menu-foreground) !important;
+  border: 1px solid var(--vscode-menu-border);
+  border-radius: 4px;
+  padding: 4px 0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  min-width: 220px;
+  max-width: 600px;
+  width: auto;
+  box-sizing: border-box;
+  /* Submenus need one step above their parent menu */
+  z-index: calc(var(--viser-zIndex-dropdown, 1000) + 1) !important;
+}
+
+/* ================================================
+   KOBALTE POPOVER STYLES
+   ================================================ */
+
+/* [data-kb-popover-content-wrapper] is now handled in the KOBALTE PORTAL/Z-INDEX
+   section above. This comment intentionally left for the content rule below. */
+
+[data-kb-popover-content] {
+  animation: kobalte-content-show 0.15s ease-out;
+  background-color: var(--vscode-editor-background);
+  border: 1px solid var(--vscode-contrastBorder);
+  border-radius: var(--viser-radius-sm);
+  padding: 0.75rem;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  max-width: 400px;
+  box-sizing: border-box;
+}
+
+[data-kb-popover-arrow] {
+  fill: var(--vscode-editor-background);
+  stroke: var(--vscode-contrastBorder);
+  stroke-width: 1px;
+}
+
+/* ================================================
+   COLOR PICKER STYLES
+   ================================================ */
+
+/* Range slider thumb styling for color picker */
+[data-kb-popover-content] input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 12px;
+  border-radius: 6px;
+  outline: none;
+}
+
+[data-kb-popover-content] input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--vscode-button-background);
+  border: 2px solid var(--vscode-editorWidget-background);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+}
+
+[data-kb-popover-content] input[type="range"]::-webkit-slider-thumb:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+[data-kb-popover-content] input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--vscode-button-background);
+  border: 2px solid var(--vscode-editorWidget-background);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+}
+
+[data-kb-popover-content] input[type="range"]::-moz-range-thumb:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+[data-kb-popover-content] input[type="range"]:focus {
+  outline: none;
+}
+
+[data-kb-popover-content]
+  input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--vscode-focusBorder);
+}
+
+/* ================================================
+   DATE PICKER STYLES
+   ================================================ */
+
+/* Style the date input field */
+input[type="date"] {
+  color-scheme: dark light;
+}
+
+/* Chrome/Edge/Safari date picker popup styling */
+input[type="date"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  filter: var(--viser-date-picker-icon-filter, none);
+  opacity: 0.7;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+
+/* Style date picker dropdown (limited browser support) */
+::-webkit-datetime-edit {
+  font-family: inherit;
+  font-size: var(--viser-typography-fontSize-sm);
+}
+
+::-webkit-datetime-edit-fields-wrapper {
+  padding: 0;
+}
+
+::-webkit-datetime-edit-text,
+::-webkit-datetime-edit-month-field,
+::-webkit-datetime-edit-day-field,
+::-webkit-datetime-edit-year-field {
+  color: var(--vscode-input-foreground);
+}
+
+/* Firefox date input styling */
+input[type="date"]::-moz-calendar-picker-indicator {
+  cursor: pointer;
+}
+
+/* ================================================
+   FORM ELEMENT STYLES
+   ================================================ */
+
+input[type="text"],
+input[type="number"],
+input[type="email"],
+input[type="password"],
+input[type="search"],
+textarea,
+select {
+  font-family: inherit;
+  font-size: var(--viser-typography-fontSize-sm);
+  background-color: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border);
+  border-radius: var(--viser-radius-sm);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+input[type="text"]:hover:not(:disabled),
+input[type="number"]:hover:not(:disabled),
+input[type="email"]:hover:not(:disabled),
+input[type="password"]:hover:not(:disabled),
+input[type="search"]:hover:not(:disabled),
+textarea:hover:not(:disabled),
+select:hover:not(:disabled) {
+  border-color: var(--vscode-focusBorder);
+}
+
+input[type="text"]:focus,
+input[type="number"]:focus,
+input[type="email"]:focus,
+input[type="password"]:focus,
+input[type="search"]:focus,
+textarea:focus,
+select:focus {
+  outline: none;
+  border-color: var(--vscode-focusBorder);
+  box-shadow: 0 0 0 2px
+    color-mix(in srgb, var(--vscode-focusBorder) 20%, transparent);
+}
+
+input:disabled,
+textarea:disabled,
+select:disabled {
+  opacity: var(--viser-opacity-disabled, 0.5);
+  cursor: not-allowed;
+  background-color: var(--vscode-input-background);
+}
+
+/* Button base styles */
+button {
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    opacity 0.15s ease;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: var(--viser-opacity-disabled, 0.5);
+}
+
+button:hover:not(:disabled) {
+  filter: brightness(0.95);
+}
+
+button:active:not(:disabled) {
+  filter: brightness(0.9);
+}
+
+/* ================================================
+   KOBALTE COMPONENT STYLES
+   ================================================ */
+
+/* ================================================
+   TABLE STYLES
+   ================================================ */
+
+table {
+  border-collapse: collapse;
+  color: var(--vscode-input-foreground);
+}
+
+th {
+  text-align: left;
+  font-weight: 450;
+  color: var(--vscode-editorWidget-foreground);
+  border-bottom: 1px solid var(--vscode-editorWidget-border);
+}
+
+td {
+  color: inherit;
+  border-bottom: 1px solid var(--vscode-editorWidget-border);
+}
+
+tr:hover {
+  background-color: var(--vscode-list-hoverBackground);
+}
+
+tr:last-child td {
+  border-bottom: none;
+}
+
+/* Table row selection states */
+tr[aria-selected="true"],
+tr.selected {
+  background-color: var(--vscode-list-activeSelectionBackground) !important;
+  color: var(--vscode-list-activeSelectionForeground) !important;
+}
+
+/* Table cell selection states */
+td[aria-selected="true"],
+td.cell-selected {
+  background-color: var(--vscode-list-activeSelectionBackground) !important;
+  color: var(--vscode-list-activeSelectionForeground) !important;
+}
+
+/* ================================================
+   SCROLLBAR STYLING
+   ================================================ */
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--vscode-scrollbarSlider-background);
+  border-radius: var(--viser-radius-sm);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--vscode-scrollbarSlider-hoverBackground);
+  border-radius: var(--viser-radius-sm);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--vscode-scrollbarSlider-activeBackground);
+}
+
+/* ================================================
+   NUMBER INPUT SPINNER (HIDDEN)
+   ================================================ */
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+/* ================================================
+   FOCUS VISIBLE ACCESSIBILITY
+   ================================================ */
+
+:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+/* ================================================
+   STATUS BAR ICON ALIGNMENT
+   ================================================ */
+
+.status-bar-item svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Lucide icons are stroke-based - apply currentColor to all stroke elements */
+.status-bar-item svg path,
+.status-bar-item svg circle,
+.status-bar-item svg rect,
+.status-bar-item svg line,
+.status-bar-item svg polyline {
+  stroke: currentColor;
+}
+
+/* ================================================
+   DROPDOWN MENU CONTENT FIXES
+   ================================================ */
+
+/* Fix inputs inside dropdown menus */
+.vscode-menu-content input[type="number"],
+.vscode-menu-content input[type="text"] {
+  min-width: 4.5rem;
+  box-sizing: border-box;
+}
+
+/* Ensure components inside dropdown menus don't overflow */
+.vscode-menu-content > div {
+  overflow: visible;
+  box-sizing: border-box;
+}
+
+/* Ensure proper spacing for inputs in floating panels */
+[data-kb-popper-content] input[type="number"],
+[data-kb-popper-content] input[type="text"] {
+  box-sizing: border-box;
+}
+
+/* Fix menu item overflow issues */
+[data-kb-menu-content] {
+  overflow-x: visible;
+  overflow-y: auto;
+}
+
+/* ================================================
+   TOOLBAR BUTTON ICON STYLES
+   ================================================ */
+
+/* Toolbar button icons should fill container using centralized token */
+.toolbar-button-icon {
+  width: var(--viser-component-toolbar-iconSize);
+  height: var(--viser-component-toolbar-iconSize);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.toolbar-button-icon svg {
+  width: var(--viser-component-toolbar-iconSize);
+  height: var(--viser-component-toolbar-iconSize);
+  color: currentColor;
+  display: block;
+}
+
+/* Lucide icons are stroke-based - apply currentColor to all stroke elements */
+.toolbar-button-icon svg path,
+.toolbar-button-icon svg circle,
+.toolbar-button-icon svg rect,
+.toolbar-button-icon svg line,
+.toolbar-button-icon svg polyline {
+  stroke: currentColor;
+}
+
+/* ================================================
+   LIST COMPONENT STYLES
+   ================================================ */
+
+.viser-list-container {
+  border-color: var(--vscode-editorWidget-border) !important;
+  background-color: var(--vscode-input-background) !important;
+  color: var(--vscode-input-foreground) !important;
+}
+
+.viser-list-item {
+  border-bottom-color: var(--vscode-editorWidget-border) !important;
+  color: var(--vscode-input-foreground) !important;
+}
+
+.viser-list-item:hover {
+  background-color: var(--vscode-list-hoverBackground) !important;
+}
+
+.viser-list-item-selected {
+  border-color: var(--vscode-list-activeSelectionBackground) !important;
+  background-color: var(--vscode-list-activeSelectionBackground) !important;
+  color: var(--vscode-list-activeSelectionForeground) !important;
+}
+
+.viser-list-item-hover {
+  background-color: var(--vscode-list-hoverBackground) !important;
+}
+
+/* ================================================
+   MARKDOWN CONTENT STYLES
+   ================================================ */
+
+.markdown-content h1,
+.markdown-content h2,
+.markdown-content h3,
+.markdown-content h4,
+.markdown-content h5,
+.markdown-content h6 {
+  margin: 0;
+  padding: 0;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--vscode-foreground);
+}
+
+.markdown-content h1 {
+  font-size: var(--viser-typography-fontSize-lg);
+}
+
+.markdown-content h2 {
+  font-size: var(--viser-typography-fontSize-md);
+}
+
+.markdown-content h3,
+.markdown-content h4,
+.markdown-content h5,
+.markdown-content h6 {
+  font-size: var(--viser-typography-fontSize-sm);
+}
+
+.markdown-content p {
+  margin: 0;
+  padding: 0;
+}
+
+.markdown-content p + p {
+  margin-top: var(--viser-spacing-xs);
+}
+
+.markdown-content hr {
+  margin: var(--viser-spacing-xs) 0;
+  border: none;
+  border-top: 1px solid var(--vscode-panel-border);
+}
+
+.markdown-content ul,
+.markdown-content ol {
+  margin: var(--viser-spacing-xs) 0;
+  padding-left: 1.5em;
+}
+
+.markdown-content li {
+  margin: 0;
+  padding: 0;
+}
+
+.markdown-content code {
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 0.9em;
+  background-color: var(--vscode-textCodeBlock-background);
+  padding: 0.1em 0.3em;
+  border-radius: var(--viser-radius-xs);
+}
+
+.markdown-content pre {
+  margin: var(--viser-spacing-xs) 0;
+  padding: var(--viser-spacing-sm);
+  background-color: var(--vscode-textCodeBlock-background);
+  border-radius: var(--viser-radius-sm);
+  overflow: auto;
+  max-height: 400px;
+  white-space: pre;
+  word-wrap: normal;
+}
+
+/* Code blocks inside dialogs - more constrained */
+.viser-dialog-body .markdown-content pre {
+  max-height: 50vh;
+  min-height: 100px;
+}
+
+.markdown-content pre code {
+  padding: 0;
+  background: none;
+}
+
+.markdown-content blockquote {
+  margin: var(--viser-spacing-xs) 0;
+  padding-left: var(--viser-spacing-sm);
+  border-left: 2px solid var(--vscode-panel-border);
+  color: var(--vscode-descriptionForeground);
+}
+
+.markdown-content a {
+  color: var(--vscode-textLink-foreground);
+  text-decoration: none;
+}
+
+.markdown-content a:hover {
+  text-decoration: underline;
+}
+
+/* ================================================
+   VISER DIALOG STYLES
+   Follows compound component pattern like FloatingPanel
+   ================================================ */
+
+.viser-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  background-color: var(--viser-overlay-dark);
+  /* modal layer: above panels/dropdowns, below notifications and tooltips */
+  z-index: var(--viser-zIndex-modal, 2000);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: viser-modal-fade-in 0.15s ease-out;
+}
+
+.viser-dialog-content {
+  background-color: var(--vscode-editor-background);
+  color: var(--vscode-editor-foreground);
+  border-radius: var(--viser-radius-sm);
+  box-shadow: var(--viser-shadow-panel);
+  animation: kobalte-content-show 0.15s ease-out;
+  max-height: 90vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.viser-dialog-content-sm {
+  max-width: 400px;
+  width: 90%;
+}
+
+.viser-dialog-content-md {
+  max-width: 500px;
+  width: 90%;
+}
+
+.viser-dialog-content-lg {
+  max-width: 700px;
+  width: 90%;
+}
+
+/* Header - matches FloatingPanel.Handle pattern */
+.viser-dialog-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 2.75em;
+  padding: 0 var(--viser-spacing-md);
+  line-height: var(--viser-typography-lineHeight-normal);
+  font-weight: var(--viser-typography-fontWeight-normal);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.viser-dialog-title {
+  margin: 0;
+  font-size: var(--viser-typography-fontSize-sm);
+  font-weight: var(--viser-typography-fontWeight-medium);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.viser-dialog-close-button {
+  background: transparent;
+  border: none;
+  color: var(--vscode-editor-foreground);
+  cursor: pointer;
+  padding: var(--viser-spacing-xs);
+  border-radius: var(--viser-radius-xs);
+  font-size: 1.25rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5em;
+  height: 1.5em;
+  transition: background-color 0.15s ease;
+}
+
+.viser-dialog-close-button:hover {
+  background-color: var(--vscode-toolbar-hoverBackground);
+}
+
+/* Separator - matches FloatingPanel border pattern */
+.viser-dialog-separator {
+  border-top: 1px solid var(--vscode-editorWidget-border);
+  margin: 0 0.75rem;
+}
+
+/* Body - scrollable content area */
+.viser-dialog-body {
+  color: var(--vscode-foreground);
+  padding: var(--viser-spacing-md) var(--viser-spacing-md);
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Footer - action buttons area */
+.viser-dialog-footer {
+  display: flex;
+  gap: var(--viser-spacing-sm);
+  justify-content: flex-end;
+  padding: var(--viser-spacing-sm) var(--viser-spacing-md)
+    var(--viser-spacing-md);
+  flex-shrink: 0;
+}
+
+/* Hint - subtle description text */
+.viser-dialog-hint {
+  font-size: var(--viser-typography-fontSize-sm);
+  padding: var(--viser-spacing-sm) var(--viser-spacing-md)
+    var(--viser-spacing-md);
+  opacity: var(--viser-opacity-subtle);
+}
+
+.viser-dialog-hint a {
+  text-decoration: underline;
+  color: var(--vscode-textLink-foreground);
+}
+
+.viser-dialog-hint a:hover {
+  color: var(--vscode-textLink-activeForeground);
+}
+
+@keyframes viser-modal-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Spinner animation for loading states */
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Pulse animation for loading/attention states */
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+
+/* Slide in animation for notifications */
+@keyframes slideIn {
+  from {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+/* =================================================
+   RESPONSIVE / MOBILE STYLES
+   Breakpoint: 768px — must match MOBILE_LAYOUT_BREAKPOINT_PX in layout/responsiveLayout.ts
+   ================================================= */
+
+/* Desktop (768px and up) - hide mobile UI */
+@media (min-width: 768px) {
+  .show-mobile {
+    display: none !important;
+  }
+}
+
+/* Mobile (below 768px) - show mobile UI, hide desktop UI */
+@media (max-width: 767px) {
+  .hidden-mobile {
+    display: none !important;
+  }
+
+  .show-mobile {
+    display: flex !important;
+  }
+
+  /* Increase touch targets on mobile */
+  .mobile-touch-target {
+    min-height: 48px;
+    min-width: 48px;
+  }
+}

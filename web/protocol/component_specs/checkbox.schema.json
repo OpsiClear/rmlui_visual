@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://viser.studio/schemas/checkbox",
+  "title": "CheckboxSpec",
+  "description": "Checkbox component specification",
+  "allOf": [
+    { "$ref": "_base.schema.json" }
+  ],
+  "properties": {
+    "type": { "const": "GuiCheckboxMessage" },
+    "label": {
+      "type": "string",
+      "description": "Checkbox label"
+    },
+    "value": {
+      "type": "boolean",
+      "description": "Whether checkbox is checked"
+    },
+    "hint": {
+      "$ref": "_base.schema.json#/definitions/hint"
+    }
+  },
+  "required": ["id", "label", "value"]
+}

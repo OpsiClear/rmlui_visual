@@ -1,0 +1,48 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://viser.studio/schemas/table",
+  "title": "TableSpec",
+  "description": "Data table component specification",
+  "allOf": [
+    { "$ref": "_base.schema.json" }
+  ],
+  "properties": {
+    "type": { "const": "GuiTableMessage" },
+    "label": {
+      "type": "string",
+      "description": "Table label"
+    },
+    "columns": {
+      "type": "array",
+      "description": "Column definitions",
+      "items": { "type": "string" }
+    },
+    "rows": {
+      "type": "array",
+      "description": "Row data",
+      "items": {
+        "type": "array",
+        "items": { "type": "string" }
+      }
+    },
+    "editable": {
+      "type": "boolean",
+      "description": "Whether cells are editable",
+      "default": false
+    },
+    "cell_selectable": {
+      "type": "boolean",
+      "description": "Whether cells can be selected",
+      "default": false
+    },
+    "row_selection_radio": {
+      "type": "boolean",
+      "description": "Show radio buttons for row selection",
+      "default": false
+    },
+    "hint": {
+      "$ref": "_base.schema.json#/definitions/hint"
+    }
+  },
+  "required": ["id", "label", "columns", "rows"]
+}

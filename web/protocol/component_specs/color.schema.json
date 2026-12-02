@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://viser.studio/schemas/color",
+  "title": "ColorSpec",
+  "description": "Color picker component specification",
+  "allOf": [
+    { "$ref": "_base.schema.json" }
+  ],
+  "properties": {
+    "type": { "const": "GuiRgbMessage" },
+    "label": {
+      "type": "string",
+      "description": "Color picker label"
+    },
+    "value": {
+      "$ref": "_base.schema.json#/definitions/rgbColor",
+      "description": "Current RGB color value"
+    },
+    "hint": {
+      "$ref": "_base.schema.json#/definitions/hint"
+    }
+  },
+  "required": ["id", "label", "value"]
+}

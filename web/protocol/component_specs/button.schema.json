@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://viser.studio/schemas/button",
+  "title": "ButtonSpec",
+  "description": "Button component specification",
+  "allOf": [
+    { "$ref": "_base.schema.json" }
+  ],
+  "properties": {
+    "type": { "const": "GuiButtonMessage" },
+    "label": {
+      "type": "string",
+      "description": "Button text label"
+    },
+    "color": {
+      "$ref": "_base.schema.json#/definitions/rgbColor",
+      "description": "Optional button color"
+    },
+    "icon": {
+      "type": ["string", "null"],
+      "description": "Lucide icon name (e.g., 'plus', 'trash')",
+      "default": null
+    },
+    "hint": {
+      "$ref": "_base.schema.json#/definitions/hint"
+    }
+  },
+  "required": ["id", "label"]
+}

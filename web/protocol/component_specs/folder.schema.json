@@ -1,0 +1,22 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://viser.studio/schemas/folder",
+  "title": "FolderSpec",
+  "description": "Collapsible folder/section component specification",
+  "allOf": [
+    { "$ref": "_base.schema.json" }
+  ],
+  "properties": {
+    "type": { "const": "GuiFolderMessage" },
+    "label": {
+      "type": "string",
+      "description": "Folder title"
+    },
+    "expand_by_default": {
+      "type": "boolean",
+      "description": "Whether folder is expanded by default",
+      "default": true
+    }
+  },
+  "required": ["id", "label"]
+}

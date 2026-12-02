@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://viser.studio/schemas/text-input",
+  "title": "TextInputSpec",
+  "description": "Text input component specification",
+  "allOf": [
+    { "$ref": "_base.schema.json" }
+  ],
+  "properties": {
+    "type": { "const": "GuiTextMessage" },
+    "label": {
+      "type": "string",
+      "description": "Input label"
+    },
+    "value": {
+      "type": "string",
+      "description": "Current text value"
+    },
+    "hint": {
+      "$ref": "_base.schema.json#/definitions/hint"
+    }
+  },
+  "required": ["id", "label", "value"]
+}
