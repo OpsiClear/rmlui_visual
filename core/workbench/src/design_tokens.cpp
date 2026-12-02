@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdlib>
+#include <optional>
 #include <stdexcept>
 
 namespace rmlui_visual {
@@ -248,8 +249,11 @@ std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeTyp
 
 void refresh_design_metrics(Rml::Element& body) {
     for (const auto& token : metric_tokens) {
+        const auto* property = body.GetLocalProperty(token.name);
+        const auto original = property && !property->source ? std::optional<std::string>(property->ToString()) : std::nullopt;
         body.SetProperty(token.name, token.value);
-        body.RemoveProperty(token.name);
+        if (original) body.SetProperty(token.name, *original);
+        else body.RemoveProperty(token.name);
     }
 }
 

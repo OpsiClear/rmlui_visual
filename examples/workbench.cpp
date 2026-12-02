@@ -3521,6 +3521,14 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
     check(workbench.bounds("reset").height == 40 && surface && surface->Get<Rml::String>() == "#0a0b0c" &&
         workbench.theme_color("sideBar.background") == parse_theme_color("#123456"),
         "A theme change let the theme sheet override the host stylesheet");
+    workspace->SetProperty("--size-control", "40dp");
+    Frame dense{900, 600};
+    dense.scale = 2;
+    workbench.update(dense, states);
+    workbench.place_toolbar(240, 0, 660);
+    check(design_metric(*workspace, "--size-control") == 40 && workbench.bounds("reset").height == 80 &&
+        !workspace->GetProperty("--size-control")->source,
+        "A density change erased the inline metric override");
     std::filesystem::remove_all(directory);
     check_no_messages();
     std::puts("Host stylesheet redefined a design token");
