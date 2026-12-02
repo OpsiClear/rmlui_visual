@@ -32,7 +32,7 @@ public:
     std::size_t focused() const { return focused_; }
     const Id& active() const { return groups_[focused_].selected; }
     bool visible(std::size_t index) const {
-        return index < groups_.size() && (index == focused_ || !group(index).tabs.empty());
+        return index < groups_.size() && grid_.contains(std::to_string(index));
     }
     bool pinned(const Id& id) const { return pinned_.count(id) != 0; }
     const std::set<Id>& pins() const { return pinned_; }

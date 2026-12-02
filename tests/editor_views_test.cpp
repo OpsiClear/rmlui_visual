@@ -1,5 +1,6 @@
 #include <rmlui_visual/actions.hpp>
 #include <rmlui_visual/context_keys.hpp>
+#include <rmlui_visual/editor_tabs.hpp>
 #include <rmlui_visual/views.hpp>
 #include <rmlui_visual/widget_manager.hpp>
 
@@ -57,6 +58,18 @@ bool holds(const EditorGroups<std::string>& editors, std::size_t group, const st
 
 int main() {
     return run_cases("editor_views_test.cpp", {
+        {"empty_split_can_receive_focus", [] {
+            EditorGroups<std::string> editors;
+            editors.open("A");
+            const auto created = editors.split_group(0, SplitDirection::Right);
+            check(created != 0 && editors.active_groups().size() == 2, "empty split setup");
+            const auto menu = editor_tab_menu(editors, std::string("A"));
+            check(std::any_of(menu.begin(), menu.end(), [](const auto& row) { return row.id == "focus"; }),
+                "the empty split has no focus action");
+            check(apply_editor_tab_action(editors, std::string("A"), 0, "focus"), "empty split refused focus");
+            check(editors.focused() == created && editors.open("B") && editors.location("B") == created,
+                "a new document did not open in the empty split");
+        }},
         {"refused_split_preserves_group_count", [] {
             EditorGroups<std::string> editors;
             editors.open("A");
