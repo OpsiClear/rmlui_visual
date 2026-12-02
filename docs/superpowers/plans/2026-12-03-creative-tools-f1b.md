@@ -232,7 +232,9 @@ decision marked "(open to the owner)" is a product call the owner may reverse; i
     earlier are kept. New keys are Bezier (Blender's default): `key_property()`, `insert_key()` and so `key.insert`,
     `animation.key_property`, the commit operators and the key actions give a new key `bezier` unless an explicit
     interpolation chooses another, with the same flat thirds per side at insertion, and fill the facing handle of a
-    neighbour that is a Bezier key with a zero side, so a new key never evaluates as a kinked linear segment. Stored
+    neighbour with a zero facing side whatever its interpolation (as `key.set_interpolation` fills the next key), never
+    overwriting a non-zero handle, so a new key never evaluates as a kinked linear segment and eases into an older
+    linear key; switching a neighbour's interpolation keeps its handles. Stored
     keys keep their interpolation; an absent property still reads as linear, and nothing migrates.
 34. **`timeline.delete`** removes the topmost of its items (carry rule) with their descendants; a channel left without
     keys goes too, and a clip left without channels stays. A non-timeline ID refuses with "The item does not exist.";

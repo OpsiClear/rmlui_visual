@@ -1016,10 +1016,11 @@ void every_timeline_operator_is_one_undoable_step() {
         {insert_key_operator, "Insert Key", [](const Keyed& f) {
                 return OperatorParams{{"channel", f.channel}, {"time", frame(24)}, {"value", 9.0}};
             },
-            // A Bezier key by default: the linear first key reaches it straight, and its own segment eases.
+            // A Bezier key by default: the linear first key reaches it straight, and its own segment eases into the
+            // last key, whose zero left handle it filled: 7 at the middle, past the linear 8 a quarter of the way.
             [](Keyed& f) {
-                return f.key_count() == 3 && f.shown_x(12) == 5 && f.shown_x(24) == 9 && f.shown_x(36) < 9 &&
-                    f.shown_x(36) > 5 && f.shown_x(36) != 7;
+                return f.key_count() == 3 && f.shown_x(12) == 5 && f.shown_x(24) == 9 && f.shown_x(36) == 7 &&
+                    f.shown_x(30) > 8 && f.shown_x(30) < 9;
             }},
         {set_key_time_operator, "Set Key Time", [](const Keyed& f) {
                 return OperatorParams{{"key", f.second_key}, {"time", frame(24)}};

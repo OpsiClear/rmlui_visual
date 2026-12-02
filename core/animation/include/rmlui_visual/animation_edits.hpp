@@ -87,7 +87,7 @@ AnimationEdit delete_items(const Document& document, const std::vector<std::stri
 // key_property() does. A new key is appended with the interpolation, Bezier by default, as Blender keys. A new Bezier
 // key gets flat handles a third of each neighbouring segment long, in whole flicks toward zero, where the neighbours
 // are the nearest keys of the channel that the index reads strictly before and after the time: a missing neighbour
-// mirrors the other side and a lone key keeps zeros. A neighbour that is a Bezier key and whose side facing the new key
+// mirrors the other side and a lone key keeps zeros. A neighbour of any interpolation whose side facing the new key
 // has a zero time and value gets the same third there, the previous key's right handle and the next key's left one; a
 // side set earlier is kept. Another interpolation gets no handles and changes no neighbour. Costs the channel's keys.
 AnimationEdit insert_key(const Document& document, std::string_view channel, Time time, double value,

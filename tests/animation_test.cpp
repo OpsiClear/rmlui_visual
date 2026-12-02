@@ -3474,12 +3474,14 @@ int main() {
             check(interpolation_of(document, plain) == "linear" && !document.get(plain, left_time_property) &&
                     !document.get(plain, right_time_property) && time_of(document, second, right_time_property) ==
                     f(16), "an explicit linear key got handles or changed its neighbour");
-            // A Bezier key after the linear one: the linear neighbour's right handle stays, and the new key mirrors.
+            // A Bezier key after the linear one: the linear neighbour's zero right handle gets the same third, as
+            // set_key_interpolation() fills a neighbour whatever its interpolation, and the new key mirrors.
             key(document, {"cube-1", "transform", {"translation.x"}, at_x(3), f(66)});
             const auto last = keys_of(document, channel).at(4);
             check(time_of(document, last, left_time_property) == Time{-f(2).flicks} &&
-                    time_of(document, last, right_time_property) == f(2) && !document.get(plain, right_time_property),
-                    "a linear neighbour's handle was filled");
+                    time_of(document, last, right_time_property) == f(2) &&
+                    time_of(document, plain, right_time_property) == f(2) && interpolation_of(document, plain) ==
+                    "linear", "a linear neighbour's zero handle was not filled, or it changed its interpolation");
 
             // insert_key() follows the same rule, and its change round-trips.
             KeyedChannel setup;
@@ -3493,14 +3495,30 @@ int main() {
                     time_of(keyed, inserted, left_time_property) == Time{-f(4).flicks} &&
                     time_of(keyed, inserted, right_time_property) == f(4) &&
                     time_of(keyed, setup.k0, right_time_property) == f(4) &&
-                    !keyed.get(setup.k1, left_time_property), "insert_key() did not give flat thirds");
-            // k2 is Bezier with zero sides and becomes the next neighbour of a key at 48; k1, linear, keeps zeros.
+                    time_of(keyed, setup.k1, left_time_property) == Time{-f(4).flicks},
+                    "insert_key() did not give flat thirds or fill the linear k1's zero left handle");
+            // A key at 48 between the linear k1 and the Bezier k2 fills both facing handles.
             round_trip(keyed, insert_key(keyed, setup.channel, f(48), 2));
             const auto later = keys_of(keyed, setup.channel).back();
             check(time_of(keyed, later, left_time_property) == Time{-f(8).flicks} &&
                     time_of(keyed, later, right_time_property) == f(8) &&
                     time_of(keyed, setup.k2, left_time_property) == Time{-f(8).flicks} &&
-                    !keyed.get(setup.k1, right_time_property), "insert_key() did not fill only Bezier neighbours");
+                    time_of(keyed, setup.k1, right_time_property) == f(8), "insert_key() did not fill both neighbours");
+            // A handle already set is never overwritten: a key at 36 leaves k1's right handle and the key at 48's left.
+            round_trip(keyed, insert_key(keyed, setup.channel, f(36), 1.5));
+            check(time_of(keyed, setup.k1, right_time_property) == f(8) &&
+                    time_of(keyed, later, left_time_property) == Time{-f(8).flicks}, "a set handle was overwritten");
+            // Switching the linear neighbour to Bezier and back keeps its handles.
+            const auto handles = [&] {
+                return std::make_pair(time_of(keyed, setup.k1, left_time_property),
+                        time_of(keyed, setup.k1, right_time_property));
+            };
+            const auto before_switch = handles();
+            for (const auto interpolation : {Interpolation::Bezier, Interpolation::Linear, Interpolation::Bezier,
+                         Interpolation::Constant, Interpolation::Linear}) {
+                keyed.apply(set_key_interpolation(keyed, {setup.k1}, interpolation).change);
+                check(handles() == before_switch, "switching the neighbour's interpolation changed its handles");
+            }
             const auto constant = insert_key(keyed, setup.channel, f(80), 4, Interpolation::Constant);
             check(constant.change.edits().size() == 1, "an explicit constant key changed more than itself");
         }},
@@ -4031,7 +4049,10 @@ int main() {
                     edits += key_property(clip.document, {"cube-0", "transform", {"translation.x"}, at_x(i),
                             Time{50}}).change.edits().size();
                 const auto elapsed = std::chrono::steady_clock::now() - start;
-                check(edits == 2000, "a key was not built");
+                // The key, and the zero facing handles of its neighbours, the same for every run.
+                const auto per = key_property(clip.document, {"cube-0", "transform", {"translation.x"}, at_x(0),
+                        Time{50}}).change.edits().size();
+                check(per >= 1 && edits == 2000 * per, "a key was not built");
                 return Seconds(elapsed);
             };
             check(constant_cost([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }),
@@ -4093,7 +4114,9 @@ int main() {
                     edits += commit_value(clip.document, clip.index, {"cube-0", "transform", at_x(i + 1), Time{50}})
                             .change.edits().size();
                 const auto elapsed = std::chrono::steady_clock::now() - start;
-                check(edits == 2000, "a commit was not built");
+                const auto per = commit_value(clip.document, clip.index, {"cube-0", "transform", at_x(1), Time{50}})
+                        .change.edits().size();
+                check(per >= 1 && edits == 2000 * per, "a commit was not built");
                 return Seconds(elapsed);
             };
             check(constant_cost([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }),
@@ -4438,7 +4461,9 @@ int main() {
                     for (int i = 0; i < 2000; ++i)
                         edits += insert_key(document, "channel-0", Time{1000 + i}, i).change.edits().size();
                     const auto elapsed = std::chrono::steady_clock::now() - start;
-                    check(edits == 2000, "a key was not built");
+                    // The key, and the zero facing handles of its neighbours, the same for every run.
+                    const auto per = insert_key(document, "channel-0", Time{1000}, 0).change.edits().size();
+                    check(per >= 1 && edits == 2000 * per, "a key was not built");
                     return elapsed;
                 }
             };

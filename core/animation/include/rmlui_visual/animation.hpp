@@ -222,7 +222,7 @@ struct KeyRequest {
 // - Every key at that content time that the index reads gets the new value and keeps its interpolation and handles.
 //   A new key has the request's interpolation, Bezier unless the request names another, as Blender keys. A new
 //   Bezier key gets flat handles a third of each neighbouring segment long, as insert_key() gives them: a missing
-//   neighbour is mirrored, a lone key keeps zeros, and a neighbour that is a Bezier key with a zero facing side gets
+//   neighbour is mirrored, a lone key keeps zeros, and a neighbour of any interpolation with a zero facing side gets
 //   the same third there, so a new key never makes a kinked segment. Another interpolation gets no handles and leaves
 //   the neighbours alone. Placing a key reads its channel's keys once, as replacing one at the time already did.
 // - New objects get the ID <type>-<N>, with N counted up from the document's size + 1 to the first free ID. A new

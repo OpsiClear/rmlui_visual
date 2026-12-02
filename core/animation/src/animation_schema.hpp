@@ -132,8 +132,9 @@ inline void set_changed(Change& change, const Document& document, std::string_vi
 // segment long, in whole flicks toward zero, a missing neighbour mirrored and a lone key none, as
 // set_key_interpolation() gives them. The neighbours are the nearest keys of the channel that the index reads strictly
 // before and after the time: the last of the keys at the earlier time and the first at the later one, the keys whose
-// handles the new segments read. A neighbour that is a Bezier key gets the same third on its facing side when that
-// side's time and value are both zero. Costs the channel's keys.
+// handles the new segments read. A neighbour of any interpolation gets the same third on its facing side when that
+// side's time and value are both zero, so a later switch to Bezier finds it; a side set earlier is kept. Costs the
+// channel's keys.
 inline void give_bezier_handles(Change& change, const Document& document, std::string_view channel, Time time,
         Properties& properties) {
     std::optional<Key> before, after;
@@ -155,10 +156,9 @@ inline void give_bezier_handles(Change& change, const Document& document, std::s
     const auto right = after ? after->time - time : time - before->time;
     properties[left_time_property] = Time{-(left.flicks / 3)};
     properties[right_time_property] = Time{right.flicks / 3};
-    if (before && before->interpolation == Interpolation::Bezier && before->right_time == Time{} &&
-            before->right_value == 0)
+    if (before && before->right_time == Time{} && before->right_value == 0)
         change.set(std::string(previous), right_time_property, Time{left.flicks / 3});
-    if (after && after->interpolation == Interpolation::Bezier && after->left_time == Time{} && after->left_value == 0)
+    if (after && after->left_time == Time{} && after->left_value == 0)
         change.set(std::string(next), left_time_property, Time{-(right.flicks / 3)});
 }
 
