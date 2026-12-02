@@ -748,9 +748,9 @@ std::string key_caption(const Document& document, std::string_view key, const Tr
     const auto* property = stored<std::string>(document, channel, channel_property_property);
     const auto* component = stored<std::string>(document, channel, component_property);
     std::string object = target ? target->id : std::string();
-    if (const auto* name = document.contains(object) ? stored<std::string>(document, object, "name") : nullptr;
-            name && !name->empty())
-        object = *name;
+    const auto* name =
+            document.contains(object) ? stored<std::string>(document, object, object_name_property) : nullptr;
+    if (name && !name->empty()) object = *name;
     std::string caption = object + " · " + timeline_property_label(property ? *property : std::string(), translate);
     const std::string_view part = component ? std::string_view(*component) : std::string_view();
     // The groups and axes of a transform as Properties labels them, and a color's channels.
