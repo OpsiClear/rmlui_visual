@@ -3707,6 +3707,7 @@ std::optional<ThemeColor> Workbench::theme_color(std::string_view id) const {
 }
 
 const std::string& Workbench::theme_stylesheet() const { return impl_->content_sheet; }
+ColorThemeType Workbench::theme_type() const { return impl_->theme_type; }
 
 const std::string& Workbench::error() const { return impl_->error; }
 unsigned Workbench::generation() const { return impl_->generation; }

@@ -212,6 +212,9 @@ public:
     // (.icon) and centers a button.has-icon's glyph, for hosts' own documents. Put it first in a content document and
     // replace it when it changes, so the document's glyphs and colors follow the theme.
     const std::string& theme_stylesheet() const;
+    // The active theme's type, which the workbench document's body names with VS Code's class: vs, vs-dark, hc-black
+    // or hc-light. A host puts the same class on its own documents' bodies, so their sheets can scope rules by it.
+    ColorThemeType theme_type() const;
 
     float rail_width() const;
     void set_activity(const std::vector<ActivityItem>& items);
