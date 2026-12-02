@@ -191,8 +191,8 @@ struct KeyRequest {
     Interpolation interpolation = Interpolation::Bezier;
 };
 // Keys the components at the time. Creates what is missing, in one change: a sequence of 24 fps over frames 1 to 250
-// (Blender's defaults), an animation track, a clip covering the sequence (or the first clip, extended to cover the time),
-// and a channel per component. A key at the same content time gets the new value.
+// (Blender's defaults), an animation track, a clip covering the sequence (or the first clip, extended to cover the
+// time), and a channel per component. A key at the same content time gets the new value.
 // - It keys every listed component without comparing it with the value shown; the caller compares against the
 //   evaluated value and lists what changed. A component listed twice is keyed once. It never writes stored values:
 //   setting the stored value of a component without a channel is a commit operator's work.

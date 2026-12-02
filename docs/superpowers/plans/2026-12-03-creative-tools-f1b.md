@@ -318,6 +318,12 @@ key."
   | New `modules/timeline` (Tasks 8–15) | `modules/timeline` | no | no | no |
   | The timeline's provider drives animated properties with commit operators, so a driven edit keys instead of being refused when the timeline is attached (Task 8) | `modules/timeline` | no | no | yes |
   | `canvas_diagnostics.hpp` is no longer interim (Task 16) | `core/canvas` | no | no; comment only | no |
+  | New keys are Bezier with flat third handles: `KeyRequest::interpolation` and `insert_key()` default to Bezier, `key.insert` without "interpolation" too (standards alignment) | `core/animation`, `modules/timeline` | no | no; values between new keys ease instead of moving linearly | yes |
+  | A new sequence covers frames 1 to 250 at 24 fps; without a sequence the playhead rests on frame 1 (standards alignment) | `core/animation`, `modules/timeline` | no | no; stored sequences keep their ranges | yes |
+  | `add_clip()` and `clip.add` put a clip without room on a new track right after the full one instead of refusing (standards alignment) | `core/animation`, `modules/timeline` | no | no | yes |
+  | The commit operators no longer pause playback; paused, they still seek (standards alignment) | `modules/timeline` | no | no | yes |
+  | Key Transform's shortcut label is "I"; Shift+Left and Shift+Right go to the first and last frame (standards alignment) | `modules/timeline` | no | no | yes |
+  | New `Transport(Time playhead)` constructor (standards alignment) | `modules/timeline/.../transport.hpp` | no | no (new) | no |
 - **Stable string IDs** for views, controls, actions, operators, canvas items and rows; everything dispatches by ID.
 - **Errors.** Contract violations throw `std::invalid_argument`; user-level conditions return results with
   full-sentence reasons through the host's translate (`ModuleContext::translate`); exception messages are fragments,

@@ -3126,7 +3126,8 @@ int main() {
             const auto edit = add_clip(document, track, frame(40), frame(10));
             round_trip(document, edit);
             const auto tracks = document.children(setup.sequence);
-            check(tracks.size() == 3 && tracks[0] == track && tracks[2] == other && document.children(track).size() == 2,
+            check(tracks.size() == 3 && tracks[0] == track && tracks[2] == other &&
+                    document.children(track).size() == 2,
                     "the new track is not right after the full one, or the clip went on the full track");
             const auto& added = tracks[1];
             check(document.type(added) == track_type && name(document, added) == "Track 3" &&
