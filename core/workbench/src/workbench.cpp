@@ -3514,8 +3514,10 @@ void Workbench::input(const Input& input, const ViewLayout* views) {
     const auto ratio = p.frame.framebuffer_scale;
     const auto pointer = inside ? std::pair{input.x, input.y} : std::pair{-10000.f, -10000.f};
     const bool moved = pointer != std::exchange(p.sash_pointer, pointer);
+    const float sash_x = inside ? input.x : std::numeric_limits<float>::quiet_NaN();
+    const float sash_y = inside ? input.y : std::numeric_limits<float>::quiet_NaN();
     const bool sash_consumed = p.sash_controller.handle_pointer(
-        pointer.first, pointer.second, input.down, input.up, input.cancel_view_drag, p.frame.blocked);
+        sash_x, sash_y, input.down, input.up, input.cancel_view_drag, p.frame.blocked);
     const bool sash_changed = p.sync_sash_classes();
     if (sash_consumed) {
         const bool clear_drag = p.view_drag || p.container_drag;

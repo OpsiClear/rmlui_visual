@@ -3142,6 +3142,23 @@ void verify_custom_backend(GLFWwindow* window, const std::vector<unsigned char>&
 // Popups cast VS Code's widget shadows on a backend with layers: --vscode-shadow-xl around the Quick Pick and
 // --vscode-shadow-lg around a menu, as drop-shadow filters. Each fades out within its blur and leaves the popup's own
 // pixels, bounds and hit-testing as they were. Only an open popup pushes a layer.
+void verify_sash_pointer(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    Workbench workbench(window, check_options(font));
+    workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
+    workbench.place_sashes("edge", {{"edge", Orientation::Vertical, {298, 0, 4, 200}, {300, 0, 1, 200}}});
+    workbench.input({300, 50, 0, true});
+    check(workbench.sash_active(), "The edge sash did not start capture");
+    workbench.input({301, -1});
+    check(workbench.take_sash_deltas().empty(), "An outside pointer resized the sash");
+    workbench.input({302, 50});
+    const auto deltas = workbench.take_sash_deltas();
+    check(deltas.size() == 1 && deltas.front().delta == 2, "Re-entering did not use the last valid sash position");
+    workbench.input({302, -1, 0, false, true});
+    check(!workbench.sash_active() && workbench.take_sash_deltas().empty(),
+        "An outside release kept capture or resized the sash");
+    check_no_messages();
+}
+
 void verify_popup_shadows(GLFWwindow* window, const std::vector<unsigned char>& font) {
     const Frame frame{900, 600};
     const std::vector<ControlState> states(6);
@@ -4569,6 +4586,7 @@ int main(int argc, char** argv) {
             verify_narrow_title_rows(window.get(), font);
             verify_contrast_outlines(window.get(), font);
             verify_custom_backend(window.get(), font);
+            verify_sash_pointer(window.get(), font);
             verify_popup_shadows(window.get(), font);
             verify_lists_and_breadcrumbs(window.get(), font);
             verify_icons(window.get(), font);
