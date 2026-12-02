@@ -2173,6 +2173,15 @@ void new_sequences_cover_frames_1_to_250() {
     check(f.stored_time(keyed, start_property) == frame(1) && f.stored_time(keyed, duration_property) == frame(250) &&
         transport.range() && transport.range()->start == frame(1) && transport.range()->duration == frame(250),
         "the first key's sequence does not cover frames 1 to 250");
+    // Playback of the default range loops from frame 250 to frame 1.
+    check(f.actions.invoke(play_pause_action) && transport.playing(), "play");
+    const double started = f.now;
+    f.now = started + (249 + 0.5) / 24;
+    check(f.timeline.tick(f.context) && transport.playhead() == frame(250) && f.view.time() == frame(250),
+        "playback did not reach frame 250");
+    f.now += 1.0 / 24;
+    check(f.timeline.tick(f.context) && transport.playhead() == frame(1) && f.view.time() == frame(1),
+        "playback did not loop from frame 250 to frame 1");
 }
 
 // Keys that the key actions and the timeline's operators create are Bezier with flat handles a third of each
@@ -3343,6 +3352,23 @@ void navigation_keeps_the_ruler_in_step() {
     f.wheel(f.ruler(), {300, 10}, 2, Rml::Input::KM_CTRL);
     check(f.rows().view().scale_x < zoomed.scale_x && f.ruler().view().scale_x == f.rows().view().scale_x,
         "Ctrl+wheel over the ruler");
+}
+
+// The view of a new sequence fits its frames: frame 1 at the left edge and frame 251 at the right, with the ruler's
+// ticks on the step's multiples from there.
+void a_default_sequence_shows_frames_1_to_250() {
+    ViewFixture f;
+    f.click_button("Add Sequence");
+    f.settle();
+    const auto width = f.rows().view_size().x;
+    check(width > 0 && f.rows().view().origin.x == 1 && std::abs(f.rows().view().scale_x - width / 250) < 1e-9 &&
+        f.ruler().view().origin.x == 1, "the frames shown are not 1 to 250");
+    const auto playhead = f.rows().item_bounds("playhead");
+    check(playhead && std::abs(playhead->x + playhead->width / 2 - f.x_of(1)) <= 2 && f.x_of(1) == 0,
+        "the playhead is not at frame 1 on the left edge");
+    // The first tick the ruler shows inside the pane is the step's first multiple after frame 1.
+    check(!f.ruler().item_bounds("ruler.tick/1").has_value() && (f.ruler().item_bounds("ruler.tick/5").has_value() ||
+        f.ruler().item_bounds("ruler.tick/10").has_value()), "the ruler's ticks are not on the step's multiples");
 }
 
 void keys_drive_the_transport_while_focused() {
@@ -4809,6 +4835,14 @@ void the_key_strip_shows_and_commits() {
     f.settle();
     check(!f.timeline.transport().playing() && f.document.contains(key) &&
         !f.context_keys.truthy(timeline_focus_key), "a key typed in a field reached the rows");
+    // Shift with an arrow selects text in a field; it never jumps the playhead to an end.
+    const auto playhead = f.timeline.transport().playhead();
+    f.h->context().ProcessKeyDown(Rml::Input::KI_RIGHT, Rml::Input::KM_SHIFT);
+    f.h->context().ProcessKeyDown(Rml::Input::KI_LEFT, Rml::Input::KM_SHIFT);
+    f.h->context().ProcessKeyDown(Rml::Input::KI_RIGHT, Rml::Input::KM_SHIFT);
+    f.settle();
+    check(f.timeline.transport().playhead() == playhead && f.undo_steps() == 1,
+        "Shift with an arrow typed in a field moved the playhead");
     f.h->context().ProcessKeyDown(Rml::Input::KI_ESCAPE, 0);
     f.settle();
     check(time->GetValue() == "36", "Escape did not take back what Delete typed");
@@ -5157,6 +5191,7 @@ std::vector<TestCase> view_cases() {
         {"clicks_boxes_and_escape_select", clicks_boxes_and_escape_select},
         {"navigation_keeps_the_ruler_in_step", navigation_keeps_the_ruler_in_step},
         {"keys_drive_the_transport_while_focused", keys_drive_the_transport_while_focused},
+        {"a_default_sequence_shows_frames_1_to_250", a_default_sequence_shows_frames_1_to_250},
         {"accessibility_changes_the_timeline_selection", accessibility_changes_the_timeline_selection},
         {"header_rows_mute_collapse_and_select_objects", header_rows_mute_collapse_and_select_objects},
         {"the_picker_chooses_the_sequence", the_picker_chooses_the_sequence},
