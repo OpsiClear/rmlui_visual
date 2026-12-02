@@ -74,6 +74,12 @@ Seconds tick_run(double frames_per_dp) {
 
 int main() {
     return run_cases("time_axis_test", {
+        {"unchanged_zoom_scale_preserves_the_origin", [] {
+            TimeAxis axis{1, std::ldexp(1.0, 53), 0, 2};
+            const auto scale = axis.frames_per_dp;
+            axis.zoom_at(1, 1);
+            check(axis.first_frame == 1 && axis.frames_per_dp == scale, "unity zoom rounded the origin");
+        }},
         {"finite_affine_results_survive_intermediate_overflow", [] {
             TimeAxis axis{-1e308, 1e308, 0, 2};
             check(axis.frame_at(0) == -1e308 && axis.frame_at(2) == 1e308, "finite endpoint overflowed");

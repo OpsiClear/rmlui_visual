@@ -81,6 +81,7 @@ void TimeAxis::zoom_at(float x, double factor) {
     if (!(factor > 0) || !std::isfinite(factor)) return;
     const double scale = frames_per_dp / factor;
     if (!(scale > 0) || !std::isfinite(scale)) return;
+    if (scale == frames_per_dp) return;
     const double first = frame_at(x) - (double(x) - double(left)) * scale;
     if (!std::isfinite(first)) return;
     frames_per_dp = scale;
