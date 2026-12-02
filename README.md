@@ -1513,7 +1513,7 @@ outlives every attached module:
   shown, in pre-order. `revision()` advances on every add and remove, and a
   moved-from registry is empty with revision 0. The host may change the
   registry between frames, and null lists and selects every object and treats
-  every type as spatial. Set Parent refuses a hidden parent. A spatial object
+  every type as spatial. The timeline requires a registry. Set Parent refuses a hidden parent. A spatial object
   has a transform, a color and a parent in the scene's sense: Set Transform,
   Set Color, Set Parent and Clear Parent skip or refuse a non-spatial object,
   Properties shows only its name, and a viewport's Ctrl+drag leaves it in
@@ -1954,7 +1954,9 @@ the pointer already animates.
 **What it borrows.** On attach the module:
 - registers the types `sequence` (shown) and `track`, `clip`, `channel` and
   `key` (hidden) in `ModuleContext::types`, all non-spatial, and throws
-  `std::invalid_argument` when one is taken;
+  `std::invalid_argument` when one is taken. Lend a registry: without one the
+  scene's operators and Properties would treat the timeline's objects as scene
+  objects, so attach throws `std::invalid_argument` and registers nothing;
 - indexes the current sequence and adds its provider, `"animation"`, to
   `ModuleContext::evaluated`, or to a view of its own that only it reads when
   the host lends none. The provider names `animation.set_transform` as the

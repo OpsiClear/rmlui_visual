@@ -486,6 +486,8 @@ std::string_view TimelineModule::id() const { return timeline_module_id; }
 void TimelineModule::attach(ModuleContext& context) {
     auto& impl = *impl_;
     if (impl.context) throw std::logic_error("Module is already attached: timeline");
+    // Without a registry the scene's operators and Properties would take the timeline's objects for scene objects.
+    if (!context.types) throw std::invalid_argument("The timeline needs a type registry");
     if (context.evaluated && &context.evaluated->document() != &context.document)
         throw std::logic_error("The evaluated view reads another document");
     const auto text = [&context](std::string_view english) {
@@ -493,11 +495,9 @@ void TimelineModule::attach(ModuleContext& context) {
     };
     std::size_t added_types = 0;
     try {
-        if (context.types) {
-            for (const auto& entry : timeline_types) {
-                context.types->add(entry.type, {text(entry.label), entry.shown, false});
-                ++added_types;
-            }
+        for (const auto& entry : timeline_types) {
+            context.types->add(entry.type, {text(entry.label), entry.shown, false});
+            ++added_types;
         }
         // The index subscribes before the module's listener, so a pick of another sequence follows the index's own
         // update of the change, and the listener never reads the index.

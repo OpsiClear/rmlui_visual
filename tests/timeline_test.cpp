@@ -414,17 +414,6 @@ void key_property_keys_scene_objects_only() {
         f.view.state("thing-1", object_transform_property, "translation.y") == PropertyState::Keyed,
         "an object of an unregistered type was not keyed");
 
-    // Without a registry every type is keyed, as before.
-    f.timeline.detach(f.context);
-    f.scene.detach(f.context);
-    f.context.types = nullptr;
-    f.scene.attach(f.context);
-    f.timeline.attach(f.context);
-    const auto keys = f.key_count();
-    check(f.key(first_of(f.document, sequence_type), "", frame(0), "missing").reason ==
-        "T:The property cannot be animated.", "without a registry a sequence was refused as a timeline item");
-    check(bool(f.key(first_of(f.document, key_type), "", frame(2), value_property)) && f.key_count() == keys + 1,
-        "without a registry a key's value was not keyed");
 }
 
 void commit_operators_declare_what_they_read() {
@@ -782,6 +771,22 @@ void attach_and_detach_leave_nothing_behind() {
     check(threw && !f.types.find("sequence") && f.operator_ids() == operators && !foreign.keying(),
         "a view of another document was accepted");
     f.context.evaluated = &f.view;
+
+    // Without a registry the scene's operators and Properties would take the timeline's objects for scene objects, so
+    // the timeline refuses to attach and registers nothing.
+    f.context.types = nullptr;
+    std::string message;
+    try {
+        f.timeline.attach(f.context);
+    } catch (const std::invalid_argument& error) {
+        message = error.what();
+    }
+    check_that(message == "The timeline needs a type registry", "attach without a registry: '" + message + "'");
+    check(!f.types.find("sequence") && f.operator_ids() == operators && !f.view.keying() &&
+        f.document.listener_count() == listeners && !f.actions.describe(play_pause_action) &&
+        !f.context_keys.get(timeline_playing_key) && f.timeline.sequence().empty() && !f.timeline.tick(f.context),
+        "an attach without a registry left something");
+    f.context.types = &f.types;
 }
 
 void a_fallback_view_without_a_lent_one() {

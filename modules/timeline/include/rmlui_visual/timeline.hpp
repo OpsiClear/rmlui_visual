@@ -111,7 +111,8 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 // On attach it:
 // - registers the object types in ModuleContext::types: "sequence" shown, and "track", "clip", "channel" and "key"
 //   hidden, all five non-spatial, labelled through ModuleContext::translate. It throws std::invalid_argument when one
-//   is taken;
+//   is taken, and ("The timeline needs a type registry") when the host lends no registry, without which the scene's
+//   operators and Properties would treat the timeline's objects as scene objects;
 // - indexes the current sequence with an AnimationIndex and adds its provider, "animation", to
 //   ModuleContext::evaluated, or to a view of its own when the host lends none, which only the module reads. The
 //   provider names animation.set_transform as the commit operator of "transform", animation.set_color as that of
