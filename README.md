@@ -1534,8 +1534,8 @@ outlives every attached module:
 The module functions that show values read them through a view:
 `property_fields()`, `commit_property()`, `object_world_matrix()`,
 `parent_world_matrix()` and the `TestSceneRenderer` constructor take a
-`const EvaluatedView&` where they took a `const Document&`, and
-`outliner_rows()` takes an optional `const ObjectTypes*` after the document.
+`const EvaluatedView&`, and `outliner_rows()` takes an optional
+`const ObjectTypes*` after the document.
 `property_fields()`, `commit_property()` and `key_property_field()` take an
 optional `const ObjectTypes*` last, which decides the spatial objects.
 A module gets its view from `evaluated_view(context, fallback)`.
@@ -2929,42 +2929,28 @@ the current session or roll back or remove it. To install or update, choose
 
 ## Migrating from earlier releases
 
-These changes can affect a host that worked with the previous release:
+These changes can affect a host that worked with the previous release. The
+installed package holds `model`, `jobs`, `extensions` and `workbench`; a host
+builds the other targets (`operators`, `module`, `scene`, `inspector` and
+`viewport` among them) from source.
+
+**Installed targets.**
 - `WorkbenchController::register_view()` with `ViewArea::Editor` no longer
   creates an editor-area container in `ViewLayout`. Such a view shows only
   through `place_editors()` (see [Editor-area views](#editor-area-views)).
 - `Workbench::render()` and `render_quick_pick()` update their contexts before
   drawing, so a restyle made after the placements shows in the same frame.
-- An exception from an operator's poll no longer reaches the caller. The
-  operator is disabled with "The operator is not available." (see
-  [Running operators](#running-operators)).
-- `Selection` is a class in `selection.hpp`, which `module.hpp` includes: an
-  ordered set of IDs with a primary, where it was a struct with one `object`
-  field. Read `std::string(selection.primary())` or `selection.objects()`
-  where you read `selection.object`, and replace a write of `object` with
-  `select(id)`, or `clear()` for an empty one.
-- `property_fields()` and `commit_property()` take a `const EvaluatedView&`
-  and a `const Selection&` where they took the `Document` and one object ID,
-  and optional `const Translate*` and `const ObjectTypes*` parameters last.
-  `commit_property()` returns an `OperatorResult`, whose `reason` says why a
-  commit was refused, where it returned `bool`. Pass the context's view, or an
-  `EvaluatedView` over the document for stored values.
-- The `TestSceneRenderer` constructor takes a `const EvaluatedView&` where
-  it took the `Document`.
-- `DocumentValue` has three new alternatives, `DocumentColor`, `Ref` and
-  `Time`. Add the new cases to an exhaustive `std::visit` or `switch`.
-- The scene's Delete removes its targets with their descendants and every
-  object that refers to one of them, in one undo step, where it removed one
-  object.
 - `PropertyKind` in `rmlui_visual/property_panel.hpp` gains `Vector`, `Color`
   and `Time`. A `switch` over `PropertyKind` without a `default` no longer
   covers every value: compilers warn under `/W4` or `-Wswitch`, and such a
   field falls to the host's fallback. Add the cases (see
   [Modules](#modules) for each kind's draft and value).
-- `PropertyField` gains the trailing members `components`, `frame_rate` and
-  `key`. Brace initialization by position still compiles, but the struct's
-  layout changed, so rebuild the host against the new header instead of
-  linking objects built against the old one.
+- Structs of the installed headers gained trailing members, such as
+  `PropertyField` (`components`, `frame_rate`, `key`) and
+  `ViewPaneDescriptor` (`duplicate`, `on_close`), and `WorkbenchController`
+  gained members. Brace initialization by position still compiles, but the
+  layouts changed, so rebuild the host against the new headers instead of
+  linking objects built against the old ones.
 - The timeline scrubber of `media_widgets.hpp` draws theme colors instead of
   fixed ones: its track reads `--vscode-input-background`, its range
   `--vscode-scrollbarSlider-activeBackground` (`-background` when disabled),
@@ -2984,6 +2970,75 @@ These changes can affect a host that worked with the previous release:
   `body button.has-icon` (120,000) outranks a one-class host rule
   (100,000), such as one that hides `.property-key`; write such a rule as
   `body button.property-key` after the theme sheet.
+
+**Targets built from source.**
+- `OperatorRegistry::run()` returns an `OperatorResult` where it returned
+  `bool`. Its conversion to `bool` is explicit, so `if (operators.run(...))`
+  still compiles, but `bool ok = operators.run(...)` and a `return` of it from
+  a function that returns `bool` do not: read `.done`, and show `reason` when
+  it is false (see [Running operators](#running-operators)).
+- An exception from an operator's poll no longer reaches the caller. The
+  operator is disabled with "The operator is not available."
+- `Change::Kind` gains `Move`, and `Change::Edit` gains `parent` between
+  `property` and `properties`. Add the `Move` case to an exhaustive `switch`
+  over the edits, and rewrite an `Edit` brace-initialized by position, or
+  build edits through `Change`'s functions instead.
+- `Document` has no assignment, where it was implicitly copy-assignable with
+  its listeners. Swap an observed document's content with
+  `document.replace(std::move(other))`, which keeps the listeners, notifies
+  them with `DocumentChange::replaced` and clears an `UndoStack` on it. A copy
+  no longer takes the listeners. A listener that calls `apply()` or
+  `replace()` on the document that notifies it now throws
+  `std::logic_error`, and every listener runs even when one throws, after
+  which the first exception reaches the caller.
+- `UndoStack` subscribes to its document and can be neither copied nor
+  assigned. Construct it right after the document, so it is notified before
+  other listeners, and keep the document alive longer than the stack.
+- `DocumentValue` has three new alternatives, `DocumentColor`, `Ref` and
+  `Time`. Add the new cases to an exhaustive `std::visit` or `switch`.
+- `Selection` is a class in `selection.hpp`, which `module.hpp` includes: an
+  ordered set of IDs with a primary, where it was a struct with one `object`
+  field. Read `std::string(selection.primary())` or `selection.objects()`
+  where you read `selection.object`, and replace a write of `object` with
+  `select(id)`, or `clear()` for an empty one.
+- `Module` gains `tick()`. Call it once per frame on every attached module,
+  after dispatching the frame's input, in the order
+  [Modules](#modules) gives, and draw another frame while any returns true.
+  Without it the viewport is not invalidated when the view, the time or the
+  selection changes, Properties does not follow a view moved after the
+  placement nor ask for the frame after a draft it committed, and the scene
+  does not publish `scene.selectionCount`.
+- `property_fields()` and `commit_property()` take a `const EvaluatedView&`
+  and a `const Selection&` where they took the `Document` and one object ID,
+  and optional `const Translate*` and `const ObjectTypes*` parameters last.
+  `commit_property()` returns an `OperatorResult`, whose `reason` says why a
+  commit was refused, where it returned `bool`. Pass the context's view, or an
+  `EvaluatedView` over the document for stored values.
+- `property_fields()` returns the name, three Vector fields
+  (`inspector-location`, `inspector-rotation` and `inspector-scale`, whose
+  components keep the control IDs `inspector-location-x` and so on) and
+  `inspector-color`, where it returned the name and nine Real fields.
+- The scene's Delete removes its targets with their descendants and every
+  object that refers to one of them, in one undo step, where it removed one
+  object. Without "object" it acts on the selection, or on the context item
+  alone when that lies outside the selection, where it acted on the context
+  item.
+  `object.add` also writes a color, `default_object_color`.
+- The scene's operators declare their parameters, where they passed any
+  through: a run with a parameter the operator does not declare is refused
+  with "The operator has no parameter named <name>.", and one of the wrong
+  type with "The parameter <name> has the wrong type." Pass `"gesture"` as
+  `std::int64_t` and text as `std::string`.
+- The viewport's Ctrl+drag moves every selected object, where it moved the
+  selected one.
+- `ViewportModule` registers its view as an editor-area view, which
+  `WorkbenchController::place_editors()` places, where the host placed
+  `view()` in its editor area. `ViewportView::place()` renders only when the
+  view needs it, where it rendered every call: a host that drives a
+  `ViewportView` with its own renderer calls `invalidate()` when what the
+  renderer draws changes.
+- The `TestSceneRenderer` constructor takes a `const EvaluatedView&` where
+  it took the `Document`.
 - Escape, with or without Ctrl, or a lost focus cancels a `ViewportView`
   Ctrl+drag, where Escape did nothing to it: the view reports the gesture to
   `on_object_drag_cancel()` and the rest of the gesture reports nothing, and
