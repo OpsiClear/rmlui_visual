@@ -45,17 +45,10 @@ void ActionRegistry::add_contextual(ActionDefinition definition, Handler invoke,
 ActionStatus ActionRegistry::effective_status(const Binding& binding, const ActionContext& context) const {
     auto current = binding.status ? binding.status(context) : ActionStatus{};
     if (context_keys_ && (binding.when_clause || binding.enablement_clause)) {
-        const auto rev = context_keys_->effective_revision();
-        if (binding.cached_ctx != context_keys_ || binding.cached_rev != rev) {
-            binding.cached_when = !binding.when_clause || binding.when_clause->evaluate(*context_keys_);
-            binding.cached_enablement = !binding.enablement_clause || binding.enablement_clause->evaluate(*context_keys_);
-            binding.cached_ctx = context_keys_;
-            binding.cached_rev = rev;
-        }
-        if (!binding.cached_when) {
+        if (binding.when_clause && !binding.when_clause->evaluate(*context_keys_)) {
             current.visible = false;
             current.enabled = false;
-        } else if (!binding.cached_enablement) {
+        } else if (binding.enablement_clause && !binding.enablement_clause->evaluate(*context_keys_)) {
             current.enabled = false;
         }
     }

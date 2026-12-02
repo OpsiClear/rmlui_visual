@@ -79,10 +79,6 @@ private:
         Shortcut shortcut;
         std::optional<WhenClause> when_clause;
         std::optional<WhenClause> enablement_clause;
-        mutable const ContextKeyService* cached_ctx = nullptr;
-        mutable std::uint64_t cached_rev = 0;
-        mutable bool cached_when = true;
-        mutable bool cached_enablement = true;
         ActionDefinition presentation() const;
     };
     std::map<std::string, std::shared_ptr<const Binding>, std::less<>> bindings_;

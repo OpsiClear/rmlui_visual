@@ -104,6 +104,27 @@ ViewLayout sample_views() {
 
 void verify_models() {
     {
+        for (const bool inherited : {false, true}) {
+            ContextKeyService ready, blocked;
+            ready.set("ready", true);
+            blocked.set("ready", false);
+            ContextKeyService child(&ready);
+            ActionRegistry actions;
+            actions.use_context_keys(inherited ? &child : &ready);
+            int called = 0;
+            ActionDefinition definition;
+            definition.id = "run";
+            definition.title = "Run";
+            definition.enablement = "ready";
+            actions.add(definition, [&] { ++called; });
+            const auto target = actions.capture_action("run");
+            check(actions.status("run").enabled && target, "context replacement setup");
+            ready = blocked;
+            check(!actions.invoke("run") && !actions.invoke(*target) && called == 0,
+                "replacing_context_invalidates_action_status: stale enablement");
+        }
+    }
+    {
         SplitView split(Orientation::Horizontal, {{"A", 40.f, 400.f, 1.f}, {"B", 40.f, 400.f, 3.f}});
         check(!split.reset_sash(std::string::npos), "split_rejects_missing_sash_index: reset accepted a missing sash");
         check(!split.resize_sash(std::string::npos, 10, 400, 1), "split_rejects_missing_sash_index: resize accepted a missing sash");
