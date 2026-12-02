@@ -3496,7 +3496,10 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
         ".activity { position: absolute; width: 48dp; }\n"
         ".toolbar { position: absolute; display: flex; }\n"
         ".toolbar-group { display: flex; }\n"
-        "button { display: block; box-sizing: border-box; width: var(--size-control); height: var(--size-control); }\n";
+        "button { display: block; box-sizing: border-box; width: var(--size-control); height: var(--size-control); }\n"
+        ".toolbar button { flex-shrink: 0; }\n"
+        ".vs-dark .toolbar button { width: 22dp; } .vs .toolbar button { width: 50dp; }\n"
+        ".toolbar button.overflowed { display: none; }\n";
     options.document = DocumentFiles{markup, stylesheet};
     const std::vector<ControlState> states(options.controls.size());
     Workbench workbench(window, std::move(options));
@@ -3529,6 +3532,19 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
     check(design_metric(*workspace, "--size-control") == 40 && workbench.bounds("reset").height == 80 &&
         !workspace->GetProperty("--size-control")->source,
         "A density change erased the inline metric override");
+    workbench.set_color_theme(nullptr);
+    Frame fitted{900, 600};
+    workbench.update(fitted, states);
+    workbench.place_toolbar(100, 100, 100, "", "More");
+    check(workbench.toolbar_overflow().empty(), "The dark controls did not fit the compact toolbar");
+    fitted.light = true;
+    workbench.update(fitted, states);
+    workbench.place_toolbar(100, 100, 100, "", "More");
+    const auto overflow = workbench.toolbar_overflow();
+    workbench.place_toolbar(100, 100, 101, "", "More");
+    workbench.place_toolbar(100, 100, 100, "", "More");
+    check(!overflow.empty() && overflow == workbench.toolbar_overflow(),
+        "A theme switch did not refit the compact toolbar like a new placement");
     std::filesystem::remove_all(directory);
     check_no_messages();
     std::puts("Host stylesheet redefined a design token");

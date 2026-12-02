@@ -1298,7 +1298,8 @@ struct Workbench::Impl final : Rml::EventListener {
         if (!document) return true;
         apply_theme_type(*document, theme_type);
         // The contrast classes can change borders, so placed regions measure again.
-        for (auto& [mount, header] : headers) header.placed_scale = 0;
+        toolbar_fit_dirty = true;
+        for (auto& [mount, header] : headers) header.placed_scale = header.measured_scale = 0;
         for (auto& [mount, bc] : breadcrumbs) bc.placed_scale = 0;
         for (auto& [id, ov] : overlays) ov.placed_scale = 0;
         for (auto& [mount, bar] : action_bars) bar.placed_scale = 0;
@@ -2149,7 +2150,10 @@ void Workbench::update(const Frame& frame, const std::vector<ControlState>& stat
     if (p.frame.light != frame.light || p.frame.contrast != frame.contrast) p.use_theme(frame);
     if (p.frame.contrast != frame.contrast) apply_contrast(*p.document, frame.contrast);
     if (p.frame.scale != frame.scale || p.frame.framebuffer_scale != frame.framebuffer_scale ||
-        p.frame.blocked != frame.blocked) p.toolbar_fit_dirty = true;
+        p.frame.blocked != frame.blocked || p.frame.light != frame.light ||
+        p.frame.contrast != frame.contrast) p.toolbar_fit_dirty = true;
+    if (p.frame.light != frame.light || p.frame.contrast != frame.contrast)
+        for (auto& [mount, header] : p.headers) header.measured_scale = 0;
     if (p.frame.width != frame.width || p.frame.height != frame.height ||
         p.frame.scale != frame.scale || p.frame.framebuffer_scale != frame.framebuffer_scale ||
         p.frame.light != frame.light || p.frame.contrast != frame.contrast) {
