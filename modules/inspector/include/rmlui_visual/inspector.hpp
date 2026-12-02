@@ -142,9 +142,10 @@ public:
     // Asks for another frame after a disclosure collapsed or expanded a row, after a change of ModuleContext::types
     // rebuilt the Outliner, and after Properties committed or refused a draft while it was placed, as when the
     // selection changed while a field held an edit, because the host placed other parts, such as the title or the
-    // Outliner, before that change. It also asks once when the shown Properties pane's view, or its revision, moved
-    // since the pane was placed, as after a time change that came after the side bars, and not again until the next
-    // move, so an idle host stays idle.
+    // Outliner, before that change. When the shown Properties pane's view, its time or the type registry moved since
+    // the pane was placed, as after a time change that came after the side bars, the tick shows the new values in
+    // place and asks for no frame. Only when it cannot, because the selection changed after the pane was placed, does
+    // it ask once, and not again until the next move, so an idle host stays idle.
     bool tick(ModuleContext& context) override;
     // The next refused or failed Properties commit or key, else the Outliner's next refused or failed Add Cube, once,
     // in the order they happened. Each call takes one, so a host that takes one per frame shows each in turn, and

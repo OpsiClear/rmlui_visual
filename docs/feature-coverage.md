@@ -23,7 +23,7 @@ foundations, named gaps), **Planned** (designed, not built), **Not started**
 | # | Requirement | Status | Evidence | What is missing |
 |---|---|---|---|---|
 | R1 | Stay a library that applications build on, not the application itself | Done | Ten `core/` targets; installed components `model`, `extensions`, `jobs`, `workbench`; README "Embed in an application" | Install `operators`, `project`, `animation` and `module` once their APIs settle |
-| R2 | A workbench as clean as VS Code | Partial | Activity bar, sidebars, Panel, editor groups, Quick Pick, command center, status bar, settings and keybinding editors (see inventory below), drawn with VS Code 1.148.0's color themes, part sizes, title bar, menu bar and icon placement; Material Symbols icons; README "Theming and VS Code parity" | A recorded side-by-side comparison with VS Code (the hand checks of the parity plan's Task D8) |
+| R2 | A workbench as clean as VS Code | Partial | Activity bar, sidebars, Panel, editor groups, Quick Pick, command center, status bar, settings and keybinding editors (see inventory below), drawn with VS Code 1.148.0's color themes, part sizes, title bar, menu bar and icon placement; Material Symbols icons; README "Theming and VS Code parity" | A recorded side-by-side comparison with VS Code (a hand check of each workbench part) |
 | R3 | Principled layout, spacing, sizing and color | Done | Metric tokens in `core/workbench/src/design_tokens.cpp` with VS Code's values (22dp rows and controls, 35dp part titles, 48dp activity bar, 16/24dp icons); every color read from a `--vscode-<id>` variable of VS Code's color registry; CTest `design_tokens_literals` rejects literals and role tokens; `design_metric()` for C++ geometry; theme switches checked in the example and the studio | — |
 | R4 | Project organized and abstracted ahead of time, with enforced boundaries | Done | `core/{model,operators,jobs,project,animation,extensions,workbench,canvas,gpu_dawn,module}`, `modules/{scene,inspector,timeline,viewport}` and `apps/studio`, each with private `src/`; the `boundaries` CTest rejects undeclared includes and unmapped directories in `core/` and `modules/`, RmlUi, GLFW and Dawn includes where they do not belong, and quoted includes that leave an app's `src/` | — |
 | R5 | A written code style standard | Done | `CLAUDE.md` "Code style" and "Design tokens" | — |
@@ -66,12 +66,12 @@ What a host gets today, compared with VS Code. The README documents each item.
 
 | Spec item | Status | Notes |
 |---|---|---|
-| Goal 1: GPU ownership (`RenderBackend`, `gpu_dawn`, Dawn RmlUi renderer with stencil clip masks) | Done | `core/gpu_dawn`; RmlUi layers, filters and shaders are unsupported (plan rulings R12 and R13) |
+| Goal 1: GPU ownership (`RenderBackend`, `gpu_dawn`, Dawn RmlUi renderer with stencil clip masks) | Done | `core/gpu_dawn`; RmlUi layers, filters and shaders are unsupported, as `DawnBackend`'s class comment lists |
 | Goal 2: data, operators and undo | Done | `core/operators` |
 | Goal 3: jobs | Done | `core/jobs`; installed component |
 | Goal 4: enforced module boundaries | Done | `core/`, `modules/` and `apps/` |
 | Goal 5: vertical slice (`viewport`, `inspector`, `studio`) | Done | `modules/{scene,inspector,viewport}`, `apps/studio` |
-| `Module` contract, derived from two real consumers | Done | `core/module`; `scene`, `inspector` and `viewport` use it |
+| `Module` contract, derived from two real consumers | Done | `core/module`; `scene`, `inspector`, `timeline` and `viewport` use it |
 | Headless tests and boundary test | Done | 22 CTest tests; the Dawn build adds the headless `module`, `scene`, `inspector`, `scale`, `project` and `animation` |
 | Studio `--check` with pixel readback (skips without Vulkan) | Done | CTest `studio`; exits 77 without Vulkan |
 | `vispy_vulkan` changes (linkable runtime, external device, render to texture, C++ scene layer) | Not started | Phase 2, in that repository |
