@@ -1095,10 +1095,13 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     dispatch(*this);
     follow_keyboard(*this);
     frame_requested = false;
-    // A copy, so a tick that attaches or detaches a module does not invalidate the loop.
-    const auto ticked = attached;
+    // A registration stays eligible only until it detaches, even if the same module attaches again during a tick.
+    std::vector<std::pair<Module*, std::uint64_t>> ticked;
+    for (auto* module : attached) ticked.emplace_back(module, attachment_ids.at(module));
     bool render_requested = false;
-    for (Module* module : ticked) {
+    for (const auto& [module, id] : ticked) {
+        const auto live = attachment_ids.find(module);
+        if (live == attachment_ids.end() || live->second != id) continue;
         const bool requested = module->tick(context);
         if (module == &viewport) render_requested = requested;
         else frame_requested = requested || frame_requested;
@@ -1271,12 +1274,14 @@ void Studio::attach(Module& module) {
     const auto later = std::find_if(attached.begin(), attached.end(),
         [&](const Module* other) { return rank(other) > rank(&module); });
     attached.insert(later, &module);
+    attachment_ids.emplace(&module, ++next_attachment_id);
 }
 
 void Studio::detach(Module& module) {
     const auto found = std::find(attached.begin(), attached.end(), &module);
     if (found == attached.end()) return;
     attached.erase(found);
+    attachment_ids.erase(&module);
     module.detach(context);
 }
 

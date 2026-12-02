@@ -1776,7 +1776,42 @@ Callback installed(GLFWwindow* window, Callback (*set)(GLFWwindow*, Callback)) {
 // 0. Idle. Frames without input leave nothing to draw, so the loop waits for input alone. An edit, a job completion
 // and a window event each ask for one frame, which leaves nothing to draw again, and a focused text field makes the
 // loop wait only until its caret blinks.
+void check_module_ticks(Studio& studio) {
+    struct TickModule final : Module {
+        Studio& studio;
+        int ticks = 0;
+        std::function<void()> during_tick;
+
+        explicit TickModule(Studio& studio) : studio(studio) {}
+        ~TickModule() override { studio.detach(*this); }
+        std::string_view id() const override { return "check-tick"; }
+        void attach(ModuleContext&) override {}
+        void detach(ModuleContext&) override {}
+        bool tick(ModuleContext&) override {
+            ++ticks;
+            if (during_tick) during_tick();
+            return false;
+        }
+    } first(studio), second(studio);
+    studio.attach(first);
+    studio.attach(second);
+    first.during_tick = [&] { studio.detach(second); };
+    draw(studio);
+    check(second.ticks == 0, "Module ticks: a detached module was ticked later in the same frame");
+    studio.attach(second);
+    first.during_tick = [&] {
+        studio.detach(second);
+        studio.attach(second);
+    };
+    draw(studio);
+    check(second.ticks == 0, "Module ticks: a new registration was ticked through an old snapshot");
+    first.during_tick = {};
+    draw_once(studio);
+    check(second.ticks == 1, "Module ticks: the new registration did not tick in the next frame");
+}
+
 void check_idle(Studio& studio, GLFWwindow* window) {
+    check_module_ticks(studio);
     auto& actions = studio.actions;
     // The loop's wait: a needed frame and a delay of 0 draw at once, a positive delay is the wait, and a NaN or
     // negative delay draws at once only once in a row and then waits for input alone.

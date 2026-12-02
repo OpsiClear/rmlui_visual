@@ -30,6 +30,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -215,6 +216,8 @@ struct Studio {
     // The attached modules, which are the ones ticked: the studio's own in the order scene, timeline, viewport and
     // inspector whenever each was attached, and others after them in the order of attachment.
     std::vector<Module*> attached;
+    std::unordered_map<Module*, std::uint64_t> attachment_ids;
+    std::uint64_t next_attachment_id = 0;
     std::unique_ptr<GlfwInput> input;
     // Whether a module's tick in the last frame asked for another frame that the frame did not provide. The viewport's
     // request to render is provided by the frame, which places the editor groups after the ticks.
