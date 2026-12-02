@@ -4812,18 +4812,21 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
     auto* shown_x = field(studio, "inspector-location-x");
     check(shown_x && shown_x->IsVisible(true), "Timeline: Properties shown while playing shows no Location X");
 
-    // Escape during a Ctrl+drag while playing takes back everything the drag recorded and leaves no undo or redo step.
-    // The drag's first commit dropped the redo step of the recording drag's undo, as any edit does.
+    // Escape during a Ctrl+drag while playing takes back everything the drag recorded and leaves the history as it was:
+    // the recording drag's undone step is still there to redo.
     const auto cancel_text = write_project(document);
     const auto cancel_state = undo.state();
+    check(undo.can_redo() && undo.redo_label() == "Set Transform at Time",
+        "Timeline: the recording drag's undo left no redo step");
     const auto cancel_at = composited(*view, project(*view, shown_pose("cube-1").translation));
     content_press(studio, cancel_at, ctrl);
     content_move(studio, {cancel_at[0] + 40, cancel_at[1]}, ctrl);
     plays_on("Timeline: the Ctrl+drag to cancel stopped playback");
     check(write_project(document) != cancel_text, "Timeline: the Ctrl+drag to cancel recorded nothing");
     press_key(window, GLFW_KEY_ESCAPE, GLFW_MOD_CONTROL);
-    check(write_project(document) == cancel_text && undo.state() == cancel_state && !undo.can_redo(),
-        "Timeline: Escape during a Ctrl+drag did not take back what it recorded without a trace");
+    check(write_project(document) == cancel_text && undo.state() == cancel_state && undo.can_redo() &&
+        undo.redo_label() == "Set Transform at Time",
+        "Timeline: Escape during a Ctrl+drag did not take back what it recorded and leave the redo step");
     plays_on("Timeline: Escape during a Ctrl+drag stopped playback");
     content_move(studio, {cancel_at[0] + 60, cancel_at[1]}, ctrl);
     content_release(studio, ctrl);
@@ -4835,6 +4838,14 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
     expect_idle(studio, "Timeline: the studio did not idle after the cancelled drag");
     check(visible_field(studio, "inspector-location-x", draft_of(studio, "cube-1", "inspector-location-x")),
         "Timeline: Properties does not show cube-1's Location X at the frame playback paused on");
+    // Ctrl+Shift+Z and Ctrl+Z through the window redo the recording drag and undo it again.
+    press_key(window, GLFW_KEY_Z, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
+    check(write_project(document) == recorded_text, "Timeline: redo after the cancelled drag did not record again");
+    press_key(window, GLFW_KEY_Z, GLFW_MOD_CONTROL);
+    check(write_project(document) == cancel_text && undo.state() == cancel_state,
+        "Timeline: Ctrl+Z did not undo the recording drag again");
+    draw(studio);
+    expect_idle(studio, "Timeline: the studio did not idle after the redo and undo");
 
     // 3. Play from frame 1 on the lent clock: each of 24 frames asks for itself, shows the playhead one frame
     // further and renders the viewport once, and a frame drawn before the clock reaches the next frame still asks for

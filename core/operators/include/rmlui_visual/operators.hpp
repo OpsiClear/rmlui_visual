@@ -42,6 +42,8 @@ class UndoStack {
         std::string label, merge_key;
         std::vector<Segment> segments;
         std::uint64_t serial = 0;
+        // The serial the step began with, which commits merged into it leave as it is.
+        std::uint64_t origin = 0;
     };
     Document& document_;
     std::size_t limit_;
@@ -52,6 +54,10 @@ class UndoStack {
     // Groups that clear() discarded while open. Their end_group() calls do nothing.
     int discarded_groups_ = 0;
     Step group_;
+    // The redo steps that the keyed step on top dropped when it began, and that step's origin, held while it stays on
+    // top, so discard() can put them back.
+    std::vector<Step> kept_;
+    std::uint64_t kept_for_ = 0;
     // base_ identifies the state before the oldest step, and saved_ the state a save wrote.
     std::uint64_t next_serial_ = 1, base_ = 0, saved_ = 0;
     std::size_t subscription_ = 0;
@@ -59,6 +65,9 @@ class UndoStack {
     std::uint64_t clears_ = 0;
 
     void trim();
+    void free_kept();
+    // Truncates the redo steps for a step that goes on top, keeping them for discard() when the step has a merge key.
+    void push(Step step);
     Change apply(const Change& change);
     static void record(Step& step, const Change& change, const Change& inverse, std::uint64_t serial);
     static Change forward_of(const Step& step);
@@ -88,8 +97,10 @@ public:
     std::string_view redo_label() const;
     bool undo();
     // Takes back the last step and drops it, so redo cannot bring it back, when commits or groups with the merge key
-    // made it and no step came after it: a cancelled gesture leaves no trace. False, changing nothing, otherwise or
-    // for an empty key. Throws std::logic_error while a group is open, as undo() does.
+    // made it and no step came after it: a cancelled gesture leaves no trace. The redo steps that the gesture's first
+    // commit dropped come back after the cursor, as they were, unless a commit outside the step, an undo, a redo or a
+    // clear came between. False, changing nothing, otherwise or for an empty key. Throws std::logic_error while a group
+    // is open, as undo() does.
     bool discard(std::string_view merge_key);
     bool redo();
     // Drops every step and any open group, and keeps modified() as it was: a document with unsaved changes still
@@ -229,7 +240,8 @@ public:
     // when no group is open.
     void begin_group(std::string label, std::string_view merge_key = {});
     void end_group();
-    // Forwards to UndoStack::discard(), so a module can take back a gesture it cancels.
+    // Forwards to UndoStack::discard(), so a module can take back a gesture it cancels and the history is as it was
+    // before the gesture, its redo steps included.
     bool discard(std::string_view merge_key);
 };
 

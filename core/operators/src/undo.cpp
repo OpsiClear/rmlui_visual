@@ -1,6 +1,7 @@
 #include <rmlui_visual/operators.hpp>
 
 #include <algorithm>
+#include <iterator>
 #include <stdexcept>
 #include <utility>
 
@@ -53,6 +54,26 @@ void UndoStack::trim() {
     const auto dropped = steps_.size() - limit_;
     base_ = steps_[dropped - 1].serial;
     steps_.erase(steps_.begin(), steps_.begin() + static_cast<std::ptrdiff_t>(dropped));
+    if (kept_for_ != 0 && (steps_.empty() || steps_.back().origin != kept_for_)) free_kept();
+}
+
+void UndoStack::free_kept() {
+    kept_.clear();
+    kept_for_ = 0;
+}
+
+void UndoStack::push(Step step) {
+    std::vector<Step> dropped(std::make_move_iterator(steps_.begin() + static_cast<std::ptrdiff_t>(cursor_)),
+        std::make_move_iterator(steps_.end()));
+    steps_.resize(cursor_);
+    // A keyed step that continues the step the kept steps belong to keeps them; any other step lets them go.
+    if (!(dropped.empty() && step.origin == kept_for_)) {
+        kept_ = step.merge_key.empty() ? std::vector<Step>() : std::move(dropped);
+        kept_for_ = step.merge_key.empty() ? 0 : step.origin;
+    }
+    steps_.push_back(std::move(step));
+    trim();
+    cursor_ = steps_.size();
 }
 
 void UndoStack::record(Step& step, const Change& change, const Change& inverse, std::uint64_t serial) {
@@ -138,17 +159,16 @@ void UndoStack::commit(std::string label, const Change& change, std::string_view
         group_.serial = serial;
         return;
     }
-    steps_.resize(cursor_);
-    if (mergeable_ && !merge_key.empty() && !steps_.empty() && steps_.back().merge_key == merge_key) {
+    // A merge needs the cursor on the last step, as only a commit leaves mergeable_ set.
+    if (mergeable_ && !merge_key.empty() && cursor_ == steps_.size() && !steps_.empty() &&
+            steps_.back().merge_key == merge_key) {
         record(steps_.back(), change, inverse, serial);
         steps_.back().serial = serial;
         return;
     }
-    Step step{std::move(label), std::string(merge_key), {}, serial};
+    Step step{std::move(label), std::string(merge_key), {}, serial, serial};
     record(step, change, inverse, serial);
-    steps_.push_back(std::move(step));
-    trim();
-    cursor_ = steps_.size();
+    push(std::move(step));
     mergeable_ = !merge_key.empty();
 }
 
@@ -162,7 +182,8 @@ void UndoStack::begin_group(std::string label, std::string_view merge_key) {
         cursor_ = steps_.size();
         return;
     }
-    group_ = Step{std::move(label), std::string(merge_key), {}, next_serial_++};
+    const auto serial = next_serial_++;
+    group_ = Step{std::move(label), std::string(merge_key), {}, serial, serial};
 }
 
 void UndoStack::end_group() {
@@ -174,12 +195,9 @@ void UndoStack::end_group() {
     if (--group_depth_ > 0) return;
     mergeable_ = false;
     if (group_.segments.empty()) return;
-    steps_.resize(cursor_);
     mergeable_ = !group_.merge_key.empty();
-    steps_.push_back(std::move(group_));
+    push(std::move(group_));
     group_ = Step();
-    trim();
-    cursor_ = steps_.size();
 }
 
 bool UndoStack::can_undo() const { return group_depth_ == 0 && cursor_ > 0; }
@@ -196,6 +214,7 @@ bool UndoStack::undo() {
     if (group_depth_ > 0) throw std::logic_error("undo while a group is open");
     if (cursor_ == 0) return false;
     mergeable_ = false;
+    free_kept();
     const auto clears = clears_;
     apply(inverse_of(steps_[cursor_ - 1]));
     if (clears_ == clears) --cursor_;
@@ -211,7 +230,11 @@ bool UndoStack::discard(std::string_view merge_key) {
     apply(inverse_of(steps_[cursor_ - 1]));
     if (clears_ != clears) return true;
     --cursor_;
+    const bool restores = steps_.back().origin == kept_for_;
     steps_.pop_back();
+    if (restores)
+        steps_.insert(steps_.end(), std::make_move_iterator(kept_.begin()), std::make_move_iterator(kept_.end()));
+    free_kept();
     return true;
 }
 
@@ -219,6 +242,7 @@ bool UndoStack::redo() {
     if (group_depth_ > 0) throw std::logic_error("redo while a group is open");
     if (cursor_ == steps_.size()) return false;
     mergeable_ = false;
+    free_kept();
     const auto clears = clears_;
     apply(forward_of(steps_[cursor_]));
     if (clears_ == clears) ++cursor_;
@@ -234,6 +258,7 @@ void UndoStack::clear() {
     discarded_groups_ += group_depth_;
     group_depth_ = 0;
     group_ = Step();
+    free_kept();
     // A saved serial that no state can take again keeps an unsaved document modified.
     base_ = next_serial_++;
     if (saved) saved_ = base_;

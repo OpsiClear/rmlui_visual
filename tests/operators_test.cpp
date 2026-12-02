@@ -280,6 +280,77 @@ void discard_takes_back_a_gesture_without_a_trace() {
     check(threw, "a discard inside an open group did not throw");
 }
 
+// Every object of a document with its type, parent and properties, in pre-order, to compare documents whole.
+std::vector<std::tuple<std::string, std::string, std::string, Properties>> snapshot(const Document& document) {
+    std::vector<std::tuple<std::string, std::string, std::string, Properties>> objects;
+    for (const auto& id : document.objects())
+        objects.emplace_back(id, std::string(document.type(id)), std::string(document.parent(id)),
+            document.properties(id));
+    return objects;
+}
+
+// A discarded gesture leaves the history as it was: the redo steps that its first commit dropped come back after the
+// cursor, with their labels, states and saved marker, and only while the gesture's step is on top. Merges into that
+// step keep them; any other commit, undo, redo or clear lets them go.
+void discard_restores_the_redo_history() {
+    Document document;
+    add_cube(document);
+    UndoStack undo(document);
+    undo.commit("Move", move_to(2));
+    undo.commit("Add", Change().create("lid", "mesh", {{"name", std::string("Lid")}}));
+    undo.commit("Rename", Change().set("lid", "name", std::string("Top")));
+    const auto renamed = snapshot(document);
+    const auto renamed_state = undo.state();
+    check(undo.undo() && undo.undo() && undo.can_redo() && undo.redo_label() == "Add", "two undos");
+    const auto moved_state = undo.state();
+    undo.mark_saved(moved_state);
+    const auto at_move = snapshot(document);
+    // A gesture of several merged commits and groups, discarded: the two redo steps come back.
+    undo.commit("Move", move_to(3), "drag:1");
+    undo.commit("Move", move_to(4), "drag:1");
+    undo.begin_group("Drag", "drag:1");
+    undo.commit("Move", move_to(5));
+    undo.end_group();
+    check(!undo.can_redo() && undo.modified(), "the gesture kept the redo steps in reach");
+    check(undo.discard("drag:1") && snapshot(document) == at_move && undo.state() == moved_state &&
+        !undo.modified() && undo.can_redo() && undo.redo_label() == "Add",
+        "the discard did not put the redo steps back with the saved state");
+    check(undo.redo() && undo.redo() && snapshot(document) == renamed && undo.state() == renamed_state &&
+        undo.modified() && !undo.can_redo(), "redo after the discard did not give the renamed document");
+    check(undo.undo() && undo.undo(), "two undos again");
+    // A gesture in groups alone keeps them too.
+    undo.begin_group("Drag", "drag:2");
+    undo.commit("Move", move_to(6));
+    undo.end_group();
+    undo.begin_group("Drag", "drag:2");
+    undo.commit("Move", move_to(7));
+    undo.end_group();
+    check(undo.discard("drag:2") && snapshot(document) == at_move && undo.redo_label() == "Add",
+        "a discarded group gesture did not put the redo steps back");
+    // A gesture that is kept and followed by any commit frees them: a later discard brings nothing back.
+    undo.commit("Move", move_to(8), "drag:3");
+    undo.commit("Move", move_to(9));
+    undo.commit("Move", move_to(10), "drag:4");
+    check(undo.discard("drag:4") && *transform_of(document) == moved(9) && !undo.can_redo(),
+        "a later gesture resurrected a tail that an earlier gesture dropped");
+    // A plain commit after the gesture, then an undo of it, leaves nothing to restore either.
+    check(undo.undo() && undo.can_redo(), "undo of the plain move");
+    undo.commit("Move", move_to(11), "drag:5");
+    undo.commit("Move", move_to(12));
+    check(undo.undo() && !undo.discard("drag:5") && *transform_of(document) == moved(11),
+        "a gesture with a step after it was discarded");
+    // Undo, redo and clear free the kept steps.
+    check(undo.undo() && *transform_of(document) == moved(8) && undo.can_redo(), "undo of the gesture");
+    undo.commit("Move", move_to(13), "drag:6");
+    check(undo.undo() && undo.redo() && undo.discard("drag:6") && *transform_of(document) == moved(8) &&
+        !undo.can_redo(), "a discard after an undo and a redo of the gesture brought redo steps back");
+    check(undo.undo() && *transform_of(document) == moved(2) && undo.can_redo(), "undo before the cleared gesture");
+    undo.commit("Move", move_to(14), "drag:7");
+    undo.clear();
+    check(!undo.discard("drag:7") && !undo.can_redo() && *transform_of(document) == moved(14),
+        "clear kept the gesture or its redo steps");
+}
+
 // A keyed group that continues the saved step changes the saved state only when it commits.
 void a_keyed_group_continuing_a_saved_step_keeps_the_saved_marker() {
     Document document;
@@ -1344,6 +1415,7 @@ int main() {
         {"apply_returns_inverse", apply_returns_inverse},
         {"apply_is_all_or_none", apply_is_all_or_none},
         {"discard_takes_back_a_gesture_without_a_trace", discard_takes_back_a_gesture_without_a_trace},
+        {"discard_restores_the_redo_history", discard_restores_the_redo_history},
         {"listeners_get_ids_and_properties", listeners_get_ids_and_properties},
         {"undo_restores_removed_object", undo_restores_removed_object},
         {"drag_merges_into_one_step", drag_merges_into_one_step},
