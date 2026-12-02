@@ -56,12 +56,18 @@ endforeach()
 # Sources that build markup with inline styles are scanned whole, so a layout length or a color cannot move from the
 # sheets into a style attribute. A swatch's color is host data, formatted at run time, so it is never a literal here.
 # Every canvas source and public header is scanned whole too: canvas items name theme color IDs, which the canvas
-# reads from the element's --vscode-* variables, so no color value belongs in them.
+# reads from the element's --vscode-* variables, so no color value belongs in them. The timeline builds canvas items
+# the same way and is scanned whole too.
 file(GLOB canvas_sources RELATIVE "${ROOT}" "${ROOT}/core/canvas/src/*" "${ROOT}/core/canvas/include/rmlui_visual/*")
 if(NOT canvas_sources)
   message(SEND_ERROR "core/canvas: no sources found")
 endif()
-set(markup_sources ${canvas_sources} core/workbench/src/collection_view.cpp)
+file(GLOB timeline_sources RELATIVE "${ROOT}" "${ROOT}/modules/timeline/src/*"
+  "${ROOT}/modules/timeline/include/rmlui_visual/*")
+if(NOT timeline_sources)
+  message(SEND_ERROR "modules/timeline: no sources found")
+endif()
+set(markup_sources ${canvas_sources} ${timeline_sources} core/workbench/src/collection_view.cpp)
 # A dp unit appended to a computed number is a literal length too.
 set(markup_patterns ${patterns} "\"dp[\";]")
 foreach(source IN LISTS markup_sources)

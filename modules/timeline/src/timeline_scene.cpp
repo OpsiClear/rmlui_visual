@@ -1,5 +1,6 @@
 #include <rmlui_visual/timeline_scene.hpp>
 #include <rmlui_visual/animation.hpp>
+#include <rmlui_visual/scene.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -54,8 +55,39 @@ std::string name_of(const Document& document, const std::string& id) {
     return name && !name->empty() ? *name : id;
 }
 
-std::string capitalized(std::string text) {
+struct PropertyLabel {
+    const char* property;
+    const char* label;
+};
+
+constexpr PropertyLabel property_labels[] = {{object_transform_property, "Transform"},
+    {object_color_property, "Color"}};
+
+std::string translated(const Translate* translate, std::string_view english) {
+    return translate && *translate ? (*translate)(english) : std::string(english);
+}
+
+// A known property's label through translate, else the property's name with its first letter in upper case.
+std::string property_label(const std::string& property, const Translate* translate) {
+    for (const auto& known : property_labels)
+        if (property == known.property) return translated(translate, known.label);
+    auto text = property;
     if (!text.empty() && text[0] >= 'a' && text[0] <= 'z') text[0] = static_cast<char>(text[0] - 'a' + 'A');
+    return text;
+}
+
+// Fills every {frame} field of a translated pattern in one pass.
+std::string with_frame(std::string_view pattern, std::string_view frame) {
+    constexpr std::string_view field = "{frame}";
+    std::string text;
+    for (std::size_t at = 0; at < pattern.size();) {
+        if (pattern.compare(at, field.size(), field) == 0) {
+            text += frame;
+            at += field.size();
+        } else {
+            text += pattern[at++];
+        }
+    }
     return text;
 }
 
@@ -237,7 +269,7 @@ std::vector<std::string> TimelineScene::selected_items(const Selection& selectio
 }
 
 TimelineRows timeline_rows(const Document& document, std::string_view sequence,
-        const std::unordered_set<std::string>& collapsed) {
+        const std::unordered_set<std::string>& collapsed, const Translate* translate) {
     TimelineRows out;
     if (!is_sequence(document, sequence)) return out;
     const std::string id(sequence);
@@ -298,7 +330,7 @@ TimelineRows timeline_rows(const Document& document, std::string_view sequence,
                 row.track = track;
                 row.object = target.object;
                 row.property = property;
-                row.label = capitalized(property);
+                row.label = property_label(property, translate);
                 row.height = timeline_row_height;
                 add(std::move(row));
             }
@@ -310,14 +342,12 @@ TimelineRows timeline_rows(const Document& document, std::string_view sequence,
 
 TimelineScene timeline_scene(const Document& document, std::string_view sequence, const TimelineRows& rows,
         const std::unordered_set<std::string>& left_out, const Translate* translate) {
-    const auto text = [&](std::string_view english) {
-        return translate && *translate ? (*translate)(english) : std::string(english);
-    };
     TimelineScene scene;
-    std::vector<CanvasItem> separators, clips, keys, outside;
+    std::vector<CanvasItem> separators, clips, far_clips, keys, outside;
     if (!is_sequence(document, sequence)) {
         scene.rows = layer_of({});
         scene.clips = layer_of({});
+        scene.clips_outside = layer_of({});
         scene.keys = layer_of({});
         scene.outside = layer_of({});
         return scene;
@@ -325,7 +355,9 @@ TimelineScene timeline_scene(const Document& document, std::string_view sequence
     const std::string id(sequence);
     const auto span = sequence_span(document, id);
     const auto x = [&](Time time) { return frame_at(time, span.rate); };
-    double left = x(span.low), right = x(span.high);
+    const double left = x(span.low), right = x(span.high);
+    const auto key_name = translated(translate, "Key at frame {frame}");
+    const auto summary_name = translated(translate, "Keys at frame {frame}");
     std::unordered_map<std::string_view, std::size_t> row_at;
     for (std::size_t i = 0; i < rows.rows.size(); ++i) row_at.emplace(rows.rows[i].id, i);
     const auto find_row = [&](const std::string& row) -> const std::size_t* {
@@ -348,10 +380,8 @@ TimelineScene timeline_scene(const Document& document, std::string_view sequence
         each_child(document, track, clip_type, [&](const std::string& clip) {
             const auto window = clip_window(document, clip);
             if (!window) return;
-            left = std::min(left, x(window->start));
-            right = std::max(right, x(window->end));
+            if (left_out.count(clip)) return;
             const auto clip_id = "clip/" + id_part(clip);
-            if (left_out.count(clip) || left_out.count(clip_id)) return;
             if (track_row) {
                 const auto& row = rows.rows[*track_row];
                 const std::vector<CanvasPoint> box{{x(window->start), row.top + clip_inset},
@@ -365,8 +395,9 @@ TimelineScene timeline_scene(const Document& document, std::string_view sequence
                 label.text = rect.accessible_name;
                 label.size_dp = label_size;
                 label.hit_testable = false;
-                clips.push_back(std::move(rect));
-                clips.push_back(std::move(label));
+                auto& layer = window->end <= span.low || window->start > span.high ? far_clips : clips;
+                layer.push_back(std::move(rect));
+                layer.push_back(std::move(label));
                 scene.members[clip_id] = {clip};
             }
             each_child(document, clip, channel_type, [&](const std::string& channel) {
@@ -401,20 +432,18 @@ TimelineScene timeline_scene(const Document& document, std::string_view sequence
         const auto& row = rows.rows[first.row];
         const bool property = row.kind == TimelineRowKind::Property;
         auto item_id = (property ? "keys/" : "summary/") + row.id + "/" + std::to_string(first.flicks);
-        if (!left_out.count(item_id)) {
-            const Time at{first.flicks};
-            const double frame = x(at);
-            auto marker = item_of(item_id, CanvasShape::Marker, {{frame, row.top + row.height / 2}},
-                first.muted ? muted_color : property ? key_color : summary_color);
-            marker.size_dp = timeline_key_size;
-            marker.style.selected_fill = selected_color;
-            marker.style.selected_stroke = selected_stroke_color;
-            marker.accessible_name = text(property ? "Key at frame" : "Keys at frame") + " " + frame_text(frame);
-            auto& members = scene.members[item_id];
-            members.reserve(end - begin);
-            for (auto k = begin; k < end; ++k) members.push_back(*entries[k].key);
-            (at < span.low || at > span.high ? outside : keys).push_back(std::move(marker));
-        }
+        const Time at{first.flicks};
+        const double frame = x(at);
+        auto marker = item_of(item_id, CanvasShape::Marker, {{frame, row.top + row.height / 2}},
+            first.muted ? muted_color : property ? key_color : summary_color);
+        marker.size_dp = timeline_key_size;
+        marker.style.selected_fill = selected_color;
+        marker.style.selected_stroke = selected_stroke_color;
+        marker.accessible_name = with_frame(property ? key_name : summary_name, frame_text(frame));
+        auto& members = scene.members[item_id];
+        members.reserve(end - begin);
+        for (auto k = begin; k < end; ++k) members.push_back(*entries[k].key);
+        (at < span.low || at > span.high ? outside : keys).push_back(std::move(marker));
         begin = end;
     }
     for (const auto& row : rows.rows) {
@@ -426,6 +455,7 @@ TimelineScene timeline_scene(const Document& document, std::string_view sequence
     }
     scene.rows = layer_of(std::move(separators));
     scene.clips = layer_of(std::move(clips));
+    scene.clips_outside = layer_of(std::move(far_clips));
     scene.keys = layer_of(std::move(keys));
     scene.outside = layer_of(std::move(outside));
     return scene;
@@ -478,10 +508,11 @@ CanvasLayer playhead_layer(double frame, double height) {
 void TimelineLayers::update(const Document& document, std::string_view sequence,
         const std::unordered_set<std::string>& collapsed, const std::unordered_set<std::string>& left_out,
         const Translate* translate) {
-    rows_ = timeline_rows(document, sequence, collapsed);
+    rows_ = timeline_rows(document, sequence, collapsed, translate);
     auto scene = timeline_scene(document, sequence, rows_, left_out, translate);
     keep_or_replace(scene_.rows, std::move(scene.rows), builds_.rows);
     keep_or_replace(scene_.clips, std::move(scene.clips), builds_.clips);
+    keep_or_replace(scene_.clips_outside, std::move(scene.clips_outside), builds_.clips_outside);
     keep_or_replace(scene_.keys, std::move(scene.keys), builds_.keys);
     keep_or_replace(scene_.outside, std::move(scene.outside), builds_.outside);
     scene_.members = std::move(scene.members);

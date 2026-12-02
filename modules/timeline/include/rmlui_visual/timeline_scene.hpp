@@ -24,12 +24,13 @@ inline constexpr float timeline_key_size = 9;         // dp
 // The layers of the rows canvas and of the ruler canvas, with their orders.
 inline constexpr auto timeline_rows_layer = "rows";
 inline constexpr auto timeline_clips_layer = "clips";
+inline constexpr auto timeline_clips_outside_layer = "clips.outside";
 inline constexpr auto timeline_keys_layer = "keys";
 inline constexpr auto timeline_outside_layer = "keys.outside";
 inline constexpr auto timeline_playhead_layer = "playhead";
 inline constexpr auto timeline_ruler_layer = "ruler";
-inline constexpr int timeline_rows_order = 0, timeline_clips_order = 1, timeline_keys_order = 2,
-    timeline_outside_order = 3, timeline_playhead_order = 4, timeline_ruler_order = 0;
+inline constexpr int timeline_rows_order = 0, timeline_clips_order = 1, timeline_clips_outside_order = 1,
+    timeline_keys_order = 2, timeline_outside_order = 3, timeline_playhead_order = 4, timeline_ruler_order = 0;
 
 enum class TimelineRowKind { Track, Object, Property };
 
@@ -40,8 +41,8 @@ struct TimelineRow {
     std::string id;
     TimelineRowKind kind = TimelineRowKind::Track;
     std::string track, object, property;
-    // The track's name, the object's name, or the property's name with its first letter in upper case. A track or an
-    // object without a name shows its ID.
+    // The track's name, the object's name (its ID without one), or the property's label: "Transform" and "Color"
+    // through translate, else the property's name with its first letter in upper case.
     std::string label;
     double top = 0, height = 0;   // dp
     bool expandable = false, expanded = true;
@@ -59,31 +60,34 @@ struct TimelineRows {
 // under it and is still expandable. No rows for a sequence the document lacks. Costs the sequence's tracks, clips and
 // channels.
 TimelineRows timeline_rows(const Document& document, std::string_view sequence,
-    const std::unordered_set<std::string>& collapsed);
+    const std::unordered_set<std::string>& collapsed, const Translate* translate = nullptr);
 
-// The canvas items of the rows, in four layers. Content x is the frame of the sequence's rate (24 fps when it has no
+// The canvas items of the rows, in five layers. Content x is the frame of the sequence's rate (24 fps when it has no
 // valid rate) through frame_at(), and content y the rows' dp. A track whose kind is not "animation" draws nothing.
 // - rows: "separator/<row id>", a hairline in panel.border at the bottom of each row, across the sequence's range
-//   widened by its duration on each side and every clip.
+//   widened by its duration on each side.
 // - clips: "clip/<clip>", a RoundedRect over the clip's frames on its track row, named after the clip, in charts.blue,
 //   or disabledForeground on a muted track; "label/<clip>", its name in editor.foreground, not hit-testable.
-// - keys: "keys/<property row id>/<flicks>", a Marker for the keys of a property row at one sequence time in
-//   flicks, named "Key at frame <n>", in charts.yellow; "summary/<object row id>/<flicks>", a Marker for the keys of an
-//   object row at one sequence time, named "Keys at frame <n>", in charts.orange. Both are disabledForeground on a
-//   muted track. A diamond keeps its ID while a key of its set keeps its sequence time, whatever its value.
+// - clips.outside: the clips, with their labels, that lie wholly outside the sequence's range widened by its duration
+//   on each side, so a far clip does not spread the clips layer.
+// - keys: "keys/<property row id>/<flicks>", a Marker for the keys of a property row at one sequence time in flicks,
+//   named "Key at frame {frame}", in charts.yellow; "summary/<object row id>/<flicks>", a Marker for the keys of an
+//   object row at one sequence time, named "Keys at frame {frame}", in charts.orange. Each name is one sentence through
+//   translate with the frame, whole or with up to three decimals, filled in. Both are disabledForeground on a muted
+//   track. A diamond keeps its ID while a key of its set keeps its sequence time, whatever its value.
 // - keys.outside: the diamonds whose time lies outside the sequence's range widened by its duration on each side, so
 //   a far key does not spread the keys layer.
 // Selected clips and diamonds draw list.activeSelectionBackground with a focusBorder stroke. A key is drawn only while
 // its sequence time, the clip's start plus its content time minus the clip's offset, lies within [start, start +
 // duration) of its clip, so the copies a split leaves outside a half are hidden. Clips and keys the animation index
 // would leave out are not drawn: an invalid range or time, a time beyond time_limit, a value that is not a finite
-// double. Diamonds of hidden rows are not drawn. Names and accessible text go through translate when it is set.
-// left_out holds document IDs of clips and keys, or item IDs of clips and diamonds: a left-out clip is drawn with
-// neither its label nor its keys, a left-out key is in no diamond, and a left-out diamond or a diamond left with no
-// keys is not drawn, so a drag can draw them. Costs the sequence's tracks, clips, channels and keys, and a sort of the
+// double. Diamonds of hidden rows are not drawn.
+// left_out holds document IDs of clips and keys: a left-out clip is drawn with neither its label nor its keys, a
+// left-out key is in no diamond, and a diamond left with no keys is not drawn, so a drag can draw them; a diamond left
+// with some of its keys keeps its ID. Costs the sequence's tracks, clips, channels and keys, and a sort of the
 // keys, never the document.
 struct TimelineScene {
-    CanvasLayer rows, clips, keys, outside;
+    CanvasLayer rows, clips, clips_outside, keys, outside;
     // The document objects an item stands for: a clip's ID, a diamond's keys. Only drawn items are listed.
     std::unordered_map<std::string, std::vector<std::string>> members;
     // The items whose members are all selected, in no set order. Costs the members of the items.
@@ -107,15 +111,15 @@ CanvasLayer playhead_layer(double frame, double height);
 // it to Canvas::set_layer() again changes nothing, and Builds counts the times each one was replaced:
 // - update() builds the rows and the scene again and replaces a layer only when its items differ: the keys layers when
 //   a diamond comes, goes or moves (a key's sequence time, a clip's range or offset, rows above it) or a mute changes
-//   its color; the clips layer when a clip's range or name or a mute changes; the rows layer when rows come or go or
-//   the clips reach further. A key's value and a target's name replace no layer.
+//   its color; the clips layers when a clip's range or name or a mute changes; the rows layer when rows come or go or
+//   the sequence's range changes. A key's value and a target's name replace no layer.
 // - set_ruler() replaces the ruler when the axis or the rate differs, and set_playhead() the playhead when the frame
 //   or the height differs. Neither reads the document, so a time change replaces the playhead alone.
 // - A selection replaces no layer: the canvas draws selected looks from Canvas::set_selection(selected_items()).
 class TimelineLayers {
 public:
     struct Builds {
-        std::size_t rows = 0, clips = 0, keys = 0, outside = 0, ruler = 0, playhead = 0;
+        std::size_t rows = 0, clips = 0, clips_outside = 0, keys = 0, outside = 0, ruler = 0, playhead = 0;
     };
 
 private:

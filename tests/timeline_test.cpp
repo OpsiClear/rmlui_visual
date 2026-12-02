@@ -2134,7 +2134,8 @@ struct SceneDocument {
 };
 
 const std::vector<std::pair<const char*, const CanvasLayer*>> scene_layers(const TimelineScene& scene) {
-    return {{"rows", &scene.rows}, {"clips", &scene.clips}, {"keys", &scene.keys}, {"keys.outside", &scene.outside}};
+    return {{"rows", &scene.rows}, {"clips", &scene.clips}, {"clips.outside", &scene.clips_outside},
+        {"keys", &scene.keys}, {"keys.outside", &scene.outside}};
 }
 
 const CanvasItem* find_item(const CanvasLayer& layer, std::string_view id) {
@@ -2322,6 +2323,12 @@ void muted_tracks_and_far_keys() {
         "and its summary");
     check(item_in(scene, far).points[0].x == frame_at(Time{time_limit - 1}, FrameRate{24, 1}), "at its frame");
     check(scene.outside->size() == 4, "the outside layer holds only the far keys");
+    check(layer_of(scene, "clip/far") == "clips.outside" && layer_of(scene, "label/far") == "clips.outside",
+        "a far clip and its label go to the outside clips layer");
+    check(layer_of(scene, "clip/clip-1") == "clips", "a clip reaching past the range stays");
+    check(scene.clips_outside->size() == 2, "the outside clips layer holds only the far clip");
+    for (const auto& item : *scene.rows)
+        check(item.points[0].x == -240 && item.points[1].x == 480, "a separator spans the widened range only");
 }
 
 void left_out_items_are_not_drawn() {
@@ -2337,7 +2344,8 @@ void left_out_items_are_not_drawn() {
     const auto rows = timeline_rows(s.document, "seq", {});
     const auto diamond = "keys/property/track-1/cube-1/transform/" + at(24);
     const auto summary = "summary/object/track-1/cube-1/" + at(24);
-    for (const auto* left : {"clip-1", "clip/clip-1"}) {
+    {
+        const std::string left = "clip-1";
         const auto scene = timeline_scene(s.document, "seq", rows, {left});
         for (const auto& id : {std::string("clip/clip-1"), std::string("label/clip-1"), diamond, summary}) {
             check_that(layer_of(scene, id).empty(), id + " is drawn while " + left + " is left out");
@@ -2350,9 +2358,12 @@ void left_out_items_are_not_drawn() {
     auto scene = timeline_scene(s.document, "seq", rows, {"x-24"});
     check(members_of(scene, diamond) == std::vector<std::string>{"y-24"}, "a left-out key leaves its diamond");
     check(members_of(scene, summary) == std::vector<std::string>{"y-24"}, "and its summary");
-    scene = timeline_scene(s.document, "seq", rows, {diamond});
-    check(layer_of(scene, diamond).empty() && !scene.members.count(diamond), "a left-out diamond");
-    check(layer_of(scene, summary) == "keys", "keeps the summary");
+    scene = timeline_scene(s.document, "seq", rows, {"x-24", "y-24"});
+    check(layer_of(scene, diamond).empty() && !scene.members.count(diamond), "a diamond left with no keys");
+    check(layer_of(scene, summary).empty(), "and its summary");
+    // left_out holds document IDs only: an item ID leaves nothing out.
+    scene = timeline_scene(s.document, "seq", rows, {"clip/clip-1", diamond});
+    check(layer_of(scene, "clip/clip-1") == "clips" && layer_of(scene, diamond) == "keys", "item IDs are not left out");
 }
 
 void scene_cost_follows_the_keys() {
@@ -2390,6 +2401,7 @@ void scene_cost_follows_the_keys() {
             s.channel("far", "f", "cube-1", object_transform_property, "translation.x");
             s.key("f", "f-1", second - Time{1});
             ids.push_back("f-1");
+            s.clip("track-1", "far-before", Time{-time_limit}, second);
             rows = timeline_rows(s.document, "seq", {});
             all.add_all(ids);
             scene = timeline_scene(s.document, "seq", rows);
@@ -2403,6 +2415,8 @@ void scene_cost_follows_the_keys() {
     constexpr int keys = 2000;
     Sized small(keys), large(8 * keys);
     check(large.scene.members.size() > 7 * small.scene.members.size(), "the large scene holds eight times the items");
+    for (const auto* far : {"clip/far", "clip/far-before"})
+        check(layer_of(small.scene, far) == "clips.outside", "far clips go to the outside clips layer");
     const auto build_small = timed([] {}, [&] { small.build(); }), build_large = timed([] {}, [&] { large.build(); });
     check(fastest(build_small).count() >= 0.002, "the small build is too short to time");
     auto ratio = cost_ratio(build_small, build_large, linear_runs);
@@ -2517,11 +2531,12 @@ void layers_rebuild_what_changed() {
     layers.set_playhead(0, 200);
     using Builds = TimelineLayers::Builds;
     const auto same = [](const Builds& a, const Builds& b) {
-        return a.rows == b.rows && a.clips == b.clips && a.keys == b.keys && a.outside == b.outside &&
-            a.ruler == b.ruler && a.playhead == b.playhead;
+        return a.rows == b.rows && a.clips == b.clips && a.clips_outside == b.clips_outside && a.keys == b.keys &&
+            a.outside == b.outside && a.ruler == b.ruler && a.playhead == b.playhead;
     };
     auto expected = layers.builds();
-    check(expected.rows == 1 && expected.clips == 1 && expected.keys == 1 && expected.outside == 1 &&
+    check(expected.rows == 1 && expected.clips == 1 && expected.clips_outside == 1 && expected.keys == 1 &&
+        expected.outside == 1 &&
         expected.ruler == 1 && expected.playhead == 1, "each layer built once");
     const auto keys = layers.scene().keys;
     // A playhead move rebuilds the playhead alone, and the same frame nothing.
@@ -2631,6 +2646,39 @@ void scene_ids_escape_document_ids() {
         "a clip ID with a slash is escaped");
 }
 
+void scene_text_goes_through_translate() {
+    SceneDocument s;
+    s.clip("track-1", "clip-1", frame(0), frame(240));
+    s.channel("clip-1", "x", "cube-1", object_transform_property, "translation.x");
+    s.channel("clip-1", "r", "cube-1", object_color_property, "r");
+    s.channel("clip-1", "p", "cube-1", "pressure", "");
+    s.key("x", "x-24", frame(24));
+    std::vector<std::string> asked;
+    const Translate translate = [&](std::string_view english) {
+        asked.emplace_back(english);
+        if (english == "Transform") return std::string("Transformation");
+        if (english == "Color") return std::string("Farbe");
+        if (english == "Key at frame {frame}") return std::string("Bild {frame}: Schlüssel");
+        if (english == "Keys at frame {frame}") return std::string("Bild {frame}: Schlüssel (alle)");
+        return "?" + std::string(english);
+    };
+    const auto rows = timeline_rows(s.document, "seq", {}, &translate);
+    std::vector<std::string> labels;
+    for (const auto& row : rows.rows) labels.push_back(row.label);
+    check(labels == std::vector<std::string>{"Track 1", "Cube 1", "Transformation", "Farbe", "Pressure"},
+        "property labels are translated, an unknown property's is not");
+    check(std::find(asked.begin(), asked.end(), "Pressure") == asked.end() &&
+        std::find(asked.begin(), asked.end(), "Track 1") == asked.end(), "names and unknown properties stay");
+    const auto scene = timeline_scene(s.document, "seq", rows, {}, &translate);
+    check(item_in(scene, "keys/property/track-1/cube-1/transform/" + at(24)).accessible_name ==
+        "Bild 24: Schlüssel", "a diamond's name is one translated sentence");
+    check(item_in(scene, "summary/object/track-1/cube-1/" + at(24)).accessible_name ==
+        "Bild 24: Schlüssel (alle)", "a summary's name is one translated sentence");
+    const auto plain = timeline_scene(s.document, "seq", timeline_rows(s.document, "seq", {}));
+    check(item_in(plain, "summary/object/track-1/cube-1/" + at(24)).accessible_name == "Keys at frame 24",
+        "the English source");
+}
+
 }
 
 int main() {
@@ -2698,5 +2746,6 @@ int main() {
         {"scene_items_use_theme_colors_and_one_text_size", scene_items_use_theme_colors_and_one_text_size},
         {"layers_rebuild_what_changed", layers_rebuild_what_changed},
         {"scene_ids_escape_document_ids", scene_ids_escape_document_ids},
+        {"scene_text_goes_through_translate", scene_text_goes_through_translate},
     });
 }
