@@ -314,7 +314,7 @@ carried by it.
 | `sequence.set_rate` | `sequence` String, **`numerator`**, **`denominator`** Integer | refuses inexact |
 | `track.add` | **`sequence`** String, `name` String | appended last |
 | `track.set_mute` | `track` String, **`mute`** Bool | |
-| `clip.add` | **`track`** String, **`start`**, **`duration`** Time | refuses an overlap |
+| `clip.add` | **`track`** String, **`start`**, **`duration`** Time | without room, on a new track right after it (Blender's NLA) |
 | `clip.set_range` | `clip` String, **`start`**, **`duration`** Time, `offset` Time, `gesture` Integer | move, trim |
 | `clip.split` | `clip` String, **`time`** Time | keys keep content times |
 | `key.insert` | **`channel`** String, **`time`** Time, **`value`** Real, `interpolation` String | replaces at equal time; bezier when omitted, flat third handles |

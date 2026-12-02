@@ -600,7 +600,7 @@ AnimationEdit set_sequence_rate(const Document& document, std::string_view seque
 // Appended last, of kind "animation". An empty or blank name is "Track N".
 AnimationEdit add_track(const Document& document, std::string_view sequence, std::string_view name = {});
 AnimationEdit set_tracks_mute(const Document& document, const std::vector<std::string>& tracks, bool mute);
-// Named "Clip N", offset 0.
+// Named "Clip N", offset 0. Without room on the track it goes on a new track right after it (Blender's NLA).
 AnimationEdit add_clip(const Document& document, std::string_view track, Time start, Time duration);
 // Each clip gets the range, and the offset when one is given. The result is judged as a whole, so clips that trade
 // places on one track are accepted when the end state has no overlap.
@@ -646,8 +646,8 @@ must lie inside the clip."
 }},
 {"clips_on_one_track_cannot_overlap", [] {
     // clip A [0, 48), clip B [48, 96) on one track
-    check(add_clip(document, track, *frame_time(40, rate), *frame_time(10, rate)).refusal ==
-        "Clips on one track cannot overlap.", "overlap");
+    check(add_clip(document, track, *frame_time(40, rate), *frame_time(10, rate)).change.edits().size() == 2,
+        "an overlap did not go on a new track");
     check(set_clip_ranges(document, {{a, f(48), f(48)}, {b, f(0), f(48)}}).refusal.empty(), "a swap was refused");
     check(add_clip(document, track, f(-48), f(48)).refusal.empty(), "a negative start was refused");
 }},

@@ -1567,8 +1567,6 @@ void timeline_operators_refuse_with_the_builders_reasons() {
         {add_track_operator, {{"sequence", f.track}}, "T:The sequence does not exist."},
         {set_track_mute_operator, {{"track", f.clip}, {"mute", true}}, "T:The track does not exist."},
         {set_track_mute_operator, {{"mute", true}}, "T:Select a track."},
-        {add_clip_operator, {{"track", f.track}, {"start", frame(200)}, {"duration", frame(100)}},
-            "T:Clips on one track cannot overlap."},
         {add_clip_operator, {{"track", f.sequence}, {"start", frame(300)}, {"duration", frame(1)}},
             "T:The track does not exist."},
         {set_clip_range_operator, {{"clip", f.first_key}, {"start", Time{}},
@@ -4078,7 +4076,8 @@ void headers_pickers_and_hidden_state() {
     check(clip != frame.controls.end() && clip->selected == true, "the selected look did not survive a hide");
 }
 
-void add_clip_refuses_with_reasons() {
+// Add Clip needs a track; on a full track it adds a track right after it, as Blender's NLA does, and selects both.
+void add_clip_refuses_without_a_track_and_stacks_on_a_full_one() {
     ViewFixture f;
     f.document.apply(Change().create("seq", sequence_type, {{start_property, Time{}},
         {duration_property, f.frame(240)}}));
@@ -4089,9 +4088,17 @@ void add_clip_refuses_with_reasons() {
     f.click_button("Add Track");
     f.click_button("Add Clip");
     check(f.all(clip_type).size() == 1 && !f.timeline.take_refusal(), "Add Clip");
+    const auto first = f.all(track_type).front();
     f.click_button("Add Clip");
-    refused = f.timeline.take_refusal();
-    check(refused && !refused->reason.empty() && f.all(clip_type).size() == 1, "an overlapping Add Clip");
+    const auto tracks = f.document.children("seq");
+    const auto clips = f.all(clip_type);
+    check(!f.timeline.take_refusal() && clips.size() == 2 && tracks.size() == 2 && tracks[0] == first &&
+        f.document.parent(clips.back()) == tracks[1], "an Add Clip on a full track");
+    std::vector<std::string> made{tracks[1], clips.back()};
+    std::sort(made.begin(), made.end());
+    check(f.selected() == made, "Add Clip did not select the track and clip it made");
+    // Counting steps undoes and redoes them, which prunes the selection, so it comes last.
+    check(f.undo_steps() == 3, "Add Clip on a full track was not one step");
 }
 
 void undo_restores_a_deleted_chosen_sequence() {
@@ -5125,7 +5132,8 @@ std::vector<TestCase> view_cases() {
         {"focus_ends_with_hide_and_detach", focus_ends_with_hide_and_detach},
         {"the_highlight_follows_pans_and_zooms", the_highlight_follows_pans_and_zooms},
         {"headers_pickers_and_hidden_state", headers_pickers_and_hidden_state},
-        {"add_clip_refuses_with_reasons", add_clip_refuses_with_reasons},
+        {"add_clip_refuses_without_a_track_and_stacks_on_a_full_one",
+            add_clip_refuses_without_a_track_and_stacks_on_a_full_one},
         {"undo_restores_a_deleted_chosen_sequence", undo_restores_a_deleted_chosen_sequence},
         {"a_key_drag_is_one_step", a_key_drag_is_one_step},
         {"a_drag_previews_without_changing_the_document", a_drag_previews_without_changing_the_document},

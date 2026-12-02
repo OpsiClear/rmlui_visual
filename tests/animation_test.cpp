@@ -1118,6 +1118,15 @@ void check_index_current(const Document& document, const AnimationIndex& live) {
     check(same_samples(sample(live, -20, 120), sample(fresh, -20, 120)), "the incremental index differs at frames");
 }
 
+// Whether the edit is accepted and creates a track.
+bool creates_track(const AnimationEdit& edit) {
+    if (!edit.refusal.empty()) return false;
+    const auto& edits = edit.change.edits();
+    return std::any_of(edits.begin(), edits.end(), [](const Change::Edit& e) {
+        return e.kind == Change::Kind::Create && e.type == track_type;
+    });
+}
+
 // The time of a frame at 24 fps.
 Time f(std::int64_t number) {
     return frame(number);
@@ -3104,14 +3113,48 @@ int main() {
             check(set_clip_ranges(setup.document, {{"clip-b", frame(48), frame(48), Time{int64_max}}}).refusal ==
                     beyond, "an extreme offset");
         }},
+        {"add_clip_without_room_goes_on_a_new_track_above", [] {
+            // As Blender's NLA adds a strip: a clip that would overlap one on the track goes on a new track placed
+            // right after it, so the new track wins over the full one where they meet; with room it stays.
+            TwoClips setup;
+            auto& document = setup.document;
+            const auto& track = setup.track;
+            document.apply(add_track(document, setup.sequence).change);
+            const auto other = document.children(setup.sequence).back();
+            const auto edit = add_clip(document, track, frame(40), frame(10));
+            round_trip(document, edit);
+            const auto tracks = document.children(setup.sequence);
+            check(tracks.size() == 3 && tracks[0] == track && tracks[2] == other && document.children(track).size() == 2,
+                    "the new track is not right after the full one, or the clip went on the full track");
+            const auto& added = tracks[1];
+            check(document.type(added) == track_type && name(document, added) == "Track 3" &&
+                    string_of(document, added, kind_property) == animation_track_kind &&
+                    !stored_or(document, added, mute_property, true), "the new track");
+            const auto clips = document.children(added);
+            check(clips.size() == 1 && name(document, clips[0]) == "Clip 1" &&
+                    time_of(document, clips[0], start_property) == frame(40) &&
+                    time_of(document, clips[0], duration_property) == frame(10) &&
+                    stored_or(document, clips[0], offset_property, Time{1}) == Time{}, "the clip on the new track");
+            // With room on the chosen track, it stays there and no track is made.
+            const auto touching = add_clip(document, track, frame(96), frame(10));
+            check(!creates_track(touching) && touching.refusal.empty(), "a clip with room made a track");
+            round_trip(document, touching);
+            check(document.children(track).size() == 3 && document.children(setup.sequence).size() == 3,
+                    "a clip with room did not go on the chosen track");
+            // A full new track gets its own new track in turn.
+            round_trip(document, add_clip(document, added, frame(45), frame(10)));
+            check(document.children(setup.sequence).size() == 4 && document.children(setup.sequence)[1] == added &&
+                    document.children(setup.sequence)[3] == other, "a second new track is not after the first");
+        }},
         {"clips_on_one_track_cannot_overlap", [] {
             TwoClips setup;
             auto& document = setup.document;
             const auto& track = setup.track;
             const std::string overlap = "Clips on one track cannot overlap.";
-            check(add_clip(document, track, frame(40), frame(10)).refusal == overlap, "overlap");
+            // Without room the clip goes on a new track, as add_clip_without_room_goes_on_a_new_track_above shows.
+            check(creates_track(add_clip(document, track, frame(40), frame(10))), "overlap");
             // Ranges are half-open, so clips that touch do not overlap; one flick more does.
-            check(add_clip(document, track, frame(96) - Time{1}, frame(10)).refusal == overlap, "one flick over");
+            check(creates_track(add_clip(document, track, frame(96) - Time{1}, frame(10))), "one flick over");
             round_trip(document, add_clip(document, track, frame(96), frame(10)));
             const auto added = document.children(track).back();
             check(document.children(track).size() == 3 && name(document, added) == "Clip 3" &&
@@ -3138,7 +3181,7 @@ int main() {
             round_trip(document, set_clip_ranges(document, {{"clip-a", frame(120), frame(10)}}));
             check(set_clip_ranges(document, {{"hand-1", frame(205), frame(20)}}).refusal == overlap,
                     "a listed clip that still overlaps");
-            check(add_clip(document, track, frame(225), frame(10)).refusal == overlap, "a clip over the later one");
+            check(creates_track(add_clip(document, track, frame(225), frame(10))), "a clip over the later one");
             round_trip(document, set_clip_ranges(document, {{"hand-1", frame(180), frame(20)}}));
             // A clip the index cannot read, and a clip on another track, take no part.
             document.apply(Change().create_child(track, "unread", clip_type, clip_at(frame(300).flicks, 0)));

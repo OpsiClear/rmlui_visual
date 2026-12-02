@@ -37,8 +37,11 @@ AnimationEdit set_sequence_rate(const Document& document, std::string_view seque
 AnimationEdit add_track(const Document& document, std::string_view sequence, std::string_view name = {});
 // Mutes or unmutes every listed track. An empty list is refused with "Select a track."
 AnimationEdit set_tracks_mute(const Document& document, const std::vector<std::string>& tracks, bool mute);
-// Appended last on the track, named "Clip N", with offset 0. It may not overlap a clip of the track. Costs the
-// track's clips, which it walks once for the overlap and once for the name, not the document.
+// Appended last on the track, named "Clip N", with offset 0. Where it would overlap a clip of the track, it goes as
+// "Clip 1" on a new animation track, "Track N", placed right after the track among the sequence's children, as
+// Blender's NLA puts a strip on a new track above a full one; that track comes later, so it wins where the two meet.
+// Costs the track's clips, which it walks once for the overlap and once for the name, not the document, and for a new
+// track the sequence's tracks.
 AnimationEdit add_clip(const Document& document, std::string_view track, Time start, Time duration);
 
 // A clip's new range, and its new offset when one is given; keys keep their content times, so a clip that moves

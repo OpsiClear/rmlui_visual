@@ -147,7 +147,8 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 //                          set_sequence_rate().
 //   track.add              "Add Track". "sequence" (required) and "name". add_track().
 //   track.set_mute         "Mute Track". "track" and "mute" (required). set_tracks_mute().
-//   clip.add               "Add Clip". "track", "start" and "duration", all required. add_clip().
+//   clip.add               "Add Clip". "track", "start" and "duration", all required. add_clip(): where the track has
+//                          no room, the clip goes on a new track right after it, in the same undo step.
 //   clip.set_range         "Set Clip Range". "clip", "start" and "duration" (required), "offset" and "gesture".
 //                          set_clip_ranges(). Without "clip", every clip it acts on gets the one start and duration.
 //   clip.move              "Move Clips". "clip", "delta" (required) and "gesture". Every clip it acts on moves by the

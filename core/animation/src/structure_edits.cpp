@@ -44,12 +44,15 @@ std::string trimmed(std::string_view text) {
     return std::string(text.substr(first, text.find_last_not_of(space) - first + 1));
 }
 
-void create_track(Change& change, IdMaker& ids, const Document& document, const std::string& sequence,
-        std::string_view name) {
+// Creates a track under the sequence, appended or at the position among its children, and returns its ID.
+std::string create_track(Change& change, IdMaker& ids, const Document& document, const std::string& sequence,
+        std::string_view name, std::size_t position = static_cast<std::size_t>(-1)) {
     auto given = trimmed(name);
-    change.create_child(sequence, ids.make(track_type), track_type, {
+    auto id = ids.make(track_type);
+    change.create_child(sequence, id, track_type, {
             {animation_name_property, given.empty() ? fresh_name(document, sequence, track_type, "Track") : given},
-            {kind_property, std::string(animation_track_kind)}, {mute_property, false}});
+            {kind_property, std::string(animation_track_kind)}, {mute_property, false}}, position);
+    return id;
 }
 
 // A clip's start, end and offset after an edit of clip ranges, and whether the edit lists it.
@@ -119,14 +122,25 @@ AnimationEdit add_clip(const Document& document, std::string_view track, Time st
     if (!reachable(start, duration)) return refuse(beyond);
     if (duration.flicks <= 0) return refuse(not_positive);
     const Window window{start, start + duration, Time{}};
+    bool room = true;
     for (const auto& id : document.children(track)) {
         if (document.type(id) != clip_type) continue;
         const auto other = clip_window(document, id);
-        if (other && overlap(window, *other)) return refuse(overlapping);
+        if (other && overlap(window, *other)) {
+            room = false;
+            break;
+        }
     }
-    const std::string parent(track);
+    std::string parent(track);
     IdMaker ids(document);
     Change change;
+    if (!room) {
+        // A new track right after the full one, as Blender's NLA puts a strip on a new track above.
+        const std::string sequence(document.parent(track));
+        const auto& tracks = document.children(sequence);
+        const auto position = std::size_t(std::find(tracks.begin(), tracks.end(), parent) - tracks.begin()) + 1;
+        parent = create_track(change, ids, document, sequence, {}, position);
+    }
     change.create_child(parent, ids.make(clip_type), clip_type, {
             {animation_name_property, fresh_name(document, parent, clip_type, "Clip")}, {start_property, start},
             {duration_property, duration}, {offset_property, Time{}}});

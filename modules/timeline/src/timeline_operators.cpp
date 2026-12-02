@@ -350,7 +350,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             return std::optional<AnimationEdit>(set_tracks_mute(document, ids, *mute));
         }, false);
     add({add_clip_operator, text("Add Clip"), category},
-        "Appends a clip to a track where it overlaps no clip of the track.",
+        "Appends a clip to a track, or to a new track right after it when the clip would overlap one of its clips.",
         {parameter("track", "The track to add the clip to.", Type::String, true),
             parameter("start", "The sequence time the clip starts at.", Type::Time, true),
             parameter("duration", "The length of the clip, longer than zero.", Type::Time, true)}, named,
