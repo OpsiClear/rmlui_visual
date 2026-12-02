@@ -138,25 +138,26 @@ inline constexpr auto viewport_view = "viewport";
 
 // Shows the document in ViewportViews drawn by one shared TestSceneRenderer, with the values that
 // ModuleContext::evaluated shows at its time, or that the module's own pass-through view shows without one. Clicks and
-// boxes pick through the same view. A time change redraws the views as a document change does.
-// Ctrl+drag moves every selected object, one undo step per drag, so that each follows the pointer in world space on the
-// view plane through the primary: it starts from the transforms and world matrices that the view shows, and the offset
-// goes into the parent's space first. A stored transform is written through object.set_transform. A driven one goes
-// through its driver's commit operator with "object", "transform" holding the whole new transform, "time" holding the
-// view's time at that move, and "gesture" when the operator declares it; when the driver has none, the drag leaves the
-// object out and reports "The property is animated. Edit its keys instead." once. A drag records, as Blender's
-// auto-keying does during playback: each move sends the pose that the values as they stood when the drag began show
-// at the view's time now, plus the offset so far, and keys that time; while the time stands still, as when paused,
-// that is the drag-start pose plus the offset at one time. The base never comes from the live view, which already
-// holds the drag's own earlier keys and would count the offset twice: when the drag has a driven object, it takes a
-// copy of the document at its start and reads it through EvaluatedView::bound_to(), so a drag start costs a copy of
-// the document and what binding its providers costs, such as indexing the copy's sequence, and a move at a new time
-// one evaluation of that copy at the time, the drag's objects' parent chains and the commits. With the pointer still,
-// tick() sends the last offset again whenever the view's time differs from the one the drag last keyed, so playback
-// keys every frame it shows. A driven move reaches the commit operator unless its pose and time equal the ones the
-// drag last sent. Each move of the drag polls every commit first and runs none when one is refused. Escape (with or
-// without Ctrl) or a lost focus cancels the drag: UndoStack::discard() takes back everything it recorded, with no undo
-// step left, and the rest of the gesture edits nothing. A selected object whose ancestor is
+// boxes pick through the same view. A time change redraws the views as a document change does. Ctrl+drag moves every
+// selected object, one undo step per drag, so that each follows the pointer in world space on the view plane through
+// the primary: it starts from the transforms and world matrices that the view shows, and the offset goes into the
+// parent's space first, as the parent stands at the view's time when the move is sent, so an object under an animated
+// parent stays under the pointer when the time changes during the drag. A stored transform is written through
+// object.set_transform. A driven one goes through its driver's commit operator with "object", "transform" holding the
+// whole new transform, "time" holding the view's time at that move, and "gesture" when the operator declares it; when
+// the driver has none, the drag leaves the object out and reports "The property is animated. Edit its keys instead."
+// once. A drag records, as Blender's auto-keying does during playback: each move sends the pose that the values as they
+// stood when the drag began show at the view's time now, plus the offset so far, and keys that time; while the time
+// stands still, as when paused, that is the drag-start pose plus the offset at one time. The base never comes from the
+// live view, which already holds the drag's own earlier keys and would count the offset twice: when the drag has a
+// driven object, it takes a copy of the document at its start and reads it through EvaluatedView::bound_to(), so a drag
+// start costs a copy of the document and what binding its providers costs, such as indexing the copy's sequence, and a
+// move at a new time one evaluation of that copy at the time, the drag's objects' parent chains and the commits. With
+// the pointer still, tick() sends the last offset again whenever the view's time differs from the one the drag last
+// keyed, so playback keys every frame it shows. A driven move reaches the commit operator unless its pose and time
+// equal the ones the drag last sent. Each move of the drag polls every commit first and runs none when one is refused.
+// Escape (with or without Ctrl) or a lost focus cancels the drag: UndoStack::discard() takes back everything it
+// recorded, with no undo step left, and the rest of the gesture edits nothing. A selected object whose ancestor is
 // selected moves with that ancestor, and an object whose parent's matrix is singular stays put. A replace of the
 // document ends the drag, so the rest of it edits nothing.
 // The drag moves the objects whose types ModuleContext::types holds spatial (every object without a registry): a

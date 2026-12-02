@@ -1825,7 +1825,9 @@ the contract:
   given the view keyboard focus, the arrow keys orbit and the keys `+` and
   `-` zoom. Ctrl+drag moves the selected objects with the pointer as one
   undo step, on the view plane through the primary, whatever their depth
-  and their parents' rotation and scale. It skips an object whose ancestor
+  and their parents' rotation and scale, which a move reads at the view's
+  time then, so an object under an animated parent stays under the pointer
+  when the time changes during the drag. It skips an object whose ancestor
   is also selected, which moves with it, and one whose parent is scaled to
   nothing. It moves the spatial objects only: a non-spatial member stays put,
   and the plane goes through the primary when it is spatial, or else through

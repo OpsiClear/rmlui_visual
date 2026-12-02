@@ -372,6 +372,10 @@ void ViewportModule::move_objects(ViewportView& view, const Vec3& offset, bool f
             if (const auto* transform = value ? std::get_if<Transform>(value) : nullptr) moved = *transform;
             if (const auto to_parent = inverse_linear(parent_world_matrix(*drag_values_, start.object)))
                 m = *to_parent;
+        } else if (!start.driven && now != drag_time_) {
+            // A stored transform keeps its base, but an animated parent stands elsewhere at another time, so the
+            // offset goes into the parent's space as the live view shows it now.
+            if (const auto to_parent = inverse_linear(parent_world_matrix(shown, start.object))) m = *to_parent;
         }
         auto& at = moved.translation;
         const auto& d = moved_by;

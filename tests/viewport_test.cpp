@@ -2055,6 +2055,60 @@ int main() {
             check_no_device_errors();
             check(content.messages.empty(), "RmlUi logged a message");
         }},
+        {"a_child_of_an_animated_parent_follows_the_pointer_across_a_time_change", [] {
+            // cube-1 turns about Z by 90 degrees per second through a provider, and its child cube-2 is not driven.
+            // The time moves to half a second between two moves of the drag, so the second move goes into the
+            // parent's space as the parent stands then, and cube-2 lands under the pointer at that time.
+            Fixture f;
+            check(f.operators.run(add_object_operator) && f.operators.run(set_parent_operator,
+                {{"object", std::string("cube-2")}, {"parent", std::string("cube-1")}}), "cube-2 was not parented");
+            f.undo.clear();
+            EvaluationProvider provider;
+            provider.id = "test.spin";
+            provider.evaluate = [](const Document& document, Time time, OverrideSink& sink) {
+                const auto* stored = document.get("cube-1", object_transform_property);
+                auto transform = stored && std::holds_alternative<Transform>(*stored) ? std::get<Transform>(*stored) :
+                    Transform();
+                transform.rotation_degrees.z = 90 * double(time.flicks) / flicks_per_second;
+                sink.set("cube-1", object_transform_property, transform);
+            };
+            f.view.add_provider(provider);
+            f.context.evaluated = &f.view;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            view.camera() = face_on();
+            placed_view(viewport, content);
+            const auto world = [&] {
+                const auto m = object_world_matrix(f.view, "cube-2");
+                return Vec3{m[12], m[13], m[14]};
+            };
+            f.selection.select("cube-2");
+            const auto from = project(view.camera(), world());
+            Rml::Dictionary parameters;
+            parameters["ctrl_key"] = 1;
+            parameters["mouse_x"] = from[0];
+            parameters["mouse_y"] = from[1];
+            dispatch(*view.element(), "dragstart", parameters);
+            parameters["mouse_x"] = from[0] + 15;
+            dispatch(*view.element(), "drag", parameters);
+            f.view.set_time(seconds(0.5));
+            const Position dropped{from[0] + 30, from[1] - 20};
+            parameters["mouse_x"] = dropped[0];
+            parameters["mouse_y"] = dropped[1];
+            dispatch(*view.element(), "drag", parameters);
+            dispatch(*view.element(), "dragend", parameters);
+            const auto landed = project(view.camera(), world());
+            check(std::abs(landed[0] - dropped[0]) <= 1 && std::abs(landed[1] - dropped[1]) <= 1,
+                "The child of an animated parent drifted off the pointer after a time change");
+            check(f.transform("cube-1") == Transform{} && !viewport.take_refusal() && f.undo.undo() &&
+                !f.undo.can_undo(), "The drag changed the parent or was not one step");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
         {"a_drag_keys_the_time_of_each_move", [] {
             // The provider turns cube-1 about Z by 90 degrees per second and lifts it by one unit per second. The time
             // moves to half a second between two moves of the drag, so the second move keys half a second, with the
