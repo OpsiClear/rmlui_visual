@@ -1733,6 +1733,39 @@ void repeated_polls_are_memoized() {
     check(cost_ratio(one, many) < 4, "a thousand polls cost more than a few computations");
 }
 
+// Polls with parameters are remembered too, one per set of parameters: the menu's three interpolation statuses, asked
+// each frame the menu shows, over 3,000 selected keys of 1,000 channels.
+void polls_with_parameters_are_memoized() {
+    Fixture f;
+    Change change;
+    change.create("sequence-1", sequence_type).create_child("sequence-1", "track-1", track_type)
+        .create_child("track-1", "clip-1", clip_type, {{start_property, Time{}}, {duration_property, frame(240)}});
+    std::vector<std::string> keys;
+    for (int c = 0; c < 1000; ++c) {
+        const auto channel = "channel-" + std::to_string(c);
+        change.create_child("clip-1", channel, channel_type, {{target_property, Ref{"sequence-1"}},
+            {channel_property_property, std::string("transform")}});
+        for (int k = 0; k < 3; ++k) {
+            keys.push_back(channel + "-" + std::to_string(k));
+            change.create_child(channel, keys.back(), key_type, {{time_property, frame(k)}, {value_property, 1.0}});
+        }
+    }
+    f.document.apply(change);
+    const auto renew = [&] {
+        f.timeline.selection().clear();
+        f.timeline.selection().replace(keys);
+    };
+    const auto interpolations = [&](int rounds) {
+        for (int i = 0; i < rounds; ++i)
+            for (const char* name : {"constant", "linear", "bezier"})
+                check(bool(f.operators.poll(set_key_interpolation_operator, {{"interpolation", std::string(name)}})),
+                    "an interpolation poll refused");
+    };
+    const auto three = timed(renew, [&] { interpolations(1); });
+    const auto thousand = timed(renew, [&] { interpolations(1000); });
+    check(cost_ratio(three, thousand) < 4, "a thousand rounds of polls cost more than a few computations");
+}
+
 
 constexpr FrameRate film{24, 1}, ntsc{24000, 1001};
 
@@ -5848,6 +5881,7 @@ int main(int argc, char** argv) {
         {"polls_follow_the_selection_the_document_and_the_item", polls_follow_the_selection_the_document_and_the_item},
         {"moving_clips_is_one_build", moving_clips_is_one_build},
         {"repeated_polls_are_memoized", repeated_polls_are_memoized},
+        {"polls_with_parameters_are_memoized", polls_with_parameters_are_memoized},
         {"playback_follows_the_clock_on_whole_frames", playback_follows_the_clock_on_whole_frames},
         {"stepping_clamps_and_stop_returns", stepping_clamps_and_stop_returns},
         {"inexact_rates_disable_stepping", inexact_rates_disable_stepping},

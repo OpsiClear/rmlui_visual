@@ -218,11 +218,18 @@ std::string refusal_of(const Choose& choose, const Build& build, const Document&
 
 // A poll without parameters, remembered for the revisions, the context item and the current sequence it found it at,
 // because a palette or a menu asks every frame and equal revisions imply equal contents.
+// The refusals of the polls that read the same document, timeline selection, context item and current sequence, one
+// per set of parameters, so the menu's polls with parameters are remembered as the palette's poll without them is.
 struct PollMemo {
+    struct Entry {
+        OperatorParams params;
+        std::string refusal;
+    };
+    // A few sets of parameters, such as the menu's three interpolations, with the oldest dropped beyond them.
+    static constexpr std::size_t max_entries = 8;
     std::uint64_t document = 0, selection = 0;
     std::string item, sequence;
-    std::string refusal;
-    bool valid = false;
+    std::vector<Entry> entries;
 };
 
 std::string gesture_key(std::string_view id, const OperatorParams& params) {
@@ -592,22 +599,25 @@ std::vector<std::string> add_timeline_operators(ModuleContext& context, std::sha
             };
             auto poll = [choose, build, text, index, &selection, memo = std::make_shared<PollMemo>()](
                     const Document& document, const OperatorParams& params, const ActionContext& run) {
-                if (!params.empty()) {
-                    const auto refusal = refusal_of(choose, build, document, params, run);
-                    return refusal.empty() ? ActionStatus() : disabled(text(refusal));
-                }
-                if (!memo->valid || memo->document != document.revision() || memo->selection != selection.revision() ||
+                if (memo->document != document.revision() || memo->selection != selection.revision() ||
                         memo->item != run.item || memo->sequence != index->sequence()) {
-                    // A throw leaves the memo invalid rather than half computed.
-                    memo->valid = false;
-                    memo->refusal = refusal_of(choose, build, document, params, run);
+                    memo->entries.clear();
                     memo->document = document.revision();
                     memo->selection = selection.revision();
                     memo->item = run.item;
                     memo->sequence = index->sequence();
-                    memo->valid = true;
                 }
-                return memo->refusal.empty() ? ActionStatus() : disabled(text(memo->refusal));
+                auto& entries = memo->entries;
+                auto found = std::find_if(entries.begin(), entries.end(),
+                    [&](const PollMemo::Entry& entry) { return entry.params == params; });
+                if (found == entries.end()) {
+                    // A throw leaves no entry rather than a half computed one.
+                    auto refusal = refusal_of(choose, build, document, params, run);
+                    if (entries.size() == PollMemo::max_entries) entries.erase(entries.begin());
+                    entries.push_back({params, std::move(refusal)});
+                    found = entries.end() - 1;
+                }
+                return found->refusal.empty() ? ActionStatus() : disabled(text(found->refusal));
             };
             OperatorRegistry::MergeKey merge_key;
             if (gesture)

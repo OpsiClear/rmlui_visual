@@ -180,8 +180,9 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 //   builder's "Select a track.", "Select a clip.", "Select a key." or "Select a key, clip or track." The sequence
 //   operators act on the current sequence without "sequence" and refuse with "Add a sequence first." without one.
 //   Runs that share a "gesture" merge into one undo step. No timeline operator changes the object selection or selects
-//   what it creates. A poll without parameters is remembered until the document, the timeline selection, the context
-//   item or the current sequence changes, so a palette that asks every frame pays for one poll.
+//   what it creates. A poll is remembered, one result for each of the last few sets of parameters, until the
+//   document, the timeline selection, the context item or the current sequence changes, so a palette or a menu that
+//   asks every frame pays for one poll of each.
 // - with ModuleContext::actions, registers the transport and key actions in the category "Timeline" (titles through
 //   ModuleContext::translate; shortcut labels only, without a `when` clause, so the palette always lists them and the
 //   host maps the keys):
