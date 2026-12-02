@@ -7,11 +7,31 @@
 
 #include <algorithm>
 #include <optional>
+#include <set>
 #include <string>
 
 using namespace rmlui_visual;
 
 namespace {
+
+struct CheckedId {
+    static std::set<const CheckedId*> live;
+    std::string value;
+
+    static const std::string& read(const CheckedId& id) {
+        check(live.count(&id) != 0, "an ID was read after its owner was destroyed");
+        return id.value;
+    }
+    CheckedId(std::string value = {}) : value(std::move(value)) { live.insert(this); }
+    CheckedId(const CheckedId& other) : value(read(other)) { live.insert(this); }
+    ~CheckedId() { live.erase(this); }
+    CheckedId& operator=(const CheckedId& other) { value = read(other); return *this; }
+    bool operator==(const CheckedId& other) const { return read(*this) == read(other); }
+    bool operator!=(const CheckedId& other) const { return !(*this == other); }
+    bool operator<(const CheckedId& other) const { return read(*this) < read(other); }
+};
+
+std::set<const CheckedId*> CheckedId::live;
 
 struct Fixture {
     ViewLayout layout{{}};
@@ -37,6 +57,28 @@ bool holds(const EditorGroups<std::string>& editors, std::size_t group, const st
 
 int main() {
     return run_cases("editor_views_test.cpp", {
+        {"bulk_close_accepts_borrowed_ids", [] {
+            for (const bool others : {false, true}) {
+                EditorGroups<CheckedId> editors;
+                editors.open(CheckedId{"A"});
+                editors.open(CheckedId{"B"});
+                const auto& borrowed = editors.group(0).tabs.front();
+                check(others ? editors.close_others(borrowed) : editors.close_to_right(borrowed), "bulk close failed");
+                check(editors.active().value == "A" && editors.group(0).tabs.size() == 1, "wrong survivor");
+            }
+        }},
+        {"split_accepts_borrowed_ids", [] {
+            for (const bool with_tab : {false, true}) {
+                EditorGroups<CheckedId> editors;
+                editors.open(CheckedId{"A"});
+                editors.open(CheckedId{"B"});
+                editors.split_group(0, SplitDirection::Right);
+                const auto& borrowed = editors.active();
+                if (with_tab) check(editors.split_with_tab(borrowed, 0, SplitDirection::Down), "split failed");
+                else check(editors.split_group(0, SplitDirection::Down, borrowed) == 2, "split failed");
+                check(editors.active().value == "B" && editors.location(CheckedId{"B"}) == 2, "wrong moved tab");
+            }
+        }},
         {"editor_views_open_in_groups_not_in_the_layout", [] {
             Fixture f;
             ViewPaneDescriptor view;
