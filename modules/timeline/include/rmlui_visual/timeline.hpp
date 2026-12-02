@@ -354,8 +354,8 @@ public:
     // Workbench::publish_accessibility().
     void describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const;
     // Handles a request for one of the rows canvas's controls: Select, AddSelection and RemoveSelection change the
-    // timeline selection by the item's members as the canvas moves item focus to it; Invoke activates. False for any
-    // other control.
+    // timeline selection by the item's members as the canvas moves item focus to it, mapped through the document as it
+    // is, so a member deleted since the last frame is never selected; Invoke activates. False for any other control.
     bool handle_accessibility(const AccessibilityRequest& request);
     // The canvases while the view shows, else null; hosts and checks read them.
     Canvas* canvas();

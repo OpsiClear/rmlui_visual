@@ -3589,6 +3589,22 @@ void accessibility_changes_the_timeline_selection() {
     check(f.selected() == f.keys_at(f.diamond(48)), "Invoke did not activate the diamond");
 }
 
+// A request that comes after a change and before the next sync maps the item through the document as it is, so
+// Select and AddSelection never select a deleted key.
+void accessibility_never_selects_deleted_keys() {
+    ViewFixture f;
+    f.keyed();
+    const auto item = "host/canvas/timeline/item/" + f.diamond(48);
+    const auto gone = f.keys_at(f.diamond(48));
+    check(gone.size() == 1, "the diamond's key");
+    f.document.apply(Change().remove(gone.front()));
+    for (const auto action : {AccessibleAction::Select, AccessibleAction::AddSelection}) {
+        f.timeline.selection().clear();
+        check(f.timeline.handle_accessibility({action, item, ""}), "the request was refused");
+        check(!f.timeline.selection().contains(gone.front()), "a request selected a deleted key");
+    }
+}
+
 void header_rows_mute_collapse_and_select_objects() {
     ViewFixture f;
     f.keyed();
@@ -5692,6 +5708,7 @@ std::vector<TestCase> view_cases() {
         {"a_default_sequence_shows_frames_1_to_250", a_default_sequence_shows_frames_1_to_250},
         {"later_tracks_draw_on_top", later_tracks_draw_on_top},
         {"accessibility_changes_the_timeline_selection", accessibility_changes_the_timeline_selection},
+        {"accessibility_never_selects_deleted_keys", accessibility_never_selects_deleted_keys},
         {"header_rows_mute_collapse_and_select_objects", header_rows_mute_collapse_and_select_objects},
         {"header_rows_take_the_keyboard", header_rows_take_the_keyboard},
         {"the_picker_chooses_the_sequence", the_picker_chooses_the_sequence},

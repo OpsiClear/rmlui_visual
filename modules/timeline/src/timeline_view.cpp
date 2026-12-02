@@ -1893,10 +1893,10 @@ bool TimelineView::handle_accessibility(const AccessibilityRequest& request) {
     const auto& members = layers_.scene().members;
     const auto found = members.find(request.id.substr(prefix.size()));
     if (found == members.end()) return true;
-    auto& selection = host_.timeline_selection();
+    // The members come from the last sync, so the request goes through the document as it is now, as a click does.
     switch (request.action) {
-    case AccessibleAction::Select: selection.replace(found->second); break;
-    case AccessibleAction::AddSelection: selection.add_all(found->second); break;
+    case AccessibleAction::Select: choose(found->second, false, false); break;
+    case AccessibleAction::AddSelection: choose(found->second, true, false); break;
     case AccessibleAction::RemoveSelection: remove_from_selection(found->second); break;
     default: break;
     }
