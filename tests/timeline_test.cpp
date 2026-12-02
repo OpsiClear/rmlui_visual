@@ -3025,9 +3025,13 @@ void keys_drive_the_transport_while_focused() {
     check(!next.empty() && next != focused, "Ctrl+Down did not move item focus");
     check(f.timeline.transport().playhead() == f.frame(0), "Ctrl+Down moved the playhead");
     f.key_press(Rml::Input::KI_RETURN);
-    check(!f.timeline.selection().empty(), "Enter did not select the focused item");
+    const auto chosen = f.timeline.selection().objects();
+    check(!chosen.empty(), "Enter did not select the focused item");
+    const auto keys_before = f.key_count();
     f.key_press(Rml::Input::KI_DELETE);
-    check(f.timeline.selection().empty() || f.timeline.take_refusal(), "Delete did nothing");
+    check(f.timeline.selection().empty() && !f.timeline.take_refusal() && f.key_count() < keys_before,
+        "Delete did not delete the selection");
+    for (const auto& id : chosen) check_that(!f.document.contains(id), "Delete left " + id);
     f.rows().element()->Blur();
     f.settle();
     check(!f.context_keys.truthy(timeline_focus_key) && !f.rows().item_bounds("focus"),
@@ -3080,10 +3084,10 @@ void header_rows_mute_collapse_and_select_objects() {
     f.click_text("Track 1");
     check(f.selected() == std::vector<std::string>{track}, "a track row's header did not select its track");
     const auto shown = f.rows().item_bounds(f.diamond(48)).has_value();
-    f.click_button("Collapse");
-    check(shown && !f.rows().item_bounds(f.diamond(48)) && !f.shows_text(f.cube_label()) && f.button("Expand"),
+    f.click_button("Collapse Track 1");
+    check(shown && !f.rows().item_bounds(f.diamond(48)) && !f.shows_text(f.cube_label()) && f.button("Expand Track 1"),
         "Collapse did not hide the rows below the track");
-    f.click_button("Expand");
+    f.click_button("Expand Track 1");
     check(f.rows().item_bounds(f.diamond(48)).has_value() && f.shows_text(f.cube_label()), "Expand");
     // The view's Add Track and Add Clip select what they create.
     f.click_button("Add Track");
@@ -3127,8 +3131,8 @@ void replace_resets_the_timeline() {
     ViewFixture f;
     f.keyed();
     f.click_item(f.diamond(48));
-    f.click_button("Collapse");
-    check(!f.timeline.selection().empty() && f.button("Expand"), "the fixture's state");
+    f.click_button("Collapse Track 1");
+    check(!f.timeline.selection().empty() && f.button("Expand Track 1"), "the fixture's state");
     f.focus_rows();
     f.key_press(Rml::Input::KI_RIGHT, Rml::Input::KM_CTRL);
     check(f.actions.invoke(play_pause_action) && f.timeline.transport().playing(), "play");
@@ -3157,7 +3161,7 @@ void replace_resets_the_timeline() {
     check(f.timeline.sequence() == "other-1" && f.timeline.transport().playhead() == f.frame(10) &&
         !f.timeline.transport().playing() && f.view.time() == f.frame(10), "the new document's start");
     check(f.timeline.selection().empty() && !f.timeline.take_refusal(), "the timeline selection");
-    check(!f.button("Expand") && f.shows_text("cube-9"), "the rows are not expanded");
+    check(!f.button("Expand Track 9") && f.shows_text("cube-9"), "the rows are not expanded");
     check(!f.rows().item_bounds("clip/" + old_clip) && f.rows().item_bounds("clip/clip-9") &&
         f.rows().focused_item().empty() && !f.rows().item_bounds("focus"), "an item of the old document");
     auto* picker = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(f.element("timeline-sequence"));
@@ -3453,6 +3457,295 @@ void ctrl_deselecting_a_large_diamond_is_linear() {
         ""}) && f.timeline.selection().empty(), "RemoveSelection did not remove the diamond's keys");
 }
 
+void a_batch_never_selects_deleted_keys() {
+    ViewFixture f;
+    f.keyed();
+    f.click_item(f.diamond(48));
+    const auto keys = f.keys_at(f.diamond(48));
+    f.focus_rows();
+    // Delete and a click on the same diamond reach one tick: the click maps the diamond of the scene before the delete.
+    const auto at = f.centre(f.diamond(48));
+    f.h->context().ProcessKeyDown(Rml::Input::KI_DELETE, 0);
+    f.h->context().ProcessKeyUp(Rml::Input::KI_DELETE, 0);
+    f.move_to(f.rows(), at);
+    f.h->context().ProcessMouseButtonDown(0, 0);
+    f.h->context().ProcessMouseButtonUp(0, 0);
+    f.settle();
+    check(!keys.empty() && !f.document.contains(keys[0]), "Delete did not delete the keys");
+    for (const auto& id : f.timeline.selection().objects())
+        check_that(f.document.contains(id), "a deleted key is selected: " + id);
+}
+
+void the_first_shown_frame_is_fitted_and_resizes_follow() {
+    ViewFixture f;
+    f.layout.set_collapsed(ViewArea::Panel, true);
+    f.settle();
+    check(bool(f.operators.run(add_sequence_operator)) && !f.timeline.canvas(), "a sequence while hidden");
+    f.layout.set_collapsed(ViewArea::Panel, false);
+    f.draw();
+    const auto width = f.rows().view_size().x;
+    check(width > 0 && std::abs(f.rows().view().scale_x - width / 240) < 1e-9, "the first shown frame is not fitted");
+    check(f.ruler().item_bounds("ruler.label/0").has_value() && f.ruler().item_bounds("ruler.tick/0").has_value(),
+        "the first shown frame has no ruler");
+    f.settle();
+    // A narrower pane takes the ruler's ticks past its new edge in the same frame.
+    const double scale = f.rows().view().scale_x, reach = 80 / scale, step = 5;
+    const double old_last = width / scale + reach;
+    f.h->set_size(800, 700);
+    f.draw();
+    const auto narrower = f.rows().view_size().x;
+    const double new_last = narrower / scale + reach;
+    check(narrower < width - 100, "the pane did not narrow");
+    const double gone = std::ceil((new_last + step) / step) * step;
+    check(gone < old_last - step, "the fixture's tick choice");
+    char id[64];
+    std::snprintf(id, sizeof id, "ruler.tick/%.0f", gone);
+    check_that(!f.ruler().item_bounds(id), std::string("the ruler kept its old width: ") + id);
+}
+
+void item_focus_ends_and_reveals() {
+    ViewFixture f;
+    f.keyed();
+    f.focus_rows();
+    f.key_press(Rml::Input::KI_END, Rml::Input::KM_CTRL);
+    const std::string last(f.rows().focused_item());
+    f.key_press(Rml::Input::KI_HOME, Rml::Input::KM_CTRL);
+    const std::string first(f.rows().focused_item());
+    check(!last.empty() && !first.empty() && first != last, "Ctrl+End and Ctrl+Home");
+    check(f.rows().neighbor(first, CanvasKey::End).value_or(last) == last &&
+        f.rows().neighbor(last, CanvasKey::Home).value_or(first) == first,
+        "the first Ctrl+End did not focus the last item");
+    // Moving item focus to an item out of view pans just enough to show it.
+    f.wheel(f.rows(), {300, 30}, -6, Rml::Input::KM_CTRL);
+    f.wheel(f.rows(), {300, 30}, -30, Rml::Input::KM_SHIFT);
+    auto bounds = f.rows().item_bounds(last);
+    check(bounds && (bounds->x + bounds->width < 0 || bounds->x > f.rows().view_size().x), "the last item is in view");
+    f.key_press(Rml::Input::KI_END, Rml::Input::KM_CTRL);
+    check(f.rows().focused_item() == last, "Ctrl+End");
+    bounds = f.rows().item_bounds(last);
+    check(bounds && bounds->x >= -1e-3 && bounds->x + bounds->width <= f.rows().view_size().x + 1e-3,
+        "moving item focus did not reveal the item");
+    const auto highlight = f.rows().item_bounds("focus");
+    check(highlight && highlight->x <= bounds->x && highlight->x + highlight->width >= bounds->x + bounds->width,
+        "the highlight does not surround the revealed item");
+}
+
+void item_focus_resets_on_a_replace() {
+    ViewFixture f;
+    f.keyed();
+    f.focus_rows();
+    f.key_press(Rml::Input::KI_HOME, Rml::Input::KM_CTRL);
+    const std::string focused(f.rows().focused_item());
+    check(focused == "clip/" + f.clip(), "the fixture's focused item");
+    // The new document holds an item of the same ID.
+    Document other;
+    other.apply(Change().create("cube-1", cube_object_type, {{object_transform_property, Transform{}}})
+        .create("seq", sequence_type, {{start_property, Time{}}, {duration_property, f.frame(240)}})
+        .create_child("seq", std::string(f.document.parent(f.clip())), track_type,
+            {{kind_property, std::string(animation_track_kind)}})
+        .create_child(std::string(f.document.parent(f.clip())), f.clip(), clip_type,
+            {{start_property, Time{}}, {duration_property, f.frame(20)}}));
+    f.document.replace(std::move(other));
+    f.settle();
+    check(f.rows().item_bounds(focused).has_value(), "the new document lacks the reused item");
+    check(f.rows().focused_item().empty() && !f.rows().item_bounds("focus"), "item focus outlived the replace");
+}
+
+void the_header_column_wheels_the_rows() {
+    ViewFixture f;
+    f.click_button("Add Sequence");
+    f.add(12);
+    for (int i = 1; i <= 12; ++i)
+        check(bool(f.key("cube-" + std::to_string(i), "translation.x", f.frame(i))), "a key");
+    f.settle();
+    auto* headers = f.element("timeline-headers");
+    const auto at = headers->GetAbsoluteOffset(Rml::BoxArea::Border) + Rml::Vector2f{20, 40};
+    f.h->context().ProcessMouseMove(static_cast<int>(at.x), static_cast<int>(at.y), 0);
+    f.h->context().ProcessMouseWheel(Rml::Vector2f{0, 2}, 0);
+    f.settle();
+    check(f.rows().view().origin.y == 80, "a wheel over the header column did not pan the rows");
+}
+
+void disclosures_name_their_rows() {
+    ViewFixture f;
+    f.keyed();
+    check(f.button("Collapse Track 1") && f.button("Collapse " + f.cube_label()), "the disclosure names");
+    f.click_button("Collapse Track 1");
+    check(f.button("Expand Track 1") && !f.button("Collapse Track 1"), "the collapsed disclosure's name");
+}
+
+void toolbar_buttons_show_disabled_actions() {
+    ViewFixture f;
+    constexpr FrameRate rate{11, 1};
+    f.document.apply(Change().create("seq", sequence_type, {{start_property, Time{}},
+        {duration_property, Time{10 * flicks_per_second}}, {frame_rate_numerator_property, rate.numerator},
+        {frame_rate_denominator_property, rate.denominator}}));
+    f.settle();
+    const std::string reason = "A frame rate must give whole flicks per frame.";
+    for (const char* id : {"timeline-play", "timeline-first", "timeline-previous", "timeline-next", "timeline-last"}) {
+        auto* button = f.element(id);
+        check_that(button->HasAttribute("disabled") && button->GetAttribute<Rml::String>("title", "") == reason,
+            std::string("not disabled with its reason: ") + id);
+    }
+    check(!f.element("timeline-loop")->HasAttribute("disabled"), "Loop is disabled");
+    f.click_button("Play");
+    check(!f.timeline.transport().playing(), "a disabled Play played");
+    // An exact rate enables them again.
+    check(bool(f.operators.run(set_sequence_rate_operator, {{"numerator", std::int64_t(24)},
+        {"denominator", std::int64_t(1)}})), "the rate");
+    f.settle();
+    check(!f.element("timeline-play")->HasAttribute("disabled") &&
+        f.element("timeline-play")->GetAttribute<Rml::String>("title", "") == "Play", "Play stayed disabled");
+}
+
+void playback_and_seeks_at_the_edges() {
+    ViewFixture f;
+    f.keyed();
+    // A ruler drag while playing seeks on every Drag, and playback goes on from there.
+    check(f.actions.invoke(play_pause_action), "play");
+    f.move_to(f.ruler(), {f.x_of(10), 4});
+    f.h->context().ProcessMouseButtonDown(0, 0);
+    f.move_to(f.ruler(), {f.x_of(20), 4});
+    f.draw();
+    check(f.timeline.transport().playhead() == f.frame(20), "the first drag did not seek");
+    f.move_to(f.ruler(), {f.x_of(30), 4});
+    f.draw();
+    check(f.timeline.transport().playing() && f.timeline.transport().playhead() == f.frame(30) &&
+        f.view.time() == f.frame(30), "a drag while playing");
+    f.h->context().ProcessMouseButtonUp(0, 0);
+    // The seek anchors playback again at the next tick, which has the clock.
+    f.draw();
+    f.now += 1.0 / 24 + 0.001;
+    f.draw();
+    check(f.timeline.transport().playhead() == f.frame(31), "playback did not go on from the drag");
+    check(f.actions.invoke(play_pause_action), "pause");
+    f.settle();
+    // Seeks outside the range stop at its ends, and the view shows the playhead.
+    f.wheel(f.rows(), {300, 30}, -4, Rml::Input::KM_SHIFT);
+    check(f.x_of(-10) > 0, "frame -10 is not in view");
+    f.ruler_click(-10);
+    check(f.timeline.transport().playhead() == Time{} && f.view.time() == Time{}, "a seek before the range");
+    check(near_px(f.rows().item_bounds("playhead")->x, f.x_of(0), f.ratio()), "the playhead after a clamped seek");
+    // During playback only the playhead layer is built again.
+    check(f.actions.invoke(play_pause_action), "play again");
+    const auto started = f.now;
+    for (int i = 1; i <= 3; ++i) {
+        f.now = started + i / 24.0 + 0.001;
+        f.draw();
+        const auto& stats = f.rows().stats();
+        check(stats.tiles_built > 0 && stats.items_built <= stats.tiles_built,
+            "playback rebuilt more than the playhead");
+    }
+    check(f.actions.invoke(play_pause_action), "pause again");
+    f.settle();
+    // A hover asks for no frame.
+    f.move_to(f.rows(), {200, 10});
+    f.draw();
+    f.move_to(f.rows(), {220, 12});
+    f.draw();
+    check(!f.requested, "a hover asked for a frame");
+}
+
+void focus_ends_with_hide_and_detach() {
+    ViewFixture f;
+    f.keyed();
+    f.focus_rows();
+    check(f.context_keys.truthy(timeline_focus_key), "focus");
+    f.layout.set_collapsed(ViewArea::Panel, true);
+    f.settle();
+    check(!f.context_keys.truthy(timeline_focus_key), "timeline.focus after the panel hid");
+    f.layout.set_collapsed(ViewArea::Panel, false);
+    f.settle();
+    f.focus_rows();
+    check(f.context_keys.truthy(timeline_focus_key), "focus again");
+    f.timeline.detach(f.context);
+    check(!f.context_keys.truthy(timeline_focus_key), "timeline.focus after detach");
+    f.timeline.attach(f.context);
+    f.settle();
+}
+
+void the_highlight_follows_pans_and_zooms() {
+    ViewFixture f;
+    f.keyed();
+    f.focus_rows();
+    // A diamond, whose size is fixed in dp, so its content extent changes with the zoom.
+    f.key_press(Rml::Input::KI_END, Rml::Input::KM_CTRL);
+    const std::string item(f.rows().focused_item());
+    check(item.rfind("keys/", 0) == 0 || item.rfind("summary/", 0) == 0, "the focused item is not a diamond");
+    const auto surrounds = [&] {
+        const auto a = f.rows().item_bounds("focus"), b = f.rows().item_bounds(item);
+        return a && b && a->x <= b->x && a->y <= b->y && a->x + a->width >= b->x + b->width &&
+            a->y + a->height >= b->y + b->height;
+    };
+    check(surrounds(), "the highlight");
+    f.wheel(f.rows(), {300, 10}, 3, Rml::Input::KM_CTRL);
+    check(surrounds(), "the highlight after a zoom out");
+    f.wheel(f.rows(), {300, 10}, -6, Rml::Input::KM_CTRL);
+    check(surrounds(), "the highlight after a zoom in");
+    f.wheel(f.rows(), {300, 10}, 1, Rml::Input::KM_SHIFT);
+    check(surrounds(), "the highlight after a pan");
+}
+
+void headers_pickers_and_hidden_state() {
+    ViewFixture f;
+    f.keyed();
+    // A property row's header selects its object.
+    f.click_text("Transform");
+    check(f.selection.objects() == std::vector<std::string>{"cube-1"}, "a property row's header");
+    // Renaming the sequence renames its option.
+    check(bool(f.operators.run(rename_object_operator, {{"object", f.timeline.sequence()},
+        {"name", std::string("Shot")}})), "rename");
+    f.settle();
+    auto* picker = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(f.element("timeline-sequence"));
+    check(picker->GetOption(0) && picker->GetOption(0)->GetInnerRML() == "Shot", "the option's label");
+    // Collapse state and the selected look survive a hide.
+    f.click_item("clip/" + f.clip());
+    f.click_button("Collapse Track 1");
+    f.layout.set_collapsed(ViewArea::Panel, true);
+    f.settle();
+    f.layout.set_collapsed(ViewArea::Panel, false);
+    f.settle();
+    check(f.button("Expand Track 1") != nullptr, "the collapse did not survive a hide");
+    AccessibilityFrame frame;
+    f.timeline.describe_accessibility(frame, 1);
+    const auto clip = std::find_if(frame.controls.begin(), frame.controls.end(), [&](const AccessibleControl& c) {
+        return c.id == "host/canvas/timeline/item/clip/" + f.clip();
+    });
+    check(clip != frame.controls.end() && clip->selected == true, "the selected look did not survive a hide");
+}
+
+void add_clip_refuses_with_reasons() {
+    ViewFixture f;
+    f.document.apply(Change().create("seq", sequence_type, {{start_property, Time{}},
+        {duration_property, f.frame(240)}}));
+    f.settle();
+    f.click_button("Add Clip");
+    auto refused = f.timeline.take_refusal();
+    check(refused && refused->reason == "Add a track first.", "Add Clip without a track");
+    f.click_button("Add Track");
+    f.click_button("Add Clip");
+    check(f.all(clip_type).size() == 1 && !f.timeline.take_refusal(), "Add Clip");
+    f.click_button("Add Clip");
+    refused = f.timeline.take_refusal();
+    check(refused && !refused->reason.empty() && f.all(clip_type).size() == 1, "an overlapping Add Clip");
+}
+
+void undo_restores_a_deleted_chosen_sequence() {
+    ViewFixture f;
+    f.document.apply(Change().create("seq-a", sequence_type).create("seq-b", sequence_type));
+    f.settle();
+    auto* picker = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(f.element("timeline-sequence"));
+    picker->SetValue("seq-b");
+    f.settle();
+    check(bool(f.operators.run(delete_timeline_items_operator, {{"item", std::string("seq-b")}})) &&
+        f.timeline.sequence() == "seq-a", "deleting the chosen sequence");
+    f.settle();
+    check(f.undo.undo() && f.document.contains("seq-b"), "undo");
+    f.settle();
+    check(f.timeline.sequence() == "seq-a" && picker->GetNumOptions() == 2 && picker->GetValue() == "seq-a",
+        "undo changed the current sequence or the picker");
+}
+
 std::vector<TestCase> view_cases() {
     return {
         {"the_view_draws_rows_and_follows_the_playhead", the_view_draws_rows_and_follows_the_playhead},
@@ -3470,6 +3763,19 @@ std::vector<TestCase> view_cases() {
         {"the_rows_canvas_keeps_keyboard_focus", the_rows_canvas_keeps_keyboard_focus},
         {"high_contrast_and_keyboard_focus_show", high_contrast_and_keyboard_focus_show},
         {"ctrl_deselecting_a_large_diamond_is_linear", ctrl_deselecting_a_large_diamond_is_linear},
+        {"a_batch_never_selects_deleted_keys", a_batch_never_selects_deleted_keys},
+        {"the_first_shown_frame_is_fitted_and_resizes_follow", the_first_shown_frame_is_fitted_and_resizes_follow},
+        {"item_focus_ends_and_reveals", item_focus_ends_and_reveals},
+        {"item_focus_resets_on_a_replace", item_focus_resets_on_a_replace},
+        {"the_header_column_wheels_the_rows", the_header_column_wheels_the_rows},
+        {"disclosures_name_their_rows", disclosures_name_their_rows},
+        {"toolbar_buttons_show_disabled_actions", toolbar_buttons_show_disabled_actions},
+        {"playback_and_seeks_at_the_edges", playback_and_seeks_at_the_edges},
+        {"focus_ends_with_hide_and_detach", focus_ends_with_hide_and_detach},
+        {"the_highlight_follows_pans_and_zooms", the_highlight_follows_pans_and_zooms},
+        {"headers_pickers_and_hidden_state", headers_pickers_and_hidden_state},
+        {"add_clip_refuses_with_reasons", add_clip_refuses_with_reasons},
+        {"undo_restores_a_deleted_chosen_sequence", undo_restores_a_deleted_chosen_sequence},
     };
 }
 

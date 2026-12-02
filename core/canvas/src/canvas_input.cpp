@@ -577,6 +577,8 @@ bool Canvas::focus_item(std::string_view id) {
     return true;
 }
 
+void Canvas::clear_item_focus() { impl_->focused.clear(); }
+
 std::optional<std::string> Canvas::neighbor(std::string_view from, CanvasKey direction) const {
     return impl_->scene.neighbor(from, direction, impl_->view);
 }

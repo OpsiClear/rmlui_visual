@@ -187,7 +187,8 @@ struct TimelineOptions {
 // translate), a pane in the content document that holds two canvases, "timeline-ruler" above "timeline" (the rows),
 // beside a column of RmlUi track headers, under a toolbar with First Frame, Previous Frame, Play or Pause, Next Frame,
 // Last Frame and Loop Playback buttons, the playhead's frame, the sequence picker, Add Sequence, Add Track and Add
-// Clip; without a sequence it shows "No sequence yet." and an Add Sequence button. Its buttons carry accessible names.
+// Clip; without a sequence it shows "No sequence yet." and an Add Sequence button. Its buttons carry accessible names;
+// a transport button whose action is disabled is disabled too, with the action's reason as its title.
 // The host appends timeline_stylesheet (timeline_stylesheet.hpp) to its content document's sheet. The view applies its
 // input in tick(), which the host calls before its content context's update, so a frame draws what its input changed,
 // and tick() asks for a frame when anything the pane shows changed (and every frame while playing), so an open, paused,
@@ -198,19 +199,22 @@ struct TimelineOptions {
 //   box and selects what it meets on release, by the same rule, and Escape cancels the box.
 // - while the rows canvas has keyboard focus, which publishes timeline.focus: Space, Left, Right, Home, End, Up and
 //   Down run Play/Pause, Previous Frame, Next Frame, First Frame, Last Frame, Next Key and Previous Key; Ctrl with an
-//   arrow, Home or End moves item focus, which the pane outlines in focusBorder; Enter selects the focused item as a
-//   click does; Delete runs timeline.delete; Escape clears the timeline selection. The rows canvas is the timeline's
-//   one keyboard focus target: the ruler is no Tab stop and publishes no controls.
+//   arrow, Home or End moves item focus (without a focused item, Ctrl+End takes the last item and the others the
+//   first), pans the rows just enough to show the item and outlines it in focusBorder; Enter selects the focused item
+//   as a click does; Delete runs timeline.delete; Escape clears the timeline selection. The rows canvas is the
+//   timeline's one keyboard focus target: the ruler is no Tab stop and publishes no controls.
 // - the ruler: a press or a drag seeks to the nearest frame, or to the time under the pointer with Alt or at a rate
 //   that is not exact, and a press gives the rows canvas keyboard focus; its wheel acts on the rows.
-// - the header column: a disclosure collapses or expands a row, the mute toggle runs track.set_mute, a track's row
-//   selects the track in the timeline selection and an object's or a property's row selects the object in the object
-//   selection.
+// - the header column: a wheel pans the rows; a disclosure ("Collapse <label>" or "Expand <label>") collapses or
+//   expands a row, the mute toggle runs track.set_mute, a track's row selects the track in the timeline selection and
+//   an object's or a property's row selects the object in the object selection.
 // - Add Sequence, Add Track and Add Clip (on the last selected track, else the first, from the playhead to the range's
 //   end) run their operators and select the tracks, clips and keys they created; Add Sequence's sequence becomes
 //   current. Refused runs wait in take_refusal().
-// A replace starts the view over: the rows expand, the box and the queued input go, and the frames fit the new
-// current sequence. RmlUi keeps one focus element per context, so a host whose content context sits beside the
+// An item's members are mapped through the document as it is when the input applies, so input queued behind a
+// deletion never selects what it deleted.
+// A replace starts the view over: the rows expand, the box, the queued input and item focus go, and the frames fit the
+// new current sequence. RmlUi keeps one focus element per context, so a host whose content context sits beside the
 // workbench's blurs the content context's focus when keyboard input moves to the workbench; otherwise the rows canvas
 // keeps reporting focus and timeline.focus stays true.
 class TimelineModule final : public Module {

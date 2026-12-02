@@ -222,6 +222,14 @@ public:
         follow_theme();
     }
 
+    // Lays the workbench and the content out at another size, from the next frame. Pixels stay readable only within
+    // the window's size.
+    void set_size(int width, int height) {
+        frame_.width = width;
+        frame_.height = height;
+        context_->SetDimensions({width, height});
+    }
+
     void set_dp_ratio(float ratio) {
         frame_.scale = ratio;
         context_->SetDensityIndependentPixelRatio(ratio);

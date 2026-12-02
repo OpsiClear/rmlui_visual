@@ -1,6 +1,7 @@
 #include "timeline_view.hpp"
 
 #include <rmlui_visual/animation.hpp>
+#include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/icon_names.hpp>
 #include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/scene.hpp>
@@ -48,6 +49,7 @@ constexpr int focus_order = 5, marquee_order = 6;
 constexpr float focus_inset = 2;   // dp
 constexpr FrameRate fallback_rate{24, 1};
 
+// The workbench's markup helpers (rml_document.hpp) are private to it, so the view keeps its own two.
 std::string escaped(std::string_view text) {
     std::string out;
     out.reserve(text.size());
@@ -94,6 +96,13 @@ void set_px(Rml::Element& element, Rml::PropertyId id, float px) {
 void set_shown(Rml::Element& element, bool shown) {
     if (shown) element.RemoveProperty(Rml::PropertyId::Display);
     else element.SetProperty("display", "none");
+}
+
+// Fills a translated pattern's {label} field.
+std::string with_label(std::string pattern, std::string_view label) {
+    const auto at = pattern.find("{label}");
+    if (at != std::string::npos) pattern.replace(at, 7, label);
+    return pattern;
 }
 
 template <typename Value>
@@ -174,11 +183,25 @@ TimelineView::~TimelineView() {
     // The module that owns the view may be going too, so the view tells it nothing.
     rows_.reset();
     ruler_.reset();
-    if (pane_) {
-        pane_->RemoveEventListener("click", this);
-        pane_->RemoveEventListener("change", this);
+    // The host may have destroyed the content document, and the pane's listeners with it.
+    if (auto* pane = panes_.element(pane_id)) {
+        pane->RemoveEventListener("click", this);
+        pane->RemoveEventListener("change", this);
+        pane->RemoveEventListener("mousescroll", this);
     }
     panes_.clear();
+}
+
+bool TimelineView::alive() {
+    if (pane_ && panes_.element(pane_id) == pane_) return true;
+    if (!pane_) return false;
+    pane_ = toolbar_ = empty_ = body_ = corner_ = headers_ = header_rows_ = ruler_box_ = rows_box_ = readout_ =
+        picker_ = play_ = loop_ = nullptr;
+    buttons_.clear();
+    placed_ = false;
+    commands_.clear();
+    destroy_canvases();
+    return false;
 }
 
 std::string TimelineView::text(std::string_view english) const {
@@ -226,8 +249,19 @@ void TimelineView::build() {
     picker_ = find("timeline-sequence");
     play_ = find("timeline-play");
     loop_ = find("timeline-loop");
+    const std::pair<const char*, const char*> actions[] = {{"timeline-first", first_frame_action},
+        {"timeline-previous", previous_frame_action}, {"timeline-play", play_pause_action},
+        {"timeline-next", next_frame_action}, {"timeline-last", last_frame_action}, {"timeline-loop", loop_action}};
+    for (const auto& [id, action] : actions) {
+        ActionButton button;
+        button.element = find(id);
+        button.action = action;
+        button.label = button.element->GetAttribute<Rml::String>("aria-label", "");
+        buttons_.push_back(std::move(button));
+    }
     pane_->AddEventListener("click", this);
     pane_->AddEventListener("change", this);
+    pane_->AddEventListener("mousescroll", this);
 }
 
 void TimelineView::create_canvases() {
@@ -247,6 +281,8 @@ void TimelineView::create_canvases() {
         pushed_playhead_ = pushed_playhead_ruler_ = nullptr;
     selection_dirty_ = true;
     focus_signature_.clear();
+    focus_box_.reset();
+    focus_item_.clear();
     if (std::exchange(focus_pending_, false)) rows_->element()->Focus();
 }
 
@@ -260,7 +296,7 @@ void TimelineView::destroy_canvases() {
 }
 
 void TimelineView::place(const Rect& bounds) {
-    if (!pane_) return;
+    if (!alive()) return;
     if (!panes_.place(pane_id, bounds, context_.frame ? context_.frame->framebuffer_scale : 1.f)) return;
     panes_.set_visible(pane_id, true);
     placed_ = true;
@@ -269,8 +305,18 @@ void TimelineView::place(const Rect& bounds) {
     lay_out();
 }
 
+void TimelineView::measure() {
+    // The rows canvas fills the pane below the toolbar and the ruler, right of the header column. Its size is known
+    // here, from the pane's bounds, before the content's layout has placed the canvas.
+    const float scale = context_.frame ? context_.frame->framebuffer_scale : 1.f;
+    const double width = bounds_.width * scale / ratio_, height = bounds_.height * scale / ratio_;
+    const double toolbar = design_metric(*pane_, "--size-header");
+    rows_size_ = {std::max(0.0, width - timeline_header_width),
+        std::max(0.0, height - toolbar - timeline_ruler_height)};
+}
+
 void TimelineView::hide() {
-    if (!pane_) return;
+    if (!alive()) return;
     panes_.set_visible(pane_id, false);
     placed_ = false;
     commands_.clear();
@@ -278,6 +324,7 @@ void TimelineView::hide() {
 }
 
 bool TimelineView::focus() {
+    if (!alive()) return false;
     if (rows_ && rows_->element()) return rows_->element()->Focus();
     focus_pending_ = true;
     return true;
@@ -303,10 +350,25 @@ void TimelineView::lay_out() {
         set_px(*row, Rml::PropertyId::Height, static_cast<float>(rows[static_cast<std::size_t>(i)].height) * ratio_);
     }
     set_px(*header_rows_, Rml::PropertyId::Top, -static_cast<float>(view_.origin.y) * ratio_);
+    measure();
 }
 
 void TimelineView::ProcessEvent(Rml::Event& event) {
     if (updating_) return;
+    if (event.GetType() == "mousescroll") {
+        // A wheel over the header column pans the rows, which the column follows.
+        for (auto* element = event.GetTargetElement(); element && element != pane_; element = element->GetParentNode())
+            if (element == headers_) {
+                Command queued;
+                queued.name = "wheel";
+                queued.wheel = event.GetParameter<float>("wheel_delta_y", 0.f);
+                queued.ctrl = event.GetParameter<bool>("ctrl_key", false);
+                commands_.push_back(std::move(queued));
+                event.StopPropagation();
+                return;
+            }
+        return;
+    }
     const bool change = event.GetType() == "change";
     for (auto* element = event.GetTargetElement(); element && element != pane_; element = element->GetParentNode()) {
         const auto command = element->GetAttribute<Rml::String>("data-command", "");
@@ -342,6 +404,10 @@ void TimelineView::apply(const Command& command) {
     const auto& sequence = host_.current_sequence();
     if (const auto* action = command_action(command.name)) {
         host_.run_action(action);
+        return;
+    }
+    if (command.name == "wheel") {
+        if (!command.ctrl) view_.origin.y += command.wheel * navigation_.wheel_step / view_.scale_y;
         return;
     }
     if (command.name == "sequence") {
@@ -423,7 +489,13 @@ void TimelineView::remove_from_selection(const std::vector<std::string>& members
     selection.replace(std::move(kept), gone.count(primary) ? std::string() : primary);
 }
 
-void TimelineView::choose(const std::vector<std::string>& members, bool shift, bool ctrl) {
+void TimelineView::choose(const std::vector<std::string>& candidates, bool shift, bool ctrl) {
+    // An item's members come from the scene of the last sync, which a run earlier in the same tick can have outdated.
+    const auto& document = context_.document;
+    std::vector<std::string> members;
+    members.reserve(candidates.size());
+    for (const auto& id : candidates)
+        if (document.contains(id)) members.push_back(id);
     auto& selection = host_.timeline_selection();
     if (ctrl) {
         const bool all = !members.empty() && std::all_of(members.begin(), members.end(),
@@ -471,11 +543,50 @@ void TimelineView::move_item_focus(CanvasKey key) {
             if (!from.empty()) break;
         }
         if (from.empty()) return;
-        const auto first = canvas.neighbor(from, CanvasKey::Home);
-        canvas.focus_item(first ? *first : from);
+        // Without a focused item, End takes the last item and every other key the first.
+        const auto end = canvas.neighbor(from, key == CanvasKey::End ? CanvasKey::End : CanvasKey::Home);
+        if (end) from = *end;
+        if (canvas.focus_item(from)) reveal(from);
         return;
     }
-    if (const auto next = canvas.neighbor(from, key)) canvas.focus_item(*next);
+    if (const auto next = canvas.neighbor(from, key); next && canvas.focus_item(*next)) reveal(*next);
+}
+
+std::optional<TimelineView::ContentBox> TimelineView::item_box(std::string_view id) const {
+    const auto& scene = layers_.scene();
+    for (const auto* layer : {&scene.clips, &scene.keys, &scene.clips_outside, &scene.outside}) {
+        if (!*layer) continue;
+        for (const auto& item : **layer) {
+            if (item.id != id || item.points.empty()) continue;
+            ContentBox box{item.points[0].x, item.points[0].y, item.points[0].x, item.points[0].y};
+            for (const auto& point : item.points) {
+                box.left = std::min(box.left, point.x);
+                box.right = std::max(box.right, point.x);
+                box.top = std::min(box.top, point.y);
+                box.bottom = std::max(box.bottom, point.y);
+            }
+            if (item.shape == CanvasShape::Marker) {
+                const double half_x = item.size_dp / 2 / view_.scale_x, half_y = item.size_dp / 2 / view_.scale_y;
+                box = {box.left - half_x, box.top - half_y, box.right + half_x, box.bottom + half_y};
+            }
+            return box;
+        }
+    }
+    return {};
+}
+
+void TimelineView::reveal(std::string_view id) {
+    // Pans just enough that the whole item and its highlight show, with a dp to spare for pixel snapping, so the
+    // highlight and the published focus stay on screen.
+    auto box = item_box(id);
+    if (!box) return;
+    const double margin_x = (focus_inset + 1) / view_.scale_x, margin_y = (focus_inset + 1) / view_.scale_y;
+    *box = {box->left - margin_x, box->top - margin_y, box->right + margin_x, box->bottom + margin_y};
+    const double width = rows_size_.x / view_.scale_x, height = rows_size_.y / view_.scale_y;
+    if (box->left < view_.origin.x) view_.origin.x = box->left;
+    else if (box->right > view_.origin.x + width) view_.origin.x = box->right - width;
+    if (box->top < view_.origin.y) view_.origin.y = box->top;
+    else if (box->bottom > view_.origin.y + height) view_.origin.y = box->bottom - height;
 }
 
 void TimelineView::cancel_marquee() {
@@ -597,6 +708,8 @@ void TimelineView::document_changed(const Document& document, const DocumentChan
         }
         view_.origin = {0, 0};
         rows_stale_ = ruler_stale_ = true;
+        // A new document can draw an item under a focused item's ID, which must not inherit the focus.
+        if (rows_) rows_->clear_item_focus();
         fit_pending_ = scene_dirty_ = picker_dirty_ = selection_dirty_ = true;
         return;
     }
@@ -643,7 +756,8 @@ void TimelineView::sync_headers() {
         markup += std::string("<div class=\"timeline-row timeline-row-") + kind +
             "\" data-command=\"row\" data-row=\"" + id + "\">";
         if (row.expandable) {
-            const auto label = escaped(text(row.expanded ? "Collapse" : "Expand"));
+            const auto pattern = text(row.expanded ? "Collapse {label}" : "Expand {label}");
+            const auto label = escaped(with_label(pattern, row.label));
             markup += "<button class=\"timeline-disclosure\" data-command=\"toggle\" data-row=\"" + id + "\" title=\"" +
                 label + "\" aria-label=\"" + label + "\" aria-expanded=\"" + (row.expanded ? "true" : "false") +
                 "\">" + glyph(row.expanded ? expanded_glyph : collapsed_glyph) + "</button>";
@@ -701,11 +815,28 @@ void TimelineView::sync_toolbar() {
     }
     if (shown_playing_ != transport.playing()) {
         const bool playing = transport.playing();
-        const auto label = text(playing ? "Pause" : "Play");
+        auto& play = *std::find_if(buttons_.begin(), buttons_.end(),
+            [](const ActionButton& button) { return std::string_view(button.action) == play_pause_action; });
+        play.label = text(playing ? "Pause" : "Play");
         play_->SetInnerRML(glyph(playing ? pause_glyph : play_glyph));
-        play_->SetAttribute("title", label);
-        play_->SetAttribute("aria-label", label);
+        play_->SetAttribute("aria-label", play.label);
         shown_playing_ = playing;
+    }
+    // A disabled action's button says why in its tooltip, and takes no clicks.
+    for (auto& button : buttons_) {
+        const auto status = host_.action_status(button.action);
+        if (button.shown_enabled != status.enabled) {
+            button.element->SetPseudoClass("disabled", !status.enabled);
+            if (status.enabled) button.element->RemoveAttribute("disabled");
+            else button.element->SetAttribute("disabled", "disabled");
+            button.element->SetAttribute("aria-disabled", status.enabled ? "false" : "true");
+            button.shown_enabled = status.enabled;
+        }
+        const auto& title = status.enabled ? button.label : status.disabled_reason;
+        if (title != button.shown_title) {
+            button.element->SetAttribute("title", title);
+            button.shown_title = title;
+        }
     }
     if (shown_loop_ != transport.loop()) {
         loop_->SetClass("checked", transport.loop());
@@ -721,27 +852,38 @@ void TimelineView::sync_toolbar() {
 
 void TimelineView::sync_focus() {
     auto& canvas = *rows_;
-    const std::string item = focused_ ? std::string(canvas.focused_item()) : std::string();
-    const auto bounds = item.empty() ? std::nullopt : canvas.item_bounds(item);
+    const auto item = focused_ ? canvas.focused_item() : std::string_view();
+    const auto& builds = layers_.builds();
+    const auto layers = builds.clips + builds.clips_outside + builds.keys + builds.outside;
+    // The box comes from the item's own points, so it never waits for the canvas's layout; it is found again only
+    // when the item, the scale or the item layers changed.
+    if (item != focus_item_ || view_.scale_x != focus_scale_x_ || view_.scale_y != focus_scale_y_ ||
+            layers != focus_layers_) {
+        focus_item_ = std::string(item);
+        focus_scale_x_ = view_.scale_x;
+        focus_scale_y_ = view_.scale_y;
+        focus_layers_ = layers;
+        focus_box_ = item.empty() ? std::nullopt : item_box(item);
+    }
     std::string signature;
-    if (bounds) {
+    if (focus_box_) {
         char buffer[128];
-        std::snprintf(buffer, sizeof buffer, "\t%.9g\t%.9g\t%.9g\t%.9g", bounds->x, bounds->y, bounds->width,
-            bounds->height);
-        signature = item + buffer;
+        std::snprintf(buffer, sizeof buffer, "\t%.17g\t%.17g\t%.17g\t%.17g", focus_box_->left, focus_box_->top,
+            focus_box_->right, focus_box_->bottom);
+        signature = focus_item_ + buffer;
     }
     if (signature == focus_signature_) return;
     focus_signature_ = signature;
-    if (!bounds) {
+    if (!focus_box_) {
         canvas.remove_layer(focus_layer);
         return;
     }
-    const auto& view = canvas.view();
+    const double inset_x = focus_inset / view_.scale_x, inset_y = focus_inset / view_.scale_y;
     CanvasItem highlight;
     highlight.id = "focus";
     highlight.shape = CanvasShape::Rect;
-    highlight.points = {view.to_content({bounds->x - focus_inset, bounds->y - focus_inset}),
-        view.to_content({bounds->x + bounds->width + focus_inset, bounds->y + bounds->height + focus_inset})};
+    highlight.points = {{focus_box_->left - inset_x, focus_box_->top - inset_y},
+        {focus_box_->right + inset_x, focus_box_->bottom + inset_y}};
     highlight.style.stroke = "focusBorder";
     highlight.hit_testable = false;
     canvas.set_layer(focus_layer, focus_order,
@@ -749,8 +891,7 @@ void TimelineView::sync_focus() {
 }
 
 void TimelineView::clamp_view() {
-    const double height = rows_ ? rows_->view_size().y : 0;
-    const double limit = std::max(0.0, layers_.rows().height - height);
+    const double limit = std::max(0.0, layers_.rows().height - rows_size_.y / view_.scale_y);
     view_.origin.y = std::min(std::max(view_.origin.y, 0.0), limit);
 }
 
@@ -787,11 +928,11 @@ void TimelineView::sync() {
     }
     const auto& transport = host_.playback();
     const auto rate = view_rate(transport);
-    if (fit_pending_ && transport.range() && rows.view_size().x > 0) {
+    if (fit_pending_ && transport.range() && rows_size_.x > 0) {
         const auto& range = *transport.range();
         const double first = frame_at(range.start, rate), last = frame_at(range.start + range.duration, rate);
         if (last > first) {
-            view_.scale_x = std::min(std::max(rows.view_size().x / (last - first), canvas_min_scale),
+            view_.scale_x = std::min(std::max(rows_size_.x / (last - first), canvas_min_scale),
                 canvas_max_scale);
             view_.origin.x = first;
         }
@@ -804,12 +945,12 @@ void TimelineView::sync() {
     TimeAxis axis;
     axis.first_frame = view_.origin.x;
     axis.frames_per_dp = 1 / view_.scale_x;
-    axis.width = static_cast<float>(ruler.view_size().x);
+    axis.width = static_cast<float>(rows_size_.x);
     layers_.set_ruler(axis, static_cast<double>(rate.numerator) / static_cast<double>(rate.denominator));
     push(ruler, timeline_ruler_layer, timeline_ruler_order, layers_.ruler(), pushed_ruler_);
     const double frame = frame_at(transport.playhead(), rate);
     if (std::isfinite(frame)) {
-        layers_.set_playhead(frame, std::max(layers_.rows().height, view_.origin.y + rows.view_size().y));
+        layers_.set_playhead(frame, std::max(layers_.rows().height, view_.origin.y + rows_size_.y));
         push(rows, timeline_playhead_layer, timeline_playhead_order, layers_.playhead(), pushed_playhead_);
         push(ruler, timeline_playhead_layer, timeline_playhead_order, layers_.playhead(), pushed_playhead_ruler_);
     }
@@ -843,7 +984,7 @@ TimelineView::Shown TimelineView::shown() const {
 }
 
 bool TimelineView::tick() {
-    if (!rows_ || !placed_) {
+    if (!alive() || !rows_ || !placed_) {
         commands_.clear();
         return false;
     }
@@ -855,6 +996,9 @@ bool TimelineView::tick() {
         for (const auto& event : rows_->take_events()) rows_event(event);
     if (!rows_) return true;
     sync();
+    // Every size the sync reads comes from this frame's bounds, so this frame draws what the tick changed. The extra
+    // frame that a change asks for remains as the fallback for what the content's layout may still move after the
+    // tick, such as a host sheet that resizes the toolbar.
     auto now = shown();
     const auto& was = shown_;
     const bool changed = !(now.builds.rows == was.builds.rows && now.builds.clips == was.builds.clips &&

@@ -307,6 +307,11 @@ struct TimelineModule::Impl final : TimelineViewHost {
         return true;
     }
 
+    ActionStatus action_status(std::string_view id) const override {
+        const auto found = commands.find(id);
+        return found == commands.end() ? disabled(std::string()) : found->second.status();
+    }
+
     Selection& timeline_selection() override { return selection; }
 
     void report(OperatorResult result) override {

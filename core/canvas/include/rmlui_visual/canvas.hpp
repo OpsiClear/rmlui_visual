@@ -235,6 +235,9 @@ public:
     std::string_view focused_item() const;
     // Moves keyboard focus to an item with an accessible name; false for any other ID. It queues no Focus event.
     bool focus_item(std::string_view id);
+    // Forgets the focused item, so an item that a new document draws under the same ID is not focused. It queues no
+    // Focus event.
+    void clear_item_focus();
     // The accessible item next to `from` in a direction (Left, Right, Up, Down, Home, End); nothing at the ends or
     // for another key. An item's place is its points' bounds in content space, a Marker's grown by half its size at the
     // current view. Left and Right step through the row, the items whose vertical extent meets that of `from`, in

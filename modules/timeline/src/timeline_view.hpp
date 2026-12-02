@@ -19,6 +19,9 @@
 
 namespace rmlui_visual {
 
+// The rows' frames per dp before the view first fits the current sequence's range.
+inline constexpr double timeline_initial_scale = 4;   // dp per frame
+
 // What the view asks of the module that owns it.
 class TimelineViewHost {
 public:
@@ -31,6 +34,7 @@ public:
     virtual void seek(Time time, bool snap) = 0;
     // Runs a transport or key action as the action registry would, when its status is enabled.
     virtual bool run_action(std::string_view id) = 0;
+    virtual ActionStatus action_status(std::string_view id) const = 0;
     virtual Selection& timeline_selection() = 0;
     // A refused or failed run of the view's input, or an applied one, which outdates the refusals.
     virtual void report(OperatorResult result) = 0;
@@ -47,7 +51,19 @@ public:
 class TimelineView final : private Rml::EventListener {
     struct Command {
         std::string name, row, value;
+        double wheel = 0;
         bool shift = false, ctrl = false;
+    };
+    // A toolbar button that runs an action, with the label it shows while the action is enabled.
+    struct ActionButton {
+        Rml::Element* element = nullptr;
+        const char* action = nullptr;
+        std::string label, shown_title;
+        std::optional<bool> shown_enabled;
+    };
+    // An item's extent in content coordinates, a marker's size included at the current scales.
+    struct ContentBox {
+        double left = 0, top = 0, right = 0, bottom = 0;
     };
     struct Marquee {
         CanvasPoint start, end;
@@ -83,10 +99,14 @@ class TimelineView final : private Rml::EventListener {
     Rml::Element* picker_ = nullptr;
     Rml::Element* play_ = nullptr;
     Rml::Element* loop_ = nullptr;
+    std::vector<ActionButton> buttons_;
     std::unique_ptr<Canvas> rows_, ruler_;
     CanvasNavigation navigation_;
     // The rows canvas's view, kept while the canvases are gone.
-    CanvasView view_{{0, 0}, 4, 1};
+    CanvasView view_{{0, 0}, timeline_initial_scale, 1};
+    // The rows canvas's size in dp as the pane's bounds give it this frame, so a tick never waits for the content's
+    // layout to learn it.
+    CanvasPoint rows_size_;
     TimelineLayers layers_;
     std::unordered_set<std::string> collapsed_;
     std::vector<Command> commands_;
@@ -96,6 +116,11 @@ class TimelineView final : private Rml::EventListener {
         pushed_playhead_, pushed_playhead_ruler_;
     std::size_t layer_pushes_ = 0, header_builds_ = 0;
     std::string sequence_, header_signature_, picker_signature_, readout_text_, focus_signature_;
+    // The focused item's box and what it was computed from, so a tick reads the layers only when one of them moved.
+    std::string focus_item_;
+    double focus_scale_x_ = 0, focus_scale_y_ = 0;
+    std::size_t focus_layers_ = 0;
+    std::optional<ContentBox> focus_box_;
     std::uint64_t selection_revision_ = 0;
     bool scene_dirty_ = true, picker_dirty_ = true, selection_dirty_ = true, fit_pending_ = true;
     bool placed_ = false, focused_ = false, updating_ = false, focus_pending_ = false;
@@ -107,7 +132,12 @@ class TimelineView final : private Rml::EventListener {
     Shown shown_;
 
     std::string text(std::string_view english) const;
+    // Whether the pane's element still exists; a host that dropped its content document took it.
+    bool alive();
     void build();
+    void measure();
+    std::optional<ContentBox> item_box(std::string_view id) const;
+    void reveal(std::string_view id);
     void create_canvases();
     void destroy_canvases();
     void lay_out();

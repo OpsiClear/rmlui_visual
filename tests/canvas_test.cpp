@@ -2149,6 +2149,9 @@ void keys_are_reported_and_enter_activates() {
     check(!canvas.focus_item("x") && !canvas.focus_item("missing") && canvas.focused_item().empty(),
         "an item without an accessible name took focus");
     check(canvas.focus_item("b") && canvas.focused_item() == "b", "focus_item did not focus the item");
+    canvas.clear_item_focus();
+    check(canvas.focused_item().empty() && presses(canvas).empty(), "clear_item_focus kept the item or queued");
+    check(canvas.focus_item("b") && canvas.focused_item() == "b", "focus_item after clear_item_focus");
     canvas.element()->Focus();
     h.context().ProcessKeyDown(Rml::Input::KI_RIGHT, Rml::Input::KM_SHIFT);
     h.context().ProcessKeyDown(Rml::Input::KI_SPACE, 0);
