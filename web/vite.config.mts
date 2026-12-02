@@ -4,8 +4,6 @@ import { vanillaExtractPlugin } from "@vanilla-extract/vite-plugin";
 import viteCompression from "vite-plugin-compression";
 import { visualizer } from "rollup-plugin-visualizer";
 
-import viteTsconfigPaths from "vite-tsconfig-paths";
-import svgrPlugin from "vite-plugin-svgr";
 import browserslistToEsbuild from "browserslist-to-esbuild";
 
 const shouldGenerateCompressedAssets = Deno.env.get("VISER_BUILD_COMPRESS") ===
@@ -54,8 +52,6 @@ export default defineConfig({
   plugins: [
     suppressWasmWarnings(),
     solid(),
-    viteTsconfigPaths(),
-    svgrPlugin(),
     vanillaExtractPlugin(),
     ...(shouldGenerateCompressedAssets
       ? [
@@ -97,7 +93,6 @@ export default defineConfig({
       "three-stdlib",
       "camera-controls",
       "@kobalte/core",
-      "lucide-solid",
       "immer",
       "uuid",
     ],
@@ -146,19 +141,13 @@ export default defineConfig({
             "troika-three-text",
           ],
           // UI component libraries
-          "ui": ["@kobalte/core", "lucide-solid"],
+          "ui": ["@kobalte/core"],
           // Plotting and visualization libraries
           "plotting": ["uplot"],
           // Core framework and utilities
           "vendor": ["solid-js", "immer", "uuid"],
         },
-        // Enable CSS code splitting for better caching
-        assetFileNames: (assetInfo) => {
-          if (assetInfo.name?.endsWith(".css")) {
-            return "assets/[name]-[hash][extname]";
-          }
-          return "assets/[name]-[hash][extname]";
-        },
+        assetFileNames: "assets/[name]-[hash][extname]",
       },
     },
   },

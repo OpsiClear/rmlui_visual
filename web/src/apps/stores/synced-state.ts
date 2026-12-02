@@ -73,8 +73,7 @@ export function createSyncedStateStore<T extends Record<string, unknown>, TOut>(
   let pendingTimeout: ReturnType<typeof setTimeout> | null = null;
   let pendingPrevState: T | null = null;
 
-  // Server update tracking for conflict resolution
-  let lastServerUpdateAt = 0;
+  // Pending client update tracking for conflict resolution
   let pendingClientUpdate = false;
 
   // Extract handled message types from the handlers object
@@ -183,8 +182,6 @@ export function createSyncedStateStore<T extends Record<string, unknown>, TOut>(
         return false;
       }
 
-      const now = Date.now();
-
       // Handle conflict resolution
       // Note: "last-write-wins" is unreliable without server timestamps.
       // We only skip server updates if there's a pending throttled client
@@ -194,7 +191,6 @@ export function createSyncedStateStore<T extends Record<string, unknown>, TOut>(
         if (pendingTimeout !== null) {
           // Client update is pending transmission, keep optimistic update
           pendingClientUpdate = true; // Restore flag since we're not applying
-          lastServerUpdateAt = now;
           return false; // Skipped due to conflict resolution
         }
         // Otherwise, server update takes precedence (already sent, this is response)
@@ -205,7 +201,6 @@ export function createSyncedStateStore<T extends Record<string, unknown>, TOut>(
         setState(produce((s) => {
           handler(s as T, msg);
         }));
-        lastServerUpdateAt = now;
         return true;
       } catch (error) {
         logger.error(
@@ -214,7 +209,6 @@ export function createSyncedStateStore<T extends Record<string, unknown>, TOut>(
           error,
         );
         // Don't rethrow - continue processing
-        lastServerUpdateAt = now;
         return false;
       }
     },
@@ -237,7 +231,6 @@ export function createSyncedStateStore<T extends Record<string, unknown>, TOut>(
       pendingPrevState = null;
       pendingClientUpdate = false;
       lastSentAt = 0;
-      lastServerUpdateAt = 0;
 
       // Reset to initial state
       setState(reconcile(structuredClone(def.initial)));

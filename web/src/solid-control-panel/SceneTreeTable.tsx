@@ -32,6 +32,7 @@ import {
 } from "../solid-components/PropertyInput.tsx";
 import type { RgbTuple } from "../solid-components/colorUtils.ts";
 import { toolbarButton } from "../solid-components/ComponentStyles.css.ts";
+import type { SceneNodeMessage } from "../WebsocketMessages.ts";
 import { mergePropertyFormValues } from "./propertyFormSync.ts";
 
 // Extra data stored on each scene tree node
@@ -48,7 +49,7 @@ interface EditNodePropsProps {
   closePopoverFn: () => void;
 }
 
-function stringify(value: any) {
+function stringify(value: unknown) {
   if (value == Number.POSITIVE_INFINITY) {
     return "Infinity";
   } else {
@@ -85,9 +86,9 @@ function EditNodeProps(props: EditNodePropsProps) {
 }
 
 interface EditNodePropsInnerProps {
-  message: any;
+  message: SceneNodeMessage;
   nodeName: string;
-  updateSceneNode: (nodeName: string, props: Record<string, any>) => void;
+  updateSceneNode: (nodeName: string, props: Record<string, unknown>) => void;
   closePopoverFn: () => void;
 }
 
@@ -148,14 +149,14 @@ function EditNodePropsInner(props: EditNodePropsInnerProps) {
   // Helper to determine property type
   const getPropertyType = (
     key: string,
-    value: any,
+    value: unknown,
   ): "color" | "boolean" | "text" => {
     // Color detection: key contains "color" and value is RGB array
     if (
       key.toLowerCase().includes("color") &&
       Array.isArray(value) &&
       value.length === 3 &&
-      value.every((v: any) => typeof v === "number")
+      value.every((v: unknown) => typeof v === "number")
     ) {
       return "color";
     }
@@ -202,24 +203,24 @@ function EditNodePropsInner(props: EditNodePropsInnerProps) {
             {messageType()} Props
           </div>
           <HoverTooltip text="Close" popup>
-          <span
-            style={{
-              width: iconSize,
-              height: iconSize,
-              cursor: "pointer",
-              display: "flex",
-              "align-items": "center",
-              "justify-content": "center",
-              opacity: "var(--viser-opacity-disabled)",
-              "flex-shrink": "0",
-            }}
-            onClick={(evt: MouseEvent) => {
-              evt.stopPropagation();
-              props.closePopoverFn();
-            }}
-          >
-            <LucideIcon name="x" stroke-width={2} size={iconSize} />
-          </span>
+            <span
+              style={{
+                width: iconSize,
+                height: iconSize,
+                cursor: "pointer",
+                display: "flex",
+                "align-items": "center",
+                "justify-content": "center",
+                opacity: "var(--viser-opacity-disabled)",
+                "flex-shrink": "0",
+              }}
+              onClick={(evt: MouseEvent) => {
+                evt.stopPropagation();
+                props.closePopoverFn();
+              }}
+            >
+              <LucideIcon name="x" stroke-width={2} size={iconSize} />
+            </span>
           </HoverTooltip>
         </div>
         <div
@@ -522,9 +523,23 @@ export default function SceneTreeTable() {
         >
           <Show
             when={isVisible()}
-            fallback={<span style={iconStyle}><LucideIcon name="eye-off" stroke-width={2} size={TREE.actionIconSize} /></span>}
+            fallback={
+              <span style={iconStyle}>
+                <LucideIcon
+                  name="eye-off"
+                  stroke-width={2}
+                  size={TREE.actionIconSize}
+                />
+              </span>
+            }
           >
-            <span style={iconStyle}><LucideIcon name="eye" stroke-width={2} size={TREE.actionIconSize} /></span>
+            <span style={iconStyle}>
+              <LucideIcon
+                name="eye"
+                stroke-width={2}
+                size={TREE.actionIconSize}
+              />
+            </span>
           </Show>
         </div>
       </HoverTooltip>
@@ -575,9 +590,6 @@ export default function SceneTreeTable() {
       viewer.animationEditorStore.state.activeBinding
     );
 
-    const overrideVisibility = createMemo(() =>
-      viewer.sceneTreeStore.domainState[nodeName]?.overrideVisibility
-    );
     const animatingNode = createMemo(() =>
       activeBinding()?.sceneId === "" &&
       activeBinding()?.ownerKind === "scene_node" &&
@@ -630,7 +642,8 @@ export default function SceneTreeTable() {
                   width: "100%",
                   height: "100%",
                   padding: "0",
-                  color: "var(--vscode-icon-foreground, var(--vscode-foreground))",
+                  color:
+                    "var(--vscode-icon-foreground, var(--vscode-foreground))",
                 }}
                 aria-label="Use node as animation target"
                 onClick={(evt: MouseEvent) => {
@@ -641,8 +654,19 @@ export default function SceneTreeTable() {
                   );
                 }}
               >
-                <span style={{ ...iconStyle, display: "flex", "align-items": "center", "justify-content": "center" }}>
-                  <LucideIcon name="key" stroke-width={2} size={TREE.actionIconSize} />
+                <span
+                  style={{
+                    ...iconStyle,
+                    display: "flex",
+                    "align-items": "center",
+                    "justify-content": "center",
+                  }}
+                >
+                  <LucideIcon
+                    name="key"
+                    stroke-width={2}
+                    size={TREE.actionIconSize}
+                  />
                 </span>
               </button>
             </HoverTooltip>
@@ -684,8 +708,19 @@ export default function SceneTreeTable() {
                   }}
                   onClick={(evt: MouseEvent) => evt.stopPropagation()}
                 >
-                  <span style={{ ...iconStyle, display: "flex", "align-items": "center", "justify-content": "center" }}>
-                    <LucideIcon name="pencil" stroke-width={2} size={TREE.actionIconSize} />
+                  <span
+                    style={{
+                      ...iconStyle,
+                      display: "flex",
+                      "align-items": "center",
+                      "justify-content": "center",
+                    }}
+                  >
+                    <LucideIcon
+                      name="pencil"
+                      stroke-width={2}
+                      size={TREE.actionIconSize}
+                    />
                   </span>
                 </Popover.Trigger>
               </HoverTooltip>

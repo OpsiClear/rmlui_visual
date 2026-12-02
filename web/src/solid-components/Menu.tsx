@@ -4,7 +4,6 @@ import {
   JSX,
   onCleanup,
   Show,
-  splitProps,
   useContext,
 } from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
@@ -13,89 +12,7 @@ import { GuiComponentContext } from "../solid-control-panel/GuiComponentContext.
 import { buttonBase, htmlIconWrapper } from "./ComponentStyles.css.ts";
 import { LucideIcon } from "../utils/LucideIcon.tsx";
 import { useGuiActions, useGuiConfig } from "./hooks/index.ts";
-
-import { LABEL_FONT_STYLE } from "./StyleConstants.ts";
 import { iconNameToSvg } from "../utils/iconResolver.ts";
-
-interface MenuTriggerButtonProps {
-  isContextMenu: boolean;
-  isTopPanel?: boolean;
-  onCustomClick: (e: MouseEvent) => void;
-  onClick?: (e: MouseEvent) => void;
-  onContextMenu?: (e: MouseEvent) => void;
-  title?: string;
-  children?: JSX.Element;
-  fullWidth?: boolean;
-  size?: string;
-  variant?: string;
-  color?: string;
-  style?: JSX.CSSProperties;
-  disabled?: boolean;
-  leftSection?: JSX.Element;
-}
-
-const MenuTriggerButton: Component<MenuTriggerButtonProps> = (props) => {
-  // Use splitProps to safely extract our props while preserving reactivity
-  // and passing through Kobalte's data-kb-*, aria-*, ref, etc.
-  const [local, rest] = splitProps(props, [
-    "isContextMenu",
-    "onCustomClick",
-    "onClick",
-    "onContextMenu",
-    "title",
-    "children",
-    "fullWidth",
-    "size",
-    "variant",
-    "color",
-    "style",
-    "disabled",
-    "leftSection",
-    "isTopPanel",
-  ]);
-
-  // Use VS Code-style class for top panel menus
-  const buttonClass = () => {
-    if (local.isTopPanel) return "vscode-menu-trigger";
-    if (local.fullWidth) return "w-full";
-    return "";
-  };
-
-  return (
-    <button
-      {...rest}
-      onClick={(e: MouseEvent) => {
-        if (local.isContextMenu) {
-          local.onCustomClick(e);
-        } else {
-          local.onClick?.(e);
-        }
-      }}
-      onContextMenu={local.onContextMenu}
-      title={local.title}
-      disabled={local.disabled}
-      class={buttonClass()}
-      style={local.isTopPanel ? undefined : {
-        height: local.style?.height || "var(--viser-component-button-height)",
-        "min-height": local.style?.["min-height"],
-        "padding-left": local.style?.["padding-left"],
-        "padding-right": local.style?.["padding-right"],
-        display: "inline-flex",
-        "align-items": "center",
-        gap: "var(--viser-spacing-xs)",
-        ...LABEL_FONT_STYLE,
-        ...local.style,
-      }}
-    >
-      {local.leftSection && (
-        <span style={{ display: "flex", "align-items": "center" }}>
-          {local.leftSection}
-        </span>
-      )}
-      {local.children}
-    </button>
-  );
-};
 
 const MenuComponent: Component<{ uuid: string }> = (props) => {
   const guiContext = useContext(GuiComponentContext)!;
@@ -108,7 +25,10 @@ const MenuComponent: Component<{ uuid: string }> = (props) => {
   let hoverTimeoutId: number | undefined;
   let containerRef: HTMLDivElement | undefined;
 
-  const iconHtml = () => { const n = config()?.props?._icon_name; return n ? iconNameToSvg(n) : null; };
+  const iconHtml = () => {
+    const n = config()?.props?._icon_name;
+    return n ? iconNameToSvg(n) : null;
+  };
   const menuTrigger = () => config()?.props?.menu_trigger;
 
   const isContextMenu = () => menuTrigger() === "context_menu";
@@ -221,7 +141,9 @@ const MenuComponent: Component<{ uuid: string }> = (props) => {
             when={isTopPanel()}
             fallback={
               <DropdownMenu.Trigger
-                as={(triggerProps: any) => {
+                as={(
+                  triggerProps: JSX.ButtonHTMLAttributes<HTMLButtonElement>,
+                ) => {
                   const { onClick: _triggerOnClick, ...restTriggerProps } =
                     triggerProps;
                   return (

@@ -1,90 +1,82 @@
 {
-    "compilerOptions": {
-        "lib": [
-            "dom",
-            "dom.iterable",
-            "dom.asynciterable",
-            "deno.ns"
-        ],
-        "jsx": "preserve",
-        "jsxImportSource": "solid-js",
-        "jsxImportSourceTypes": "solid-js",
-        "strict": true,
-        "noImplicitAny": true
-    },
-    "imports": {
-        "@kobalte/core": "npm:@kobalte/core@^0.13.11",
-        "@msgpack/msgpack": "npm:@msgpack/msgpack@^3.1.2",
-        "@solid-primitives/event-listener": "npm:@solid-primitives/event-listener@^2.3.3",
-        "@solid-primitives/resize-observer": "npm:@solid-primitives/resize-observer@^2.0.26",
-        "@solid-primitives/scheduled": "npm:@solid-primitives/scheduled@^1.4.3",
-        "@sparkjsdev/spark": "npm:@sparkjsdev/spark@^2.1.0",
-        "@three.ez/instanced-mesh": "npm:@three.ez/instanced-mesh@^0.3.11",
-        "await-lock": "npm:await-lock@^2.2.2",
-        "camera-controls": "npm:camera-controls@^3.1.2",
-        "colortranslator": "npm:colortranslator@^4.1.0",
-        "detect-browser": "npm:detect-browser@^5.3.0",
-        "fflate": "npm:fflate@^0.8.2",
-        "hold-event": "npm:hold-event@^1.1.0",
-        "immer": "npm:immer@^11.0.1",
-        "@iconify-json/tabler": "npm:@iconify-json/tabler@^1.2.25",
-        "lucide": "npm:lucide@^0.561.0",
-        "meshoptimizer": "npm:meshoptimizer@^0.25.0",
-        "qrcode-generator": "npm:qrcode-generator@^2.0.4",
-        "solid-js": "npm:solid-js@^1.9.10",
-        "three": "npm:three@^0.182.0",
-        "three-stdlib": "npm:three-stdlib@^2.36.1",
-        "troika-three-text": "npm:troika-three-text@^0.52.4",
-        "uplot": "npm:uplot@^1.6.32",
-        "uuid": "npm:uuid@^14.0.0"
-    },
-    "tasks": {
-        "dev": "deno run -A npm:vite --host",
-        "build": "deno run -A npm:vite build",
-        "preview": "deno run -A npm:vite preview",
-        "typecheck": "deno check src/SolidApp.tsx",
-        "typecheck:react": "deno check src/App.tsx",
-        "lint": "deno lint",
-        "fmt": "deno fmt",
-        "check:tokens": "deno run --allow-read scripts/checkDesignTokens.ts",
-        "test": "deno test --allow-read --allow-env src/ scripts/",
-        "test:watch": "deno test --allow-read --allow-env --watch src/ scripts/"
-    },
-    "lint": {
-        "include": [
-            "src/",
-            "scripts/"
-        ],
-        "exclude": [
-            "node_modules/",
-            "build/"
-        ],
-        "rules": {
-            "tags": [
-                "recommended"
-            ],
-            "include": [
-                "ban-untagged-todo"
-            ],
-            "exclude": [
-                "no-unused-vars"
-            ]
-        }
-    },
-    "fmt": {
-        "include": [
-            "src/",
-            "scripts/"
-        ],
-        "exclude": [
-            "node_modules/",
-            "build/"
-        ],
-        "useTabs": false,
-        "lineWidth": 80,
-        "indentWidth": 2,
-        "singleQuote": false,
-        "proseWrap": "preserve"
-    },
-    "nodeModulesDir": "auto"
+  "compilerOptions": {
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "dom.asynciterable",
+      "deno.ns"
+    ],
+    "jsx": "preserve",
+    "jsxImportSource": "solid-js",
+    "jsxImportSourceTypes": "solid-js",
+    "strict": true,
+    "noImplicitAny": true
+  },
+  "imports": {
+    "@kobalte/core": "npm:@kobalte/core@^0.13.11",
+    "@msgpack/msgpack": "npm:@msgpack/msgpack@^3.1.2",
+    "@sparkjsdev/spark": "npm:@sparkjsdev/spark@^2.1.0",
+    "@three.ez/instanced-mesh": "npm:@three.ez/instanced-mesh@^0.3.11",
+    "camera-controls": "npm:camera-controls@^3.1.2",
+    "fflate": "npm:fflate@^0.8.2",
+    "immer": "npm:immer@^11.0.1",
+    "@iconify-json/tabler": "npm:@iconify-json/tabler@^1.2.25",
+    "lucide": "npm:lucide@^0.561.0",
+    "meshoptimizer": "npm:meshoptimizer@^0.25.0",
+    "qrcode-generator": "npm:qrcode-generator@^2.0.4",
+    "solid-js": "npm:solid-js@^1.9.10",
+    "three": "npm:three@^0.182.0",
+    "three-stdlib": "npm:three-stdlib@^2.36.1",
+    "troika-three-text": "npm:troika-three-text@^0.52.4",
+    "uplot": "npm:uplot@^1.6.32",
+    "uuid": "npm:uuid@^14.0.0"
+  },
+  "tasks": {
+    "dev": "deno run -A npm:vite --host",
+    "build": "deno run -A npm:vite build",
+    "preview": "deno run -A npm:vite preview",
+    "typecheck": "deno check src/SolidApp.tsx",
+    "lint": "deno lint",
+    "fmt": "deno fmt",
+    "check:tokens": "deno run --allow-read scripts/checkDesignTokens.ts",
+    "test": "deno test --allow-read --allow-env src/ scripts/",
+    "test:watch": "deno test --allow-read --allow-env --watch src/ scripts/"
+  },
+  "lint": {
+    "include": [
+      "src/",
+      "scripts/"
+    ],
+    "exclude": [
+      "node_modules/",
+      "build/"
+    ],
+    "rules": {
+      "tags": [
+        "recommended"
+      ],
+      "include": [
+        "ban-untagged-todo"
+      ],
+      "exclude": [
+        "no-unused-vars"
+      ]
+    }
+  },
+  "fmt": {
+    "include": [
+      "src/",
+      "scripts/"
+    ],
+    "exclude": [
+      "node_modules/",
+      "build/"
+    ],
+    "useTabs": false,
+    "lineWidth": 80,
+    "indentWidth": 2,
+    "singleQuote": false,
+    "proseWrap": "preserve"
+  },
+  "nodeModulesDir": "auto"
 }

@@ -106,10 +106,7 @@ export interface ObjectFactoryResult {
   cleanup?: () => void;
 }
 
-/** Convert [R, G, B] (0-255) to a single integer for Three.js color. */
-export function rgbToInt(rgb: [number, number, number]): number {
-  return (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
-}
+export { rgbToInt } from "../mesh/MeshUtils.tsx";
 
 /** Parse a flat Float32 Uint8Array into an array of [x, y, z] triplets. */
 export function tripletListFromFloat32Buffer(

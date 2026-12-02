@@ -41,9 +41,7 @@ function saveCanvasAsPng(canvas: HTMLCanvasElement | null | undefined) {
     })();
 
   if (supportsFileSystemAccess) {
-    // `showSaveFilePicker` is typed by @types/wicg-file-system-access. Calling
-    // the bare global lets noImplicitAny resolve the function signature
-    // (whereas `globalThis.showSaveFilePicker` has no index signature).
+    // The global `showSaveFilePicker` is declared in src/vite-env.d.ts.
     const fileHandlePromise = showSaveFilePicker({
       suggestedName: "render.png",
       types: [{ accept: { "image/png": [".png"] } }],
