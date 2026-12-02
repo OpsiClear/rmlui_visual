@@ -284,7 +284,11 @@ TimelineRows timeline_rows(const Document& document, std::string_view sequence,
         top += row.height;
         out.rows.push_back(std::move(row));
     };
-    each_child(document, id, track_type, [&](const std::string& track) {
+    // The later track, which wins where tracks meet, goes on top, as in Blender and Resolve.
+    std::vector<std::string> tracks;
+    each_child(document, id, track_type, [&](const std::string& track) { tracks.push_back(track); });
+    for (auto at = tracks.rbegin(); at != tracks.rend(); ++at) {
+        const auto& track = *at;
         std::vector<Target> targets;
         std::unordered_map<std::string, std::size_t> found;
         if (animation_track(document, track))
@@ -310,7 +314,7 @@ TimelineRows timeline_rows(const Document& document, std::string_view sequence,
         row.expanded = !collapsed.count(row.id);
         const bool open = row.expanded;
         add(std::move(row));
-        if (!open) return;
+        if (!open) continue;
         for (const auto& target : targets) {
             TimelineRow object;
             object.id = "object/" + id_part(track) + "/" + id_part(target.object);
@@ -336,7 +340,7 @@ TimelineRows timeline_rows(const Document& document, std::string_view sequence,
                 add(std::move(row));
             }
         }
-    });
+    }
     out.height = top;
     return out;
 }
@@ -372,7 +376,7 @@ TimelineScene timeline_scene(const Document& document, std::string_view sequence
         bool muted;
     };
     std::vector<Entry> entries;
-    each_child(document, id, track_type, [&](const std::string& track) {
+    const auto visit_track = [&](const std::string& track) {
         if (!animation_track(document, track)) return;
         const auto* mute = stored<bool>(document, track, mute_property);
         const bool muted = mute && *mute;
@@ -421,7 +425,11 @@ TimelineScene timeline_scene(const Document& document, std::string_view sequence
                 }
             });
         });
-    });
+    };
+    // Clips go in the rows' order, the later track on top, so the accessibility order follows the picture.
+    std::vector<std::string> tracks;
+    each_child(document, id, track_type, [&](const std::string& track) { tracks.push_back(track); });
+    for (auto at = tracks.rbegin(); at != tracks.rend(); ++at) visit_track(*at);
     std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
         return a.row != b.row ? a.row < b.row : a.flicks < b.flicks;
     });

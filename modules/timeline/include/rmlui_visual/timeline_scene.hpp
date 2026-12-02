@@ -56,7 +56,8 @@ struct TimelineRows {
     double height = 0;
 };
 
-// The rows of a sequence, from the top: one track row per track in sibling order, then under it one object row per
+// The rows of a sequence, from the top: one track row per track in reverse sibling order, so the later track, which
+// wins where tracks meet, is on top as in Blender's NLA and Resolve, then under each track one object row per
 // target object of its channels, then one property row per animated property of that object, both in the order their
 // first channel comes in the track's clips and channels in sibling order. A channel counts when it holds a target and
 // a property name in a clip with a valid range on an animation track. A row whose ID is in collapsed hides the rows
@@ -73,7 +74,8 @@ std::string timeline_property_label(std::string_view property, const Translate* 
 // - rows: "separator/<row id>", a hairline in panel.border at the bottom of each row, across the sequence's range
 //   widened by its duration on each side.
 // - clips: "clip/<clip>", a RoundedRect over the clip's frames on its track row, named after the clip, in charts.blue,
-//   or disabledForeground on a muted track; "label/<clip>", its name in editor.foreground, not hit-testable.
+//   or disabledForeground on a muted track; "label/<clip>", its name in editor.foreground, not hit-testable. The clips
+//   come track by track in the rows' order, from the top, so the accessibility order follows the picture.
 // - clips.outside: the clips, with their labels, that lie wholly outside the sequence's range widened by its duration
 //   on each side, so a far clip does not spread the clips layer.
 // - keys: "keys/<property row id>/<flicks>", a Marker for the keys of a property row at one sequence time in flicks,

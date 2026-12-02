@@ -302,9 +302,9 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 // - the header column: a wheel pans the rows; a disclosure ("Collapse <label>" or "Expand <label>") collapses or
 //   expands a row, the mute toggle runs track.set_mute, a track's row selects the track in the timeline selection and
 //   an object's or a property's row selects the object in the object selection.
-// - Add Sequence, Add Track and Add Clip (on the last selected track, else the first, from the playhead to the range's
-//   end) run their operators and select the tracks, clips and keys they created; Add Sequence's sequence becomes
-//   current. Refused runs wait in take_refusal().
+// - Add Sequence, Add Track and Add Clip (on the last selected track, else the top one, from the playhead to the
+//   range's end) run their operators and select the tracks, clips and keys they created; Add Sequence's sequence
+//   becomes current. Refused runs wait in take_refusal().
 // An item's members are mapped through the document as it is when the input applies, so input queued behind a
 // deletion never selects what it deleted.
 // A replace starts the view over: the rows expand, the box, the drag, the queued input and item focus go, and the

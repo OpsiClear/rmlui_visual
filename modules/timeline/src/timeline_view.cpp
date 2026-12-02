@@ -567,17 +567,14 @@ void TimelineView::apply(const Command& command) {
         return;
     }
     if (command.name == "add-clip") {
-        // The last selected track of the current sequence, else its first track.
+        // The last selected track of the current sequence, else the top one, its last track.
         std::string track;
         for (const auto& id : host_.timeline_selection().objects())
             if (document.contains(id) && document.type(id) == track_type && document.parent(id) == sequence)
                 track = id;
         if (track.empty())
             for (const auto& child : document.children(sequence))
-                if (document.type(child) == track_type) {
-                    track = child;
-                    break;
-                }
+                if (document.type(child) == track_type) track = child;
         const auto& range = host_.playback().range();
         if (track.empty() || !range) {
             OperatorResult refused;

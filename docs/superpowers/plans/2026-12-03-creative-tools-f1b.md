@@ -148,8 +148,9 @@ decision marked "(open to the owner)" is a product call the owner may reverse; i
     meets an overlap.
 18. **Far keys get their own layer.** The canvas's grid spans a layer's bounds, so one far item degrades it. Keys whose
     frame lies outside the sequence's range widened by its duration on each side go to the layer `keys.outside`.
-19. **Rows.** One track row (28 dp) per track with its clips; under it one object row (20 dp) per target object of the
-    track's channels, then one property row (20 dp) per animated property of that object. Rows group a track's clips:
+19. **Rows.** One track row (28 dp) per track with its clips, the later (winning) track on top as in Blender's NLA and
+    Resolve, so the tracks run in reverse sibling order; under each track one object row (20 dp) per target object of
+    the track's channels, then one property row (20 dp) per animated property of that object. Rows group a track's clips:
     a clip's keys appear at their sequence times in the track's rows (the spec says "under a clip"; per-clip rows would
     stack a track's clips vertically). Every row starts expanded; collapse state is a set of row IDs, view state,
     cleared on a replace. Row sizes are C++ policy constants with a `// dp` comment.

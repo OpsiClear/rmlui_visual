@@ -2521,13 +2521,15 @@ void rows_follow_tracks_objects_and_properties() {
     s.channel("clip-2", "red", "cube-1", object_color_property, "r");
     s.key("red", "red-1", frame(6));
     const auto rows = timeline_rows(s.document, "seq", {});
-    const std::vector<std::string> ids{"track/track-1", "object/track-1/cube-1", "property/track-1/cube-1/transform",
-        "property/track-1/cube-1/color", "track/track-2"};
+    // The later track, which wins where tracks meet, is on top, as in Blender and Resolve; each track's rows stay
+    // under it.
+    const std::vector<std::string> ids{"track/track-2", "track/track-1", "object/track-1/cube-1",
+        "property/track-1/cube-1/transform", "property/track-1/cube-1/color"};
     check(rows.rows.size() == ids.size(), "five rows");
-    const std::vector<TimelineRowKind> kinds{TimelineRowKind::Track, TimelineRowKind::Object,
-        TimelineRowKind::Property, TimelineRowKind::Property, TimelineRowKind::Track};
-    const std::vector<std::string> labels{"Track 1", "Cube 1", "Transform", "Color", "Track 2"};
-    const std::vector<double> tops{0, 28, 48, 68, 88}, heights{28, 20, 20, 20, 28};
+    const std::vector<TimelineRowKind> kinds{TimelineRowKind::Track, TimelineRowKind::Track, TimelineRowKind::Object,
+        TimelineRowKind::Property, TimelineRowKind::Property};
+    const std::vector<std::string> labels{"Track 2", "Track 1", "Cube 1", "Transform", "Color"};
+    const std::vector<double> tops{0, 28, 56, 76, 96}, heights{28, 28, 20, 20, 20};
     for (std::size_t i = 0; i < ids.size(); ++i) {
         const auto& row = rows.rows[i];
         check_that(row.id == ids[i], "row " + std::to_string(i) + " is " + row.id);
@@ -2535,17 +2537,19 @@ void rows_follow_tracks_objects_and_properties() {
         check(row.top == tops[i] && row.height == heights[i], "a row's place");
         check(row.expanded, "rows start expanded");
     }
-    check(rows.rows[0].track == "track-1" && rows.rows[1].object == "cube-1" && rows.rows[3].property == "color",
+    check(rows.rows[1].track == "track-1" && rows.rows[2].object == "cube-1" && rows.rows[4].property == "color",
         "rows name their track, object and property");
-    check(rows.rows[0].expandable && rows.rows[1].expandable && !rows.rows[2].expandable && !rows.rows[4].expandable,
+    check(!rows.rows[0].expandable && rows.rows[1].expandable && rows.rows[2].expandable && !rows.rows[3].expandable,
         "rows with rows under them expand");
     check(rows.height == 116, "the rows' height");
     const auto collapsed = timeline_rows(s.document, "seq", {"object/track-1/cube-1"});
-    check(collapsed.rows.size() == 3 && collapsed.rows[2].id == "track/track-2", "the object hides its properties");
-    check(collapsed.rows[1].expandable && !collapsed.rows[1].expanded, "a collapsed row still expands");
+    check(collapsed.rows.size() == 3 && collapsed.rows[0].id == "track/track-2" &&
+        collapsed.rows[2].id == "object/track-1/cube-1", "the object hides its properties");
+    check(collapsed.rows[2].expandable && !collapsed.rows[2].expanded, "a collapsed row still expands");
     check(collapsed.height == rows.height - 40, "collapsing shrinks the height by the hidden rows");
     const auto track = timeline_rows(s.document, "seq", {"track/track-1"});
-    check(track.rows.size() == 2 && track.rows[1].top == 28 && track.height == 56, "a collapsed track hides its rows");
+    check(track.rows.size() == 2 && track.rows[1].top == 28 && track.rows[1].id == "track/track-1" &&
+        track.height == 56, "a collapsed track hides its rows");
     check(timeline_rows(s.document, "nothing", {}).rows.empty() && timeline_rows(s.document, "", {}).height == 0,
         "no sequence, no rows");
 }
@@ -3178,7 +3182,8 @@ struct ViewFixture : ViewHost, Fixture {
         click_element(*found);
     }
     std::string clip() const { return first(clip_type); }
-    // A sequence added from the view, and cube-1 keyed at frames 0 and 48, with nothing selected in the timeline.
+    // cube-1 keyed at frames 0 and 48 in the first sequence (add_cube_keyed_at()), with nothing selected in the
+    // timeline.
     void keyed() {
         // The sequence comes with the keys, so the frames fit its range of 240 frames from frame 0.
         add_cube_keyed_at({0, 0}, {48, 4});
@@ -3369,6 +3374,62 @@ void a_default_sequence_shows_frames_1_to_250() {
     // The first tick the ruler shows inside the pane is the step's first multiple after frame 1.
     check(!f.ruler().item_bounds("ruler.tick/1").has_value() && (f.ruler().item_bounds("ruler.tick/5").has_value() ||
         f.ruler().item_bounds("ruler.tick/10").has_value()), "the ruler's ticks are not on the step's multiples");
+}
+
+// The later track wins where tracks meet and is drawn on top, as in Blender and Resolve: Add Track's track and the
+// track Add Clip makes over a full one appear above the others, the upper track's clip drives the value, and the
+// accessibility order and keyboard navigation run from the top.
+void later_tracks_draw_on_top() {
+    ViewFixture f;
+    f.keyed();
+    const auto first_track = f.first(track_type);
+    const auto top_of = [&](const std::string& track) {
+        for (const auto& row : timeline_rows(f.document, f.timeline.sequence(), {}).rows)
+            if (row.id == "track/" + track) return row.top;
+        return -1.0;
+    };
+    f.click_button("Add Track");
+    const auto added = f.document.children(f.timeline.sequence()).back();
+    check(added != first_track && top_of(added) == 0 && top_of(first_track) == timeline_track_height,
+        "Add Track's track is not on top");
+    // A clip on the new track that drives cube-1's x wins over the first track's keys.
+    f.click_button("Add Clip");
+    const auto upper_clip = f.document.children(added).back();
+    f.document.apply(Change().create_child(upper_clip, "upper-x", channel_type, {{target_property, Ref{"cube-1"}},
+        {channel_property_property, std::string(object_transform_property)},
+        {component_property, std::string("translation.x")}}).create_child("upper-x", "upper-key", key_type,
+        {{time_property, Time{}}, {value_property, 9.0}}));
+    f.undo.clear();
+    f.settle();
+    check(f.shown_x(24) == 9, "the upper track's clip does not win");
+    // Add Clip on the full upper track makes a track above it.
+    f.timeline.selection().replace({added});
+    f.click_button("Add Clip");
+    const auto tracks = f.document.children(f.timeline.sequence());
+    check(tracks.size() == 3 && top_of(tracks[2]) == 0 && top_of(added) == timeline_track_height &&
+        top_of(first_track) > top_of(added), "Add Clip's new track is not above the full one");
+    f.settle();
+    // The clips' accessibility order and Ctrl+Home follow the picture, from the top.
+    AccessibilityFrame frame;
+    f.timeline.describe_accessibility(frame, 1);
+    std::vector<std::string> clips;
+    for (const auto& control : frame.controls) {
+        const std::string prefix = "host/canvas/timeline/item/clip/";
+        if (control.id.compare(0, prefix.size(), prefix) == 0) clips.push_back(control.id.substr(prefix.size()));
+    }
+    // The pane shows the upper rows; whatever it publishes comes in the order of the picture.
+    const std::vector<std::string> from_top{f.document.children(tracks[2]).back(), upper_clip,
+        f.document.children(first_track).back()};
+    check(clips.size() >= 2 && clips.size() <= 3 && std::equal(clips.begin(), clips.end(), from_top.begin()),
+        "the clips are not published from the top");
+    f.focus_rows();
+    f.key_press(Rml::Input::KI_HOME, Rml::Input::KM_CTRL);
+    check(f.rows().focused_item() == "clip/" + clips[0], "Ctrl+Home did not take the top clip");
+    // With no track selected, Add Clip takes the top track; it is full, so the clip goes on a track above it.
+    f.timeline.selection().clear();
+    f.click_button("Add Clip");
+    const auto now = f.document.children(f.timeline.sequence());
+    check(now.size() == 4 && now[2] == tracks[2] && top_of(now[3]) == 0, "Add Clip did not take the top track");
 }
 
 void keys_drive_the_transport_while_focused() {
@@ -5192,6 +5253,7 @@ std::vector<TestCase> view_cases() {
         {"navigation_keeps_the_ruler_in_step", navigation_keeps_the_ruler_in_step},
         {"keys_drive_the_transport_while_focused", keys_drive_the_transport_while_focused},
         {"a_default_sequence_shows_frames_1_to_250", a_default_sequence_shows_frames_1_to_250},
+        {"later_tracks_draw_on_top", later_tracks_draw_on_top},
         {"accessibility_changes_the_timeline_selection", accessibility_changes_the_timeline_selection},
         {"header_rows_mute_collapse_and_select_objects", header_rows_mute_collapse_and_select_objects},
         {"the_picker_chooses_the_sequence", the_picker_chooses_the_sequence},

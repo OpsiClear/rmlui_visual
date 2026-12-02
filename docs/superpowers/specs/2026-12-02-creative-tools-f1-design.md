@@ -244,8 +244,9 @@ public:
 | | | `left_time`, `right_time` | Time | 0 | left ≤ 0 ≤ right |
 | | | `left_value`, `right_value` | double | 0 | finite |
 
-- **Ordering.** Track sibling order is display order and priority: a later track wins where two
-  drive one property. **Call:** the sibling order of clips and keys means nothing; the evaluator and
+- **Ordering.** Track sibling order is priority: a later track wins where two drive one property,
+  and it is drawn above the earlier ones, as Blender's NLA and Resolve stack tracks. **Call:** the
+  sibling order of clips and keys means nothing; the evaluator and
   the view sort clips by start and keys by (time, sibling order). A key drag is then only Set
   edits, which the undo coalescing keeps linear; reordering would add Move edits to every commit.
   Cost if wrong: a reorder pass in the operators.
