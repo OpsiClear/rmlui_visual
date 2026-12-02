@@ -319,7 +319,7 @@ Properties random_key(std::mt19937& random) {
 // Random edits of an animated document, and undo and redo stacks of the inverses Document::apply returns, so an
 // undo or a redo applies them in the order an undo stack would.
 struct RandomEdits {
-    static constexpr int kinds = 35;
+    static constexpr int kinds = 37;
     std::mt19937 random{1};
     std::vector<Change> undo, redo;
     // How often each kind applied a non-empty change. A Set to the value already there counts, though it changes
@@ -338,7 +338,9 @@ const char* const random_addresses[] = {"translation.x", "translation.y", "scale
 // track. 21: a child of an unknown type under a channel. 22-29, through the structure builders, which may refuse: add a
 // sequence, add a track, mute tracks, add a clip, set clip ranges, split a clip, delete items, and set a sequence's
 // range or rate. 30-34, through the key builders, which may refuse: insert a key, set key times (now and then a whole
-// channel moved by one delta), values, interpolations and handles.
+// channel moved by one delta), values, interpolations and handles. 35: move a channel to another clip or within its
+// clip. 36: a key edit in one clip with a clip offset in another clip, in the same clip or both, and a channel created
+// with a key, in one change without a mute.
 Change random_change(const Document& document, std::mt19937& random, int kind) {
     const auto keys = of_type(document, key_type), channels = of_type(document, channel_type),
             clips = of_type(document, clip_type), tracks = of_type(document, track_type),
@@ -599,6 +601,70 @@ Change random_change(const Document& document, std::mt19937& random, int kind) {
             const auto left = Time{std::int64_t(random() % 60) - (random() % 10 == 0 ? 0 : 55)};
             change = set_key_handles(document, listed, left, Time{std::int64_t(random() % 60)}, random_value(random),
                     random_value(random)).change;
+            break;
+        }
+        case 35: {
+            if (channels.empty()) break;
+            // Half the time a channel with a twin in its clip (the same target, property and component) moves past
+            // it, which changes which of them wins; otherwise a channel moves to another clip or within its own.
+            std::vector<std::pair<std::string, bool>> twinned;
+            for (const auto& clip : clips) {
+                const auto& children = document.children(clip);
+                for (std::size_t i = 0; i < children.size(); ++i)
+                    for (std::size_t j = 0; j < children.size(); ++j)
+                        if (i != j && document.type(children[i]) == channel_type &&
+                                document.type(children[j]) == channel_type &&
+                                document.properties(children[i]) == document.properties(children[j])) {
+                            twinned.emplace_back(children[i], i < j);
+                            break;
+                        }
+            }
+            if (!twinned.empty() && random() % 2) {
+                const auto& [channel, before] = twinned[random() % twinned.size()];
+                change.move(channel, std::string(document.parent(channel)), before ? static_cast<std::size_t>(-1) : 0);
+                break;
+            }
+            const auto channel = pick(channels);
+            const auto clip = random() % 2 ? pick(clips) : std::string(document.parent(channel));
+            change.move(channel, clip, random() % 3);
+            break;
+        }
+        case 36: {
+            if (keys.empty() || clips.empty()) break;
+            // Mostly a key of a channel with other keys, in a clip of sequence-1 with a window, where a new offset
+            // changes what the clip shows.
+            std::vector<std::string> shaping;
+            for (const auto& candidate : keys) {
+                const auto channel = document.parent(candidate);
+                const auto clip = document.parent(channel);
+                const auto track = document.type(clip) == clip_type ? document.parent(clip) : std::string_view();
+                const auto duration = stored_or(document, clip, duration_property, Time{});
+                if (!track.empty() && document.parent(track) == "sequence-1" && duration.flicks > 0 &&
+                        duration.flicks < 100000 && document.children(channel).size() > 1)
+                    shaping.push_back(candidate);
+            }
+            const auto key = !shaping.empty() && random() % 4 ? pick(shaping) : pick(keys);
+            const std::string clip(document.parent(document.parent(key)));
+            if (random() % 3 == 0)
+                change.set(key, time_property, random_time(random));
+            else
+                change.set(key, value_property, random_value(random));
+            const auto mode = random() % 3;
+            std::string other;
+            for (int tries = 0; tries < 4 && (other.empty() || other == clip); ++tries) other = pick(clips);
+            if (mode != 1 && other != clip)
+                change.set(other, offset_property, Time{std::int64_t(random() % 1000) - 500});
+            if (mode != 0 && document.type(clip) == clip_type)
+                change.set(clip, offset_property, Time{std::int64_t(random() % 1000) - 500});
+            // A new channel rebuilds its whole clip, so it goes to the other clip when the key's clip changes too.
+            // Otherwise it is half the time a twin of the key's channel in its clip, which a reorder can then make win.
+            const bool twin = mode == 0 && random() % 2 && document.type(clip) == clip_type;
+            const auto home = twin ? clip : other;
+            if (!twin && home == clip) break;
+            const auto created = fresh_id(document, random, "channel-");
+            change.create_child(home, created, channel_type, twin ? document.properties(document.parent(key)) :
+                    channel_of(pick(cubes), random_addresses[random() % 4]), random() % 3)
+                    .create_child(created, fresh_id(document, random, "key-"), key_type, random_key(random));
             break;
         }
     }
@@ -1755,7 +1821,7 @@ int main() {
             for (int i = 0; i < 1200; ++i) {
                 apply_random_edit(document, edits);
                 AnimationIndex fresh(document, "sequence-1");
-                for (const std::int64_t t : {-10, 0, 37, 100, 999}) {
+                for (const std::int64_t t : {-10, 0, 37, 100, 171, 260, 345, 480, 615, 750, 880, 999}) {
                     const auto evaluated = sample(live, t);
                     check(evaluated == sample(fresh, t), "the incremental index diverged");
                     // value() lays over the stored value what evaluate() sets for the pair, or nothing.
@@ -3975,7 +4041,7 @@ int main() {
             check(constant_cost([&] { return small.run(); }, [&] { return large.run(); }),
                     "a key edit rebuilds more than its clip");
         }},
-        {"creating_and_removing_keys_costs_their_clip", [] {
+        {"creating_and_removing_keys_costs_their_channel", [] {
             // A key and a channel with eight keys, each created and removed, among n and 8n clips: a bound of 3. Only
             // the evaluations after the edits, which bring the index up to date, are timed.
             struct Setup {
