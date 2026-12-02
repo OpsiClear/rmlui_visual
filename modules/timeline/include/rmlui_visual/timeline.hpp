@@ -141,12 +141,14 @@ struct TimelineOptions {
 //   timeline.key_transform   "Key Transform" (palette 4, 9; "K")
 //   timeline.key_color       "Key Color" (palette 4, 10)
 //   The first nine are disabled with "Add a sequence first." without a current sequence; at a rate that is not exact,
-//   Play/Pause, the frame and key steps and First and Last Frame are disabled with "A frame rate must give whole
-//   flicks per frame." Their states read the current sequence's rate, never its keys. Next and Previous Key seek to
-//   adjacent_key_time() when they run, without snapping, so a key between frames is reached exactly. The key actions
-//   run animation.key_property at the playhead for every component of the transform or the color of the selection's
-//   spatial members, creating the sequence when there is none, and are disabled with "Select an object to key." when
-//   the selection, read when asked, holds none; a refused run waits in take_refusal().
+//   Play/Pause, the frame steps and First and Last Frame are disabled with "A frame rate must give whole flicks per
+//   frame." Their states read the current sequence and its rate, never its keys. Next and Previous Key seek to
+//   adjacent_key_time() when they run, without snapping and at any rate, so a key between frames is reached exactly;
+//   toward a key beyond the range's end Next Key stops at the range's last flick, and toward one before its start
+//   Previous Key stops at the start. The key actions run animation.key_property at the playhead for every component
+//   of the transform or the color of the selection's spatial members, creating the sequence when there is none, and
+//   are disabled with "Select an object to key." when the selection, read when asked, holds none; a refused run waits
+//   in take_refusal().
 // - with ModuleContext::keys, publishes timeline.playing, timeline.loop, timeline.focus and timeline.hasSequence, at
 //   once when they change and in tick().
 // The transport is view state: none of it enters the document or undo. The module keeps one playhead. Its range is the

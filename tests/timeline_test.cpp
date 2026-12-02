@@ -1855,6 +1855,34 @@ void key_actions_read_the_selection() {
     check(f.actions.invoke(key_transform_action) && f.key_count() == 22, "the spatial member was not keyed");
 }
 
+// Key steps seek to a key's exact time and need no frame grid, so they work at a rate that is not exact.
+void key_steps_work_at_any_frame_rate() {
+    const Translate translate = [](std::string_view english) { return "T:" + std::string(english); };
+    Fixture f(true, &translate);
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    check(bool(f.operators.run(insert_key_operator, {{"channel", f.first(channel_type)}, {"time", frame(20) + Time{9}},
+        {"value", 1.0}})), "the key between frames");
+    f.document.apply(Change().set(f.timeline.sequence(), frame_rate_numerator_property, std::int64_t(11)));
+    check(f.timeline.transport().range() && !exact(f.timeline.transport().range()->rate), "the inexact rate");
+    check(f.actions.invoke(next_key_action) && f.timeline.transport().playhead() == frame(20) + Time{9} &&
+        f.view.time() == frame(20) + Time{9}, "Next Key at an inexact rate");
+    check(f.actions.invoke(next_key_action) && f.timeline.transport().playhead() == frame(48) &&
+        f.actions.invoke(previous_key_action) && f.timeline.transport().playhead() == frame(20) + Time{9} &&
+        f.actions.invoke(previous_key_action) && f.timeline.transport().playhead() == Time{}, "the key steps");
+    for (const char* id : {play_pause_action, next_frame_action, previous_frame_action, first_frame_action,
+             last_frame_action})
+        check_that(!f.actions.invoke(id) && f.actions.status(id).disabled_reason ==
+            "T:A frame rate must give whole flicks per frame.", std::string(id) + " ran at an inexact rate");
+    // A key beyond the range's end, in a clip that reaches past it, takes Next Key to the range's last flick.
+    check(bool(f.operators.run(set_clip_range_operator, {{"clip", f.first(clip_type)}, {"start", Time{}},
+        {"duration", frame(400)}})), "the longer clip");
+    check(bool(f.operators.run(insert_key_operator, {{"channel", f.first(channel_type)}, {"time", frame(300)},
+        {"value", 2.0}})), "the key beyond the range");
+    check(f.actions.invoke(next_key_action) && f.actions.invoke(next_key_action) &&
+        f.actions.invoke(next_key_action) && f.timeline.transport().playhead() == frame(240) - Time{1} &&
+        f.view.time() == frame(240) - Time{1}, "Next Key beyond the range did not stop at its last flick");
+}
+
 void next_and_previous_key_seek() {
     Fixture f;
     f.add_cube_keyed_at({0, 0}, {48, 4});
@@ -1939,13 +1967,15 @@ void transport_actions_and_their_states() {
     check(f.actions.status(loop_action).checked && f.actions.invoke(loop_action) &&
         !f.actions.status(loop_action).checked && f.context_keys.get(timeline_loop_key) == ContextValue(false),
         "Loop Playback is not checked by the loop");
-    // An inexact rate disables what steps by frames; Stop and Loop stay.
+    // An inexact rate disables what steps by frames; Stop, Loop and the key steps stay.
     f.document.apply(Change().set(f.timeline.sequence(), frame_rate_numerator_property, std::int64_t(11)));
     for (const char* id : {play_pause_action, next_frame_action, previous_frame_action, first_frame_action,
-             last_frame_action, next_key_action, previous_key_action})
+             last_frame_action})
         check_that(f.actions.status(id).disabled_reason == "T:A frame rate must give whole flicks per frame.",
             std::string(id) + " is enabled at an inexact rate");
-    check(f.actions.status(stop_action).enabled && f.actions.status(loop_action).enabled, "Stop and Loop");
+    check(f.actions.status(stop_action).enabled && f.actions.status(loop_action).enabled &&
+        f.actions.status(next_key_action).enabled && f.actions.status(previous_key_action).enabled,
+        "Stop, Loop and the key steps");
     check(!f.timeline.tick(f.context), "a tick at an inexact rate");
 }
 
@@ -2082,6 +2112,7 @@ int main() {
         {"key_actions_do_not_pause", key_actions_do_not_pause},
         {"a_properties_commit_pauses_at_the_shown_frame", a_properties_commit_pauses_at_the_shown_frame},
         {"key_actions_read_the_selection", key_actions_read_the_selection},
+        {"key_steps_work_at_any_frame_rate", key_steps_work_at_any_frame_rate},
         {"next_and_previous_key_seek", next_and_previous_key_seek},
         {"seeking_while_playing_continues_from_the_new_frame", seeking_while_playing_continues_from_the_new_frame},
         {"transport_actions_and_their_states", transport_actions_and_their_states},

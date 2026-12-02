@@ -253,11 +253,12 @@ struct TimelineModule::Impl {
             [this] { return transport_status(true); });
         add(last_frame_action, "Last Frame", "End", 6, moved(&Transport::last),
             [this] { return transport_status(true); });
-        // Finding a key reads the sequence's clips and keys, so it runs only when the action does.
+        // Finding a key reads the sequence's clips and keys, so it runs only when the action does. A key time needs no
+        // frame grid, so the key steps work at any rate.
         add(next_key_action, "Next Key", "Up", 7, [this] { seek_key(true); },
-            [this] { return transport_status(true); });
+            [this] { return transport_status(false); });
         add(previous_key_action, "Previous Key", "Down", 8, [this] { seek_key(false); },
-            [this] { return transport_status(true); });
+            [this] { return transport_status(false); });
         const auto keyable = [this] {
             return keyable_selection() ? ActionStatus() : disabled(text(select_object_reason));
         };
