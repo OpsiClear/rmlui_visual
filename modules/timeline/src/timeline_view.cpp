@@ -7,6 +7,8 @@
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/timeline.hpp>
 
+#include "timeline_preview.hpp"
+
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
@@ -130,6 +132,10 @@ const Value* stored(const Document& document, std::string_view id, std::string_v
 FrameRate view_rate(const Transport& transport) {
     const auto& range = transport.range();
     return range && range->rate.numerator > 0 && range->rate.denominator > 0 ? range->rate : fallback_rate;
+}
+
+bool has_exact_rate(const Transport& transport) {
+    return transport.range() && exact(transport.range()->rate);
 }
 
 bool same_view(const CanvasView& a, const CanvasView& b) {
@@ -383,6 +389,7 @@ void TimelineView::build() {
 }
 
 void TimelineView::create_canvases() {
+    ++canvas_generation_;
     ruler_ = std::make_unique<Canvas>(*ruler_box_, timeline_ruler_id);
     rows_ = std::make_unique<Canvas>(*rows_box_, timeline_canvas_id);
     for (auto* canvas : {ruler_.get(), rows_.get()}) {
@@ -405,6 +412,7 @@ void TimelineView::create_canvases() {
 }
 
 void TimelineView::destroy_canvases() {
+    ++canvas_generation_;
     marquee_ = {};
     // The main layers were built without the dragged items, and the next canvases get them back.
     if (drag_.active) scene_dirty_ = true;
@@ -465,7 +473,9 @@ bool TimelineView::focus() {
 
 void TimelineView::lay_out() {
     auto* context = pane_->GetContext();
-    ratio_ = context ? context->GetDensityIndependentPixelRatio() : 1.f;
+    const float ratio = context ? context->GetDensityIndependentPixelRatio() : 1.f;
+    if (ratio_ != ratio) header_geometry_dirty_ = true;
+    ratio_ = ratio;
     const float column = timeline_header_width * ratio_, ruler = timeline_ruler_height * ratio_;
     set_px(*corner_, Rml::PropertyId::Width, column);
     set_px(*corner_, Rml::PropertyId::Height, ruler);
@@ -475,12 +485,15 @@ void TimelineView::lay_out() {
     set_px(*ruler_box_, Rml::PropertyId::Height, ruler);
     set_px(*rows_box_, Rml::PropertyId::Left, column);
     set_px(*rows_box_, Rml::PropertyId::Top, ruler);
-    const auto& rows = layers_.rows().rows;
-    const int count = header_rows_->GetNumChildren();
-    for (int i = 0; i < count && i < static_cast<int>(rows.size()); ++i) {
-        auto* row = header_rows_->GetChild(i);
-        set_px(*row, Rml::PropertyId::Top, static_cast<float>(rows[static_cast<std::size_t>(i)].top) * ratio_);
-        set_px(*row, Rml::PropertyId::Height, static_cast<float>(rows[static_cast<std::size_t>(i)].height) * ratio_);
+    if (header_geometry_dirty_) {
+        const auto& rows = layers_.rows().rows;
+        const int count = header_rows_->GetNumChildren();
+        for (int i = 0; i < count && i < static_cast<int>(rows.size()); ++i) {
+            auto* row = header_rows_->GetChild(i);
+            set_px(*row, Rml::PropertyId::Top, static_cast<float>(rows[static_cast<std::size_t>(i)].top) * ratio_);
+            set_px(*row, Rml::PropertyId::Height, static_cast<float>(rows[static_cast<std::size_t>(i)].height) * ratio_);
+        }
+        header_geometry_dirty_ = false;
     }
     set_px(*header_rows_, Rml::PropertyId::Top, -static_cast<float>(view_.origin.y) * ratio_);
     measure();
@@ -604,11 +617,9 @@ void TimelineView::apply(const Command& command) {
             host_.report(std::move(refused));
             return;
         }
-        // From the playhead to the range's end, and at least one frame long.
+        // From the playhead to the range's end, including a remainder shorter than a frame.
         const auto start = host_.playback().playhead();
-        auto duration = range->start + range->duration - start;
-        const auto frame = time_at(1, view_rate(host_.playback()));
-        if (frame && duration < *frame) duration = *frame;
+        const auto duration = range->start + range->duration - start;
         run(add_clip_operator, {{"track", track}, {"start", start}, {"duration", duration}}, true);
         return;
     }
@@ -675,7 +686,7 @@ void TimelineView::seek_at(double frame, bool alt) {
     const auto rate = view_rate(transport);
     const double first = frame_at(range->start, rate), last = frame_at(range->start + range->duration, rate);
     frame = std::min(std::max(frame, first), last);
-    if (exact(rate) && !alt) {
+    if (has_exact_rate(transport) && !alt) {
         if (const auto time = frame_time(static_cast<std::int64_t>(std::llround(frame)), rate))
             return host_.seek(*time, true);
     }
@@ -760,6 +771,10 @@ void TimelineView::show_marquee() {
 }
 
 void TimelineView::key(const CanvasEvent& event) {
+    if (event.key == CanvasKey::Enter) {
+        choose_item(std::string(rows_->focused_item()), event.shift, event.ctrl);
+        return;
+    }
     if (event.key == CanvasKey::Menu || (event.key == CanvasKey::F10 && event.shift && !event.ctrl && !event.alt))
         return keyboard_menu();
     if (event.ctrl && moves_focus(event.key)) return move_item_focus(event.key);
@@ -938,8 +953,10 @@ bool TimelineView::start_drag() {
                 }
         } else {
             // A trimmed clip keeps at least a frame, or its own length when shorter.
-            const auto frame = exact(rate) ? frame_time(1, rate) : std::nullopt;
-            const auto shortest = std::min(frame.value_or(Time{1}), drag_.end - drag_.start);
+            const auto frame = time_at(1, rate);
+            auto minimum = frame.value_or(drag_.end - drag_.start);
+            if (frame && frame_floor(*frame, rate).value_or(0) < 1) minimum = minimum + Time{1};
+            const auto shortest = std::min(minimum, drag_.end - drag_.start);
             const auto gap = gaps(drag_.clip, {drag_.start, drag_.end, drag_.offset});
             if (drag_.kind == DragKind::Start) {
                 drag_.low = gap.first;
@@ -960,7 +977,11 @@ bool TimelineView::start_drag() {
 
 void TimelineView::collect_drag_items() {
     const auto& document = context_.document;
-    const auto& scene = layers_.scene();
+    std::optional<TimelineScene> trimmed;
+    if (drag_.kind == DragKind::Start || drag_.kind == DragKind::End)
+        trimmed = timeline_trim_scene(document, host_.current_sequence(), layers_.rows(), drag_.clip,
+            context_.translate);
+    const auto& scene = trimmed ? *trimmed : layers_.scene();
     const bool keys = drag_.kind == DragKind::Keys;
     const auto add = [this](const CanvasItem& item, Time at, bool diamond) {
         DragItem entry;
@@ -1011,7 +1032,7 @@ void TimelineView::collect_drag_items() {
 Time TimelineView::drag_delta(const CanvasEvent& event) const {
     const auto rate = view_rate(host_.playback());
     const double moved = event.content.x - drag_.down.x;
-    const bool snap = !event.alt && exact(rate);
+    const bool snap = !event.alt && has_exact_rate(host_.playback());
     std::optional<Time> delta;
     if (!snap) {
         delta = time_at(moved, rate);
@@ -1075,11 +1096,11 @@ void TimelineView::show_drag() {
             break;
         // A trim keeps every key at its sequence time, and shows those its clip still holds.
         case DragKind::Start:
-            if (entry.diamond && entry.at < start) continue;
+            if (entry.diamond && (entry.at < start || entry.at >= drag_.end)) continue;
             if (!entry.diamond) item.points[0].x = frame_at(start, rate);
             break;
         case DragKind::End:
-            if (entry.diamond && entry.at >= end) continue;
+            if (entry.diamond && (entry.at < drag_.start || entry.at >= end)) continue;
             if (!entry.diamond) item.points[1].x = frame_at(end, rate);
             break;
         }
@@ -1154,6 +1175,7 @@ void TimelineView::rows_event(const CanvasEvent& event) {
         return;
     }
     if (stale_press(event, rows_stale_)) return;
+    sync_scene();
     if (navigate_canvas(*rows_, navigation_, event)) {
         view_ = rows_->view();
         return;
@@ -1231,7 +1253,10 @@ void TimelineView::rows_event(const CanvasEvent& event) {
         if (layers_.scene().members.count(event.item)) choose_item(event.item, event.shift, event.ctrl);
         else if (!event.shift && !event.ctrl) host_.timeline_selection().clear();
         break;
-    case CanvasEventType::Activate: choose_item(event.item, event.shift, event.ctrl); break;
+    case CanvasEventType::Activate:
+        choose_item(event.key == CanvasKey::Enter ? std::string(rows_->focused_item()) : event.item,
+            event.shift, event.ctrl);
+        break;
     case CanvasEventType::Key: key(event); break;
     default: break;
     }
@@ -1298,7 +1323,7 @@ void TimelineView::document_changed(const Document& document, const DocumentChan
     }
     if (picker_dirty_) return;
     for (const auto& touched : change.changes) {
-        const bool listed = picker_signature_.find("\n" + touched.id + "\t") != std::string::npos;
+        const bool listed = picker_sequences_.count(touched.id) != 0;
         const bool named = std::find(touched.properties.begin(), touched.properties.end(), object_name_property) !=
             touched.properties.end();
         const bool root_sequence = document.contains(touched.id) && document.type(touched.id) == sequence_type &&
@@ -1320,12 +1345,14 @@ void TimelineView::push(Canvas& canvas, std::string_view name, int order, const 
 
 void TimelineView::sync_headers() {
     const auto& document = context_.document;
-    std::string signature;
+    std::vector<std::string> signature;
     for (const auto& row : layers_.rows().rows) {
         const auto* mute = row.kind == TimelineRowKind::Track ? stored<bool>(document, row.track, mute_property) :
             nullptr;
-        signature += row.id + '\t' + row.label + '\t' + char('0' + static_cast<int>(row.kind)) +
-            (row.expandable ? (row.expanded ? 'e' : 'c') : '-') + (mute && *mute ? 'm' : '-') + '\n';
+        signature.push_back(row.id);
+        signature.push_back(row.label);
+        signature.push_back(std::string{char('0' + static_cast<int>(row.kind)),
+            row.expandable ? (row.expanded ? 'e' : 'c') : '-', mute && *mute ? 'm' : '-'});
     }
     if (signature == header_signature_) return;
     header_signature_ = std::move(signature);
@@ -1361,27 +1388,30 @@ void TimelineView::sync_headers() {
         markup += "</div>";
     }
     header_rows_->SetInnerRML(markup);
+    header_geometry_dirty_ = true;
     lay_out();
 }
 
 void TimelineView::sync_picker() {
     picker_dirty_ = false;
     const auto& document = context_.document;
-    std::string signature = "\n";
     std::vector<std::pair<std::string, std::string>> sequences;
     for (const auto& root : document.roots()) {
         if (document.type(root) != sequence_type) continue;
         const auto* name = stored<std::string>(document, root, object_name_property);
         sequences.emplace_back(root, name && !name->empty() ? *name : root);
-        signature += root + '\t' + sequences.back().second + '\n';
     }
     auto* select = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(picker_);
     if (!select) return;
     updating_ = true;
-    if (signature != picker_signature_) {
+    if (sequences != picker_options_) {
         select->RemoveAll();
-        for (const auto& [id, name] : sequences) select->Add(escaped(name), id);
-        picker_signature_ = std::move(signature);
+        picker_sequences_.clear();
+        for (const auto& [id, name] : sequences) {
+            select->Add(escaped(name), id);
+            picker_sequences_.insert(id);
+        }
+        picker_options_ = std::move(sequences);
     }
     if (select->GetValue() != host_.current_sequence()) select->SetValue(host_.current_sequence());
     updating_ = false;
@@ -1448,25 +1478,31 @@ void TimelineView::sync_focus() {
         focus_layers_ = layers;
         focus_box_ = item.empty() ? std::nullopt : item_box(item);
     }
+    auto box = focus_box_;
+    if (box) {
+        const double inset_x = focus_inset / view_.scale_x, inset_y = focus_inset / view_.scale_y;
+        box->left -= inset_x;
+        box->right += inset_x;
+        box->top -= inset_y;
+        box->bottom += inset_y;
+    }
     std::string signature;
-    if (focus_box_) {
+    if (box) {
         char buffer[128];
-        std::snprintf(buffer, sizeof buffer, "\t%.17g\t%.17g\t%.17g\t%.17g", focus_box_->left, focus_box_->top,
-            focus_box_->right, focus_box_->bottom);
+        std::snprintf(buffer, sizeof buffer, "\t%.17g\t%.17g\t%.17g\t%.17g", box->left, box->top,
+            box->right, box->bottom);
         signature = focus_item_ + buffer;
     }
     if (signature == focus_signature_) return;
     focus_signature_ = signature;
-    if (!focus_box_) {
+    if (!box) {
         canvas.remove_layer(focus_layer);
         return;
     }
-    const double inset_x = focus_inset / view_.scale_x, inset_y = focus_inset / view_.scale_y;
     CanvasItem highlight;
     highlight.id = "focus";
     highlight.shape = CanvasShape::Rect;
-    highlight.points = {{focus_box_->left - inset_x, focus_box_->top - inset_y},
-        {focus_box_->right + inset_x, focus_box_->bottom + inset_y}};
+    highlight.points = {{box->left, box->top}, {box->right, box->bottom}};
     highlight.style.stroke = "focusBorder";
     highlight.hit_testable = false;
     canvas.set_layer(focus_layer, focus_order,
@@ -1478,11 +1514,7 @@ void TimelineView::clamp_view() {
     view_.origin.y = std::min(std::max(view_.origin.y, 0.0), limit);
 }
 
-void TimelineView::sync() {
-    // A dp ratio that changed after the pane was placed changes the measured size, which the fit, the clamp and the
-    // ruler below read in this frame.
-    if (auto* context = pane_->GetContext(); context && context->GetDensityIndependentPixelRatio() != ratio_)
-        lay_out();
+void TimelineView::sync_scene() {
     const auto& document = context_.document;
     const auto& sequence = host_.current_sequence();
     if (sequence != sequence_) {
@@ -1493,19 +1525,35 @@ void TimelineView::sync() {
         end_drag();
     }
     if (drag_.active && host_.timeline_selection().revision() != drag_.selection) end_drag();
+    if (!scene_dirty_) return;
+    layers_.update(document, sequence_, collapsed_, drag_.left_out, context_.translate);
+    ++scene_updates_;
+    scene_dirty_ = false;
+    selection_dirty_ = true;
+    sync_headers();
+}
+
+void TimelineView::sync() {
+    // A dp ratio that changed after the pane was placed changes the measured size, which the fit, the clamp and the
+    // ruler below read in this frame.
+    if (auto* context = pane_->GetContext(); context && context->GetDensityIndependentPixelRatio() != ratio_)
+        lay_out();
+    sync_scene();
     auto& rows = *rows_;
     auto& ruler = *ruler_;
     // sync_strip() commits a focused draft when the timeline selection changed without a blur, which changes the
     // document after the layers were pushed, so a second pass shows the commit in this frame.
     for (int pass = 0; pass < 2; ++pass) {
-        if (scene_dirty_) {
-            layers_.update(document, sequence_, collapsed_, drag_.left_out, context_.translate);
-            ++scene_updates_;
-            scene_dirty_ = false;
-            selection_dirty_ = true;
-            sync_headers();
-        }
+        sync_scene();
         const auto& scene = layers_.scene();
+        // Items keep their IDs when they cross the outside boundary, so release every changed source first.
+        const auto release = [&](const char* name, const CanvasLayer& layer, const CanvasLayer& pushed) {
+            if (layer != pushed) rows.remove_layer(name);
+        };
+        release(timeline_clips_layer, scene.clips, pushed_clips_);
+        release(timeline_clips_outside_layer, scene.clips_outside, pushed_clips_outside_);
+        release(timeline_keys_layer, scene.keys, pushed_keys_);
+        release(timeline_outside_layer, scene.outside, pushed_outside_);
         push(rows, timeline_rows_layer, timeline_rows_order, scene.rows, pushed_rows_);
         push(rows, timeline_clips_layer, timeline_clips_order, scene.clips, pushed_clips_);
         push(rows, timeline_clips_outside_layer, timeline_clips_outside_order, scene.clips_outside,
@@ -1599,7 +1647,7 @@ void TimelineView::raise_menu(const std::string& item, CanvasPoint content, cons
     });
     const auto rate = view_rate(host_.playback());
     std::optional<Time> time;
-    if (exact(rate) && std::isfinite(content.x) && std::abs(content.x) < 9e15)
+    if (has_exact_rate(host_.playback()) && std::isfinite(content.x) && std::abs(content.x) < 9e15)
         time = frame_time(static_cast<std::int64_t>(std::llround(content.x)), rate);
     else
         time = time_at(content.x, rate);
@@ -1866,12 +1914,23 @@ void TimelineView::apply_input() {
         input_skipped_ = true;
         return;
     }
-    for (const auto& command : std::exchange(commands_, {})) apply(command);
-    // A command can hide the pane through a listener, which destroys the canvases.
-    if (rows_)
-        for (const auto& event : ruler_->take_events()) ruler_event(event);
-    if (rows_)
-        for (const auto& event : rows_->take_events()) rows_event(event);
+    const auto generation = canvas_generation_;
+    if (!pushed_rows_) {
+        sync();
+        if (canvas_generation_ != generation) return;
+    }
+    for (const auto& command : std::exchange(commands_, {})) {
+        apply(command);
+        if (canvas_generation_ != generation) return;
+    }
+    for (const auto& event : ruler_->take_events()) {
+        ruler_event(event);
+        if (canvas_generation_ != generation) return;
+    }
+    for (const auto& event : rows_->take_events()) {
+        rows_event(event);
+        if (canvas_generation_ != generation) return;
+    }
 }
 
 bool TimelineView::tick() {
@@ -1896,12 +1955,13 @@ void TimelineView::describe_accessibility(AccessibilityFrame& frame, float frame
 
 bool TimelineView::handle_accessibility(const AccessibilityRequest& request) {
     if (!rows_ || !placed_) return false;
-    if (!rows_->handle_accessibility(request)) return false;
     const auto prefix = std::string("host/canvas/") + timeline_canvas_id + "/item/";
-    if (request.id.compare(0, prefix.size(), prefix) != 0) return true;
+    if (request.id.compare(0, prefix.size(), prefix) != 0) return rows_->handle_accessibility(request);
+    sync_scene();
     const auto& members = layers_.scene().members;
     const auto found = members.find(request.id.substr(prefix.size()));
     if (found == members.end()) return true;
+    if (!rows_->handle_accessibility(request)) return false;
     // The members come from the last sync, so the request goes through the document as it is now, as a click does.
     switch (request.action) {
     case AccessibleAction::Select: choose(found->second, false, false); break;

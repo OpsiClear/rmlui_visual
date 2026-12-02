@@ -103,6 +103,7 @@ std::optional<SequenceRange> sequence_range(const Document& document, const std:
         within_time_limit(*duration) && within_time_limit(*start + *duration);
     range.start = valid ? *start : first_frame_time();
     range.duration = valid ? *duration : *frame_time(fallback_frames, fallback_rate);
+    if (!valid) range.rate = fallback_rate;
     return range;
 }
 

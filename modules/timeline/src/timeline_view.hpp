@@ -18,6 +18,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace rmlui_visual {
@@ -141,6 +142,7 @@ class TimelineView final : private Rml::EventListener {
     Rml::Element* strip_fields_ = nullptr;
     std::vector<ActionButton> buttons_;
     std::unique_ptr<Canvas> rows_, ruler_;
+    std::uint64_t canvas_generation_ = 0;
     CanvasNavigation navigation_;
     // The rows canvas's view, kept while the canvases are gone.
     CanvasView view_{{0, 0}, timeline_initial_scale, 1};
@@ -162,7 +164,10 @@ class TimelineView final : private Rml::EventListener {
     // The layers as last passed to the canvases, so only a replaced layer is passed again.
     CanvasLayer pushed_rows_, pushed_clips_, pushed_clips_outside_, pushed_keys_, pushed_outside_, pushed_ruler_,
         pushed_playhead_, pushed_playhead_ruler_;
-    std::string sequence_, header_signature_, picker_signature_, readout_text_, focus_signature_;
+    std::string sequence_, readout_text_, focus_signature_;
+    std::vector<std::string> header_signature_;
+    std::vector<std::pair<std::string, std::string>> picker_options_;
+    std::unordered_set<std::string> picker_sequences_;
     // The focused item's box and what it was computed from, so a tick reads the layers only when one of them moved.
     std::string focus_item_;
     double focus_scale_x_ = 0, focus_scale_y_ = 0;
@@ -171,6 +176,7 @@ class TimelineView final : private Rml::EventListener {
     std::uint64_t selection_revision_ = 0;
     bool scene_dirty_ = true, picker_dirty_ = true, selection_dirty_ = true, fit_pending_ = true;
     bool placed_ = false, focused_ = false, updating_ = false, focus_pending_ = false;
+    bool header_geometry_dirty_ = true;
     // What the last apply_input() did, for the tick that follows it: whether it ran, whether it committed a held draft,
     // and whether it found the pane without canvases to draw.
     bool input_applied_ = false, input_committed_ = false, input_skipped_ = false;
@@ -237,6 +243,7 @@ class TimelineView final : private Rml::EventListener {
     void end_drag();
     void commit_drag(const CanvasEvent& event);
     void clamp_view();
+    void sync_scene();
     void sync();
     void sync_headers();
     void sync_picker();
