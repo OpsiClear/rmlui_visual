@@ -228,7 +228,7 @@ StudioShown shown_now(const Studio& studio) {
     shown.reports = studio.reports;
     shown.quick_pick = studio.workbench.quick_pick_open() ? studio.workbench.quick_pick_session() : 0;
     shown.selection_revision = studio.selection.revision();
-    shown.types = studio.types.revision();
+    shown.types = studio.context.types ? studio.context.types->revision() : 0;
     shown.evaluated = studio.context.evaluated ? studio.context.evaluated->revision() : 0;
     shown.alert = studio.alert;
     shown.layout = studio.layout.serialize();

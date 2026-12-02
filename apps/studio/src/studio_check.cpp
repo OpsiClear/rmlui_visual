@@ -3567,6 +3567,29 @@ void check_registry_change(Studio& studio) {
     check(marked(field(studio, "inspector-location-x")) && types.remove("check-other"),
         "Type registry: a registry change that keeps the form's shape rebuilt the form");
     expect_settles(studio, "Type registry: the studio did not idle after the registry changes");
+
+    ObjectTypes lent = types;
+    auto hidden = spatial;
+    hidden.outliner = false;
+    check(lent.remove(cube_object_type), "Lent types: the cube type was not removed");
+    lent.add(cube_object_type, hidden);
+    struct Restore {
+        ModuleContext& context;
+        ObjectTypes* previous;
+        ~Restore() { context.types = previous; }
+    } restore{studio.context, studio.context.types};
+    studio.context.types = &lent;
+    check(studio.frame_needed(), "Lent types: changing the registry that drives the UI did not wake the studio");
+    draw(studio);
+    check(outliner_bounds(studio, "cube-1").height == 0, "Lent types: the Outliner still shows a hidden cube");
+    expect_settles(studio, "Lent types: the hidden cubes did not settle");
+    check(lent.remove(cube_object_type), "Lent types: the hidden cube type was not removed");
+    lent.add(cube_object_type, spatial);
+    check(studio.frame_needed(), "Lent types: a mutation of the lent registry did not wake the studio");
+    draw(studio);
+    check(outliner_bounds(studio, "cube-1").height > 0, "Lent types: the Outliner did not show the cube again");
+    studio.context.types = &types;
+    expect_settles(studio, "Lent types: restoring the original registry did not settle");
 }
 
 // Key buttons. The timeline's provider keys through animation.key_property, so Properties shows a key button for each
