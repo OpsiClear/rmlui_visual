@@ -1581,6 +1581,18 @@ void check_editor_tab(Studio& studio, GLFWwindow* window) {
 // GLFW's callbacks: the toolbar, the shortcuts, the status bar's last-operator item, the Properties pane, the
 // Outliner's Add Cube, a Ctrl+drag and Split Right show it as the alert, which says when the change was made and the
 // undo history cleared, and the exception's message goes to the log as an error. The alert shows a reason's $( as text.
+void with_unmounted_content(Studio& studio, const std::function<void()>& run) {
+    auto* panes = studio.context.content;
+    auto outside = panes->GetOwnerDocument()->CreateElement("div");
+    struct Restore {
+        Rml::Element*& target;
+        Rml::Element* previous;
+        ~Restore() { target = previous; }
+    } restore{studio.context.content, panes};
+    studio.context.content = outside.get();
+    run();
+}
+
 void check_failures(Studio& studio, std::vector<std::string>& logged) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
@@ -1711,11 +1723,24 @@ void check_failures(Studio& studio, std::vector<std::string>& logged) {
 
     // A Split Right whose copy cannot mount is refused, with the alert and the log.
     auto* panes = studio.context.content;
-    auto outside = panes->GetOwnerDocument()->CreateElement("div");
-    studio.context.content = outside.get();
-    context_click(studio, workbench.bounds(editor_tab(studio, viewport_view)));
-    choose(studio, "split-right");
+    bool threw = false, restored = false;
+    try {
+        with_unmounted_content(studio, [&] {
+            context_click(studio, workbench.bounds(editor_tab(studio, viewport_view)));
+            choose(studio, "check-missing-row");
+        });
+    } catch (const std::runtime_error& error) {
+        threw = std::string_view(error.what()) == "The open Quick Pick does not show a row it should";
+        restored = studio.context.content == panes;
+    }
     studio.context.content = panes;
+    check(threw && restored, "Failed split: an exception left the content parent pointing at a destroyed substitute");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio);
+    with_unmounted_content(studio, [&] {
+        context_click(studio, workbench.bounds(editor_tab(studio, viewport_view)));
+        choose(studio, "split-right");
+    });
     draw(studio);
     check(studio.viewport.views().size() == 1 && studio.controller.editors().active_groups().size() == 1 &&
         shows_alert(studio, "The view could not be copied."), "Failures: a failed Split Right did not show the alert");
