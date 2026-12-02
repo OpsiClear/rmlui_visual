@@ -1194,6 +1194,17 @@ bool Studio::shortcut(int key, int action, int mods) {
     constexpr int modifiers = GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER;
     const int held = mods & modifiers;
     const bool pressed = action == GLFW_PRESS || action == GLFW_REPEAT;
+    // The router parks content focus during F6, before the next frame can observe what lost it.
+    if (key == GLFW_KEY_F6 && held == 0 && action == GLFW_PRESS && !workbench.keyboard_active()) {
+        auto* focused = content ? content->GetFocusElement() : nullptr;
+        auto* document = context.content->GetOwnerDocument();
+        if (focused && focused != document && focused->GetOwnerDocument() == document &&
+                !dynamic_cast<Rml::ElementFormControl*>(focused)) {
+            content_return = focused->GetObserverPtr();
+            content_parked = document->GetObserverPtr();
+            workbench_keys = true;
+        }
+    }
     if (key == GLFW_KEY_Z && held == GLFW_MOD_CONTROL) {
         if (pressed) run_action(*this, undo_action);
         return true;

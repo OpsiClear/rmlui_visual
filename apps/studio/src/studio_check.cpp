@@ -4237,6 +4237,19 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
         "Timeline view: a Focus request did not focus the clip and the rows, or Invoke did not select the diamond");
     expect_settles(studio, "Timeline view: the requests left frames to draw");
 
+    for (int part = 0; part < 3; ++part) {
+        press_key(window, GLFW_KEY_F6);
+        draw(studio);
+    }
+    check(focused(studio, rows.element()) && !workbench.keyboard_active(),
+        "F6 return: cycling through toolbar and status bar did not restore the canvas focus");
+    press_key(window, GLFW_KEY_DOWN, GLFW_MOD_CONTROL);
+    draw(studio);
+    check(rows.focused_item() != clip_item, "F6 return: the next arrow did not reach the canvas");
+    press_key(window, GLFW_KEY_UP, GLFW_MOD_CONTROL);
+    draw(studio);
+    check(rows.focused_item() == clip_item, "F6 return: the canvas focus did not return to the clip");
+
     const std::string focus_before(rows.focused_item());
     const auto selection_before = timeline.selection().objects();
     studio.open_palette();
