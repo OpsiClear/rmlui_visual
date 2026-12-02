@@ -3238,6 +3238,31 @@ void verify_menu_identity(GLFWwindow* window, const std::vector<unsigned char>& 
     check_no_messages();
 }
 
+void verify_menu_collapse_focus(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    Workbench workbench(window, check_options(font));
+    const std::vector<ControlState> states(6);
+    Frame frame{900, 600};
+    workbench.update(frame, states);
+    workbench.place_toolbar(0, 100, 900);
+    TitleBarContent content;
+    content.menus = {{"file", "File", "menubar.file"}, {"edit", "Edit", "menubar.edit"}};
+    workbench.place_title_bar(content);
+    for (bool expand : {false, true}) {
+        check(workbench.focus_control("reset") && workbench.focus_menu_bar(), "Could not enter the menu bar from Reset");
+        frame.width = expand ? 900 : 120;
+        workbench.update(frame, states);
+        workbench.place_title_bar(content);
+        check(workbench.menu_bar_focused() && workbench.focused_control() ==
+            (expand ? menu_bar_title("file") : std::string(application_menu_id)),
+            "Resizing the menu bar did not transfer keyboard focus to its visible title");
+        Input escape;
+        escape.escape = true;
+        workbench.input(escape);
+        check(workbench.focused_control() == "reset", "Escape after menu collapse lost its return control");
+    }
+    check_no_messages();
+}
+
 void verify_sash_pointer(GLFWwindow* window, const std::vector<unsigned char>& font) {
     Workbench workbench(window, check_options(font));
     workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
@@ -4686,6 +4711,7 @@ int main(int argc, char** argv) {
             verify_host_owned_tabs(window.get(), font);
             verify_header_membership(window.get(), font);
             verify_menu_identity(window.get(), font);
+            verify_menu_collapse_focus(window.get(), font);
             verify_popup_shadows(window.get(), font);
             verify_lists_and_breadcrumbs(window.get(), font);
             verify_icons(window.get(), font);

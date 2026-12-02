@@ -2474,9 +2474,10 @@ float Workbench::place_title_bar(const TitleBarContent& content,
         }
         const bool collapse = right - (titles.x + bar.expanded_width) < command_center_min_width * p.frame.scale;
         if (collapse != bar.collapsed) {
-            if (p.focused && belongs_to(p.context->GetFocusElement(), bar.menubar)) clear_focus();
+            const auto focused_menu = p.focused_menu();
             bar.show_collapsed(collapse);
             p.context->Update();
+            if (focused_menu) p.focus_button(bar.shown_title(*focused_menu < bar.menus.size() ? *focused_menu : 0));
         }
     }
     const auto app = p.element_bounds(bar.app_icon);
