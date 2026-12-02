@@ -6,11 +6,13 @@
 #include <rmlui_visual/scene.hpp>
 
 #include "timeline_operators.hpp"
+#include "timeline_view.hpp"
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -50,15 +52,20 @@ std::string first_sequence(const Document& document) {
     return {};
 }
 
-// Whether the change can make another sequence the first root sequence: it creates, removes or moves the current one,
-// creates or moves a root sequence, or replaces the document. It reads only what the change touched.
+bool root_sequence(const Document& document, const std::string& id) {
+    return document.contains(id) && document.type(id) == sequence_type && document.parent(id).empty();
+}
+
+// Whether the current sequence must be chosen again: on a replace, when it is gone or left the roots, or, without
+// one, when the change creates or moves a root sequence. It reads only what the change touched.
 bool picks_again(const Document& document, const DocumentChange& change, const std::string& current) {
     if (change.replaced) return true;
     for (const auto& touched : change.changes) {
-        if (touched.id == current && (touched.created || touched.removed || touched.moved)) return true;
-        if ((touched.created || touched.moved) && document.contains(touched.id) &&
-                document.type(touched.id) == sequence_type && document.parent(touched.id).empty())
+        if (current.empty()) {
+            if ((touched.created || touched.moved) && root_sequence(document, touched.id)) return true;
+        } else if (touched.id == current && (touched.removed || touched.moved) && !root_sequence(document, current)) {
             return true;
+        }
     }
     return false;
 }
@@ -106,7 +113,12 @@ double steady_seconds() {
 
 }
 
-struct TimelineModule::Impl {
+struct TimelineModule::Impl final : TimelineViewHost {
+    struct Command {
+        std::function<void()> invoke;
+        std::function<ActionStatus()> status;
+    };
+
     TimelineOptions options;
     ModuleContext* context = nullptr;
     // The registry attach added the types to, and the view it added the provider to.
@@ -121,7 +133,10 @@ struct TimelineModule::Impl {
     RefusalQueue refusals;
     Selection selection;
     Transport transport;
-    bool published = false;
+    // The transport and key actions by ID, which the view's keys and buttons run too.
+    std::map<std::string, Command, std::less<>> commands;
+    std::unique_ptr<TimelineView> pane;
+    bool published = false, focused = false, view_registered = false;
     const std::string none;
 
     std::string text(std::string_view english) const {
@@ -136,8 +151,7 @@ struct TimelineModule::Impl {
         auto& keys = *context->keys;
         keys.set(timeline_playing_key, transport.playing());
         keys.set(timeline_loop_key, transport.loop());
-        // The view sets it once it shows; until then the timeline never holds keyboard focus.
-        keys.set(timeline_focus_key, false);
+        keys.set(timeline_focus_key, focused);
         keys.set(timeline_has_sequence_key, !index->sequence().empty());
         published = true;
     }
@@ -209,11 +223,13 @@ struct TimelineModule::Impl {
         show();
     }
 
-    void add_actions(ActionRegistry& registry) {
+    void add_actions(ActionRegistry* registry) {
         const auto category = text("Timeline");
         const auto add = [&](const char* id, const char* title, const char* shortcut, int order,
                 std::function<void()> invoke, std::function<ActionStatus()> status) {
-            registry.add({id, text(title), category, shortcut, "", {{"palette", 4, order}}}, std::move(invoke),
+            commands[id] = {invoke, status};
+            if (!registry) return;
+            registry->add({id, text(title), category, shortcut, "", {{"palette", 4, order}}}, std::move(invoke),
                 std::move(status));
             actions.push_back(id);
         };
@@ -267,6 +283,68 @@ struct TimelineModule::Impl {
             keyable);
         add(key_color_action, "Key Color", "", 10, [this] { key_selection(object_color_property); }, keyable);
     }
+
+    const std::string& current_sequence() const override { return index ? index->sequence() : none; }
+
+    void choose_sequence(const std::string& sequence) override {
+        if (!context || sequence == index->sequence() || !root_sequence(context->document, sequence)) return;
+        index->set_sequence(sequence);
+        selection.clear();
+        follow(true);
+    }
+
+    const Transport& playback() const override { return transport; }
+
+    void seek(Time time, bool snap) override {
+        transport.seek(time, snap);
+        show();
+    }
+
+    bool run_action(std::string_view id) override {
+        const auto found = commands.find(id);
+        if (found == commands.end() || !found->second.status().enabled) return false;
+        found->second.invoke();
+        return true;
+    }
+
+    Selection& timeline_selection() override { return selection; }
+
+    void report(OperatorResult result) override {
+        if (result) refusals.applied();
+        else refusals.push(std::move(result));
+    }
+
+    void set_focused(bool now) override {
+        if (focused == now) return;
+        focused = now;
+        if (context && context->keys) context->keys->set(timeline_focus_key, focused);
+    }
+
+    void add_view(ModuleContext& host) {
+        pane = std::make_unique<TimelineView>(host, *this);
+        ViewPaneDescriptor descriptor;
+        descriptor.id = timeline_view;
+        descriptor.title = text("Timeline");
+        descriptor.default_area = ViewArea::Panel;
+        descriptor.on_layout = [this](const Rect& bounds) {
+            if (pane) pane->place(bounds);
+        };
+        descriptor.on_visibility_changed = [this](bool visible) {
+            if (!visible && pane) pane->hide();
+        };
+        descriptor.on_focus = [this] { return pane && pane->focus(); };
+        host.views.register_view(std::move(descriptor));
+        view_registered = true;
+    }
+
+    void remove_view(ModuleContext& host) {
+        // A registration that threw leaves another owner's view of that ID alone.
+        if (std::exchange(view_registered, false)) {
+            host.views.unregister_view(timeline_view);
+            host.layout.remove_container(timeline_view);
+        }
+        pane.reset();
+    }
 };
 
 TimelineModule::TimelineModule(TimelineOptions options) : impl_(std::make_unique<Impl>()) {
@@ -315,18 +393,26 @@ void TimelineModule::attach(ModuleContext& context) {
             [&impl](Time time) { impl.pause_for_edit(time); });
         // The actions and keys read the context through the module from here on.
         impl.context = &context;
-        if (context.actions) impl.add_actions(*context.actions);
+        impl.add_actions(context.actions);
         impl.subscription = context.document.subscribe([&impl, &document = context.document](
                 const DocumentChange& change) {
             const auto current = impl.index->sequence();
             if (picks_again(document, change, current)) impl.index->set_sequence(first_sequence(document));
             if (change.replaced) impl.selection.clear();
             else impl.selection.prune(document, change);
+            if (!change.replaced && !impl.index->sequence().empty() && impl.index->sequence() != current)
+                impl.selection.clear();
             if (change.replaced) impl.restart();
             else if (impl.index->sequence() != current) impl.follow(true);
             else if (touches(change, current)) impl.follow(false);
+            if (impl.pane) impl.pane->document_changed(document, change);
         });
+        if (context.content) impl.add_view(context);
     } catch (...) {
+        impl.remove_view(context);
+        if (impl.subscription) context.document.unsubscribe(impl.subscription);
+        impl.subscription = 0;
+        impl.commands.clear();
         if (context.actions)
             for (const auto& id : impl.actions) context.actions->remove(id);
         impl.actions.clear();
@@ -350,7 +436,11 @@ void TimelineModule::attach(ModuleContext& context) {
 void TimelineModule::detach(ModuleContext& context) {
     auto& impl = *impl_;
     if (!impl.context) return;
+    impl.remove_view(context);
     context.document.unsubscribe(impl.subscription);
+    impl.subscription = 0;
+    impl.commands.clear();
+    impl.focused = false;
     if (context.actions)
         for (const auto& id : impl.actions) context.actions->remove(id);
     impl.actions.clear();
@@ -381,8 +471,9 @@ bool TimelineModule::tick(ModuleContext&) {
         // One time per frame shown: a display faster than the sequence's rate leaves the view alone between frames.
         if (impl.transport.playhead() != before) impl.show();
     }
+    const bool shown_changed = impl.pane && impl.pane->tick();
     impl.publish();
-    return impl.transport.playing();
+    return impl.transport.playing() || shown_changed;
 }
 
 const std::string& TimelineModule::sequence() const {
@@ -396,5 +487,17 @@ const Selection& TimelineModule::selection() const { return impl_->selection; }
 const Transport& TimelineModule::transport() const { return impl_->transport; }
 
 std::optional<OperatorResult> TimelineModule::take_refusal() { return impl_->refusals.take(); }
+
+void TimelineModule::describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const {
+    if (impl_->pane) impl_->pane->describe_accessibility(frame, framebuffer_scale);
+}
+
+bool TimelineModule::handle_accessibility(const AccessibilityRequest& request) {
+    return impl_->pane && impl_->pane->handle_accessibility(request);
+}
+
+Canvas* TimelineModule::canvas() { return impl_->pane ? impl_->pane->canvas() : nullptr; }
+
+Canvas* TimelineModule::ruler() { return impl_->pane ? impl_->pane->ruler() : nullptr; }
 
 }

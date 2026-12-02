@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rmlui_visual/accessibility.hpp>
 #include <rmlui_visual/module.hpp>
 #include <rmlui_visual/operators.hpp>
 #include <rmlui_visual/transport.hpp>
@@ -11,6 +12,8 @@
 #include <string_view>
 
 namespace rmlui_visual {
+
+class Canvas;
 
 inline constexpr auto timeline_module_id = "timeline";
 inline constexpr auto key_property_operator = "animation.key_property";
@@ -49,6 +52,11 @@ inline constexpr auto timeline_playing_key = "timeline.playing";
 inline constexpr auto timeline_loop_key = "timeline.loop";
 inline constexpr auto timeline_focus_key = "timeline.focus";
 inline constexpr auto timeline_has_sequence_key = "timeline.hasSequence";
+// The ViewArea::Panel view, titled "Timeline", and its canvases, whose controls are "host/canvas/timeline/..." and
+// "host/canvas/timeline-ruler".
+inline constexpr auto timeline_view = "timeline";
+inline constexpr auto timeline_canvas_id = "timeline";
+inline constexpr auto timeline_ruler_id = "timeline-ruler";
 
 struct TimelineOptions {
     // Seconds on a monotonic clock, read only while playing. Empty: std::chrono::steady_clock.
@@ -170,10 +178,40 @@ struct TimelineOptions {
 // A throwing attach registers nothing. Detach removes the types from the registry attach used, the provider from the
 // view attach used, the operators, the actions, the context keys and the document listener, clears the timeline
 // selection and pauses the transport.
-// The current sequence is the document's first root of type "sequence", chosen again when a change creates, removes or
-// moves a root sequence or the current one, or replaces the document; other changes cost a look at what they touched.
-// The rule follows the first root sequence only. Once a user can choose another sequence, a create or move of a root
-// sequence must not choose again: only a replace, the current sequence's disappearance or the lack of one may.
+// The current sequence starts as the document's first root of type "sequence"; the view's sequence picker and its Add
+// Sequence button choose another. It is chosen again, as the first root sequence, only on a replace, when the current
+// one is removed or leaves the roots, or, without one, when a change creates or moves a root sequence; a new root
+// sequence, a palette run of sequence.add included, leaves it alone. Other changes cost a look at what they touched.
+// A new current sequence clears the timeline selection.
+// With ModuleContext::content, attach also registers the view "timeline" (ViewArea::Panel, titled "Timeline" through
+// translate), a pane in the content document that holds two canvases, "timeline-ruler" above "timeline" (the rows),
+// beside a column of RmlUi track headers, under a toolbar with First Frame, Previous Frame, Play or Pause, Next Frame,
+// Last Frame and Loop Playback buttons, the playhead's frame, the sequence picker, Add Sequence, Add Track and Add
+// Clip; without a sequence it shows "No sequence yet." and an Add Sequence button. Its buttons carry accessible names.
+// The host appends timeline_stylesheet (timeline_stylesheet.hpp) to its content document's sheet. The view applies its
+// input in tick(), which the host calls before its content context's update, so a frame draws what its input changed,
+// and tick() asks for a frame when anything the pane shows changed (and every frame while playing), so an open, paused,
+// unchanged timeline draws nothing. Its input:
+// - the rows canvas: Ctrl+wheel zooms the frames about the pointer, a wheel pans the rows (Shift: the frames), within
+//   the rows' height; a click on a clip or a diamond selects the clip or the diamond's keys in the timeline selection
+//   alone, Shift adds them and Ctrl toggles them; a click on empty space clears it; a drag from empty space draws a
+//   box and selects what it meets on release, by the same rule, and Escape cancels the box.
+// - while the rows canvas has keyboard focus, which publishes timeline.focus: Space, Left, Right, Home, End, Up and
+//   Down run Play/Pause, Previous Frame, Next Frame, First Frame, Last Frame, Next Key and Previous Key; Ctrl with an
+//   arrow, Home or End moves item focus, which the pane outlines in focusBorder; Enter selects the focused item as a
+//   click does; Delete runs timeline.delete; Escape clears the timeline selection.
+// - the ruler: a press or a drag seeks to the nearest frame, or to the time under the pointer with Alt or at a rate
+//   that is not exact; its wheel acts on the rows.
+// - the header column: a disclosure collapses or expands a row, the mute toggle runs track.set_mute, a track's row
+//   selects the track in the timeline selection and an object's or a property's row selects the object in the object
+//   selection.
+// - Add Sequence, Add Track and Add Clip (on the last selected track, else the first, from the playhead to the range's
+//   end) run their operators and select the tracks, clips and keys they created; Add Sequence's sequence becomes
+//   current. Refused runs wait in take_refusal().
+// A replace starts the view over: the rows expand, the box and the queued input go, and the frames fit the new
+// current sequence. RmlUi keeps one focus element per context, so a host whose content context sits beside the
+// workbench's blurs the content context's focus when keyboard input moves to the workbench; otherwise the rows canvas
+// keeps reporting focus and timeline.focus stays true.
 class TimelineModule final : public Module {
     struct Impl;
     std::unique_ptr<Impl> impl_;
@@ -197,6 +235,16 @@ public:
     const Transport& transport() const;
     // The next refused or failed run of the timeline's own input, once, oldest first.
     std::optional<OperatorResult> take_refusal();
+    // The accessibility controls of the canvases while the view shows; the host passes the frame on to
+    // Workbench::publish_accessibility().
+    void describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const;
+    // Handles a request for one of the canvases' controls: Select, AddSelection and RemoveSelection change the
+    // timeline selection by the item's members as the canvas moves item focus to it; Invoke activates. False for any
+    // other control.
+    bool handle_accessibility(const AccessibilityRequest& request);
+    // The canvases while the view shows, else null; hosts and checks read them.
+    Canvas* canvas();
+    Canvas* ruler();
 };
 
 }

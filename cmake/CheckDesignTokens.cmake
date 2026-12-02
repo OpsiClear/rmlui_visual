@@ -11,7 +11,8 @@ set(sheets
   core/workbench/src/title_bar_stylesheet.hpp
   core/workbench/src/quick_pick_view.cpp
   core/workbench/src/contrast_stylesheet.hpp
-  apps/studio/src/studio_stylesheet.hpp)
+  apps/studio/src/studio_stylesheet.hpp
+  modules/timeline/include/rmlui_visual/timeline_stylesheet.hpp)
 set(hex "[0-9a-fA-F]")
 set(patterns
   "#${hex}${hex}${hex}(${hex}(${hex}(${hex}(${hex}(${hex})?)?)?)?)?([^0-9a-zA-Z_-]|$)"

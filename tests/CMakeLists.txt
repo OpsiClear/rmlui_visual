@@ -64,9 +64,19 @@ if(RMLUI_VISUAL_BUILD_MODULES)
   add_test(NAME animation COMMAND animation_test)
 
   add_executable(timeline_test timeline_test.cpp)
-  target_link_libraries(timeline_test PRIVATE rmlui_visual::timeline rmlui_visual::inspector rmlui_visual::project)
+  # The view's cases draw in a hidden OpenGL window through canvas_harness.hpp, and with Dawn again on DawnBackend.
+  target_link_libraries(timeline_test PRIVATE rmlui_visual::timeline rmlui_visual::inspector rmlui_visual::project
+    rmlui_visual::workbench glfw OpenGL::GL RmlUi::Core)
+  target_compile_definitions(timeline_test PRIVATE
+    "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
   add_test(NAME timeline COMMAND timeline_test)
-  set_tests_properties(timeline PROPERTIES TIMEOUT 120)
+  set_tests_properties(timeline PROPERTIES TIMEOUT 300)
+  if(RMLUI_VISUAL_BUILD_DAWN)
+    target_link_libraries(timeline_test PRIVATE rmlui_visual::gpu_dawn)
+    target_compile_definitions(timeline_test PRIVATE RMLUI_VISUAL_CANVAS_DAWN)
+    add_test(NAME timeline_dawn COMMAND timeline_test --dawn)
+    set_tests_properties(timeline_dawn PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+  endif()
 endif()
 
 add_executable(theme_loader_test theme_loader_test.cpp)

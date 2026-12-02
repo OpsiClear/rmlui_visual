@@ -1,0 +1,156 @@
+#pragma once
+
+#include <rmlui_visual/canvas.hpp>
+#include <rmlui_visual/canvas_navigation.hpp>
+#include <rmlui_visual/module.hpp>
+#include <rmlui_visual/rml_panes.hpp>
+#include <rmlui_visual/timeline_scene.hpp>
+#include <rmlui_visual/transport.hpp>
+
+#include <RmlUi/Core/EventListener.h>
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <vector>
+
+namespace rmlui_visual {
+
+// What the view asks of the module that owns it.
+class TimelineViewHost {
+public:
+    virtual ~TimelineViewHost() = default;
+    virtual const std::string& current_sequence() const = 0;
+    // Makes a root sequence of the document current; another ID changes nothing.
+    virtual void choose_sequence(const std::string& sequence) = 0;
+    virtual const Transport& playback() const = 0;
+    // Seeks the playhead and shows it in the lent view.
+    virtual void seek(Time time, bool snap) = 0;
+    // Runs a transport or key action as the action registry would, when its status is enabled.
+    virtual bool run_action(std::string_view id) = 0;
+    virtual Selection& timeline_selection() = 0;
+    // A refused or failed run of the view's input, or an applied one, which outdates the refusals.
+    virtual void report(OperatorResult result) = 0;
+    // Whether the rows canvas has keyboard focus, published as timeline.focus.
+    virtual void set_focused(bool focused) = 0;
+};
+
+// The timeline pane in the host's content document: a toolbar with the transport, the frame readout, the sequence
+// picker and the Add Sequence, Add Track and Add Clip buttons; an empty state with Add Sequence; and below the toolbar
+// a header column of RmlUi rows beside a ruler canvas over a rows canvas. The rows canvas's view is the master: the
+// ruler copies its x origin and scale, and the header rows follow its y origin. The canvases exist while the pane is
+// placed and keep their view across a hide. Input from buttons and canvases is queued and applied in tick(), never
+// inside RmlUi's dispatch.
+class TimelineView final : private Rml::EventListener {
+    struct Command {
+        std::string name, row, value;
+        bool shift = false, ctrl = false;
+    };
+    struct Marquee {
+        CanvasPoint start, end;
+        // Armed by a press on empty space, active once it drags.
+        bool shift = false, ctrl = false, armed = false, active = false;
+    };
+    // What the pane shows, compared after each tick to tell whether it changed.
+    struct Shown {
+        TimelineLayers::Builds builds;
+        std::uint64_t selection = 0;
+        std::size_t layer_pushes = 0, header_builds = 0;
+        CanvasView rows, ruler;
+        Time playhead;
+        std::string sequence, focused_item, readout;
+        bool focused = false, playing = false, loop = false, empty = true, marquee = false;
+        float ratio = 0;
+        Rect bounds;
+    };
+
+    ModuleContext& context_;
+    TimelineViewHost& host_;
+    RmlPanes panes_;
+    Rml::Element* pane_ = nullptr;
+    Rml::Element* toolbar_ = nullptr;
+    Rml::Element* empty_ = nullptr;
+    Rml::Element* body_ = nullptr;
+    Rml::Element* corner_ = nullptr;
+    Rml::Element* headers_ = nullptr;
+    Rml::Element* header_rows_ = nullptr;
+    Rml::Element* ruler_box_ = nullptr;
+    Rml::Element* rows_box_ = nullptr;
+    Rml::Element* readout_ = nullptr;
+    Rml::Element* picker_ = nullptr;
+    Rml::Element* play_ = nullptr;
+    Rml::Element* loop_ = nullptr;
+    std::unique_ptr<Canvas> rows_, ruler_;
+    CanvasNavigation navigation_;
+    // The rows canvas's view, kept while the canvases are gone.
+    CanvasView view_{{0, 0}, 4, 1};
+    TimelineLayers layers_;
+    std::unordered_set<std::string> collapsed_;
+    std::vector<Command> commands_;
+    Marquee marquee_;
+    // The layers as last passed to the canvases, so only a replaced layer is passed again.
+    CanvasLayer pushed_rows_, pushed_clips_, pushed_clips_outside_, pushed_keys_, pushed_outside_, pushed_ruler_,
+        pushed_playhead_, pushed_playhead_ruler_;
+    std::size_t layer_pushes_ = 0, header_builds_ = 0;
+    std::string sequence_, header_signature_, picker_signature_, readout_text_, focus_signature_;
+    std::uint64_t selection_revision_ = 0;
+    bool scene_dirty_ = true, picker_dirty_ = true, selection_dirty_ = true, fit_pending_ = true;
+    bool placed_ = false, focused_ = false, updating_ = false, focus_pending_ = false;
+    // Set by a replace: the Drag, Up and Click of a press that began before it name items of the old document.
+    bool rows_stale_ = false, ruler_stale_ = false;
+    std::optional<bool> shown_playing_, shown_loop_, shown_empty_;
+    Rect bounds_;
+    float ratio_ = 0;
+    Shown shown_;
+
+    std::string text(std::string_view english) const;
+    void build();
+    void create_canvases();
+    void destroy_canvases();
+    void lay_out();
+    void apply(const Command& command);
+    void ruler_event(const CanvasEvent& event);
+    void rows_event(const CanvasEvent& event);
+    void key(const CanvasEvent& event);
+    void choose(const std::vector<std::string>& members, bool shift, bool ctrl);
+    void choose_item(const std::string& item, bool shift, bool ctrl);
+    OperatorResult run(std::string_view id, const OperatorParams& params, bool select_created);
+    void seek_at(double frame, bool alt);
+    void move_item_focus(CanvasKey key);
+    void cancel_marquee();
+    void show_marquee();
+    void clamp_view();
+    void sync();
+    void sync_headers();
+    void sync_picker();
+    void sync_toolbar();
+    void sync_focus();
+    void push(Canvas& canvas, std::string_view name, int order, const CanvasLayer& layer, CanvasLayer& pushed);
+    Shown shown() const;
+    void ProcessEvent(Rml::Event& event) override;
+
+public:
+    TimelineView(ModuleContext& context, TimelineViewHost& host);
+    ~TimelineView() override;
+    TimelineView(const TimelineView&) = delete;
+    TimelineView& operator=(const TimelineView&) = delete;
+
+    void place(const Rect& bounds);
+    void hide();
+    // Moves keyboard focus to the rows canvas, now or when it is made.
+    bool focus();
+    // Follows a change of the document; a replace starts the view state over.
+    void document_changed(const Document& document, const DocumentChange& change);
+    // Applies the queued input and brings the canvases and the header rows up to date. Returns whether anything the
+    // pane shows changed.
+    bool tick();
+    void describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const;
+    bool handle_accessibility(const AccessibilityRequest& request);
+    Canvas* canvas() { return rows_.get(); }
+    Canvas* ruler() { return ruler_.get(); }
+};
+
+}
