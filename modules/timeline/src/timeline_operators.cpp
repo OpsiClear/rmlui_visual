@@ -19,6 +19,7 @@ namespace {
 using Text = std::function<std::string(std::string_view)>;
 
 constexpr auto select_object_reason = "Select an object to key.";
+constexpr auto not_keyable_reason = "Only scene objects can be keyed.";
 
 const std::string* string_parameter(const OperatorParams& params, std::string_view name) {
     const auto found = params.find(name);
@@ -65,8 +66,12 @@ std::optional<AnimationEdit> key_edit(const Document& document, const AnimationI
     const auto* time = time_parameter(params);
     if (!property || !time) return std::nullopt;
     std::vector<std::string> objects;
-    if (const auto* object = string_parameter(params, "object")) objects.push_back(*object);
-    else {
+    if (const auto* object = string_parameter(params, "object")) {
+        // Keying a timeline item would animate the animation.
+        if (types && document.contains(*object) && !types->spatial(document.type(*object)))
+            return AnimationEdit{Change(), not_keyable_reason};
+        objects.push_back(*object);
+    } else {
         for (const auto& id : selection.objects())
             if (document.contains(id) && (!types || types->spatial(document.type(id)))) objects.push_back(id);
     }
@@ -130,7 +135,7 @@ std::vector<std::string> add_timeline_operators(ModuleContext& context, std::sha
         add({key_property_operator, text("Key Property"), category},
             "Keys a property of objects at a time in the current sequence, creating the sequence, track, clip and "
             "channel it lacks.",
-            {parameter("object", "The object to key; when omitted, the operator keys the spatial objects of the "
+            {parameter("object", "The scene object to key; when omitted, the operator keys the spatial objects of the "
                 "selection.", ParameterType::String),
                 parameter("property", "The property to key.", ParameterType::String, true),
                 parameter("component", "The component to key, such as translation.x; when omitted, the operator keys "

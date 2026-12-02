@@ -39,6 +39,8 @@ struct TimelineOptions {
 //                           the index shows there. Without "object" it keys the spatial members of the selection in
 //                           the order they were chosen, in one change built against a copy of the document, so one
 //                           sequence serves them all; it refuses with "Select an object to key." when there is none.
+//                           Only scene objects are keyed: an "object" whose type ModuleContext::types registers
+//                           non-spatial, such as a key or a clip, is refused with "Only scene objects can be keyed."
 //   animation.set_transform "Set Transform at Time". Parameters "object", "transform" and "time" (all required) and
 //                           "gesture", whose commits merge into one undo step.
 //   animation.set_color     "Set Color at Time". Parameters "object", "color" and "time", all required.

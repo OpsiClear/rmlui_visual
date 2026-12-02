@@ -256,6 +256,53 @@ void key_property_keys_the_selection_in_one_step() {
     check(f.key("", "", frame(1), "missing").reason == "The property cannot be animated.", "a missing property");
 }
 
+// The first object of the type, in pre-order.
+std::string first_of(const Document& document, std::string_view type) {
+    for (const auto& id : document.preorder())
+        if (document.type(id) == type) return id;
+    return {};
+}
+
+void key_property_keys_scene_objects_only() {
+    const Translate translate = [](std::string_view english) { return "T:" + std::string(english); };
+    Fixture f(true, &translate);
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    const auto before = snapshot(f.document);
+    const std::pair<const char*, const char*> items[] = {{key_type, value_property}, {clip_type, start_property},
+        {sequence_type, "name"}, {track_type, mute_property}, {channel_type, component_property}};
+    for (const auto& [type, property] : items) {
+        const auto item = first_of(f.document, type);
+        const OperatorParams params{{"object", item}, {"property", std::string(property)}, {"time", Time{0}}};
+        const auto polled = f.operators.poll(key_property_operator, params);
+        const auto ran = f.operators.run(key_property_operator, params);
+        check(!item.empty() && !polled && polled.reason == "T:Only scene objects can be keyed." && !ran &&
+            ran.reason == polled.reason && snapshot(f.document) == before, "a timeline item was keyed");
+    }
+    // A key's value through a component, too.
+    check(f.key(first_of(f.document, key_type), "", frame(1), value_property).reason ==
+        "T:Only scene objects can be keyed.", "a key's value was keyed");
+
+    // An object of an unregistered type is keyed as before.
+    Transform stored;
+    stored.translation.y = 2;
+    f.document.apply(Change().create("thing-1", "thing", {{object_transform_property, stored}}));
+    check(bool(f.key("thing-1", "translation.y", frame(0))) && f.shown("thing-1", frame(30)).translation.y == 2 &&
+        f.view.state("thing-1", object_transform_property, "translation.y") == PropertyState::Keyed,
+        "an object of an unregistered type was not keyed");
+
+    // Without a registry every type is keyed, as before.
+    f.timeline.detach(f.context);
+    f.scene.detach(f.context);
+    f.context.types = nullptr;
+    f.scene.attach(f.context);
+    f.timeline.attach(f.context);
+    const auto keys = f.key_count();
+    check(f.key(first_of(f.document, sequence_type), "", frame(0), "missing").reason ==
+        "T:The property cannot be animated.", "without a registry a sequence was refused as a timeline item");
+    check(bool(f.key(first_of(f.document, key_type), "", frame(2), value_property)) && f.key_count() == keys + 1,
+        "without a registry a key's value was not keyed");
+}
+
 void commit_operators_declare_what_they_read() {
     Fixture f;
     struct Declared {
@@ -630,6 +677,7 @@ int main() {
         {"driven_commits_key_through_the_timeline", driven_commits_key_through_the_timeline},
         {"a_group_of_commits_never_stops_halfway", a_group_of_commits_never_stops_halfway},
         {"key_property_keys_the_selection_in_one_step", key_property_keys_the_selection_in_one_step},
+        {"key_property_keys_scene_objects_only", key_property_keys_scene_objects_only},
         {"commit_operators_declare_what_they_read", commit_operators_declare_what_they_read},
         {"commits_key_animated_components_and_store_the_rest", commits_key_animated_components_and_store_the_rest},
         {"commits_show_exactly_the_committed_value", commits_show_exactly_the_committed_value},
