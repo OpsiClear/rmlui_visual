@@ -177,7 +177,8 @@ bool InspectorModule::tick(ModuleContext&) {
     const bool committed = pane_ && pane_->take_placed_commit();
     if (pane_) pane_->follow_view();
     const bool moved = pane_ && pane_->take_view_moved();
-    return std::exchange(outliner_changed_, false) || retyped || committed || moved;
+    const bool refused = (pane_ && pane_->take_refusal_pushed()) | refusals_.take_pushed();
+    return std::exchange(outliner_changed_, false) || retyped || committed || moved || refused;
 }
 
 std::shared_ptr<const CollectionSnapshot> InspectorModule::outliner() {

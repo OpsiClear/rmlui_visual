@@ -857,9 +857,8 @@ void open_menu(Studio& studio, const MenuBarRequest& request) {
 }
 
 // Runs what the frame's input asked for, after run_commands() has run the toolbar's and the title bar's commands and
-// the controller has dispatched the views. The status bar's undo, the refusals of the inspector, the viewport and the
-// timeline, one of each per frame so that each shows in turn, and palette and menu runs, which go through the prompt's
-// invoke(), become the alert. The menu bar's request is taken before the open Quick Pick's result, so the result
+// the controller has dispatched the views. The status bar's undo and palette and menu runs, which go through the
+// prompt's invoke(), become the alert. The menu bar's request is taken before the open Quick Pick's result, so the result
 // closes a menu before the menu that replaces it opens. A result of the prompt's question answers it, and the next
 // question opens in its place.
 void dispatch(Studio& studio) {
@@ -868,9 +867,6 @@ void dispatch(Studio& studio) {
         if (event.id == last_operator_item && event.target == undo_action) run_action(studio, undo_action);
         else if (event.id == alert_item) studio.alert.clear();
     }
-    if (const auto refusal = studio.inspector.take_refusal()) report(studio, *refusal);
-    if (const auto refusal = studio.viewport.take_refusal()) report(studio, *refusal);
-    if (const auto refusal = studio.timeline.take_refusal()) report(studio, *refusal);
     follow_prompt(studio);
     auto request = workbench.take_menu_bar_request();
     const bool asking = prompting(studio);
@@ -1095,6 +1091,13 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         // the document, so only a later change of the view asks for another frame.
         if (module == &inspector) shown.evaluated = context.evaluated ? context.evaluated->revision() : 0;
     }
+    // The refusals of the inspector, the viewport and the timeline become the alert, one of each per frame so that each
+    // shows in turn. They are taken after the ticks, which queue refusals of their own, such as a timeline drag's
+    // release, so each frame takes what its input and its ticks refused, and the changed alert asks for the frame that
+    // shows it.
+    if (const auto refusal = inspector.take_refusal()) report(*this, *refusal);
+    if (const auto refusal = viewport.take_refusal()) report(*this, *refusal);
+    if (const auto refusal = timeline.take_refusal()) report(*this, *refusal);
     // The editor groups go after the input and the ticks, so the viewports render what they changed in this frame,
     // which is what the viewport's tick asked for. The controller handles the tab gestures and the tab menu of the
     // groups that the last frame placed. Without the editors no view shows.

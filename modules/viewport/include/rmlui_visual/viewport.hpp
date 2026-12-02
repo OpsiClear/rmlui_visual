@@ -249,7 +249,8 @@ public:
     // Invalidates the views when the view, its revision or the selection changed since their last render. Returns
     // whether a view that shows needs a render, which is whether this frame's place will render, for hosts that place
     // the views after ticking. A view that is not shown asks for nothing, and renders what it missed when it is
-    // placed again.
+    // placed again. It also returns true once after a refusal was queued for take_refusal() since the last tick, as a
+    // drag that playback moves can refuse in the tick.
     bool tick(ModuleContext& context) override;
     // The first view, or null.
     ViewportView* view();

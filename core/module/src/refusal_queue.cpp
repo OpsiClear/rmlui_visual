@@ -5,7 +5,10 @@
 
 namespace rmlui_visual {
 
-void RefusalQueue::push(OperatorResult refused) { refusals_.push_back(std::move(refused)); }
+void RefusalQueue::push(OperatorResult refused) {
+    refusals_.push_back(std::move(refused));
+    pushed_ = true;
+}
 
 std::optional<OperatorResult> RefusalQueue::take() {
     if (refusals_.empty()) return {};
@@ -19,8 +22,13 @@ void RefusalQueue::applied() {
         [](const OperatorResult& refused) { return refused.error.empty(); }), refusals_.end());
 }
 
-void RefusalQueue::clear() { refusals_.clear(); }
+void RefusalQueue::clear() {
+    refusals_.clear();
+    pushed_ = false;
+}
 
 bool RefusalQueue::empty() const { return refusals_.empty(); }
+
+bool RefusalQueue::take_pushed() { return std::exchange(pushed_, false); }
 
 }

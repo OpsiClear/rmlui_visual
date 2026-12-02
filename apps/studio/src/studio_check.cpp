@@ -4034,9 +4034,15 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
     const auto unchanged = undo.state();
     studio.alert.clear();
     press_enter(*value, "abc");
-    draw_frames(studio, 3);
+    // The frame that applies the strip's draft takes its refusal and asks for the frame that shows it; then nothing
+    // is left to draw, the field's caret aside, which asks for no frame.
+    draw(studio);
+    check(studio.alert == "Enter a finite number." && studio.frame_needed(),
+        "Timeline view: the frame that refused the strip's draft did not ask for the frame that shows it");
+    draw(studio);
     check(shows_alert(studio, "Enter a finite number.") && undo.state() == unchanged,
         "Timeline view: a refused edit in the key strip did not reach the status bar, or changed the document");
+    expect_idle(studio, "Timeline view: the studio did not idle after the strip's refusal showed");
     studio.alert.clear();
     draw(studio);
     key(Rml::Input::KI_HOME, Rml::Input::KM_CTRL);
@@ -4212,6 +4218,45 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
     check(idles(studio), "Timeline view: the clock moved a paused timeline");
     draw(studio);
     check(timeline.transport().playhead() == frame_at_24(4), "Timeline view: the clock moved a paused timeline");
+
+    // A clip drag that the release refuses, in the timeline's tick, shows the alert in the next frame and then idles:
+    // c, dragged 40 frames left onto a, would overlap b.
+    studio.selection.clear();
+    {
+        Document clips;
+        clips.apply(Change().create("seq", sequence_type, {{start_property, frame_at_24(0)},
+                {duration_property, frame_at_24(100)}})
+            .create_child("seq", "track-1", track_type)
+            .create_child("track-1", "a", clip_type, {{start_property, frame_at_24(0)},
+                {duration_property, frame_at_24(10)}})
+            .create_child("track-1", "b", clip_type, {{start_property, frame_at_24(20)},
+                {duration_property, frame_at_24(20)}})
+            .create_child("track-1", "c", clip_type, {{start_property, frame_at_24(30)},
+                {duration_property, frame_at_24(20)}}));
+        studio.document.replace(std::move(clips));
+    }
+    studio.alert.clear();
+    expect_settles(studio, "Timeline view: the studio did not idle with three clips");
+    const auto c_bounds = timeline.canvas()->item_bounds("clip/c");
+    check(c_bounds.has_value(), "Timeline view: clip c is not drawn");
+    const CanvasPoint grip{c_bounds->x + c_bounds->width / 2, c_bounds->y + c_bounds->height / 2};
+    const double step = 40 * timeline.canvas()->view().scale_x / 3;
+    canvas_pointer(studio, *timeline.canvas(), grip);
+    workbench.clear_focus();
+    studio.content->ProcessMouseButtonDown(0, 0);
+    for (int move = 1; move <= 3; ++move) {
+        canvas_pointer(studio, *timeline.canvas(), {grip.x - step * move, grip.y});
+        draw(studio);
+    }
+    studio.content->ProcessMouseButtonUp(0, 0);
+    draw(studio);
+    check(studio.alert == "Clips on one track cannot overlap." && studio.frame_needed(),
+        "Timeline view: the frame that refused a clip drag did not ask for the frame that shows the alert");
+    draw(studio);
+    check(shows_alert(studio, "Clips on one track cannot overlap.") && !undo.can_undo(),
+        "Timeline view: the refused clip drag did not show its alert, or changed the document");
+    expect_idle(studio, "Timeline view: the studio did not idle after the refused drag's alert");
+    studio.alert.clear();
 
     studio.selection.clear();
     studio.document.replace(Document());

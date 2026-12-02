@@ -80,7 +80,9 @@ public:
     virtual void attach(ModuleContext& context) = 0;
     virtual void detach(ModuleContext& context) = 0;
     // Hosts call it on attached modules only, once per frame after dispatching input. Inside it a module may change
-    // the selection, run operators, publish context keys and request another frame by returning true.
+    // the selection, run operators, publish context keys and request another frame by returning true. A module that
+    // queued a refusal for its take_refusal() since its last tick returns true once, so a host that waits for events
+    // draws the frame that shows it.
     virtual bool tick(ModuleContext&) { return false; }
 };
 

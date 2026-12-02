@@ -1165,6 +1165,19 @@ void an_applied_run_keeps_only_the_refusals_with_an_error() {
     check(queue.empty(), "clear() kept a refusal");
 }
 
+void a_push_is_reported_once() {
+    // A module's tick returns take_pushed(), so a refusal asks for one frame whether or not the host took it yet.
+    RefusalQueue queue;
+    check(!queue.take_pushed(), "a new queue reported a push");
+    queue.push(refusal("First."));
+    queue.push(refusal("Second."));
+    check(queue.take_pushed() && !queue.take_pushed(), "two pushes were not reported once");
+    check(queue.take() && !queue.take_pushed(), "a take reported a push");
+    queue.push(refusal("Third."));
+    queue.clear();
+    check(!queue.take_pushed(), "clear() kept the push");
+}
+
 void a_detached_inspector_has_no_refusal() {
     Fixture f;
     InspectorModule inspector;
@@ -1332,6 +1345,7 @@ int main() {
         {"attach_without_content_contributes_only_the_outliner", attach_without_content_contributes_only_the_outliner},
         {"refusals_are_taken_one_at_a_time_in_order", refusals_are_taken_one_at_a_time_in_order},
         {"an_applied_run_keeps_only_the_refusals_with_an_error", an_applied_run_keeps_only_the_refusals_with_an_error},
+        {"a_push_is_reported_once", a_push_is_reported_once},
         {"a_detached_inspector_has_no_refusal", a_detached_inspector_has_no_refusal},
         {"shift_click_extends_from_a_fixed_anchor", shift_click_extends_from_a_fixed_anchor},
         {"shift_click_toward_an_earlier_row", shift_click_toward_an_earlier_row},

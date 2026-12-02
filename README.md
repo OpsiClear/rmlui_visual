@@ -1543,7 +1543,10 @@ A module gets its view from `evaluated_view(context, fallback)`.
 Call `Module::tick()` on every attached module once per frame, after
 dispatching that frame's input, and never on a detached one. Inside it a
 module may change the selection, run operators and publish context keys. A
-module returns true to ask for another frame. Tick the modules that move the
+module returns true to ask for another frame, and returns true once after it
+queued a refusal for its `take_refusal()`, in the tick or since the last one,
+so a host that waits for events draws the frame that shows it. Take the
+refusals after the ticks. Tick the modules that move the
 time or edit the document before those that show it. The studio ticks the
 scene, the timeline, the viewport and the inspector in that order and detaches
 them in reverse: the timeline sets the time and applies its input, the
@@ -1703,8 +1706,8 @@ the contract:
   `Workbench::select_collection_rows()` after dispatching each frame's input and
   ticking the modules, so the rows show it in the same frame. The inspector's
   tick asks for another frame after a row collapses or expands, after a change
-  of the type registry rebuilt the Outliner, and after Properties commits a
-  draft while it is placed. Properties refreshes its values in place when the
+  of the type registry rebuilt the Outliner, after Properties commits a draft
+  while it is placed, and once after a refusal was queued. Properties refreshes its values in place when the
   host places the pane and again in the tick, so a view, a time or a type
   registry that moved after the side bars, as an earlier module's tick moves
   the time, shows in the same frame without another one. When the tick cannot
@@ -1799,7 +1802,8 @@ the contract:
   reads through, the view's revision, the selection or the clear color
   changes, so a time change redraws them as a document change does, and its
   tick returns whether a view that shows needs a render, which the
-  `place()` that follows answers. A view that does not show asks for
+  `place()` that follows answers, or whether a refusal was queued since the
+  last tick. A view that does not show asks for
   nothing, and renders what it missed when it shows again.
   A click selects the cube that the frame shows under the pointer,
   Ctrl+click toggles it and Shift+click adds it, and a click on empty space
@@ -2072,8 +2076,9 @@ replace, on detach and when the current sequence changes.
 applies the view's queued input before the playhead advances, so Space pauses
 on the frame shown, and a frame draws everything its input and the document
 changed. It asks for another frame only while playing, after a menu action
-ran, when a right click or the Menu key raised a menu, and when a draft that
-a hide held committed; an open, paused, unchanged timeline draws nothing.
+ran, when a right click or the Menu key raised a menu, when a draft that a
+hide held committed, and once after a refusal was queued, such as a refused
+drag's release; an open, paused, unchanged timeline draws nothing.
 Playback goes on while the view is hidden. Then drain:
 - `take_menu_request()`, once per request, and open the menu of its
   `surface` as a menu bar menu at its `anchor` with the actions

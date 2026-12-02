@@ -11,6 +11,7 @@ namespace rmlui_visual {
 // so a second refusal before the host takes the first still reaches the host's alert and log.
 class RefusalQueue {
     std::deque<OperatorResult> refusals_;
+    bool pushed_ = false;
 
 public:
     void push(OperatorResult refused);
@@ -21,6 +22,9 @@ public:
     void applied();
     void clear();
     bool empty() const;
+    // Whether a refusal was pushed since the last call, once. A module's tick() returns it, so the host draws the frame
+    // that shows the refusal, which a host that waits for events would otherwise leave for its next event.
+    bool take_pushed();
 };
 
 }

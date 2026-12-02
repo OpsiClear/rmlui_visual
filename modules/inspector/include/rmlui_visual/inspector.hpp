@@ -145,7 +145,8 @@ public:
     // Outliner, before that change. When the shown Properties pane's view, its time or the type registry moved since
     // the pane was placed, as after a time change that came after the side bars, the tick shows the new values in
     // place and asks for no frame. Only when it cannot, because the selection changed after the pane was placed, does
-    // it ask once, and not again until the next move, so an idle host stays idle.
+    // it ask once, and not again until the next move, so an idle host stays idle. It also asks once after a refusal
+    // was queued for take_refusal() since the last tick.
     bool tick(ModuleContext& context) override;
     // The next refused or failed Properties commit or key, else the Outliner's next refused or failed Add Cube, once,
     // in the order they happened. Each call takes one, so a host that takes one per frame shows each in turn, and

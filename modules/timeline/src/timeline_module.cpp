@@ -616,7 +616,7 @@ bool TimelineModule::tick(ModuleContext&) {
     }
     const bool shown_changed = impl.pane && impl.pane->tick();
     impl.publish();
-    return impl.transport.playing() || shown_changed || ran;
+    return impl.refusals.take_pushed() || impl.transport.playing() || shown_changed || ran;
 }
 
 const std::string& TimelineModule::sequence() const {

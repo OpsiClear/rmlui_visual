@@ -257,8 +257,9 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 // input in tick(), before the playhead advances, which the host calls before its content context's update, so a frame
 // draws all that its input and the document changed and needs no other. tick() asks for another frame only while
 // playing, after a menu action ran, when a right click or the Menu key raised a menu, so a host that takes requests
-// before its ticks opens it, and when a draft that a hide held committed; an open, paused, unchanged timeline draws
-// nothing. Its input:
+// before its ticks opens it, when a draft that a hide held committed, and once after a refusal was queued for
+// take_refusal(), so a host shows a refused drag's release or a refused strip edit; an open, paused, unchanged timeline
+// draws nothing. Its input:
 // - the rows canvas: Ctrl+wheel zooms the frames about the pointer, a wheel pans the rows (Shift: the frames), within
 //   the rows' height; a click on a clip or a diamond selects the clip or the diamond's keys in the timeline selection
 //   alone, Shift adds them and Ctrl toggles them; a click on empty space clears it; a drag from empty space draws a

@@ -1949,6 +1949,31 @@ int main() {
             check_no_device_errors();
             check(content.messages.empty(), "RmlUi logged a message");
         }},
+        {"a_refusal_asks_for_a_frame", [] {
+            // A drag that leaves out the driven cube-1 moves nothing, so no view needs a render, and the tick asks for
+            // one frame to show the refusal, taken or not.
+            Fixture f;
+            double x = 0;
+            f.view.add_provider(drive_x("cube-1", &x));
+            f.context.evaluated = &f.view;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            f.selection.select("cube-1");
+            viewport.tick(f.context);
+            view.place({0, 0, target_width, target_height}, 1);
+            check(!viewport.tick(f.context), "A rendered view asked for a frame");
+            const auto from = project(view.camera(), {0, 0, 0});
+            drag(*view.element(), from, {from[0] + 30, from[1]}, "ctrl_key");
+            check(!view.needs_render() && viewport.tick(f.context), "A refusal asked for no frame");
+            check(!viewport.tick(f.context), "A refusal asked for a second frame");
+            check(viewport.take_refusal() && !viewport.tick(f.context), "The refusal was not queued");
+            viewport.detach(f.context);
+            check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
         {"a_mixed_drag_commits_through_the_driver_as_one_step", [] {
             Fixture f;
             check(f.operators.run(add_object_operator) && f.move("cube-2", {2, 0, 0}), "cube-2 was not added");

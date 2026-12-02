@@ -168,7 +168,8 @@ void ViewportModule::close(const ViewportView& view) {
 }
 
 bool ViewportModule::tick(ModuleContext& context) {
-    if (!context_ || views_.empty()) return false;
+    if (!context_) return false;
+    if (views_.empty()) return refusals_.take_pushed();
     // A drag that records keys every frame the time moves to under a still pointer, as playback moves it.
     if (drag_view_ && drag_values_) {
         const auto now = bound_view().time();
@@ -183,7 +184,8 @@ bool ViewportModule::tick(ModuleContext& context) {
         seen_selection_revision_ = context.selection.revision();
         for (const auto& entry : views_) entry.view->invalidate();
     }
-    return std::any_of(views_.begin(), views_.end(),
+    const bool refused = refusals_.take_pushed();
+    return refused || std::any_of(views_.begin(), views_.end(),
         [](const View& entry) { return entry.view->shown() && entry.view->needs_render(); });
 }
 

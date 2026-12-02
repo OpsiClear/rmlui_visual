@@ -127,10 +127,33 @@ void the_pane_follows_the_view_in_its_tick() {
     check(x->GetValue() == "12" && !p.undo.can_undo(), "the next frame changed the shown values");
 }
 
+
+// A draft refused by the frame's input asks for one frame through the tick, so a host that waits for events shows the
+// refusal, and asks for none once the frame was drawn, taken or not.
+void a_refused_draft_asks_for_a_frame() {
+    PaneFixture p;
+    p.add_cube();
+    p.selection.select("cube-1");
+    p.settle();
+    auto* x = p.input("inspector-location-x");
+    auto* y = p.input("inspector-location-y");
+    check(x && y && x->Focus(), "Location X took no focus");
+    p.draw([&] {
+        x->SetValue("abc");
+        y->Focus();
+    });
+    check(p.requested, "a refused draft asked for no frame");
+    const auto refusal = p.inspector.take_refusal();
+    check(refusal && !refusal->reason.empty() && !p.undo.can_undo(), "the draft was not refused");
+    p.draw();
+    check(!p.requested, "the frame after the refusal asked for another");
+}
+
 }
 
 int main() {
     return run_cases("inspector_pane_test.cpp", {
         {"the_pane_follows_the_view_in_its_tick", the_pane_follows_the_view_in_its_tick},
+        {"a_refused_draft_asks_for_a_frame", a_refused_draft_asks_for_a_frame},
     });
 }

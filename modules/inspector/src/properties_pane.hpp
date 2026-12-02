@@ -99,6 +99,8 @@ public:
     void drop_drafts();
     void clear();
     std::optional<OperatorResult> take_refusal() { return refusals_.take(); }
+    // Whether a refusal was queued since the last call, once.
+    bool take_refusal_pushed() { return refusals_.take_pushed(); }
 };
 
 }

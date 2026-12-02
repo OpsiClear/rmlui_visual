@@ -4635,6 +4635,43 @@ void overlapping_clips_stop_a_drag_and_refuse_once() {
         !f.rows().item_bounds("drag/clip/c"), "a refused clip drag changed something");
 }
 
+// A refusal that the tick's input queues asks for one frame, so a host that waits for events shows it, and the frame
+// after it asks for none: a refused clip drag's release and Add Clip without a track.
+void a_refused_release_asks_for_a_frame() {
+    {
+        ViewFixture f;
+        SceneDocument s;
+        s.clip("track-1", "a", frame(0), frame(10));
+        s.clip("track-1", "b", frame(20), frame(20));
+        s.clip("track-1", "c", frame(30), frame(20));
+        f.document.replace(std::move(s.document));
+        f.settle();
+        f.drag_by(f.centre("clip/c"), -40, 0, false);
+        f.h->context().ProcessMouseButtonUp(0, 0);
+        f.draw();
+        check(f.requested, "a refused release asked for no frame");
+        const auto refused = f.timeline.take_refusal();
+        check(refused && refused->reason == "Clips on one track cannot overlap.", "the release was not refused");
+        f.draw();
+        check(!f.requested, "the frame after the refusal asked for another");
+    }
+    ViewFixture g;
+    g.document.apply(Change().create("seq", sequence_type, {{start_property, Time{}},
+        {duration_property, g.frame(240)}}));
+    g.settle();
+    auto* add = g.button("Add Clip");
+    check(add != nullptr, "no Add Clip button");
+    const auto offset = add->GetAbsoluteOffset(Rml::BoxArea::Border);
+    g.h->context().ProcessMouseMove(static_cast<int>(offset.x + 2), static_cast<int>(offset.y + 2), 0);
+    g.h->context().ProcessMouseButtonDown(0, 0);
+    g.h->context().ProcessMouseButtonUp(0, 0);
+    g.draw();
+    check(g.requested, "Add Clip without a track asked for no frame");
+    g.draw();
+    check(!g.requested && g.timeline.take_refusal() && !g.timeline.take_refusal(),
+        "Add Clip without a track was not refused once, or asked for a second frame");
+}
+
 // A change to what the timeline draws ends a drag without a commit and says so once.
 void a_change_during_a_drag_cancels_it_once() {
     ViewFixture f;
@@ -5436,6 +5473,7 @@ std::vector<TestCase> view_cases() {
         {"a_selection_change_ends_a_drag", a_selection_change_ends_a_drag},
         {"the_release_commits_the_shown_delta", the_release_commits_the_shown_delta},
         {"overlapping_clips_stop_a_drag_and_refuse_once", overlapping_clips_stop_a_drag_and_refuse_once},
+        {"a_refused_release_asks_for_a_frame", a_refused_release_asks_for_a_frame},
         {"a_change_during_a_drag_cancels_it_once", a_change_during_a_drag_cancels_it_once},
         {"escape_disarms_an_unmoved_press", escape_disarms_an_unmoved_press},
         {"a_key_dropped_onto_another_replaces_it_until_undo", a_key_dropped_onto_another_replaces_it_until_undo},
