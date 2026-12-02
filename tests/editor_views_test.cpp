@@ -57,6 +57,17 @@ bool holds(const EditorGroups<std::string>& editors, std::size_t group, const st
 
 int main() {
     return run_cases("editor_views_test.cpp", {
+        {"refused_split_preserves_group_count", [] {
+            EditorGroups<std::string> editors;
+            editors.open("A");
+            const auto grid = editors.grid().serialize();
+            const auto count = editors.group_count();
+            check(editors.is_canonical_two_column(), "canonical split setup");
+            check(!editors.split_with_tab("A", 1, SplitDirection::Right), "split into an unused slot succeeded");
+            check(editors.group_count() == count && editors.grid().serialize() == grid && editors.focused() == 0 &&
+                editors.group(0).tabs == std::vector<std::string>{"A"} && editors.group(1).tabs.empty() &&
+                editors.active() == "A" && editors.is_canonical_two_column(), "a refused split changed the editors");
+        }},
         {"restore_rejects_aliases_of_group_ids", [] {
             EditorGroups<std::string> editors;
             editors.open("A");

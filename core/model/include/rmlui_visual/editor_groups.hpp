@@ -238,7 +238,7 @@ public:
 
     bool split_with_tab(const Id& id, std::size_t target_group, SplitDirection dir) {
         const auto source = location(id);
-        if (!source || target_group >= groups_.size()) return false;
+        if (!source || target_group >= groups_.size() || !grid_.contains(std::to_string(target_group))) return false;
         if (*source == target_group && groups_[*source].tabs.size() < 2) return false;
         Id moving = id;
         std::size_t created = groups_.size();
