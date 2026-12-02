@@ -96,6 +96,9 @@ class TimelineView final : private Rml::EventListener {
         std::vector<Time> edges;
         std::unordered_set<std::string> left_out;
         std::vector<DragItem> items;
+        // The timeline selection's revision once the drag chose what it drags; the commit acts on the selection, so
+        // a drag whose selection changed ends without one.
+        std::uint64_t selection = 0;
         bool armed = false, active = false;
     };
     // What the pane shows, compared after each tick to tell whether it changed.

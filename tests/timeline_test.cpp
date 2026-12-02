@@ -4050,6 +4050,42 @@ void interrupted_drags_change_nothing() {
         !f.rows().item_bounds("drag/" + diamond), "a refused drag changed something");
 }
 
+// The release commits the set the drag showed: a selection that changed during the drag, by the keyboard or an
+// accessibility request, ends it without a commit. Here the drag holds k1 and k2, and the change selects k3.
+void a_selection_change_ends_a_drag() {
+    ViewFixture f;
+    show_two_clips(f);
+    const auto k3 = f.diamond(70);
+    for (const std::string how : {"keyboard", "accessibility"}) {
+        f.click_item(f.diamond(0));
+        f.click_item(f.diamond(24), Rml::Input::KM_SHIFT);
+        const auto bytes = f.bytes();
+        const auto steps = f.undo_steps();
+        const auto from = f.centre(f.diamond(24));
+        f.drag_by(from, 6, 0, false);
+        check_that(f.rows().item_bounds("drag/" + f.diamond(24)) && f.rows().item_bounds(k3),
+            how + ": the fixture's drag");
+        if (how == "keyboard") {
+            // Ctrl+End focuses the last item, k3's diamond, and Enter selects it.
+            f.key_press(Rml::Input::KI_END, Rml::Input::KM_CTRL);
+            f.key_press(Rml::Input::KI_RETURN);
+        } else {
+            check(f.timeline.handle_accessibility({AccessibleAction::Select, "host/canvas/timeline/item/" + k3, ""}),
+                "Select during the drag");
+            f.draw();
+        }
+        check_that(f.selected() == std::vector<std::string>{"k3"}, how + ": k3 is not selected");
+        f.move_to(f.rows(), {from.x + 8 * f.rows().view().scale_x, from.y});
+        f.draw();
+        f.h->context().ProcessMouseButtonUp(0, 0);
+        f.settle();
+        check_that(f.bytes() == bytes && f.undo_steps() == steps && !f.timeline.take_refusal(),
+            how + ": a drag committed after the selection changed");
+        check_that(f.rows().item_bounds(f.diamond(24)) && !f.rows().item_bounds("drag/" + f.diamond(24)),
+            how + ": the items did not come back");
+    }
+}
+
 void a_drag_of_many_keys_commits_once() {
     ViewFixture f;
     constexpr int keys = 1000;
@@ -4164,6 +4200,7 @@ std::vector<TestCase> view_cases() {
         {"clip_moves_and_trims_snap_and_clamp", clip_moves_and_trims_snap_and_clamp},
         {"interrupted_drags_change_nothing", interrupted_drags_change_nothing},
         {"a_drag_of_many_keys_commits_once", a_drag_of_many_keys_commits_once},
+        {"a_selection_change_ends_a_drag", a_selection_change_ends_a_drag},
         {"a_marquee_over_many_keys_is_linear", a_marquee_over_many_keys_is_linear},
         {"edges_set_the_resize_cursor", edges_set_the_resize_cursor},
     };

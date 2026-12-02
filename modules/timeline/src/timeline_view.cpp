@@ -817,6 +817,7 @@ bool TimelineView::start_drag() {
         }
     }
     if (drag_.low > drag_.high) drag_.low = drag_.high = Time{};
+    drag_.selection = selection.revision();
     collect_drag_items();
     drag_.active = true;
     scene_dirty_ = true;
@@ -1035,6 +1036,10 @@ void TimelineView::rows_event(const CanvasEvent& event) {
     case CanvasEventType::Drag:
         pointer_ = event.view;
         if (drag_.armed) {
+            if (drag_.active && host_.timeline_selection().revision() != drag_.selection) {
+                end_drag();
+                break;
+            }
             const bool first = !drag_.active;
             if (first && !start_drag()) break;
             const auto delta = drag_delta(event);
@@ -1052,7 +1057,8 @@ void TimelineView::rows_event(const CanvasEvent& event) {
     case CanvasEventType::Up:
         pointer_ = event.view;
         if (drag_.armed) {
-            if (drag_.active && !event.cancelled) commit_drag(event);
+            if (drag_.active && !event.cancelled && host_.timeline_selection().revision() == drag_.selection)
+                commit_drag(event);
             else end_drag();
             break;
         }
@@ -1303,6 +1309,7 @@ void TimelineView::sync() {
         cancel_marquee();
         end_drag();
     }
+    if (drag_.active && host_.timeline_selection().revision() != drag_.selection) end_drag();
     if (scene_dirty_) {
         layers_.update(document, sequence_, collapsed_, drag_.left_out, context_.translate);
         scene_dirty_ = false;
