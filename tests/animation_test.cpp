@@ -2124,7 +2124,7 @@ int main() {
                     "the clip");
             check(document.properties("channel-4") == channel_of("cube-1", "scale.y"), "the channel");
             check(document.properties("key-4") == Properties{{time_property, Time{0}}, {value_property, 1.0},
-                    {interpolation_property, std::string("linear")}}, "the key");
+                    {interpolation_property, std::string("bezier")}}, "the key");
         }},
         {"key_property_round_trips_through_the_index_and_the_view", [] {
             Document document;
@@ -3393,6 +3393,102 @@ int main() {
             check(add_clip(document, "stray-track", frame(500), frame(1)).refusal == no_track &&
                     add_track(document, "child-sequence").refusal == no_sequence, "an item off the schema");
         }},
+        {"new_keys_are_bezier_with_flat_third_handles", [] {
+            // key_property(): a lone key keeps zero handles; the next key gets a flat third of its segment on each
+            // side, the missing neighbour mirrored, and fills the zero right handle of the Bezier key before it.
+            Document document;
+            document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}}));
+            key(document, {"cube-1", "transform", {"translation.x"}, at_x(0), f(0)});
+            const auto channel = of_type(document, channel_type).at(0);
+            const auto first = keys_of(document, channel).at(0);
+            check(interpolation_of(document, first) == "bezier" && !document.get(first, left_time_property) &&
+                    !document.get(first, right_time_property), "a lone key is not Bezier with zero handles");
+            key(document, {"cube-1", "transform", {"translation.x"}, at_x(4), f(48)});
+            const auto second = keys_of(document, channel).at(1);
+            check(interpolation_of(document, second) == "bezier" &&
+                    time_of(document, second, left_time_property) == Time{-f(16).flicks} &&
+                    time_of(document, second, right_time_property) == f(16) &&
+                    !document.get(second, left_value_property) && !document.get(second, right_value_property),
+                    "the second key's handles are not flat thirds, mirrored after it");
+            check(time_of(document, first, right_time_property) == f(16) &&
+                    !document.get(first, left_time_property), "the first key's facing handle was not filled");
+            // A key between them gets a third of each of its own segments; set handles are kept.
+            key(document, {"cube-1", "transform", {"translation.x"}, at_x(1), f(12)});
+            const auto middle = keys_of(document, channel).at(2);
+            check(time_of(document, middle, left_time_property) == Time{-f(4).flicks} &&
+                    time_of(document, middle, right_time_property) == f(12) &&
+                    time_of(document, first, right_time_property) == f(16) &&
+                    time_of(document, second, left_time_property) == Time{-f(16).flicks},
+                    "the middle key's handles, or a neighbour's set handle changed");
+            // An explicit interpolation still chooses, with no handles and the neighbours left alone.
+            KeyRequest linear{"cube-1", "transform", {"translation.x"}, at_x(2), f(60)};
+            linear.interpolation = Interpolation::Linear;
+            key(document, linear);
+            const auto plain = keys_of(document, channel).at(3);
+            check(interpolation_of(document, plain) == "linear" && !document.get(plain, left_time_property) &&
+                    !document.get(plain, right_time_property) && time_of(document, second, right_time_property) ==
+                    f(16), "an explicit linear key got handles or changed its neighbour");
+            // A Bezier key after the linear one: the linear neighbour's right handle stays, and the new key mirrors.
+            key(document, {"cube-1", "transform", {"translation.x"}, at_x(3), f(66)});
+            const auto last = keys_of(document, channel).at(4);
+            check(time_of(document, last, left_time_property) == Time{-f(2).flicks} &&
+                    time_of(document, last, right_time_property) == f(2) && !document.get(plain, right_time_property),
+                    "a linear neighbour's handle was filled");
+
+            // insert_key() follows the same rule, and its change round-trips.
+            KeyedChannel setup;
+            auto& keyed = setup.document;
+            // k0 and k2 become Bezier with zero handles; k1 stays linear.
+            keyed.apply(Change().set(setup.k0, interpolation_property, std::string("bezier"))
+                    .set(setup.k2, interpolation_property, std::string("bezier")));
+            round_trip(keyed, insert_key(keyed, setup.channel, f(12), 0.5));
+            const auto inserted = keys_of(keyed, setup.channel).back();
+            check(interpolation_of(keyed, inserted) == "bezier" &&
+                    time_of(keyed, inserted, left_time_property) == Time{-f(4).flicks} &&
+                    time_of(keyed, inserted, right_time_property) == f(4) &&
+                    time_of(keyed, setup.k0, right_time_property) == f(4) &&
+                    !keyed.get(setup.k1, left_time_property), "insert_key() did not give flat thirds");
+            // k2 is Bezier with zero sides and becomes the next neighbour of a key at 48; k1, linear, keeps zeros.
+            round_trip(keyed, insert_key(keyed, setup.channel, f(48), 2));
+            const auto later = keys_of(keyed, setup.channel).back();
+            check(time_of(keyed, later, left_time_property) == Time{-f(8).flicks} &&
+                    time_of(keyed, later, right_time_property) == f(8) &&
+                    time_of(keyed, setup.k2, left_time_property) == Time{-f(8).flicks} &&
+                    !keyed.get(setup.k1, right_time_property), "insert_key() did not fill only Bezier neighbours");
+            const auto constant = insert_key(keyed, setup.channel, f(80), 4, Interpolation::Constant);
+            check(constant.change.edits().size() == 1, "an explicit constant key changed more than itself");
+        }},
+        {"flat_third_bezier_keys_are_exact_and_monotonic", [] {
+            // Keys made by key_property() at uneven spacing, rising, falling and level: every key time gives its value
+            // exactly, and between two keys the value moves monotonically from one to the other, never beyond them, so
+            // two equal keys hold their value exactly.
+            Document document;
+            document.apply(Change().create("cube-1", "cube", {{"transform", Transform{}}}));
+            const std::pair<std::int64_t, double> keyed[] = {{0, 0}, {5, 10}, {77, -3}, {78, 1e6}, {300, 1e6},
+                {301, 0.1}, {400, 0.3}};
+            // Out of order, so neighbours are filled from both sides.
+            for (const auto index : {0, 2, 4, 1, 6, 3, 5})
+                key(document, {"cube-1", "transform", {"translation.x"}, at_x(keyed[index].second),
+                        f(keyed[index].first)});
+            const AnimationIndex index(document, first_sequence(document));
+            for (const auto& [number, value] : keyed)
+                check(shown(index, f(number)).translation.x == value, "a key time does not give its value exactly");
+            for (std::size_t i = 0; i + 1 < std::size(keyed); ++i) {
+                const auto from = f(keyed[i].first), to = f(keyed[i + 1].first);
+                const double low = std::min(keyed[i].second, keyed[i + 1].second);
+                const double high = std::max(keyed[i].second, keyed[i + 1].second);
+                const bool rising = keyed[i].second <= keyed[i + 1].second;
+                double previous = keyed[i].second;
+                constexpr int steps = 997;
+                for (int step = 1; step <= steps; ++step) {
+                    const Time at{from.flicks + (to - from).flicks * step / steps};
+                    const double now = shown(index, at).translation.x;
+                    check(low <= now && now <= high && (rising ? previous <= now : now <= previous),
+                            "a flat-third Bezier segment is not monotonic between its keys");
+                    previous = now;
+                }
+            }
+        }},
         {"insert_replaces_at_an_equal_time", [] {
             KeyedChannel setup;
             auto& document = setup.document;
@@ -3402,15 +3498,17 @@ int main() {
             document.apply(insert_key(document, channel, f(24), 1).change);
             document.apply(insert_key(document, channel, f(24), 3, Interpolation::Constant).change);
             check(keys_of(document, channel).size() == 1 && value_of(document, keys_of(document, channel)[0]) == 3 &&
-                    interpolation_of(document, keys_of(document, channel)[0]) == "linear",
-                    "a second key, or it lost linear");
-            // A new key is appended with its interpolation and no handles, and the change round-trips.
+                    interpolation_of(document, keys_of(document, channel)[0]) == "bezier",
+                    "a second key, or it lost its Bezier interpolation");
+            // A new key is appended with its interpolation and flat third handles, the missing side mirrored, and the
+            // change round-trips.
             AnimationIndex live(document, setup.sequence);
             round_trip(document, insert_key(document, channel, f(-6), -2, Interpolation::Bezier));
             const auto added = keys_of(document, channel).back();
             check(keys_of(document, channel).size() == 2 && time_of(document, added, time_property) == f(-6) &&
                     value_of(document, added) == -2 && interpolation_of(document, added) == "bezier" &&
-                    !document.get(added, left_time_property) && !document.get(added, right_time_property),
+                    time_of(document, added, left_time_property) == Time{-f(10).flicks} &&
+                    time_of(document, added, right_time_property) == f(10),
                     "the new key");
             check_index_current(document, live);
             // The same value at the same time changes nothing, and a key at the time keeps its handles.
@@ -3555,7 +3653,7 @@ int main() {
                         value_of(document, key)), "a key's own value changed");
             // With k0 a Bezier, a key inserted after it reads as k0's segment end: its new left handle shapes it.
             round_trip(document, set_key_interpolation(document, {setup.k0}, Interpolation::Bezier));
-            round_trip(document, insert_key(document, setup.channel, f(12), 0.25));
+            round_trip(document, insert_key(document, setup.channel, f(12), 0.25, Interpolation::Linear));
             const auto inserted = keys_of(document, setup.channel).back();
             const auto bent = shown_x(index, -10, 100);
             round_trip(document, set_key_interpolation(document, {inserted}, Interpolation::Bezier));

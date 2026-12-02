@@ -85,7 +85,9 @@ struct Key {
 // - Before the first key the value is the first key's, and from the last key on it is the last key's.
 // - Between two keys the earlier key's interpolation applies. Keys at one time have no segment between them, so the
 //   value steps to the last of them at that time.
-// - A time on a key gives that key's value exactly, and linear values are monotone between two keys.
+// - A time on a key gives that key's value exactly, and linear values are monotone between two keys. So are the
+//   values of a Bezier segment whose handle values are 0, the flat handles new keys get, and one between two equal
+//   values holds that value exactly.
 // - A non-finite value makes the segments beside its key non-finite. A non-finite right handle value affects only the
 //   segment after its key and a left handle value only the one before it, and only where that segment is a bezier.
 // - Keys out of order still give a defined value: a key's, or one from the segment between two neighbours that hold
@@ -186,7 +188,7 @@ struct KeyRequest {
     DocumentValue value;                    // the whole value to key, as the view shows it
     Time time;                              // sequence time
     std::string sequence;                   // empty: the first root sequence, or a new one
-    Interpolation interpolation = Interpolation::Linear;
+    Interpolation interpolation = Interpolation::Bezier;
 };
 // Keys the components at the time. Creates what is missing, in one change: a sequence of 24 fps and 240 frames
 // from 0, an animation track, a clip covering the sequence (or the first clip, extended to cover the time),
@@ -218,8 +220,11 @@ struct KeyRequest {
 //   so that its keys keep their sequence times. A grown clip's other channels also write in the range it gained,
 //   which can override earlier tracks there.
 // - Every key at that content time that the index reads gets the new value and keeps its interpolation and handles.
-//   A new key has the request's interpolation and no handles; a Bezier key without handles evaluates as linear in
-//   time until its handles are set.
+//   A new key has the request's interpolation, Bezier unless the request names another, as Blender keys. A new
+//   Bezier key gets flat handles a third of each neighbouring segment long, as insert_key() gives them: a missing
+//   neighbour is mirrored, a lone key keeps zeros, and a neighbour that is a Bezier key with a zero facing side gets
+//   the same third there, so a new key never makes a kinked segment. Another interpolation gets no handles and leaves
+//   the neighbours alone. Placing a key reads its channel's keys once, as replacing one at the time already did.
 // - New objects get the ID <type>-<N>, with N counted up from the document's size + 1 to the first free ID. A new
 //   sequence, track or clip is also named "Sequence N", "Track N" or "Clip N", with N counted per type instead: one
 //   more than the root sequences, the sequence's tracks or the track's clips, stepped past a name one of them already

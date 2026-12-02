@@ -122,7 +122,8 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 //   animation.key_property  "Key Property". Parameters "object", "property" (required), "component" and "time"
 //                           (required). Keys the component, or every component, of the property at the time in the
 //                           current sequence, creating the sequence, track, clip and channel it lacks, with the value
-//                           the index shows there. Without "object" it keys the spatial members of the selection in
+//                           the index shows there; a new key is Bezier with flat handles, as key_property() gives
+//                           it. Without "object" it keys the spatial members of the selection in
 //                           the order they were chosen, in one change built against a copy of the document, so one
 //                           sequence serves them all; it refuses with "Select an object to key." when there is none.
 //                           Only scene objects are keyed: an "object" whose type ModuleContext::types registers
@@ -156,7 +157,7 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
 //                          against a copy of the document with the earlier splits applied, so a run over several
 //                          clips copies the document once for each build, its poll and its execute.
 //   key.insert             "Insert Key". "channel", "time" (a content time of the clip) and "value", all required,
-//                          and "interpolation" (constant, linear or bezier; linear when omitted). insert_key().
+//                          and "interpolation" (constant, linear or bezier; bezier when omitted). insert_key().
 //   key.set_time           "Set Key Time". "key", "time" (required, a content time) and "gesture". set_key_times().
 //                          Keys of different channels align at the time; two keys of one channel, of which the drop
 //                          rule would keep one, are refused with "Two keys of one channel cannot move to one time."

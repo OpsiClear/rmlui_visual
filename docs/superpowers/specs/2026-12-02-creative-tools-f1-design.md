@@ -240,7 +240,7 @@ public:
 | | | `property`, `component` | string | —, "" | a numeric property; a valid address |
 | `key` | `channel` | `time` | Time | — | clip-content time |
 | | | `value` | double | — | finite |
-| | | `interpolation` | string | "linear" | `constant`, `linear` or `bezier` |
+| | | `interpolation` | string | "linear" when absent; new keys "bezier" | `constant`, `linear` or `bezier` |
 | | | `left_time`, `right_time` | Time | 0 | left ≤ 0 ≤ right |
 | | | `left_value`, `right_value` | double | 0 | finite |
 
@@ -288,6 +288,8 @@ EvaluationProvider animation_provider(std::shared_ptr<AnimationIndex> index);
   P2 = (t1 + left_time, v1 + left_value), P3 = (t1, v1), with handle times clamped to the segment
   so time is monotonic, solved for the curve parameter by Newton's method (at most 8 steps, then
   bisection). Times become doubles relative to the segment start; `time_limit` keeps them exact.
+  Values are summed relative to v0, so flat handles (zero values) give a segment that is monotone
+  between its keys and holds two equal values exactly.
 - **Extrapolation.** **Call:** constant: the first key's value before it and the last key's after
   it, Blender's default. Cost if wrong: a per-channel mode later.
 - A clip is active for `start <= t < start + duration`, with content time `t - start + offset`.
@@ -315,7 +317,7 @@ carried by it.
 | `clip.add` | **`track`** String, **`start`**, **`duration`** Time | refuses an overlap |
 | `clip.set_range` | `clip` String, **`start`**, **`duration`** Time, `offset` Time, `gesture` Integer | move, trim |
 | `clip.split` | `clip` String, **`time`** Time | keys keep content times |
-| `key.insert` | **`channel`** String, **`time`** Time, **`value`** Real, `interpolation` String | replaces at equal time |
+| `key.insert` | **`channel`** String, **`time`** Time, **`value`** Real, `interpolation` String | replaces at equal time; bezier when omitted, flat third handles |
 | `key.set_time` | `key` String, **`time`** Time, `gesture` Integer | a drag sets each key |
 | `key.set_value` | `key` String, **`value`** Real, `gesture` Integer | |
 | `key.set_interpolation` | `key` String, **`interpolation`** String (choices) | bezier: flat third handles |
@@ -544,7 +546,7 @@ RmlUi elements alone: too slow for thousands of keys; it stays the spike's text 
 4. Every `Ref` is a dependency: deleting a target deletes its referrers.
 5. The playhead and current sequence are not saved with the project.
 6. Playback snaps to whole frames.
-7. Default interpolation is linear, not bezier.
+7. New keys are Bezier with flat third handles (Blender), not linear; an absent interpolation reads as linear.
 8. The canvas is a non-installed target until F2.
 9. Duplicate key times may remain after a drag.
 10. Timecode display, `ModuleContext::jobs` and `settings` wait.

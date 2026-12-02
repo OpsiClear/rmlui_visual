@@ -409,7 +409,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             parameter("time", "The key's content time in its clip.", Type::Time, true),
             parameter("value", "The key's value.", Type::Real, true),
             with_choices(parameter("interpolation", "How the segment after a new key moves.", Type::String),
-                interpolations, DocumentValue(std::string("linear")))}, named,
+                interpolations, DocumentValue(std::string("bezier")))}, named,
         [](const Document& document, const OperatorParams& params, const std::vector<std::string>&) {
             const auto* channel = string_parameter(params, "channel");
             const auto* time = value_of<Time>(params, "time");
@@ -418,7 +418,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             const auto* name = string_parameter(params, "interpolation");
             const auto interpolation = name ? parse_interpolation(*name) : std::nullopt;
             return std::optional<AnimationEdit>(insert_key(document, *channel, *time, *value,
-                interpolation.value_or(Interpolation::Linear)));
+                interpolation.value_or(Interpolation::Bezier)));
         }, false);
     add({set_key_time_operator, text("Set Key Time"), category},
         "Moves keys to a content time, where a key dropped onto another key replaces it.",

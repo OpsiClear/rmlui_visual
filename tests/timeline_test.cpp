@@ -159,6 +159,16 @@ struct Fixture {
         // The commit seeks the playhead to its time; Stop takes it back.
         check(bool(commit("cube-1", moved, frame(second.first))) && actions.invoke(stop_action),
             "the second key was refused");
+        // New keys are Bezier with flat handles (new_keys_are_bezier_with_flat_handles); these become linear keys
+        // without handles, so the values between them are exact fractions.
+        Change linear;
+        for (const auto& key : all(key_type)) {
+            linear.set(key, interpolation_property, std::string("linear"));
+            for (const char* handle : {left_time_property, right_time_property, left_value_property,
+                    right_value_property})
+                if (document.get(key, handle)) linear.unset(key, handle);
+        }
+        document.apply(linear);
         undo.clear();
     }
     std::size_t count(std::string_view type) const {
@@ -1000,7 +1010,11 @@ void every_timeline_operator_is_one_undoable_step() {
         {insert_key_operator, "Insert Key", [](const Keyed& f) {
                 return OperatorParams{{"channel", f.channel}, {"time", frame(24)}, {"value", 9.0}};
             },
-            [](Keyed& f) { return f.key_count() == 3 && f.shown_x(24) == 9 && f.shown_x(36) == 7; }},
+            // A Bezier key by default: the linear first key reaches it straight, and its own segment eases.
+            [](Keyed& f) {
+                return f.key_count() == 3 && f.shown_x(12) == 5 && f.shown_x(24) == 9 && f.shown_x(36) < 9 &&
+                    f.shown_x(36) > 5 && f.shown_x(36) != 7;
+            }},
         {set_key_time_operator, "Set Key Time", [](const Keyed& f) {
                 return OperatorParams{{"key", f.second_key}, {"time", frame(24)}};
             },
@@ -1433,7 +1447,7 @@ void timeline_operators_declare_what_they_read() {
                 {"gesture", ParameterType::Integer, false}}, {}},
             {split_clip_operator, "Split Clip", {{"clip", text, false}, {"time", time, true}}, {}},
             {insert_key_operator, "Insert Key", {{"channel", text, true}, {"time", time, true}, {"value", real, true},
-                {"interpolation", text, false, interpolations, DocumentValue(std::string("linear"))}}, {}},
+                {"interpolation", text, false, interpolations, DocumentValue(std::string("bezier"))}}, {}},
             {set_key_time_operator, "Set Key Time", {{"key", text, false}, {"time", time, true},
                 {"gesture", ParameterType::Integer, false}}, {}},
             {move_keys_operator, "Move Keys", {{"key", text, false}, {"delta", time, true},
@@ -1495,8 +1509,8 @@ void timeline_operators_declare_what_they_read() {
     const auto inserted = k.keys().back();
     check(std::get<std::string>(*k.document.get(inserted, interpolation_property)) == "constant", "a constant key");
     check(bool(k.operators.run(insert_key_operator, {{"channel", k.channel}, {"time", frame(120)}, {"value", 9.0}})) &&
-        std::get<std::string>(*k.document.get(k.keys().back(), interpolation_property)) == "linear",
-        "a key without an interpolation is not linear");
+        std::get<std::string>(*k.document.get(k.keys().back(), interpolation_property)) == "bezier",
+        "a key without an interpolation is not Bezier");
 
     // A shared gesture merges the commits of a drag into one step; another gesture starts a new one.
     const auto steps = k.undo_steps();
@@ -2112,6 +2126,48 @@ void key_actions_read_the_selection() {
         !f.actions.invoke(key_color_action), "a sequence was keyed");
     f.selection.replace({f.timeline.sequence(), "cube-2"});
     check(f.actions.invoke(key_transform_action) && f.key_count() == 22, "the spatial member was not keyed");
+}
+
+// Keys that the key actions and the timeline's operators create are Bezier with flat handles a third of each
+// neighbouring segment long, as Blender keys; key.insert's "interpolation" still chooses another.
+void new_keys_are_bezier_with_flat_handles() {
+    Fixture f;
+    f.add(1);
+    f.selection.replace({"cube-1"});
+    check(f.actions.invoke(key_transform_action) && f.key_count() == 9, "Key Transform did not key");
+    for (const auto& key : f.keys())
+        check(std::get<std::string>(*f.document.get(key, interpolation_property)) == "bezier" &&
+            !f.document.get(key, left_time_property) && !f.document.get(key, right_time_property),
+            "a lone key is not Bezier without handles");
+    std::string first;
+    for (const auto& key : f.keys())
+        if (std::get<std::string>(*f.document.get(f.document.parent(key), component_property)) == "translation.x")
+            first = key;
+    const std::string channel(f.document.parent(first));
+    check(bool(f.key("cube-1", "translation.x", frame(48))), "the second key was refused");
+    const auto handle = [&](const std::string& key, const char* property) {
+        const auto* value = f.document.get(key, property);
+        return value ? std::get<Time>(*value) : Time{};
+    };
+    std::string second;
+    for (const auto& key : f.document.children(channel))
+        if (key != first) second = key;
+    check(std::get<std::string>(*f.document.get(second, interpolation_property)) == "bezier" &&
+        handle(second, left_time_property) == Time{-frame(16).flicks} &&
+        handle(second, right_time_property) == frame(16) && handle(first, right_time_property) == frame(16),
+        "the second key and its neighbour do not have flat third handles");
+    check(bool(f.operators.run(insert_key_operator, {{"channel", channel}, {"time", frame(24)},
+        {"value", 2.0}})), "key.insert was refused");
+    std::string third;
+    for (const auto& key : f.document.children(channel))
+        if (key != first && key != second) third = key;
+    check(std::get<std::string>(*f.document.get(third, interpolation_property)) == "bezier" &&
+        handle(third, left_time_property) == Time{-frame(8).flicks} && handle(third, right_time_property) == frame(8),
+        "key.insert did not make a Bezier key with flat third handles");
+    check(bool(f.operators.run(insert_key_operator, {{"channel", channel}, {"time", frame(96)},
+        {"value", 2.0}, {"interpolation", std::string("linear")}})) &&
+        std::get<std::string>(*f.document.get(f.document.children(channel).back(), interpolation_property)) ==
+        "linear", "key.insert's interpolation does not choose");
 }
 
 // Key steps seek to a key's exact time and need no frame grid, so they work at a rate that is not exact.
@@ -5177,6 +5233,7 @@ int main(int argc, char** argv) {
         {"a_new_document_shows_the_playhead", a_new_document_shows_the_playhead},
         {"a_commit_without_a_sequence_moves_nothing", a_commit_without_a_sequence_moves_nothing},
         {"a_refused_commit_does_not_pause", a_refused_commit_does_not_pause},
+        {"new_keys_are_bezier_with_flat_handles", new_keys_are_bezier_with_flat_handles},
         {"key_actions_do_not_pause", key_actions_do_not_pause},
         {"a_properties_commit_pauses_at_the_shown_frame", a_properties_commit_pauses_at_the_shown_frame},
         {"key_actions_read_the_selection", key_actions_read_the_selection},

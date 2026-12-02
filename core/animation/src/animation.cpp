@@ -231,7 +231,8 @@ double bezier(double t0, double v0, double right_dt, double right_dv, double t1,
         s = (low + high) / 2;
     }
     const double r = 1 - s;
-    return r * r * r * y0 + 3 * r * r * s * y1 + 3 * r * s * s * y2 + s * s * s * y3;
+    // Relative to the first key, so a segment between equal values with flat handles holds that value exactly.
+    return y0 + (3 * r * r * s * (y1 - y0) + 3 * r * s * s * (y2 - y0) + s * s * s * (y3 - y0));
 }
 
 // The children of the parent with the type, in sibling order.
@@ -725,17 +726,20 @@ AnimationEdit key_property(const Document& document, const KeyRequest& request) 
         const auto& placement = placements[i];
         const auto value = *component_value(request.value, keyed[i]);
         const auto content = time - placement.window.start + placement.window.offset;
+        Properties key{{time_property, content}, {value_property, value},
+                {interpolation_property, std::string(interpolation_name(request.interpolation))}};
         auto channel = placement.channel;
         if (!channel.empty()) {
             const auto existing = keys_at(document, channel, content);
-            for (const auto& key : existing) change.set(key, value_property, value);
+            for (const auto& id : existing) change.set(id, value_property, value);
             if (!existing.empty()) continue;
+            if (request.interpolation == Interpolation::Bezier)
+                give_bezier_handles(change, document, channel, content, key);
         } else {
             channel = create(placement.clip, channel_type, {{target_property, Ref{request.object}},
                     {channel_property_property, request.property}, {component_property, keyed[i]}}, nullptr);
         }
-        create(channel, key_type, {{time_property, content}, {value_property, value},
-                {interpolation_property, std::string(interpolation_name(request.interpolation))}}, nullptr);
+        create(channel, key_type, std::move(key), nullptr);
     }
     return {std::move(change), {}};
 }

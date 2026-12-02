@@ -127,6 +127,40 @@ inline void set_changed(Change& change, const Document& document, std::string_vi
     change.set(std::string(id), property, std::move(value));
 }
 
+// Gives the properties of a new Bezier key at the time on the channel flat handles a third of each neighbouring
+// segment long, in whole flicks toward zero, a missing neighbour mirrored and a lone key none, as
+// set_key_interpolation() gives them. The neighbours are the nearest keys of the channel that the index reads strictly
+// before and after the time: the last of the keys at the earlier time and the first at the later one, the keys whose
+// handles the new segments read. A neighbour that is a Bezier key gets the same third on its facing side when that
+// side's time and value are both zero. Costs the channel's keys.
+inline void give_bezier_handles(Change& change, const Document& document, std::string_view channel, Time time,
+        Properties& properties) {
+    std::optional<Key> before, after;
+    std::string_view previous, next;
+    for (const auto& id : document.children(channel)) {
+        if (document.type(id) != key_type) continue;
+        const auto key = read_key(document, id);
+        if (!key) continue;
+        if (key->time < time && (!before || before->time <= key->time)) {
+            before = key;
+            previous = id;
+        } else if (time < key->time && (!after || key->time < after->time)) {
+            after = key;
+            next = id;
+        }
+    }
+    if (!before && !after) return;
+    const auto left = before ? time - before->time : after->time - time;
+    const auto right = after ? after->time - time : time - before->time;
+    properties[left_time_property] = Time{-(left.flicks / 3)};
+    properties[right_time_property] = Time{right.flicks / 3};
+    if (before && before->interpolation == Interpolation::Bezier && before->right_time == Time{} &&
+            before->right_value == 0)
+        change.set(std::string(previous), right_time_property, Time{left.flicks / 3});
+    if (after && after->interpolation == Interpolation::Bezier && after->left_time == Time{} && after->left_value == 0)
+        change.set(std::string(next), left_time_property, Time{-(right.flicks / 3)});
+}
+
 // The channel's keys at the time that the index reads, whatever their values: a key with a non-finite handle value is
 // left out.
 inline std::vector<std::string> keys_at(const Document& document, std::string_view channel, Time time) {

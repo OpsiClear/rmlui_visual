@@ -222,7 +222,11 @@ decision marked "(open to the owner)" is a product call the owner may reverse; i
 33. **Bezier handles.** `key.set_interpolation` to bezier gives a key whose four handle numbers are all zero flat
     handles a third of each neighboring segment long (a missing neighbor mirrors the other side; a lone key keeps
     zeros), and gives the next key a left handle a third of their segment when its left handle is zero. Handles set
-    earlier are kept.
+    earlier are kept. New keys are Bezier (Blender's default): `key_property()`, `insert_key()` and so `key.insert`,
+    `animation.key_property`, the commit operators and the key actions give a new key `bezier` unless an explicit
+    interpolation chooses another, with the same flat thirds per side at insertion, and fill the facing handle of a
+    neighbour that is a Bezier key with a zero side, so a new key never evaluates as a kinked linear segment. Stored
+    keys keep their interpolation; an absent property still reads as linear, and nothing migrates.
 34. **`timeline.delete`** removes the topmost of its items (carry rule) with their descendants; a channel left without
     keys goes too, and a clip left without channels stays. A non-timeline ID refuses with "The item does not exist.";
     nothing to act on refuses with "Select a key, clip or track."
@@ -679,7 +683,7 @@ must lie inside the clip."
 // A key at the channel's content time; an existing key at that exact time gets the value and keeps its
 // interpolation and handles.
 AnimationEdit insert_key(const Document& document, std::string_view channel, Time time, double value,
-    Interpolation interpolation = Interpolation::Linear);
+    Interpolation interpolation = Interpolation::Bezier);
 struct KeyTime {
     std::string key;
     Time time;   // clip-content time
@@ -1192,7 +1196,7 @@ const Selection& selection() const;
   timeline selection of the operator's type, or `ActionContext::item` alone when it is not selected; then the carry rule
   (an item whose ancestor is also acted on is dropped). Sequence operators default to the current sequence ("Add a
   sequence first." without one). `key.set_interpolation`'s "interpolation" has the choices `constant`, `linear`,
-  `bezier`; `key.insert`'s defaults to `linear`.
+  `bezier`; `key.insert`'s defaults to `bezier`.
 
 - [ ] **Step 1: Write the failing tests:**
 
@@ -1912,7 +1916,7 @@ void a_right_click_raises_the_context_menu() {
 
 **Carried items.** Every line of the earlier ledgers that names this plan or the owner is placed: the commit operator
 and the reason text (Decisions 1–4; Tasks 1, 8); delete and references (Decision 6); shown timeline types in the
-scene, Properties and Set Parent (Decision 5; Task 4); the timeline selection, unsaved playhead, frame playback, linear
+scene, Properties and Set Parent (Decision 5; Task 4); the timeline selection, unsaved playhead, frame playback, Bezier
 default and flat Bezier handles (Decisions 8–10, 33; Tasks 3, 9, 10); the transport, idle behaviour, the lent clock,
 pausing on a drag, loop and inexact rates (Decisions 10–12; Task 10); the canvas's limits (Decisions 15–22; Not in
 this plan); the inspector's cost helper and the logic_error note (Task 4); `scene.selectionCount` (Decision 13); the

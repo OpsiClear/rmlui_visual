@@ -71,8 +71,10 @@ AnimationEdit insert_key(const Document& document, std::string_view channel, Tim
     for (const auto& key : existing) set_changed(change, document, key, value_property, value);
     if (existing.empty()) {
         IdMaker ids(document);
-        change.create_child(std::string(channel), ids.make(key_type), key_type, {{time_property, time},
-                {value_property, value}, {interpolation_property, std::string(interpolation_name(interpolation))}});
+        Properties properties{{time_property, time}, {value_property, value},
+                {interpolation_property, std::string(interpolation_name(interpolation))}};
+        if (interpolation == Interpolation::Bezier) give_bezier_handles(change, document, channel, time, properties);
+        change.create_child(std::string(channel), ids.make(key_type), key_type, std::move(properties));
     }
     return {std::move(change), {}};
 }
