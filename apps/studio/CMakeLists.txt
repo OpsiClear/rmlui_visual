@@ -1,5 +1,4 @@
 add_executable(rmlui_visual_studio
-  src/canvas_diagnostics_view.cpp
   src/main.cpp
   src/studio.cpp
   src/studio_check.cpp)
@@ -9,9 +8,9 @@ target_compile_features(rmlui_visual_studio PRIVATE cxx_std_17)
 # The --check mode opens and saves back the project fixtures.
 target_compile_definitions(rmlui_visual_studio PRIVATE
   "RMLUI_VISUAL_PROJECT_FIXTURES=\"${PROJECT_SOURCE_DIR}/tests/project_fixtures\"")
-target_link_libraries(rmlui_visual_studio PRIVATE rmlui_visual::viewport rmlui_visual::inspector rmlui_visual::scene
-  rmlui_visual::gpu_dawn rmlui_visual::jobs rmlui_visual::project rmlui_visual::animation rmlui_visual::canvas glfw
-  RmlUi::Core)
+target_link_libraries(rmlui_visual_studio PRIVATE rmlui_visual::viewport rmlui_visual::timeline
+  rmlui_visual::inspector rmlui_visual::scene rmlui_visual::gpu_dawn rmlui_visual::jobs rmlui_visual::project
+  rmlui_visual::animation rmlui_visual::canvas glfw RmlUi::Core)
 if(MSVC)
   target_compile_options(rmlui_visual_studio PRIVATE /utf-8)
 endif()

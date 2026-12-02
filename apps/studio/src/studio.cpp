@@ -5,6 +5,7 @@
 #include <rmlui_visual/project.hpp>
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/status_bar.hpp>
+#include <rmlui_visual/timeline_stylesheet.hpp>
 #include <rmlui_visual/workbench_layout.hpp>
 
 #include "studio_stylesheet.hpp"
@@ -26,6 +27,7 @@
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -90,8 +92,13 @@ std::unique_ptr<RenderBackend> dawn_backend(GpuDevice& gpu, DawnBackend*& raw) {
     return backend;
 }
 
+// The content document's sheet: the workbench's theme sheet, then the studio's and the timeline's.
+std::string content_sheet(const std::string& theme_sheet) {
+    return theme_sheet + studio_stylesheet + timeline_stylesheet;
+}
+
 std::string content_markup(const std::string& theme_sheet) {
-    return "<rml><head><style>" + theme_sheet + studio_stylesheet + "</style></head>"
+    return "<rml><head><style>" + content_sheet(theme_sheet) + "</style></head>"
         "<body id=\"studio\" style=\"font-family: " + std::string(font_family) + "\"><div id=\"studio-panes\"/>"
         "</body></rml>";
 }
@@ -103,15 +110,28 @@ void use_editor_background(Studio& studio) {
     studio.viewport.set_clear_color({color->r / 255, color->g / 255, color->b / 255, 1});
 }
 
+// The content document's body carries VS Code's theme-type class, as the workbench document's does.
+void use_theme_type(Rml::Element& body, ColorThemeType type) {
+    body.SetClass("vs", type == ColorThemeType::Light);
+    body.SetClass("vs-dark", type == ColorThemeType::Dark);
+    body.SetClass("hc-black", type == ColorThemeType::HighContrastDark);
+    body.SetClass("hc-light", type == ColorThemeType::HighContrastLight);
+}
+
 // The content document's sheet starts with the workbench's theme sheet, which changes with the theme, the
-// customizations and the frame's light and contrast settings. The viewport's background changes with it.
+// customizations and the frame's light and contrast settings. The viewport's background and the body's theme-type
+// class change with it. The timeline's canvases read their colors from the sheet when they draw, so the frame that
+// replaces it draws them in the new colors.
 void follow_theme(Studio& studio) {
+    // The content context holds the one document the studio loaded, whatever element the modules are lent.
+    auto* body = studio.content->GetDocument(0);
+    use_theme_type(*body, studio.workbench.theme_type());
     const auto& sheet = studio.workbench.theme_stylesheet();
     if (sheet == studio.theme_sheet) return;
     use_editor_background(studio);
-    auto styles = Rml::Factory::InstanceStyleSheetString(sheet + studio_stylesheet);
+    auto styles = Rml::Factory::InstanceStyleSheetString(content_sheet(sheet));
     if (!styles) throw std::runtime_error("The studio content style sheet did not load");
-    studio.context.content->GetOwnerDocument()->SetStyleSheetContainer(std::move(styles));
+    body->SetStyleSheetContainer(std::move(styles));
     studio.theme_sheet = sheet;
 }
 
@@ -204,6 +224,10 @@ StudioShown shown_now(const Studio& studio) {
     shown.title = studio.document_title();
     shown.file_operation = studio.file_operation;
     shown.tools = toolbar_tools(studio);
+    const auto& editors = studio.controller.editors();
+    for (std::size_t group = 0; group < editors.group_count(); ++group)
+        shown.editors.emplace_back(editors.group(group).tabs, editors.group(group).selected);
+    shown.focused_editor = editors.focused();
     return shown;
 }
 
@@ -212,7 +236,8 @@ bool same(const StudioShown& a, const StudioShown& b) {
         a.quick_pick == b.quick_pick && a.selection_revision == b.selection_revision && a.types == b.types &&
         a.evaluated == b.evaluated && a.alert == b.alert && a.layout == b.layout &&
         a.pending_focus == b.pending_focus && a.light == b.light && a.scale == b.scale && a.contrast == b.contrast &&
-        a.title == b.title && a.file_operation == b.file_operation && a.tools == b.tools;
+        a.title == b.title && a.file_operation == b.file_operation && a.tools == b.tools && a.editors == b.editors &&
+        a.focused_editor == b.focused_editor;
 }
 
 // Seconds before a frame that the window surface could not take is tried again.
@@ -225,15 +250,14 @@ double update_delay(const Studio& studio) {
     return std::min(studio.workbench.next_update_delay(), content);
 }
 
-// The input router goes first, then the window callbacks, then the modules in reverse order of attachment and the
-// Canvas Diagnostics view, then the content press listener and the content context.
+// The input router goes first, then the window callbacks, then the modules in reverse order of attachment, then the
+// content press listener and the content context.
 void shut_down(Studio& studio) {
     studio.input.reset();
     remove_window_wakes(studio);
     studio.operators.set_prompt({});
     studio.document.unsubscribe(studio.replace_subscription);
     while (!studio.attached.empty()) studio.detach(*studio.attached.back());
-    studio.canvas_diagnostics.reset();
     studio.content_return.reset();
     studio.content_parked.reset();
     if (studio.context.content)
@@ -244,9 +268,10 @@ void shut_down(Studio& studio) {
     studio.content = nullptr;
 }
 
-// The studio's own actions: Exit in the File menu, and the Command Palette, the side bar toggles, Viewport and the
-// interim Canvas Diagnostics in the View menu. The title bar also shows the toggles as layout controls. Viewport and
-// Canvas Diagnostics are also in the palette, and open their tab again after it was closed, or select and focus it.
+// The studio's own actions: Exit in the File menu, and the Command Palette, the side bar toggles, Viewport and Timeline
+// in the View menu. The title bar also shows the toggles as layout controls. Viewport and Timeline are also in the
+// palette. Viewport opens its tab again after it was closed, or selects and focuses it; Timeline reveals the timeline
+// in the panel, expanding the panel, and focuses its rows.
 void add_studio_actions(Studio& studio) {
     auto& actions = studio.actions;
     const auto text = [&studio](std::string_view english) {
@@ -279,11 +304,17 @@ void add_studio_actions(Studio& studio) {
             status.disabled_reason = text("The viewport is not available.");
             return status;
         });
-    actions.add({canvas_diagnostics_action, text("Canvas Diagnostics"), text("View"), "", "",
-        {{"menubar.view", 2, 1}, {"palette", 2, 1}}},
+    actions.add({timeline_action, text("Timeline"), text("View"), "", "", {{"menubar.view", 2, 1}, {"palette", 2, 1}}},
         [&studio] {
-            if (studio.controller.open_editor(canvas_diagnostics_view))
-                studio.controller.request_focus(canvas_diagnostics_view);
+            studio.layout.reveal(timeline_view);
+            studio.controller.request_focus(timeline_view);
+        },
+        [&studio, text] {
+            ActionStatus status;
+            if (studio.layout.has_view(timeline_view)) return status;
+            status.enabled = false;
+            status.disabled_reason = text("The timeline is not available.");
+            return status;
         });
 }
 
@@ -818,11 +849,11 @@ void open_menu(Studio& studio, const MenuBarRequest& request) {
 }
 
 // Runs what the frame's input asked for, after run_commands() has run the toolbar's and the title bar's commands and
-// the controller has dispatched the views. The status bar's undo, the refusals of the inspector and the viewport, one
-// of each per frame so that each shows in turn, and palette and menu runs, which go through the prompt's invoke(),
-// become the alert. The menu bar's request is taken
-// before the open Quick Pick's result, so the result closes a menu before the menu that replaces it opens. A result of
-// the prompt's question answers it, and the next question opens in its place.
+// the controller has dispatched the views. The status bar's undo, the refusals of the inspector, the viewport and the
+// timeline, one of each per frame so that each shows in turn, and palette and menu runs, which go through the prompt's
+// invoke(), become the alert. The menu bar's request is taken before the open Quick Pick's result, so the result
+// closes a menu before the menu that replaces it opens. A result of the prompt's question answers it, and the next
+// question opens in its place.
 void dispatch(Studio& studio) {
     auto& workbench = studio.workbench;
     for (const auto& event : workbench.take_status_actions()) {
@@ -831,6 +862,7 @@ void dispatch(Studio& studio) {
     }
     if (const auto refusal = studio.inspector.take_refusal()) report(studio, *refusal);
     if (const auto refusal = studio.viewport.take_refusal()) report(studio, *refusal);
+    if (const auto refusal = studio.timeline.take_refusal()) report(studio, *refusal);
     follow_prompt(studio);
     auto request = workbench.take_menu_bar_request();
     const bool asking = prompting(studio);
@@ -863,6 +895,32 @@ void dispatch(Studio& studio) {
     }
 }
 
+// Opens the menu that the timeline's input asked for, as a menu bar menu opens, with the actions on its surface
+// captured with the request's context, so the timeline acts on the item the menu was opened on. The request's anchor
+// is in the content context's pixels over the framebuffer scale, and the content context covers the window from its
+// origin, so it is already in the window's logical coordinates that the workbench places menus in. A pointer's anchor
+// is an empty rectangle, and a menu needs an anchor with an area, so it grows to one framebuffer pixel at the pointer.
+void open_timeline_menu(Studio& studio) {
+    auto request = studio.timeline.take_menu_request();
+    if (!request) return;
+    const float pixel = 1 / studio.frame.framebuffer_scale;
+    auto& anchor = request->anchor;
+    if (!std::isfinite(anchor.x) || !std::isfinite(anchor.y)) return;
+    anchor.width = std::isfinite(anchor.width) ? std::max(anchor.width, pixel) : pixel;
+    anchor.height = std::isfinite(anchor.height) ? std::max(anchor.height, pixel) : pixel;
+    auto& workbench = studio.workbench;
+    follow_prompt(studio);
+    const auto title = translated(studio, "Timeline"), empty = translated(studio, "No commands.");
+    studio.offered = studio.actions.capture_actions(request->surface, request->context);
+    studio.menu.reset();
+    workbench.open_quick_pick({title, empty, QuickPickPresentation::Menu});
+    if (!workbench.quick_pick_open()) {
+        studio.offered.clear();
+        return;
+    }
+    studio.menu = MenuBarRequest{{}, request->surface, request->anchor, false};
+}
+
 // RmlUi keeps one focus element per context, so the content keeps its focus while keyboard input goes to the
 // workbench, to a focused control or the open Quick Pick. When the workbench takes keyboard input, a content element
 // other than a field loses focus, as a click in the workbench takes it, so a canvas reports the loss and stops naming
@@ -891,16 +949,6 @@ void follow_keyboard(Studio& studio) {
     studio.content_parked = parked ? parked->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>{};
 }
 
-// The provider ID that animation_provider() gives.
-constexpr auto animation_provider_id = "animation";
-
-// The first root of type "sequence" in document order, or empty.
-std::string first_sequence(const Document& document) {
-    for (const auto& root : document.roots())
-        if (document.type(root) == sequence_type) return root;
-    return {};
-}
-
 }
 
 void ContentPressListener::ProcessEvent(Rml::Event&) {
@@ -908,50 +956,10 @@ void ContentPressListener::ProcessEvent(Rml::Event&) {
     studio_.content_parked.reset();
 }
 
-StudioAnimation::StudioAnimation(const Document& document, EvaluatedView& view, ObjectTypes& types)
-    : document_(document), view_(view), types_(types),
-      index_(std::make_shared<AnimationIndex>(document, first_sequence(document))) {
-    const std::pair<const char*, ObjectTypeInfo> registered[] = {{sequence_type, {"Sequence", true}},
-        {track_type, {"Track", false}}, {clip_type, {"Clip", false}}, {channel_type, {"Channel", false}},
-        {key_type, {"Key", false}}};
-    std::size_t added = 0;
-    try {
-        for (const auto& [type, info] : registered) {
-            types_.add(type, info);
-            ++added;
-        }
-        view_.add_provider(animation_provider(index_));
-    } catch (...) {
-        for (std::size_t i = 0; i < added; ++i) types_.remove(registered[i].first);
-        throw;
-    }
-    subscription_ = document_.subscribe([this](const DocumentChange& change) { follow(change); });
-}
-
-StudioAnimation::~StudioAnimation() {
-    document_.unsubscribe(subscription_);
-    view_.remove_provider(animation_provider_id);
-    for (const char* type : {sequence_type, track_type, clip_type, channel_type, key_type}) types_.remove(type);
-}
-
-void StudioAnimation::follow(const DocumentChange& change) {
-    const auto& current = index_->sequence();
-    const auto picks = [&] {
-        if (change.replaced) return true;
-        for (const auto& touched : change.changes) {
-            if (touched.id == current && (touched.created || touched.removed || touched.moved)) return true;
-            if ((touched.created || touched.moved) && document_.contains(touched.id) &&
-                    document_.type(touched.id) == sequence_type && document_.parent(touched.id).empty())
-                return true;
-        }
-        return false;
-    };
-    if (picks()) index_->set_sequence(first_sequence(document_));
-}
-
 Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, StudioOptions options)
     : window(window), gpu(GpuDeviceOptions{options.offscreen ? nullptr : window}),
-      workbench(window, workbench_options(font, std::move(options.log)), dawn_backend(gpu, backend)) {
+      workbench(window, workbench_options(font, std::move(options.log)), dawn_backend(gpu, backend)),
+      timeline(TimelineOptions{std::move(options.clock)}) {
     jobs.set_wake([this] {
         woken = true;
         glfwPostEmptyEvent();
@@ -975,11 +983,11 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
         context.content = body->GetElementById("studio-panes");
         body->AddEventListener(Rml::EventId::Mousedown, &content_press, true);
         install_window_wakes(*this);
+        use_theme_type(*body, workbench.theme_type());
         attach(scene);
         attach(inspector);
+        attach(timeline);
         attach(viewport);
-        canvas_diagnostics = std::make_unique<CanvasDiagnosticsView>(*context.content, controller, frame,
-            translated(*this, "Canvas Diagnostics"));
         use_editor_background(*this);
         GlfwInputOptions routing;
         routing.key = [this](int key, int action, int mods) { return shortcut(key, action, mods); };
@@ -1063,7 +1071,6 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         if (module == &viewport) render_requested = requested;
         else frame_requested = requested || frame_requested;
     }
-    if (canvas_diagnostics) canvas_diagnostics->tick();
     // The editor groups go after the input and the ticks, so the viewports render what they changed in this frame,
     // which is what the viewport's tick asked for. The controller handles the tab gestures and the tab menu of the
     // groups that the last frame placed. Without the editors no view shows.
@@ -1071,7 +1078,6 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         controller.place_editors(workbench, view_bounds);
     } else {
         for (auto* view : viewport.views()) view->hide();
-        if (canvas_diagnostics) canvas_diagnostics->hide();
         // The controller closes the tab menu it holds in the next dispatch, which learns that no editors were placed.
         frame_requested = frame_requested || controller.editor_menu_open();
     }
@@ -1079,6 +1085,8 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     render_requested = render_requested && std::any_of(views.begin(), views.end(),
         [](const ViewportView* view) { return view->shown() && view->needs_render(); });
     frame_requested = frame_requested || render_requested;
+    // The timeline's ticks raise its menu, which opens in this frame, before the Quick Pick is placed.
+    open_timeline_menu(*this);
     // The Outliner highlights the selection that this frame's input and ticks left, in the frame that changed it.
     workbench.select_collection_rows(selection.primary(),
         [this](std::string_view id) { return selection.contains(id); }, outliner_view);
@@ -1086,7 +1094,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
 
     content->Update();
     accessibility = {};
-    if (canvas_diagnostics) canvas_diagnostics->describe_accessibility(accessibility, frame.framebuffer_scale);
+    timeline.describe_accessibility(accessibility, frame.framebuffer_scale);
     workbench.publish_accessibility(accessibility);
     workbench.render(framebuffer_width, framebuffer_height, *content);
     workbench.render_quick_pick(framebuffer_width, framebuffer_height);
@@ -1130,6 +1138,14 @@ bool Studio::shortcut(int key, int action, int mods) {
     }
     if (key == GLFW_KEY_P && held == (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT)) {
         if (action == GLFW_PRESS) open_palette();
+        return true;
+    }
+    // Key Transform, as Blender's I inserts a keyframe, except where the key is typed: a form field in the content, or
+    // the workbench's focused control.
+    if (key == GLFW_KEY_I && held == 0) {
+        auto* focused = content ? content->GetFocusElement() : nullptr;
+        if (workbench.keyboard_active() || dynamic_cast<Rml::ElementFormControl*>(focused)) return false;
+        if (action == GLFW_PRESS) run_action(*this, key_transform_action);
         return true;
     }
     // A held key does not repeat a file command.
@@ -1197,7 +1213,15 @@ void Studio::attach(Module& module) {
         module.detach(context);
         throw;
     }
-    attached.push_back(&module);
+    // The studio's own modules tick in their order whenever each attached, so the timeline sets the time before the
+    // viewport draws it.
+    const Module* const order[] = {&scene, &inspector, &timeline, &viewport};
+    const auto rank = [&](const Module* candidate) {
+        return static_cast<std::size_t>(std::find(std::begin(order), std::end(order), candidate) - std::begin(order));
+    };
+    const auto later = std::find_if(attached.begin(), attached.end(),
+        [&](const Module* other) { return rank(other) > rank(&module); });
+    attached.insert(later, &module);
 }
 
 void Studio::detach(Module& module) {
@@ -1209,8 +1233,8 @@ void Studio::detach(Module& module) {
 
 bool Studio::route_accessibility(const AccessibilityRequest& request) {
     constexpr std::string_view canvas_controls = "host/canvas/";
-    if (!canvas_diagnostics || request.id.compare(0, canvas_controls.size(), canvas_controls) != 0) return false;
-    if (!canvas_diagnostics->handle_accessibility(request)) return false;
+    if (request.id.compare(0, canvas_controls.size(), canvas_controls) != 0) return false;
+    if (!timeline.handle_accessibility(request)) return false;
     if (request.action != AccessibleAction::Invoke) workbench.clear_focus();
     return true;
 }

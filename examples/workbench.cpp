@@ -3684,9 +3684,9 @@ void verify_editor_views(GLFWwindow* window, const std::vector<unsigned char>& f
     std::puts("Editor views passed the tab menu's Quick Pick session, host pickers and split focus");
 }
 
-// Interim: the Canvas Diagnostics view's host side, deleted with the diagnostics. navigate_canvas() zooms x at the
-// pointer with Ctrl+wheel and pans with the wheel and with a drag from empty space; a click selects its item, the
-// arrows move item focus and Enter selects the focused item. The scene's widget item gets a label in the badge colors.
+// The Canvas Diagnostics view's host side. navigate_canvas() zooms x at the pointer with Ctrl+wheel and pans with the
+// wheel and with a drag from empty space; a click selects its item, the arrows move item focus and Enter selects the
+// focused item. The scene's widget item gets a label in the badge colors.
 struct CanvasDiagnosticsHost {
     Canvas& canvas;
     std::vector<std::string> selection;
@@ -3727,10 +3727,9 @@ struct CanvasDiagnosticsHost {
     }
 };
 
-// Interim, deleted with the diagnostics: the Canvas Diagnostics editor view with 1,000 clips, in a content context on
-// OpenGL, driven through the workbench's editor groups and the content context's input: hits, culling, label pixels, a
-// click, a drag, Ctrl+wheel, the widget on clip 0 and its clipping, the arrows and Enter, both built-in themes and a
-// dp ratio change.
+// The Canvas Diagnostics editor view with 1,000 clips, in a content context on OpenGL, driven through the workbench's
+// editor groups and the content context's input: hits, culling, label pixels, a click, a drag, Ctrl+wheel, the widget
+// on clip 0 and its clipping, the arrows and Enter, both built-in themes and a dp ratio change.
 void verify_canvas(GLFWwindow* window, const std::vector<unsigned char>& font) {
     auto options = check_options(font);
     options.controls.clear();

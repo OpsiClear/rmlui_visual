@@ -2,7 +2,9 @@
 #include <rmlui_visual/canvas.hpp>
 #include <rmlui_visual/collection.hpp>
 #include <rmlui_visual/color_theme.hpp>
+#include <rmlui_visual/contrast.hpp>
 #include <rmlui_visual/design_tokens.hpp>
+#include <rmlui_visual/evaluated_view.hpp>
 #include <rmlui_visual/gpu_device.hpp>
 #include <rmlui_visual/inspector.hpp>
 #include <rmlui_visual/jobs.hpp>
@@ -11,6 +13,8 @@
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/status_bar.hpp>
 #include <rmlui_visual/test_scene_renderer.hpp>
+#include <rmlui_visual/timeline.hpp>
+#include <rmlui_visual/timeline_scene.hpp>
 #include <rmlui_visual/viewport.hpp>
 #include <rmlui_visual/workbench.hpp>
 
@@ -529,16 +533,31 @@ void check_theme(Studio& studio) {
         check(shows(frame_pixel(studio, composited(studio, {2, 2})), theme_color(studio, "editor.background")),
             "Theme: the viewport does not clear to editor.background");
     };
+    // The content document's body carries VS Code's theme-type class, as the workbench's does, so module sheets can
+    // scope rules by theme type.
+    const auto theme_class = [&](const char* type) {
+        auto& body = content_document(studio);
+        int set = 0;
+        for (const char* name : {"vs", "vs-dark", "hc-black", "hc-light"}) set += body.IsClassSet(name) ? 1 : 0;
+        return set == 1 && body.IsClassSet(type);
+    };
     expect("Theme: the Properties pane or its field does not paint the dark theme's colors");
+    check(theme_class("vs-dark"), "Theme: the content body does not carry vs-dark alone in the dark theme");
     const auto dark = theme_color(studio, "sideBar.background");
     studio.frame.light = true;
     check(studio.frame_needed(), "Theme: a theme change did not ask for a frame");
     draw(studio);
     check(theme_color(studio, "sideBar.background") != dark, "Theme: the light theme has the dark side bar color");
     expect("Theme: the Properties pane or its field did not follow the light theme");
+    check(theme_class("vs"), "Theme: the content body does not carry vs alone in the light theme");
+    studio.frame.contrast = ContrastColors{0x000000, 0xffffff, 0x1aebff, 0x000000, 0x3ff23f};
+    draw(studio);
+    check(theme_class("hc-black"), "Theme: the content body does not carry hc-black alone in a dark high contrast");
+    studio.frame.contrast.reset();
     studio.frame.light = false;
     draw(studio);
     expect("Theme: the Properties pane or its field did not return to the dark theme");
+    check(theme_class("vs-dark"), "Theme: the content body does not carry vs-dark again");
 }
 
 // The Outliner row with an accessible label, or null.
@@ -721,6 +740,12 @@ void check_evaluated_properties(Studio& studio) {
         return field(studio, "inspector-location-x") == location_x && location_x->GetValue() == value;
     };
     draw(studio);
+    // The studio's view keys through the timeline and the lent one keys nothing, so the form lost its key buttons and
+    // was built again.
+    location_x = dynamic_cast<Rml::ElementFormControlInput*>(field(studio, "inspector-location-x"));
+    check(!content_document(studio).GetElementById("inspector-location-x-key") && showing("3"),
+        "Evaluated: the lent view's value is not shown, or a view without a keyer shows key buttons");
+    draw(studio);
     check(showing("3"), "Evaluated: the lent view's value is not shown in the same field");
     expect_idle(studio, "Evaluated: the frame that showed the lent view left another frame to draw");
 
@@ -792,21 +817,24 @@ void check_evaluated_properties(Studio& studio) {
     expect_idle(studio, "Evaluated: the frame without the view left another frame to draw");
 }
 
-// Time redraws. The studio lends its own view. A time change between frames asks for one frame, after which the studio
-// idles, with no provider and with one that moves cube-1 with the time, which the viewport then shows where the time
-// puts it. An unchanged view renders nothing.
+// Time redraws. The studio lends its own view, whose time the timeline owns, so the timeline's actions change it. A
+// time change between frames asks for one frame, after which the studio idles, with no provider and with one that moves
+// cube-1 to its frame number, which the viewport then shows where the time puts it. An unchanged view renders nothing.
 void check_time_redraws(Studio& studio) {
+    auto& actions = studio.actions;
     add_four_cubes(studio, "Time redraws: the document did not hold cube-1 to cube-4");
     studio.selection.clear();
-    draw(studio);
-    expect_idle(studio, "Time redraws: the studio did not idle before the time changed");
+    check(bool(studio.operators.run(add_sequence_operator, {})) && !studio.timeline.sequence().empty(),
+        "Time redraws: Add Sequence did not give the timeline a sequence");
+    expect_settles(studio, "Time redraws: the studio did not idle before the time changed");
     check(studio.context.evaluated == &studio.evaluated, "Time redraws: the studio does not lend its own view");
     auto& evaluated = studio.evaluated;
     const auto time = evaluated.time();
-    evaluated.set_time(Time{time.flicks + 1});
+    check(actions.invoke(next_frame_action) && evaluated.time() != time,
+        "Time redraws: Next Frame did not change the view's time");
     check(studio.frame_needed(), "Time redraws: a time change did not ask for a frame");
     draw(studio);
-    expect_idle(studio, "Time redraws: the frame after a time change left another frame to draw");
+    expect_settles(studio, "Time redraws: the frame after a time change left another frame to draw");
 
     auto* view = studio.viewport.view();
     check(view && view->texture(), "Time redraws: the viewport has no view");
@@ -816,31 +844,32 @@ void check_time_redraws(Studio& studio) {
         const auto* stored = document.get("cube-1", object_transform_property);
         auto transform = stored && std::holds_alternative<Transform>(*stored) ? std::get<Transform>(*stored) :
             Transform();
-        transform.translation.x = double(at.flicks % 4);
+        transform.translation.x = double(at.flicks / frame_time(1, {24, 1})->flicks % 4);
         sink.set("cube-1", object_transform_property, transform);
     };
-    evaluated.set_time(Time{0});
+    check(actions.invoke(first_frame_action) && evaluated.time() == frame_time(1, {24, 1}),
+        "Time redraws: First Frame did not go to frame 1");
     evaluated.add_provider(provider);
     check(studio.frame_needed(), "Time redraws: an added provider did not ask for a frame");
     draw(studio);
-    expect_idle(studio, "Time redraws: the frame after the provider was added left another frame to draw");
+    expect_settles(studio, "Time redraws: the frame after the provider was added left another frame to draw");
     const auto renders = studio.viewport.renderer()->render_count();
     draw(studio);
     check(studio.viewport.renderer()->render_count() == renders && idles(studio),
         "Time redraws: a frame with an unchanged view rendered the viewport or left another frame to draw");
     check(background(studio, read(studio, view->texture(), project(*view, {2, 0, 0}))),
         "Time redraws: the viewport shows an object where the time will put cube-1");
-    evaluated.set_time(Time{2});
+    check(actions.invoke(next_frame_action), "Time redraws: Next Frame did not run");
     check(studio.frame_needed(), "Time redraws: a time change with a provider did not ask for a frame");
     draw(studio);
-    expect_idle(studio, "Time redraws: the frame after the time change left another frame to draw");
+    expect_settles(studio, "Time redraws: the frame after the time change left another frame to draw");
     check(studio.viewport.renderer()->render_count() == renders + 1 &&
         shows_object(studio, read(studio, view->texture(), project(*view, {2, 0, 0}))),
         "Time redraws: the viewport did not render cube-1 once where the time puts it");
     check(evaluated.remove_provider("check.time"), "Time redraws: the provider was not removed");
-    evaluated.set_time(time);
+    check(actions.invoke(first_frame_action), "Time redraws: First Frame did not run");
     draw(studio);
-    expect_idle(studio, "Time redraws: the frame after the provider went left another frame to draw");
+    expect_settles(studio, "Time redraws: the frame after the provider went left another frame to draw");
 }
 
 // Driven drag. A provider drives cube-1 to its stored transform, which keeps it in place but makes it driven, and it
@@ -1523,6 +1552,17 @@ void check_editor_tab(Studio& studio, GLFWwindow* window) {
     check(!editor_tab(studio, viewport_view).empty() && first->shown() &&
         studio.content->GetFocusElement() == first->element() && shows_object_at(studio, *first, cube),
         "Editor tab: Viewport in the View menu did not bring the viewport back, focused and drawn");
+
+    // The editor tabs are part of what a frame shows, so a tab closed between frames asks for the frame that shows the
+    // editor area without it.
+    expect_settles(studio, "Editor tab: the studio did not idle with the viewport back");
+    check(studio.controller.close_editor(viewport_view) && studio.frame_needed(),
+        "Editor tab: closing the Viewport tab between frames did not ask for a frame");
+    draw(studio);
+    check(!first->shown(), "Editor tab: the frame after the tab closed still shows the viewport");
+    check(studio.actions.invoke("studio.viewport"), "Editor tab: Viewport did not run");
+    expect_settles(studio, "Editor tab: the studio did not idle after the viewport came back");
+    check(first->shown(), "Editor tab: Viewport did not bring the closed tab back");
 }
 
 // 14. Failures. An exception from an operator or a document listener never reaches the frame loop or RmlUi's and
@@ -2402,16 +2442,19 @@ void check_version2_fixture(Studio& studio, std::vector<std::string>& logged, co
     for (const char* object : {"track-1", "clip-1", "channel-1", "key-1"})
         check(outliner_bounds(studio, object).height == 0, "Version 2: the Outliner shows a hidden object");
     check(outliner_labels().size() == 3, "Version 2: the Outliner does not list three rows");
-    check(studio.animation.index().sequence() == "sequence-1" &&
-        !studio.evaluated.driver("cube-1", object_transform_property),
-        "Version 2: the studio does not follow the sequence, or its channel drives the cube");
+    check(studio.timeline.sequence() == "sequence-1" && !studio.evaluated.driver("cube-1", object_transform_property),
+        "Version 2: the timeline does not follow the sequence, or its channel drives the cube");
+    // The timeline's types are not spatial, so Properties shows their names alone, and the camera, whose type nobody
+    // registered, counts as spatial.
     for (const char* object : {"key-1", "camera-1", "channel-1", "sequence-1", "clip-1", "track-1"}) {
         if (studio.types.shown(document.type(object))) click_row(studio, outliner_bounds(studio, object));
         else studio.selection.select(object);
         draw(studio);
+        const bool spatial = std::string_view(object) == "camera-1";
         check(studio.selection.objects() == std::vector<std::string>{object} &&
-            field(studio, "inspector-location-x") != nullptr && field(studio, "inspector-name") != nullptr,
-            "Version 2: a fixture object is not selected in Properties");
+            (field(studio, "inspector-location-x") != nullptr) == spatial &&
+            (field(studio, "inspector-color") != nullptr) == spatial && field(studio, "inspector-name") != nullptr,
+            "Version 2: Properties does not show a fixture object's name alone, or the camera's whole form");
         check(studio.alert.empty() && !undo.modified() && write_project(document) == fixture,
             "Version 2: selecting a fixture object showed an alert or changed the document");
     }
@@ -2450,78 +2493,76 @@ std::optional<std::array<double, 2>> tint_centroid(Studio& studio, ViewportView&
     return std::array<double, 2>{x / count, y / count};
 }
 
-// Animation. The studio's interim animation drives its view from the document's first sequence through the animation
-// core. The check-only operator check.key keys cube-1's x location with key_property() at a frame of 24 fps. The
-// Outliner lists the cube and the sequence alone, the viewport draws the cube where the time puts it, and the studio
-// idles between time changes. Without a commit operator, a driven Properties edit and a driven Ctrl+drag are refused,
-// while an undriven property and an undriven object still edit. Undo reaches the empty document and redo brings the
-// keys back. A save writes format 2 with references and times, and Open shows the animation again, while a document
-// without one shows the stored values. With two sequences the first drives, and deleting it falls back to the next.
-// Delete takes a channel with its target, and undo brings both back. Where the cube is drawn is measured by the
-// centroid of its selected tint, against the centroid of the cube stored at that x, so perspective does not count.
-void check_animation(Studio& studio, std::vector<std::string>& logged) {
+// Presses and releases a key through the window's key callback, as GLFW reports it.
+void press_key(GLFWwindow* window, int code, int mods = 0) {
+    const auto key = installed(window, glfwSetKeyCallback);
+    check(key != nullptr, "Keys: the window has no key callback");
+    key(window, code, 0, GLFW_PRESS, mods);
+    key(window, code, 0, GLFW_RELEASE, mods);
+}
+
+// A frame of 24 fps, the rate of the timeline's new sequences.
+Time frame_at_24(std::int64_t number) { return *frame_time(number, {24, 1}); }
+
+// Moves the playhead to a frame of the current sequence through the timeline's actions, as its buttons do: First
+// Frame, then Next Frame until the playhead holds the frame.
+void go_to_frame(Studio& studio, std::int64_t number) {
+    const auto& transport = studio.timeline.transport();
+    check(transport.range().has_value(), "Time: the timeline has no range to move in");
+    const auto target = frame_time(number, transport.range()->rate);
+    check(target && studio.actions.invoke(first_frame_action), "Time: First Frame did not run");
+    for (int steps = 0; transport.playhead() < *target && steps < 100000; ++steps)
+        check(studio.actions.invoke(next_frame_action), "Time: Next Frame did not run");
+    check(transport.playhead() == *target && studio.evaluated.time() == *target,
+        "Time: the playhead and the view did not reach the frame");
+}
+
+// The value the studio's view shows for a component of cube-1's transform.
+double shown_component(const Studio& studio, const char* component) {
+    const auto* value = studio.evaluated.get("cube-1", object_transform_property);
+    check(value && std::holds_alternative<Transform>(*value), "cube-1 shows no transform");
+    return component_value(*value, component).value_or(std::numeric_limits<double>::quiet_NaN());
+}
+
+// Animation. The timeline drives the studio's view from the document's current sequence through the animation core,
+// and owns the view's time: an empty document rests on frame 1. I, through the window's key callback, keys cube-1's
+// transform through Key Transform at the playhead and creates a sequence of frames 1 to 250, and K keys nothing. A
+// Properties edit of the driven transform at frame 49 keys through the commit operator. The Outliner lists the cube and
+// the sequence alone, the viewport draws the cube where the time puts it, and the studio idles between time changes.
+// A driven Properties edit and a driven Ctrl+drag key at the frame shown, while an undriven object still stores its
+// edits. Undo reaches the empty document and redo brings the keys back. A save writes format 2 with references and
+// times, and Open shows the animation again, while a document without one shows the stored values. With two sequences
+// the first drives, and deleting it falls back to the next. Delete takes cube-1's channels with it, and undo brings
+// them back. Where the cube is drawn is measured by the centroid of its selected tint, against the centroid of the cube
+// stored at that x, so perspective does not count.
+void check_animation(Studio& studio, GLFWwindow* window, std::vector<std::string>& logged) {
     namespace fs = std::filesystem;
     auto& operators = studio.operators;
     auto& actions = studio.actions;
-    auto& evaluated = studio.evaluated;
+    const auto& evaluated = studio.evaluated;
     const auto& document = studio.document;
     const auto& undo = studio.undo;
-    const auto& index = studio.animation.index();
-    constexpr FrameRate rate{24, 1};
-    const auto frame = [&](std::int64_t number) { return *frame_time(number, rate); };
+    const auto& timeline = studio.timeline;
     const auto declared = operators.list();
     const auto logged_before = logged.size();
-    const auto time_before = evaluated.time();
     TemporaryDirectory directory(studio);
     const auto& dir = directory.path;
 
-    // An empty document with no undo steps, and the studio's animation types registered.
+    // An empty document with no undo steps rests on frame 1, and the timeline's types are registered: the sequence
+    // shown, the rest hidden, none of them spatial.
     studio.document.replace(Document());
     studio.selection.clear();
     studio.alert.clear();
-    check(!undo.can_undo() && index.sequence().empty(), "Animation: the document did not start empty");
+    check(!undo.can_undo() && timeline.sequence().empty() && timeline.transport().playhead() == frame_at_24(1) &&
+        evaluated.time() == frame_at_24(1), "Animation: the empty document does not rest on frame 1");
     const auto* sequence_info = studio.types.find(sequence_type);
-    check(sequence_info && sequence_info->outliner, "Animation: the studio does not show sequences");
+    check(sequence_info && sequence_info->outliner && !studio.types.spatial(sequence_type),
+        "Animation: the studio does not show sequences, or counts them as spatial");
     for (const char* type : {track_type, clip_type, channel_type, key_type}) {
         const auto* info = studio.types.find(type);
-        check(info && !info->outliner, "Animation: the studio does not hide tracks, clips, channels and keys");
+        check(info && !info->outliner && !studio.types.spatial(type),
+            "Animation: the studio does not hide tracks, clips, channels and keys, or counts them as spatial");
     }
-
-    // check.key keys the object's transform at translation.x, and its poll refuses with the builder's reason.
-    const auto key_edit = [&](const Document& keyed, const OperatorParams& params) {
-        const auto object = params.find("object");
-        const auto x = params.find("x");
-        const auto number = params.find("frame");
-        if (object == params.end() || x == params.end() || number == params.end()) return AnimationEdit{};
-        KeyRequest request{std::get<std::string>(object->second), object_transform_property, {"translation.x"},
-            Transform{}, Time{}};
-        if (const auto* stored = keyed.get(request.object, object_transform_property)) request.value = *stored;
-        if (auto* transform = std::get_if<Transform>(&request.value))
-            transform->translation.x = std::get<double>(x->second);
-        // A frame without a time keys beyond the limit, which the builder refuses with its reason.
-        request.time = frame_time(std::get<std::int64_t>(number->second), rate).value_or(Time{time_limit + 1});
-        return key_property(keyed, request);
-    };
-    operators.add(OperatorDefinition({"check.key", "Key in the Check", "Check"},
-            "Keys the x location of an object at a frame of 24 fps.",
-            {{"object", "The object to key.", ParameterType::String, true},
-                {"x", "The x location to key.", ParameterType::Real, true},
-                {"frame", "The frame to key at.", ParameterType::Integer, true}}),
-        [&](const Document& keyed, const OperatorParams& params, const ActionContext&) {
-            return key_edit(keyed, params).change;
-        },
-        [&](const Document& keyed, const OperatorParams& params, const ActionContext&) {
-            ActionStatus status;
-            const auto edit = key_edit(keyed, params);
-            status.enabled = edit.refusal.empty();
-            status.disabled_reason = edit.refusal;
-            return status;
-        });
-    const auto key = [&](double x, std::int64_t number) {
-        return operators.run("check.key", {{"object", std::string("cube-1")}, {"x", x}, {"frame", number}});
-    };
-    check(!key(0, 0) && key(0, 0).reason == "The object does not exist.",
-        "Animation: check.key did not refuse a missing object with the builder's reason");
 
     // cube-1, selected, drawn stored at x = 0, 2 and 4 for the references; each move is undone.
     check(actions.invoke(add_object_operator) && document.objects() == std::vector<std::string>{"cube-1"},
@@ -2553,92 +2594,117 @@ void check_animation(Studio& studio, std::vector<std::string>& logged) {
         return centroid && std::abs((*centroid)[0] - expected[0]) <= 1 && std::abs((*centroid)[1] - expected[1]) <= 1;
     };
 
-    // Two keys, two undo steps, and the first key made the sequence that the studio follows.
+    // K is no key shortcut, and I keys nothing while a form field holds the keyboard.
     const auto steps = undo.state();
-    check(bool(key(0, 0)) && undo.undo_label() == "Key in the Check", "Animation: check.key at frame 0 did not run");
-    const auto sequence = index.sequence();
-    check(!sequence.empty() && document.roots() == std::vector<std::string>{"cube-1", sequence} &&
-        document.type(sequence) == sequence_type, "Animation: the studio does not follow the new sequence");
-    check(bool(key(4, 48)), "Animation: check.key at frame 48 did not run");
-    check(actions.invoke("edit.undo") && actions.invoke("edit.undo") && undo.state() == steps &&
-        index.sequence().empty() && actions.invoke("edit.redo") && actions.invoke("edit.redo") &&
-        index.sequence() == sequence, "Animation: the two keys were not two undo steps");
+    studio.workbench.clear_focus();
+    press_key(window, GLFW_KEY_K);
+    auto* name = field(studio, "inspector-name");
+    check(name && name->Focus(), "Animation: the name field did not take focus");
+    press_key(window, GLFW_KEY_I);
+    name->Blur();
+    check(undo.state() == steps && timeline.sequence().empty(),
+        "Animation: K keyed, or I keyed while a field held the keyboard");
+    // I keys every component of the transform at frame 1 in one step, and the key made the sequence, frames 1 to 250,
+    // that the timeline follows.
+    press_key(window, GLFW_KEY_I);
+    const auto sequence = timeline.sequence();
+    check(undo.undo_label() == "Key Property" && !sequence.empty() &&
+        document.roots() == std::vector<std::string>{"cube-1", sequence} && document.type(sequence) == sequence_type,
+        "Animation: I did not key cube-1 through Key Transform into a sequence the timeline follows");
+    const auto* start = document.get(sequence, start_property);
+    const auto* duration = document.get(sequence, duration_property);
+    check(start && duration && std::get<Time>(*start) == frame_at_24(1) &&
+        std::get<Time>(*duration) == frame_at_24(250), "Animation: the new sequence does not cover frames 1 to 250");
+    // At frame 49 a Properties edit of the driven Location X keys it through the commit operator, and I keys the rest.
+    go_to_frame(studio, 49);
+    draw(studio);
+    auto* location_x = field(studio, "inspector-location-x");
+    check(location_x != nullptr, "Animation: Properties shows no Location X");
+    press_enter(*location_x, "4");
+    check(undo.undo_label() == "Set Transform at Time" && shown_component(studio, "translation.x") == 4 &&
+        evaluated.state("cube-1", object_transform_property, "translation.x") == PropertyState::Keyed,
+        "Animation: a driven Properties edit at frame 49 did not key Location X through the commit operator");
+    draw(studio);
+    studio.workbench.clear_focus();
+    press_key(window, GLFW_KEY_I);
+    check(undo.undo_label() == "Key Property" &&
+        evaluated.state("cube-1", object_transform_property, "scale.z") == PropertyState::Keyed,
+        "Animation: I at frame 49 did not key the transform");
+    check(actions.invoke("edit.undo") && actions.invoke("edit.undo") && actions.invoke("edit.undo") &&
+        undo.state() == steps && timeline.sequence().empty() && actions.invoke("edit.redo") &&
+        actions.invoke("edit.redo") && actions.invoke("edit.redo") && timeline.sequence() == sequence,
+        "Animation: the two keys and the edit were not three undo steps");
     const auto keyed_text = write_project(document);
-    // Set Parent refuses the hidden track as a parent, as a palette run would meet it, and changes nothing.
+    // Set Parent refuses the track as a parent, as a palette run would meet it, and changes nothing.
     const auto tracks = document.children(sequence);
     check(tracks.size() == 1 && document.type(tracks[0]) == track_type,
         "Animation: the sequence does not hold one track");
     const auto parented =
         operators.run(set_parent_operator, {{"object", std::string("cube-1")}, {"parent", tracks[0]}});
-    check(!parented && parented.reason == "An object cannot go under a parent that the Outliner hides." &&
-        undo.undo_label() == "Key in the Check" && write_project(document) == keyed_text,
-        "Animation: Set Parent did not refuse the hidden track unchanged");
-    draw(studio);
+    check(!parented && parented.reason == "Only scene objects can be parents." &&
+        undo.undo_label() == "Key Property" && write_project(document) == keyed_text,
+        "Animation: Set Parent did not refuse the track with \"Only scene objects can be parents.\" unchanged");
+    expect_settles(studio, "Animation: the studio did not idle with the animation attached");
     check(outliner_labels().size() == 2 && outliner_bounds(studio, "cube-1").height > 0 &&
         outliner_bounds(studio, sequence.c_str()).height > 0,
         "Animation: the Outliner does not list cube-1 and the sequence alone");
-    expect_idle(studio, "Animation: the studio did not idle with the animation attached");
 
-    // Each time asks for one frame, which draws the cube where the keys put it, and the studio then idles.
-    const std::pair<int, const char*> times[] = {{0, "Animation: the cube is not at x = 0 at frame 0"},
-        {2, "Animation: the cube is not at x = 2 at frame 24"}, {4, "Animation: the cube is not at x = 4 at frame 48"}};
-    // Before the first key, which holds there.
-    evaluated.set_time(frame(-1));
-    draw(studio);
+    // Each time asks for one frame, which draws the cube where the keys put it, and the studio then idles. The keys are
+    // Bezier with flat handles, so the middle frame shows exactly the middle value.
+    const std::pair<int, const char*> times[] = {{0, "Animation: the cube is not at x = 0 at frame 1"},
+        {2, "Animation: the cube is not at x = 2 at frame 25"}, {4, "Animation: the cube is not at x = 4 at frame 49"}};
     for (const auto& [x, failure] : times) {
-        evaluated.set_time(frame(x * 12));
+        go_to_frame(studio, 1 + x * 12);
         check(studio.frame_needed(), "Animation: a time change did not ask for a frame");
         draw(studio);
-        check(std::get<Transform>(*evaluated.get("cube-1", object_transform_property)).translation.x == x &&
-            shows_at(x), failure);
-        expect_idle(studio, "Animation: the frame after a time change left another frame to draw");
+        check(shown_component(studio, "translation.x") == x && shows_at(x), failure);
+        expect_settles(studio, "Animation: the frame after a time change left another frame to draw");
     }
 
-    // A driven property refuses Properties edits, Location Y as well as Location X, because the property is the
-    // unit a provider drives. The name is not driven and commits.
-    const std::string animated = "The property is animated. Edit its keys instead.";
-    evaluated.set_time(frame(24));
+    // A Properties edit of the driven Location Y at frame 25 keys it there through the commit operator, in one step.
+    go_to_frame(studio, 25);
     draw(studio);
-    for (const char* id : {"inspector-location-x", "inspector-location-y"}) {
-        auto* location = field(studio, id);
-        check(location && location->Focus(), "Animation: a Location field did not take focus");
-        const auto state = undo.state();
-        press_enter(*location, "7");
-        location->Blur();
-        draw(studio);
-        draw(studio);
-        check(shows_alert(studio, animated) && undo.state() == state && write_project(document) == keyed_text,
-            "Animation: a Properties edit of the driven transform was not refused unchanged");
-        studio.alert.clear();
-        draw(studio);
-    }
-    auto* name = field(studio, "inspector-name");
+    auto* location_y = field(studio, "inspector-location-y");
+    check(location_y && location_y->Focus(), "Animation: Location Y did not take focus");
+    auto state = undo.state();
+    press_enter(*location_y, "7");
+    location_y->Blur();
+    check(undo.undo_label() == "Set Transform at Time" && shown_component(studio, "translation.y") == 7 &&
+        shown_component(studio, "translation.x") == 2 && studio.alert.empty(),
+        "Animation: a driven Properties edit at frame 25 did not key Location Y through the commit operator");
+    check(actions.invoke("edit.undo") && undo.state() == state && write_project(document) == keyed_text,
+        "Animation: the driven Properties edit was not one undo step");
+    draw(studio);
+    // The undriven name still commits.
+    name = field(studio, "inspector-name");
     check(name, "Animation: the Properties pane has no name field");
     press_enter(*name, "Animated");
     check(name_of(studio, "cube-1") == "Animated" && undo.undo_label() == "Rename Object" &&
         actions.invoke("edit.undo") && write_project(document) == keyed_text,
         "Animation: the undriven name did not commit");
-    // A Ctrl+drag of the driven cube is refused once and moves nothing.
+    // A Ctrl+drag of the driven cube at frame 25 keys its new place there through the commit operator, in one step.
     draw(studio);
     expect_settles(studio, "Animation: the studio did not idle before the driven drag");
-    auto state = undo.state();
+    state = undo.state();
     auto reports = studio.reports;
     ctrl_drag(*view->element(), composited(studio, project(*view, {2, 0, 0})), 60);
-    // The status bar shows the alert in the frame after the one whose dispatch took the refusal.
     draw(studio);
     expect_settles(studio, "Animation: the studio did not idle after the driven drag");
-    check(shows_alert(studio, animated) && studio.reports == reports + 1 && undo.state() == state &&
-        write_project(document) == keyed_text, "Animation: the driven drag was not refused once unchanged");
-    studio.alert.clear();
-    // An undriven cube-2 commits a Properties edit and moves with a Ctrl+drag.
+    check(studio.reports == reports && studio.alert.empty() && undo.undo_label() == "Set Transform at Time" &&
+        shown_component(studio, "translation.x") > 2 &&
+        evaluated.state("cube-1", object_transform_property, "translation.x") == PropertyState::Keyed,
+        "Animation: the driven Ctrl+drag did not key cube-1 at frame 25 through the commit operator");
+    check(actions.invoke("edit.undo") && undo.state() == state && write_project(document) == keyed_text,
+        "Animation: the driven Ctrl+drag was not one undo step");
+    // An undriven cube-2 stores a Properties edit and a Ctrl+drag.
     check(actions.invoke(add_object_operator) && document.contains("cube-2"), "Animation: Add Cube did not add cube-2");
     studio.selection.select("cube-2");
     draw(studio);
-    auto* location_y = field(studio, "inspector-location-y");
+    location_y = field(studio, "inspector-location-y");
     check(location_y, "Animation: cube-2 shows no Location Y");
     press_enter(*location_y, "2");
     check(transform_of(studio, "cube-2").translation.y == 2 && undo.undo_label() == "Set Transform",
-        "Animation: an undriven object did not commit a Properties edit");
+        "Animation: an undriven object did not store a Properties edit");
     draw(studio);
     ctrl_drag(*view->element(), composited(studio, project(*view, {0, 2, 0})), 60);
     check(transform_of(studio, "cube-2").translation.x > 0 && undo.undo_label() == "Set Transform",
@@ -2648,23 +2714,24 @@ void check_animation(Studio& studio, std::vector<std::string>& logged) {
     studio.selection.select("cube-1");
     expect_settles(studio, "Animation: the studio did not idle after cube-2 went");
 
-    // Undo reaches the empty document: the sequence goes and the studio follows none. Redo brings the cube and the
-    // keys back, and the studio follows the sequence again.
+    // Undo reaches the empty document: the sequence goes and the timeline follows none. Redo brings the cube and the
+    // keys back, and the timeline follows the sequence again.
     int undone = 0;
     while (undo.can_undo() && undone < 8 && actions.invoke("edit.undo")) ++undone;
-    check(undone == 3 && document.objects().empty() && index.sequence().empty(),
-        "Animation: undo did not reach the empty document in three steps");
+    check(undone == 4 && document.objects().empty() && timeline.sequence().empty(),
+        "Animation: undo did not reach the empty document in four steps");
     draw(studio);
-    for (int step = 0; step < 3; ++step) check(actions.invoke("edit.redo"), "Animation: redo did not run");
+    for (int step = 0; step < 4; ++step) check(actions.invoke("edit.redo"), "Animation: redo did not run");
     studio.selection.select("cube-1");
-    evaluated.set_time(frame(48));
+    go_to_frame(studio, 49);
     draw(studio);
-    check(write_project(document) == keyed_text && index.sequence() == sequence && shows_at(4),
+    check(write_project(document) == keyed_text && timeline.sequence() == sequence && shows_at(4),
         "Animation: redo did not bring the keys back");
     expect_settles(studio, "Animation: the studio did not idle after the redo");
 
-    // Save writes format 2 with references and times. Open of a document without animation shows the stored x, and
-    // Open of the saved one shows the animation again.
+    // Save writes format 2 with references and times. Open rests on the first frame of the new document's sequence,
+    // or on frame 1 without one: a document without animation shows the stored x, and the saved one shows the
+    // animation again.
     const auto saved = dir / "animated.rvis-project";
     check(studio.save_as(saved), "Animation: save_as() did not start");
     finish_file_job(studio, "Animation: the save did not complete");
@@ -2675,19 +2742,21 @@ void check_animation(Studio& studio, std::vector<std::string>& logged) {
         text.find("\"time\"") != std::string::npos, "Animation: the saved file does not hold format 2");
     const auto plain_file = dir / "plain.rvis-project";
     save_project(plain, plain_file);
-    evaluated.set_time(frame(24));
     for (const auto& [file, x] : {std::make_pair(plain_file, 0), std::make_pair(saved, 2)}) {
         check(studio.open(file), "Animation: open() did not start");
         finish_file_job(studio, "Animation: the load did not complete");
+        check(timeline.transport().playhead() == frame_at_24(1) && !timeline.transport().playing(),
+            "Animation: an opened document does not rest on frame 1");
+        if (x != 0) go_to_frame(studio, 25);
         studio.selection.select("cube-1");
         draw(studio);
-        check(studio.path == file && !undo.modified() && index.sequence() == (x == 0 ? std::string() : sequence) &&
+        check(studio.path == file && !undo.modified() && timeline.sequence() == (x == 0 ? std::string() : sequence) &&
             shows_at(x), x == 0 ? "Animation: a document without animation showed the old document's animation" :
-            "Animation: the opened file does not show the cube at x = 2 at frame 24");
+            "Animation: the opened file does not show the cube at x = 2 at frame 25");
         expect_settles(studio, "Animation: the studio did not idle after the load");
     }
 
-    // Delete takes cube-1's channel in the same step, and undo brings both back with the animation.
+    // Delete takes cube-1's channels in the same step, and undo brings them back with the animation.
     const auto channels = [&] {
         std::vector<std::string> found;
         for (const auto& id : document.objects())
@@ -2695,25 +2764,26 @@ void check_animation(Studio& studio, std::vector<std::string>& logged) {
         return found;
     };
     const auto channel = channels();
-    check(channel.size() == 1, "Animation: the opened document does not hold one channel");
+    check(channel.size() == 9, "Animation: the opened document does not hold a channel per transform component");
     state = undo.state();
     check(actions.invoke(delete_object_operator) && !document.contains("cube-1") && channels().empty() &&
-        index.sequence() == sequence && undo.undo_label() == "Delete Object",
-        "Animation: Delete did not take cube-1 and its channel in one step");
+        timeline.sequence() == sequence && undo.undo_label() == "Delete Object",
+        "Animation: Delete did not take cube-1 and its channels in one step");
     check(actions.invoke("edit.undo") && undo.state() == state && channels() == channel &&
-        write_project(document) == keyed_text, "Animation: undo did not bring cube-1 and its channel back");
+        write_project(document) == keyed_text, "Animation: undo did not bring cube-1 and its channels back");
     studio.selection.select("cube-1");
-    evaluated.set_time(frame(48));
+    go_to_frame(studio, 49);
     draw(studio);
     check(shows_at(4), "Animation: undo did not bring the animation back");
 
-    // Two sequences: the first drives. Deleting it falls back to the next, which holds x at 4, and undo returns to
-    // the first.
+    // Two sequences: the first drives. Deleting it falls back to the next, which holds x at 4, and the timeline stays
+    // on it when undo brings the first back, because a new root sequence never takes its place.
     Document two(document);
-    two.apply(Change().create("sequence-9", sequence_type, {{start_property, Time{}}, {duration_property, frame(240)},
-        {frame_rate_numerator_property, std::int64_t(24)}, {frame_rate_denominator_property, std::int64_t(1)}}));
+    two.apply(Change().create("sequence-9", sequence_type, {{start_property, Time{}},
+        {duration_property, frame_at_24(240)}, {frame_rate_numerator_property, std::int64_t(24)},
+        {frame_rate_denominator_property, std::int64_t(1)}}));
     const auto second = key_property(two, {"cube-1", object_transform_property, {"translation.x"},
-        Transform{{4, 0, 0}}, frame(24), "sequence-9"});
+        Transform{{4, 0, 0}}, frame_at_24(24), "sequence-9"});
     check(second.refusal.empty(), "Animation: the second sequence was not keyed");
     two.apply(second.change);
     const auto two_file = dir / "two.rvis-project";
@@ -2721,33 +2791,32 @@ void check_animation(Studio& studio, std::vector<std::string>& logged) {
     check(studio.open(two_file), "Animation: open() of two sequences did not start");
     finish_file_job(studio, "Animation: the load of two sequences did not complete");
     studio.selection.select("cube-1");
-    evaluated.set_time(frame(24));
+    go_to_frame(studio, 25);
     draw(studio);
-    check(index.sequence() == sequence && shows_at(2), "Animation: the first of two sequences does not drive");
+    check(timeline.sequence() == sequence && shows_at(2), "Animation: the first of two sequences does not drive");
     click_row(studio, outliner_bounds(studio, sequence.c_str()));
     check(studio.selection.objects() == std::vector<std::string>{sequence} && actions.invoke(delete_object_operator) &&
-        !document.contains(sequence) && index.sequence() == "sequence-9",
-        "Animation: deleting the first sequence did not fall back to the next");
+        !document.contains(sequence) && timeline.sequence() == "sequence-9" &&
+        timeline.transport().playhead() == frame_at_24(25),
+        "Animation: deleting the first sequence did not fall back to the next on the same frame");
     studio.selection.select("cube-1");
     draw(studio);
     check(shows_at(4), "Animation: the next sequence does not drive after the first was deleted");
-    check(actions.invoke("edit.undo") && index.sequence() == sequence,
-        "Animation: undo did not follow the first sequence again");
+    check(actions.invoke("edit.undo") && document.contains(sequence) && timeline.sequence() == "sequence-9",
+        "Animation: undo of the delete moved the timeline off the sequence it followed");
     draw(studio);
-    check(shows_at(2), "Animation: the first sequence does not drive after the undo");
-    expect_idle(studio, "Animation: the studio did not idle with two sequences");
+    check(shows_at(4), "Animation: the sequence the timeline follows does not drive after the undo");
+    expect_settles(studio, "Animation: the studio did not idle with two sequences");
 
-    // The check operator goes, and the studio keeps its animation for the steps that follow.
-    check(operators.remove("check.key"), "Animation: check.key was not removed");
+    // The step added no operator, and New leaves the timeline without a sequence on frame 1.
     const auto listed = operators.list();
     check(listed.size() == declared.size() && std::equal(listed.begin(), listed.end(), declared.begin(),
         [](const OperatorDescription& a, const OperatorDescription& b) { return a.id == b.id; }),
         "Animation: the operator list differs from the one before the step");
     view->camera() = camera;
-    evaluated.set_time(time_before);
     check(actions.invoke(new_action) && document.objects().empty() && studio.path.empty() &&
-        index.sequence().empty(),
-        "Animation: New did not empty the document or left the studio on a sequence");
+        timeline.sequence().empty() && evaluated.time() == frame_at_24(1),
+        "Animation: New did not empty the document or left the timeline on a sequence");
     check(logged.size() == logged_before, "Animation: the step logged a message");
     expect_settles(studio, "Animation: the studio did not idle after the step");
 }
@@ -3222,172 +3291,844 @@ bool canvas_controls(const AccessibilityFrame& frame) {
     return frame.focused.rfind("host/canvas/", 0) == 0;
 }
 
-// Canvas Diagnostics, the canvas's interim consumer, an editor tab on Dawn: it opens from the palette, draws its
-// clips and playhead in theme colors, idles while nothing changes, selects on a click, zooms at the pointer, moves item
-// focus with the arrows and selects with Enter, publishes its controls and takes their requests, loses keyboard focus
-// to the workbench and gets it back unless a press in the content came meanwhile, and follows a theme switch in one
-// frame.
-void check_canvas_diagnostics(Studio& studio) {
-    using Selected = std::vector<std::string>;
-    auto& view = *studio.canvas_diagnostics;
-    const auto listed = studio.actions.actions_at("palette");
-    check(palette_lists(listed, canvas_diagnostics_action) &&
-        palette_lists(studio.actions.actions_at("menubar.view"), canvas_diagnostics_action) && !view.canvas(),
-        "Canvas: Canvas Diagnostics is not in the palette and the View menu, or its canvas exists before its tab");
-    run_from_palette(studio, U"Canvas Diagnostics");
-    expect_settles(studio, "Canvas: opening Canvas Diagnostics left frames to draw");
-    check(!editor_tab(studio, canvas_diagnostics_view).empty() && view.canvas() && view.focused(),
-        "Canvas: the palette did not open the Canvas Diagnostics tab with its canvas focused");
-    auto& canvas = *view.canvas();
-    expect_no_device_errors(studio, "Canvas: open");
+// The key buttons of the Properties form.
+std::vector<Rml::Element*> key_buttons(Studio& studio) {
+    Rml::ElementList found;
+    content_document(studio).GetElementsByClassName(found, "property-key");
+    return {found.begin(), found.end()};
+}
 
-    // Idle: an open, unchanged view draws no frame.
-    for (int frames = 0; frames < 3; ++frames) {
-        draw(studio);
-        check(idles(studio), "Canvas: an open, unchanged Canvas Diagnostics view asked for a frame");
-    }
+Rml::Element* content_element(Studio& studio, const char* id) { return content_document(studio).GetElementById(id); }
 
-    // Clip 41 is row 1, slot 1: from x 100 to 188 dp and y 66 to 94 dp at 4 dp per frame, its keys at x 120 and 168.
-    const auto expect_colors = [&](const char* failure) {
-        const auto background = theme_color(studio, "editor.background");
-        check(shows(frame_pixel(studio, canvas_pixel(studio, canvas, {180, 70})), theme_color(studio, "charts.blue")) &&
-            shows(frame_pixel(studio, canvas_pixel(studio, canvas, {240, 10})),
-                over(theme_color(studio, "focusBorder"), background)) &&
-            shows(frame_pixel(studio, canvas_pixel(studio, canvas, {96, 20})),
-                theme_color(studio, "editorRuler.foreground")), failure);
-    };
-    expect_colors("Canvas: a clip, the playhead or a tick does not draw its theme color");
+Rml::ElementFormControlInput* text_field(Studio& studio, const char* id) {
+    return dynamic_cast<Rml::ElementFormControlInput*>(field(studio, id));
+}
 
-    // A click selects its clip, which draws the selected fill in that frame.
-    canvas_click(studio, canvas, {180, 70});
-    draw(studio);
-    check(view.selection() == Selected{"clip.41"} &&
-        shows(frame_pixel(studio, canvas_pixel(studio, canvas, {180, 70})),
-            over(theme_color(studio, "list.activeSelectionBackground"), theme_color(studio, "editor.background"))),
-        "Canvas: a click did not select the clip under it");
-    expect_idle(studio, "Canvas: the frame after a click left another frame to draw");
-    expect_no_device_errors(studio, "Canvas: click");
-
-    // Ctrl+wheel zooms x and keeps the clip under the pointer within a pixel.
-    const CanvasPoint anchor{300, 80};
-    const auto under = canvas.view().to_content(anchor);
-    const auto clip = canvas.hit(anchor);
-    canvas_pointer(studio, canvas, anchor);
-    studio.content->ProcessMouseWheel(Rml::Vector2f(0, -2), Rml::Input::KM_CTRL);
-    draw(studio);
-    const double ratio = studio.frame.scale * studio.frame.framebuffer_scale;
-    check(clip && canvas.view().scale_x > 4 && canvas.view().scale_y == 1 &&
-        std::abs(canvas.view().to_view(under).x - anchor.x) * ratio < 1 && canvas.hit(anchor) == clip,
-        "Canvas: Ctrl+wheel did not zoom x about the pointer");
-    expect_idle(studio, "Canvas: the frame after a zoom left another frame to draw");
-    expect_no_device_errors(studio, "Canvas: zoom");
-    canvas.set_view({{0, 0}, 4, 1});
-    draw(studio);
-
-    // The published frame holds the list and the visible clips, with bounds in logical pixels.
-    const auto& published = studio.accessibility;
-    const auto offset = canvas.element()->GetAbsoluteOffset(Rml::BoxArea::Content);
-    const auto listed_clip = [&](const char* item) {
-        const auto id = std::string("host/canvas/diagnostics/item/") + item;
-        return std::any_of(published.controls.begin(), published.controls.end(),
-            [&](const AccessibleControl& control) { return control.id == id && control.selected == true; });
-    };
-    check(published.controls.size() > 10 && published.controls.front().id == "host/canvas/diagnostics" &&
-        published.controls.front().role == AccessibleRole::List &&
-        std::abs(published.controls.front().bounds.x - offset.x / studio.frame.framebuffer_scale) < 1 &&
-        listed_clip("clip.41") && canvas_controls(published),
-        "Canvas: the published frame does not hold the focused list and its visible clips");
-
-    // The arrows move item focus and Enter selects the focused item.
-    for (const auto key : {Rml::Input::KI_RIGHT, Rml::Input::KI_RIGHT, Rml::Input::KI_RETURN}) {
-        studio.content->ProcessKeyDown(key, 0);
-        draw(studio);
-    }
-    check(canvas.focused_item() == "clip.1" && view.selection() == Selected{"clip.1"} &&
-        published.focused == "host/canvas/diagnostics/item/clip.1",
-        "Canvas: the arrows did not move item focus, or Enter did not select");
-    expect_no_device_errors(studio, "Canvas: keys");
-
-    // Keyboard input that moves to the workbench takes the canvas's focus: the canvas reports the loss, and the
-    // published frame no longer names it.
-    check(studio.workbench.focus_control(add_object_operator), "Canvas: the toolbar's Add Cube took no focus");
-    draw(studio);
-    check(!view.focused() && !canvas_controls(published) && studio.content->GetFocusElement() != canvas.element(),
-        "Canvas: the canvas kept keyboard focus while the workbench took it");
-    canvas_click(studio, canvas, {20, 28});
-    draw(studio);
-    check(view.focused() && canvas_controls(published), "Canvas: a click on empty space did not focus the canvas");
-    // The Command Palette takes keyboard input too, and closing it gives the canvas its focus back.
-    check(studio.shortcut(GLFW_KEY_P, GLFW_PRESS, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT), "Canvas: no Command Palette");
-    draw(studio);
-    check(!view.focused() && !canvas_controls(published), "Canvas: the canvas kept keyboard focus under the palette");
-    studio.workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
-    draw(studio);
-    expect_settles(studio, "Canvas: closing the palette left frames to draw");
-    check(view.focused() && published.focused == "host/canvas/diagnostics/item/clip.1",
-        "Canvas: closing the palette did not give the canvas its focus back");
-    // A press on empty content that takes no focus, while the workbench holds the keyboard, cancels that restore: when
-    // the workbench lets go, the content's focus stays where the press left it. The empty content is a decoration of
-    // the document that takes no focus, so the press leaves the document's focus, where the studio parked it.
-    check(studio.workbench.focus_control(add_object_operator), "Canvas: the toolbar's Add Cube took no focus");
-    auto* content_document = studio.context.content->GetOwnerDocument();
-    auto* decoration = content_document->AppendChild(content_document->CreateElement("div"));
-    decoration->SetProperty("position", "absolute");
-    decoration->SetProperty("left", "0px");
-    decoration->SetProperty("top", "0px");
-    decoration->SetProperty("width", "4px");
-    decoration->SetProperty("height", "4px");
-    decoration->SetProperty("z-index", "1");
-    decoration->SetProperty("focus", "none");
-    draw(studio);
-    check(!view.focused(), "Canvas: the canvas kept keyboard focus while the workbench took it");
-    studio.content->ProcessMouseMove(1, 1, 0);
-    check(studio.content->GetHoverElement() == decoration,
-        "Canvas: the press for the focus restore missed the decoration");
+// A primary-button click at an element's centre through the content context. GlfwInput clears the workbench's focus on
+// a press in the content, so this does too.
+void content_click(Studio& studio, Rml::Element& target) {
+    const auto offset = target.GetAbsoluteOffset(Rml::BoxArea::Border);
+    const auto size = target.GetBox().GetSize(Rml::BoxArea::Border);
+    studio.content->ProcessMouseMove(static_cast<int>(offset.x + size.x / 2), static_cast<int>(offset.y + size.y / 2),
+        0);
     studio.workbench.clear_focus();
     studio.content->ProcessMouseButtonDown(0, 0);
     studio.content->ProcessMouseButtonUp(0, 0);
-    draw(studio);
-    check(!view.focused() && studio.content->GetFocusElement() == content_document &&
-        studio.workbench.focused_control().empty(),
-        "Canvas: a press on empty content did not cancel the canvas's focus restore");
-    content_document->RemoveChild(decoration);
-    canvas_click(studio, canvas, {20, 28});
-    draw(studio);
-    check(view.focused(), "Canvas: a click on empty space did not focus the canvas again");
-
-    // Requests for the canvas's controls reach it: Focus moves item focus, and Invoke activates, which selects.
-    check(studio.workbench.focus_control(add_object_operator), "Canvas: the toolbar's Add Cube took no focus again");
-    draw(studio);
-    check(studio.route_accessibility({AccessibleAction::Focus, "host/canvas/diagnostics/item/clip.2", ""}) &&
-        studio.route_accessibility({AccessibleAction::Invoke, "host/canvas/diagnostics/item/clip.3", ""}) &&
-        !studio.route_accessibility({AccessibleAction::Focus, "host/canvas/other/item/clip.2", ""}) &&
-        !studio.route_accessibility({AccessibleAction::Focus, "host/other", ""}),
-        "Canvas: the studio did not route the canvas's requests to it alone");
-    draw(studio);
-    check(canvas.focused_item() == "clip.2" && view.focused() && studio.workbench.focused_control().empty() &&
-        view.selection() == Selected{"clip.3"} && published.focused == "host/canvas/diagnostics/item/clip.2",
-        "Canvas: a Focus request did not focus the item and the canvas, or Invoke did not activate");
-    expect_settles(studio, "Canvas: the requests left frames to draw");
-
-    // A theme switch recolors the clips in the frame it takes effect.
-    studio.frame.light = true;
-    draw(studio);
-    expect_colors("Canvas: the light theme did not recolor the canvas in one frame");
-    studio.frame.light = false;
-    draw(studio);
-    expect_colors("Canvas: the dark theme did not recolor the canvas in one frame");
-    expect_no_device_errors(studio, "Canvas: themes");
-
-    // The check closes the tab between frames, where a click on its close button would close it in a frame.
-    check(studio.controller.close_editor(canvas_diagnostics_view), "Canvas: the tab did not close");
-    draw(studio);
-    expect_settles(studio, "Canvas: closing the tab left frames to draw");
-    check(!view.canvas() && !canvas_controls(published) && published.controls.empty(),
-        "Canvas: the closed tab kept its canvas or its controls");
 }
 
-void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& logged) {
+// Types into a field as the user does: it takes focus, its whole text is selected and replaced by the typed text, and
+// Home and Right leave the caret after the first character.
+void type_into(Studio& studio, Rml::ElementFormControlInput& input, const char* text) {
+    studio.workbench.clear_focus();
+    check(input.Focus(), "Typing: the field did not take focus");
+    input.Select();
+    studio.content->ProcessTextInput(text);
+    studio.content->ProcessKeyDown(Rml::Input::KI_HOME, 0);
+    studio.content->ProcessKeyDown(Rml::Input::KI_RIGHT, 0);
+}
+
+bool selects(Rml::ElementFormControlInput& input, int start, int end) {
+    int from = -1, to = -1;
+    input.GetSelection(&from, &to, nullptr);
+    return from == start && to == end;
+}
+
+// Marks an element, so a check can tell it from one built in its place: RmlUi reuses element addresses.
+void mark(Rml::Element& element) { element.SetAttribute("data-check", "kept"); }
+bool marked(Rml::Element* element) { return element && element->HasAttribute("data-check"); }
+
+bool focused(Studio& studio, Rml::Element* element) {
+    return element && studio.content->GetFocusElement() == element;
+}
+
+// Draws until the studio idles, at most three frames, for steps whose focused field keeps the caret blinking.
+void draw_frames(Studio& studio, int frames) {
+    for (int i = 0; i < frames; ++i) draw(studio);
+}
+
+// Type registry. A type registered again as not spatial between frames leaves Properties the name alone one frame
+// later, and the whole form comes back when the type is spatial again. A registry change that leaves the form's shape
+// as it is rebuilds nothing.
+void check_registry_change(Studio& studio) {
+    auto& types = studio.types;
+    add_four_cubes(studio, "Type registry: the document did not hold cube-1 to cube-4");
+    studio.selection.select("cube-1");
+    expect_settles(studio, "Type registry: the studio did not idle with cube-1 selected");
+    check(field(studio, "inspector-location-x") && field(studio, "inspector-color") &&
+        visible_field(studio, "inspector-name", "Cube 1"), "Type registry: Properties does not show cube-1's form");
+    const auto* found = types.find(cube_object_type);
+    check(found && found->spatial, "Type registry: the scene did not register the cube as spatial");
+    const auto spatial = *found;
+    auto flat = spatial;
+    flat.spatial = false;
+    check(types.remove(cube_object_type), "Type registry: the cube type was not removed");
+    types.add(cube_object_type, flat);
+    check(studio.frame_needed(), "Type registry: a registry change did not ask for a frame");
+    draw(studio);
+    check(!field(studio, "inspector-location-x") && !field(studio, "inspector-color") && key_buttons(studio).empty() &&
+        visible_field(studio, "inspector-name", "Cube 1"),
+        "Type registry: a cube that is not spatial does not show its name alone one frame later");
+    expect_settles(studio, "Type registry: the studio did not idle with the name alone");
+    check(types.remove(cube_object_type), "Type registry: the cube type was not removed again");
+    types.add(cube_object_type, spatial);
+    draw(studio);
+    auto* location_x = field(studio, "inspector-location-x");
+    check(location_x && location_x->IsVisible(true) && field(studio, "inspector-color") &&
+        location_x->GetValue() == draft_of(studio, "cube-1", "inspector-location-x"),
+        "Type registry: the spatial cube did not get its whole form back one frame later");
+    expect_settles(studio, "Type registry: the studio did not idle with the whole form back");
+    mark(*location_x);
+    types.add("check-other", {"Other", true});
+    check(studio.frame_needed(), "Type registry: a registered type did not ask for a frame");
+    draw(studio);
+    check(marked(field(studio, "inspector-location-x")) && types.remove("check-other"),
+        "Type registry: a registry change that keeps the form's shape rebuilt the form");
+    expect_settles(studio, "Type registry: the studio did not idle after the registry changes");
+}
+
+// Key buttons. The timeline's provider keys through animation.key_property, so Properties shows a key button for each
+// transform component and the color, none for the name, and none while the timeline is detached. A time change across
+// a key flips a button's class in place in one frame. A focused, half-typed field keeps its text, focus and caret
+// through that and through the rebuilds that detaching and attaching the timeline make. A click on a button commits a
+// pending draft first and then keys at the view's time, a click on the glyph of the color's button keys the color, and
+// Enter and Space on a focused button key, because the studio's own shortcuts leave them to the content.
+void check_key_buttons(Studio& studio, GLFWwindow* window, std::vector<std::string>& logged) {
+    auto& actions = studio.actions;
+    const auto& undo = studio.undo;
+    const auto& evaluated = studio.evaluated;
+    const auto logged_before = logged.size();
+    const auto keyed = [&](const char* property, const char* component) {
+        return evaluated.state("cube-1", property, component) == PropertyState::Keyed;
+    };
+    studio.document.replace(Document());
+    check(actions.invoke(add_object_operator), "Key buttons: Add Cube did not add cube-1");
+    studio.selection.select("cube-1");
+    expect_settles(studio, "Key buttons: the studio did not idle with cube-1 selected");
+
+    // (a) Detached, the timeline keys nothing, so the form has no buttons. Attached again, it ticks between the
+    // inspector and the viewport, and the form has ten.
+    studio.detach(studio.timeline);
+    expect_settles(studio, "Key buttons: the studio did not idle with the timeline detached");
+    check(key_buttons(studio).empty() && field(studio, "inspector-location-x"),
+        "Key buttons: Properties shows key buttons without the timeline");
+    studio.attach(studio.timeline);
+    check(studio.attached ==
+        std::vector<Module*>{&studio.scene, &studio.inspector, &studio.timeline, &studio.viewport},
+        "Key buttons: the timeline attached again does not tick between the inspector and the viewport");
+    expect_settles(studio, "Key buttons: the studio did not idle with the timeline attached again");
+    check(key_buttons(studio).size() == 10 && content_element(studio, "inspector-location-x-key") &&
+        content_element(studio, "inspector-color-key") && !content_element(studio, "inspector-name-key"),
+        "Key buttons: Properties does not show ten key buttons, one per transform component and the color");
+
+    // (b) I keys the transform at frame 1. Next Frame flips Location X's button from keyed to animated in place: the
+    // same elements, one frame, then idle.
+    studio.workbench.clear_focus();
+    press_key(window, GLFW_KEY_I);
+    expect_settles(studio, "Key buttons: the studio did not idle after the key");
+    auto* x_key = content_element(studio, "inspector-location-x-key");
+    auto* x_field = text_field(studio, "inspector-location-x");
+    check(x_key && x_field && x_key->IsClassSet("property-keyed") && !x_key->IsClassSet("property-animated"),
+        "Key buttons: Location X's button is not keyed on the frame of its key");
+    mark(*x_key);
+    mark(*x_field);
+    check(actions.invoke(next_frame_action) && studio.frame_needed(),
+        "Key buttons: a time change did not ask for a frame");
+    draw(studio);
+    check(marked(content_element(studio, "inspector-location-x-key")) &&
+        marked(text_field(studio, "inspector-location-x")) && x_key->IsClassSet("property-animated") &&
+        !x_key->IsClassSet("property-keyed"), "Key buttons: a time change did not flip the button's class in place");
+    expect_settles(studio, "Key buttons: the frame after the time change left another frame to draw");
+
+    // (c) A half-typed Location X keeps its text, focus and caret through an in-place state change, and through the
+    // rebuilds of a detach and an attach of the timeline.
+    type_into(studio, *x_field, "12");
+    check(x_field->GetValue() == "12" && selects(*x_field, 1, 1), "Key buttons: typing did not leave 12 and the caret");
+    check(actions.invoke(previous_frame_action), "Key buttons: Previous Frame did not run");
+    draw(studio);
+    check(text_field(studio, "inspector-location-x") == x_field && marked(x_field) && focused(studio, x_field) &&
+        x_field->GetValue() == "12" && selects(*x_field, 1, 1) && x_key->IsClassSet("property-keyed"),
+        "Key buttons: an in-place state change touched the focused draft");
+    const auto typed = undo.state();
+    studio.detach(studio.timeline);
+    draw(studio);
+    auto* rebuilt = text_field(studio, "inspector-location-x");
+    check(!content_element(studio, "inspector-location-x-key") && rebuilt && !marked(rebuilt) &&
+        focused(studio, rebuilt) && rebuilt->GetValue() == "12" && selects(*rebuilt, 1, 1),
+        "Key buttons: the rebuild of a detach did not keep the focused draft and its caret");
+    studio.attach(studio.timeline);
+    draw(studio);
+    rebuilt = text_field(studio, "inspector-location-x");
+    check(content_element(studio, "inspector-location-x-key") && rebuilt && focused(studio, rebuilt) &&
+        rebuilt->GetValue() == "12" && selects(*rebuilt, 1, 1) && undo.state() == typed,
+        "Key buttons: the rebuild of an attach did not keep the focused draft and its caret");
+    // Leaving the field with the text it showed commits nothing.
+    rebuilt->SetValue(draft_of(studio, "cube-1", "inspector-location-x"));
+    rebuilt->Blur();
+    check(undo.state() == typed, "Key buttons: leaving the field with its shown text committed");
+
+    // (d) At frame 13, where nothing is keyed, a click on Location Y's button with a draft pending in Location Z
+    // commits the draft first, keying Z, and then keys Y: two undo steps in that order.
+    go_to_frame(studio, 13);
+    draw_frames(studio, 2);
+    auto* z_field = text_field(studio, "inspector-location-z");
+    auto* y_key = content_element(studio, "inspector-location-y-key");
+    check(z_field && y_key, "Key buttons: Properties shows no Location Z or no key button for Location Y");
+    const auto before = undo.state();
+    type_into(studio, *z_field, "44");
+    content_click(studio, *y_key);
+    check(focused(studio, y_key) && undo.undo_label() == "Key Property" &&
+        keyed(object_transform_property, "translation.y") && shown_component(studio, "translation.z") == 44,
+        "Key buttons: a click did not commit the pending draft and then key Location Y at the view's time");
+    check(actions.invoke("edit.undo") && undo.undo_label() == "Set Transform at Time" &&
+        !keyed(object_transform_property, "translation.y") && shown_component(studio, "translation.z") == 44 &&
+        actions.invoke("edit.undo") && undo.state() == before && shown_component(studio, "translation.z") == 0,
+        "Key buttons: the draft's commit and the key were not two undo steps in order");
+    draw_frames(studio, 2);
+    // A click on the glyph of the color's button keys all four color components.
+    auto* color_key = content_element(studio, "inspector-color-key");
+    check(color_key && color_key->GetNumChildren() > 0, "Key buttons: the color's button shows no glyph");
+    content_click(studio, *color_key->GetChild(0));
+    check(undo.undo_label() == "Key Property" && keyed(object_color_property, "r") &&
+        keyed(object_color_property, "g") && keyed(object_color_property, "b") && keyed(object_color_property, "a"),
+        "Key buttons: a click on the color's glyph did not key the four color components");
+    check(actions.invoke("edit.undo") && undo.state() == before, "Key buttons: undo did not take the color key back");
+    draw_frames(studio, 2);
+
+    // (e) Enter, and Space, on a focused button key through the window's keys: the studio maps neither.
+    for (const int code : {GLFW_KEY_ENTER, GLFW_KEY_SPACE}) {
+        auto* scale_key = content_element(studio, "inspector-scale-z-key");
+        studio.workbench.clear_focus();
+        check(scale_key && scale_key->Focus() && focused(studio, scale_key),
+            "Key buttons: Scale Z's button did not take focus");
+        press_key(window, code);
+        check(undo.undo_label() == "Key Property" && undo.state() != before &&
+            keyed(object_transform_property, "scale.z") && !studio.timeline.transport().playing(),
+            "Key buttons: Enter or Space on a focused key button did not key Scale Z, or played");
+        check(actions.invoke("edit.undo") && undo.state() == before, "Key buttons: undo did not take the key back");
+        draw_frames(studio, 2);
+    }
+
+    // (g) Nothing logged.
+    check(logged.size() == logged_before, "Key buttons: the step logged a message");
+    studio.selection.clear();
+    studio.document.replace(Document());
+    expect_settles(studio, "Key buttons: the studio did not idle after the step");
+}
+
+// The Properties pane against a keyer the check controls, on a lent view. The provider "check.state" drives cube-1's
+// Location X to 5, says it is keyed at time 7 and animated at other times, and keys through the check-only operator
+// "check.record", which records each run, sets the object's "keyed" to the component it keys, "all" without one, and
+// refuses an object named "Locked". A refused key reaches the status bar, and a disabled button does nothing.
+void check_key_pane(Studio& studio, std::vector<std::string>& logged) {
+    auto& actions = studio.actions;
+    auto& operators = studio.operators;
+    const auto& document = studio.document;
+    const auto& undo = studio.undo;
+    const auto logged_before = logged.size();
+    studio.document.replace(Document());
+    check(actions.invoke(add_object_operator) && actions.invoke(add_object_operator) &&
+        document.objects() == std::vector<std::string>{"cube-1", "cube-2"}, "Key pane: Add Cube did not add two cubes");
+
+    std::vector<OperatorParams> runs;
+    operators.add(OperatorDefinition({"check.record", "Record Key", "Check"}, "Records a key request.",
+            {{"object", "The object to key.", ParameterType::String, true},
+                {"property", "The property to key.", ParameterType::String, true},
+                {"time", "The time to key at.", ParameterType::Time, true},
+                {"component", "The component to key.", ParameterType::String, false}}),
+        [&runs](const Document&, const OperatorParams& params, const ActionContext&) {
+            runs.push_back(params);
+            const auto component = params.find("component");
+            return Change().set(std::get<std::string>(params.at("object")), "keyed",
+                component == params.end() ? std::string("all") : std::get<std::string>(component->second));
+        },
+        [](const Document& keyed, const OperatorParams& params, const ActionContext&) {
+            ActionStatus status;
+            const auto object = params.find("object");
+            const auto* name = object == params.end() ? nullptr :
+                keyed.get(std::get<std::string>(object->second), object_name_property);
+            if (name && std::get<std::string>(*name) == "Locked") {
+                status.enabled = false;
+                status.disabled_reason = "The object is locked.";
+            }
+            return status;
+        });
+    EvaluationProvider keys;
+    keys.id = "check.state";
+    keys.order = 100;
+    keys.evaluate = [](const Document& keyed, Time, OverrideSink& sink) {
+        const auto* stored = keyed.get("cube-1", object_transform_property);
+        auto transform = stored && std::holds_alternative<Transform>(*stored) ? std::get<Transform>(*stored) :
+            Transform();
+        transform.translation.x = 5;
+        sink.set("cube-1", object_transform_property, transform);
+    };
+    keys.state = [](const Document&, Time time, std::string_view object, std::string_view property,
+            std::string_view component) {
+        if (object != "cube-1" || property != object_transform_property || component != "translation.x")
+            return PropertyState::Stored;
+        return time == Time{7} ? PropertyState::Keyed : PropertyState::Animated;
+    };
+    keys.key_operator = "check.record";
+    EvaluatedView view(studio.document);
+    const LentView lent(studio, view);
+    const auto has_class = [&](const char* id, const char* name) {
+        auto* element = content_element(studio, id);
+        return element && element->IsClassSet(name);
+    };
+
+    // A. The buttons follow the key states.
+    studio.selection.select("cube-1");
+    draw_frames(studio, 2);
+    check(key_buttons(studio).empty(), "Key pane: Properties shows key buttons without a keyer");
+    for (int frames = 0; frames < 3; ++frames) {
+        draw(studio);
+        check(idles(studio), "Key pane: an idle frame without a keyer asked");
+    }
+    view.add_provider(keys);
+    check(studio.frame_needed(), "Key pane: adding a keyer did not ask for a frame");
+    draw(studio);
+    check(key_buttons(studio).size() == 10 && has_class("inspector-location-x-key", "property-animated") &&
+        !has_class("inspector-location-x-key", "property-keyed") &&
+        !has_class("inspector-location-y-key", "property-animated") &&
+        !has_class("inspector-location-y-key", "property-keyed") && content_element(studio, "inspector-color-key") &&
+        !content_element(studio, "inspector-name-key"), "Key pane: the buttons do not show the keyer's states");
+    for (int frames = 0; frames < 3; ++frames) {
+        draw(studio);
+        check(idles(studio), "Key pane: an idle frame with a keyer asked");
+    }
+    mark(*content_element(studio, "inspector-location-x"));
+    mark(*content_element(studio, "inspector-location-x-key"));
+    view.set_time(Time{7});
+    check(studio.frame_needed(), "Key pane: a time change did not ask for a frame");
+    draw(studio);
+    check(marked(content_element(studio, "inspector-location-x")) &&
+        marked(content_element(studio, "inspector-location-x-key")) &&
+        has_class("inspector-location-x-key", "property-keyed") &&
+        !has_class("inspector-location-x-key", "property-animated"),
+        "Key pane: the time of a key did not make the button keyed in place");
+    for (int frames = 0; frames < 3; ++frames) {
+        draw(studio);
+        check(idles(studio), "Key pane: an idle frame after the time asked");
+    }
+    view.set_time(Time{8});
+    draw(studio);
+    check(has_class("inspector-location-x-key", "property-animated") &&
+        !has_class("inspector-location-x-key", "property-keyed") &&
+        marked(content_element(studio, "inspector-location-x")),
+        "Key pane: another time did not make the button animated in place");
+
+    // B. A focused edit survives state changes and the rebuilds of a keyer that goes and comes back.
+    studio.selection.select("cube-2");
+    draw_frames(studio, 2);
+    auto* y_field = text_field(studio, "inspector-location-y");
+    check(y_field != nullptr, "Key pane: cube-2 shows no Location Y");
+    type_into(studio, *y_field, "123");
+    check(y_field->GetValue() == "123" && selects(*y_field, 1, 1), "Key pane: typing did not leave 123 and the caret");
+    mark(*y_field);
+    view.set_time(Time{7});
+    draw(studio);
+    check(marked(text_field(studio, "inspector-location-y")) && focused(studio, y_field) &&
+        y_field->GetValue() == "123" && selects(*y_field, 1, 1) &&
+        content_element(studio, "inspector-location-x-key") &&
+        !has_class("inspector-location-x-key", "property-keyed"),
+        "Key pane: a time change touched the focused draft, or keyed cube-2");
+    check(view.remove_provider("check.state"), "Key pane: the keyer was not removed");
+    draw(studio);
+    y_field = text_field(studio, "inspector-location-y");
+    check(!content_element(studio, "inspector-location-x-key") && y_field && !marked(y_field) &&
+        focused(studio, y_field) && y_field->GetValue() == "123" && selects(*y_field, 1, 1),
+        "Key pane: the rebuild without the keyer did not keep the focused draft and its caret");
+    view.add_provider(keys);
+    draw(studio);
+    y_field = text_field(studio, "inspector-location-y");
+    check(content_element(studio, "inspector-location-y-key") && y_field && focused(studio, y_field) &&
+        y_field->GetValue() == "123" && selects(*y_field, 1, 1),
+        "Key pane: the rebuild with the keyer did not keep the focused draft and its caret");
+    studio.content->ProcessKeyDown(Rml::Input::KI_RETURN, 0);
+    check(transform_of(studio, "cube-2").translation.y == 123, "Key pane: Enter did not commit the kept draft");
+    draw(studio);
+    auto* z_field = text_field(studio, "inspector-location-z");
+    check(z_field && z_field->Focus(), "Key pane: Location Z did not take focus");
+    z_field->SetSelectionRange(0, 1);
+    check(view.remove_provider("check.state"), "Key pane: the keyer was not removed again");
+    draw(studio);
+    z_field = text_field(studio, "inspector-location-z");
+    check(z_field && focused(studio, z_field) && selects(*z_field, 0, 1),
+        "Key pane: the rebuild did not keep an unedited field's focus and selected range");
+    z_field->Blur();
+    view.add_provider(keys);
+
+    // C. A click keys after committing the draft, the glyph keys the color without a component, Enter and Space key,
+    // a refusal reaches the status bar, a disabled button does nothing, and a view of another document is refused.
+    view.set_time(Time{7});
+    draw_frames(studio, 2);
+    z_field = text_field(studio, "inspector-location-z");
+    auto* x_key = content_element(studio, "inspector-location-x-key");
+    check(z_field && x_key, "Key pane: cube-2 shows no Location Z or no button for Location X");
+    runs.clear();
+    type_into(studio, *z_field, "44");
+    mark(*z_field);
+    content_click(studio, *x_key);
+    const auto* keyed_value = document.get("cube-2", "keyed");
+    check(focused(studio, x_key) && transform_of(studio, "cube-2").translation.z == 44 && runs.size() == 1 &&
+        keyed_value && std::get<std::string>(*keyed_value) == "translation.x" &&
+        std::get<Time>(runs.front().at("time")) == Time{7} && undo.undo_label() == "Record Key",
+        "Key pane: a click did not commit the draft and then key Location X at the view's time");
+    check(actions.invoke("edit.undo") && !document.get("cube-2", "keyed") &&
+        transform_of(studio, "cube-2").translation.z == 44 && actions.invoke("edit.undo") &&
+        transform_of(studio, "cube-2").translation.z == 0 && actions.invoke("edit.redo") &&
+        actions.invoke("edit.redo"), "Key pane: the commit and the key were not two undo steps in order");
+    draw(studio);
+    check(marked(text_field(studio, "inspector-location-z")), "Key pane: the key rebuilt the form");
+    studio.selection.replace({"cube-1", "cube-2"}, "cube-1");
+    draw_frames(studio, 2);
+    runs.clear();
+    auto* color_key = content_element(studio, "inspector-color-key");
+    check(color_key && color_key->GetNumChildren() > 0, "Key pane: the color's button shows no glyph");
+    content_click(studio, *color_key->GetChild(0));
+    keyed_value = document.get("cube-1", "keyed");
+    check(runs.size() == 2 && keyed_value && std::get<std::string>(*keyed_value) == "all" &&
+        runs.front().count("component") == 0, "Key pane: the color's glyph did not key both objects' colors whole");
+    draw(studio);
+    runs.clear();
+    auto* scale_key = content_element(studio, "inspector-scale-z-key");
+    studio.workbench.clear_focus();
+    check(scale_key && scale_key->Focus() && focused(studio, scale_key), "Key pane: Scale Z's button took no focus");
+    studio.content->ProcessKeyDown(Rml::Input::KI_RETURN, 0);
+    keyed_value = document.get("cube-2", "keyed");
+    check(runs.size() == 2 && keyed_value && std::get<std::string>(*keyed_value) == "scale.z",
+        "Key pane: Enter on a focused button did not key");
+    studio.content->ProcessKeyDown(Rml::Input::KI_SPACE, 0);
+    check(runs.size() == 4, "Key pane: Space on a focused button did not key");
+    check(bool(operators.run(rename_object_operator, {{"object", std::string("cube-2")},
+        {"name", std::string("Locked")}})), "Key pane: cube-2 was not renamed Locked");
+    draw_frames(studio, 2);
+    runs.clear();
+    studio.alert.clear();
+    const auto revision = document.revision();
+    auto* rotation_key = content_element(studio, "inspector-rotation-y-key");
+    check(rotation_key != nullptr, "Key pane: Properties shows no button for Rotation Y");
+    content_click(studio, *rotation_key);
+    draw_frames(studio, 2);
+    check(runs.empty() && document.revision() == revision && shows_alert(studio, "The object is locked."),
+        "Key pane: a refused key changed the document or did not reach the status bar");
+    studio.alert.clear();
+    draw(studio);
+    rotation_key = content_element(studio, "inspector-rotation-y-key");
+    check(rotation_key != nullptr, "Key pane: Properties lost the button for Rotation Y");
+    rotation_key->SetAttribute("disabled", "disabled");
+    check(bool(operators.run(rename_object_operator, {{"object", std::string("cube-2")},
+        {"name", std::string("Cube 2")}})), "Key pane: cube-2 did not get its name back");
+    content_click(studio, *rotation_key);
+    check(runs.empty() && !studio.inspector.take_refusal(), "Key pane: a disabled button keyed or refused");
+    Document stray;
+    EvaluatedView elsewhere(stray);
+    studio.context.evaluated = &elsewhere;
+    auto* y_key = content_element(studio, "inspector-location-y-key");
+    if (y_key) content_click(studio, *y_key);
+    const auto refusal = studio.inspector.take_refusal();
+    studio.context.evaluated = &view;
+    check(y_key && refusal && !*refusal && !refusal->error.empty() && runs.empty(),
+        "Key pane: a key through a view of another document was not refused with an error");
+    draw_frames(studio, 2);
+
+    // D. A field that a rebuild disables takes no draft: the name of two objects, one of which comes into being.
+    studio.selection.replace({"cube-1", "cube-3"}, "cube-1");
+    draw_frames(studio, 2);
+    auto* name = text_field(studio, "inspector-name");
+    check(name && !name->HasAttribute("disabled"), "Key pane: the name of one existing object is disabled");
+    type_into(studio, *name, "Box");
+    check(name->GetValue() == "Box", "Key pane: typing did not leave Box");
+    check(actions.invoke(add_object_operator) && document.contains("cube-3"), "Key pane: Add Cube did not add cube-3");
+    draw(studio);
+    name = text_field(studio, "inspector-name");
+    check(name && name->HasAttribute("disabled") && name->GetValue() != "Box" && !focused(studio, name),
+        "Key pane: the disabled name took the draft or the focus");
+    draw(studio);
+    check(name_of(studio, "cube-1") == "Cube 1", "Key pane: the dropped draft renamed cube-1");
+
+    check(view.remove_provider("check.state") && operators.remove("check.record"),
+        "Key pane: the keyer or its operator was not removed");
+    studio.selection.clear();
+    studio.document.replace(Document());
+    check(logged.size() == logged_before, "Key pane: the step logged a message");
+}
+
+// Select All with a sequence. Select All selects the shown sequence beside the cubes, and a Ctrl+drag with the sequence
+// as the primary moves the cubes as a drag of the cubes alone does: the viewport reads the selection's spatial members.
+void check_select_all_drag(Studio& studio) {
+    auto& actions = studio.actions;
+    const auto& undo = studio.undo;
+    studio.document.replace(Document());
+    for (int i = 0; i < 4; ++i) check(actions.invoke(add_object_operator), "Select All drag: Add Cube did not run");
+    check(studio.document.objects() == std::vector<std::string>{"cube-1", "cube-2", "cube-3", "cube-4"},
+        "Select All drag: the document did not hold cube-1 to cube-4");
+    Transform beside;
+    beside.translation = {2, 0, 0};
+    check(bool(studio.operators.run(set_transform_operator, {{"object", std::string("cube-2")},
+        {"transform", beside}})), "Select All drag: cube-2 was not moved beside cube-1");
+    check(bool(studio.operators.run(add_sequence_operator, {})) && !studio.timeline.sequence().empty(),
+        "Select All drag: Add Sequence did not add a sequence");
+    const auto sequence = studio.timeline.sequence();
+    check(actions.invoke(select_all_action) && studio.selection.size() == 5 && studio.selection.contains(sequence),
+        "Select All drag: Select All did not select the cubes and the sequence");
+    studio.selection.replace(studio.selection.objects(), sequence);
+    expect_settles(studio, "Select All drag: the studio did not idle before the drag");
+    auto* view = studio.viewport.view();
+    check(view && view->element(), "Select All drag: the viewport has no view");
+    const auto from = composited(studio, project(*view, beside.translation));
+    const std::vector<std::string> cubes{"cube-1", "cube-2", "cube-3", "cube-4"};
+    const auto transforms = [&] {
+        std::vector<Transform> found;
+        for (const auto& cube : cubes) found.push_back(transform_of(studio, cube));
+        return found;
+    };
+    const auto start = transforms();
+    const auto state = undo.state();
+    ctrl_drag(*view->element(), from, 120);
+    const auto with_sequence = transforms();
+    check(with_sequence[1].translation.x > 2 && with_sequence != start && undo.undo_label() == "Set Transform",
+        "Select All drag: a Ctrl+drag with the sequence as the primary did not move the cubes");
+    check(actions.invoke("edit.undo") && undo.state() == state, "Select All drag: the drag was not one undo step");
+    studio.selection.replace(cubes, "cube-4");
+    expect_settles(studio, "Select All drag: the studio did not idle with the cubes alone selected");
+    ctrl_drag(*view->element(), from, 120);
+    check(transforms() == with_sequence,
+        "Select All drag: the cubes moved otherwise than when they were selected alone");
+    check(actions.invoke("edit.undo") && undo.state() == state, "Select All drag: the second drag was not undone");
+    studio.selection.clear();
+    expect_settles(studio, "Select All drag: the studio did not idle after the step");
+}
+
+// Whether the open menu's rows lie at an anchor point, in logical coordinates, as a menu opened there does.
+bool menu_at(Studio& studio, const std::array<float, 2>& anchor) {
+    float left = std::numeric_limits<float>::max(), top = left, right = -left, bottom = -left;
+    for (const char* id : {constant_interpolation_action, linear_interpolation_action, bezier_interpolation_action,
+            delete_timeline_items_operator, insert_key_here_action}) {
+        const auto row = studio.workbench.quick_pick_bounds(id);
+        if (row.height <= 0) return false;
+        left = std::min(left, row.x);
+        top = std::min(top, row.y);
+        right = std::max(right, row.x + row.width);
+        bottom = std::max(bottom, row.y + row.height);
+    }
+    constexpr float reach = 16;
+    const float dx = std::max({left - anchor[0], anchor[0] - right, 0.f});
+    const float dy = std::max({top - anchor[1], anchor[1] - bottom, 0.f});
+    return dx <= reach && dy <= reach;
+}
+
+// Timeline view. The timeline is the studio's panel view: Timeline in the View menu reveals the panel and focuses the
+// rows. It draws a cube's clip, the playhead and the ruler's ticks in theme colors over the panel's background, idles
+// while paused, selects on a click, zooms at the pointer, moves item focus with Ctrl and the arrows and selects with
+// Enter, publishes its controls and takes their requests, loses keyboard focus to the workbench and gets it back,
+// follows a theme switch in one frame, opens its context menu at the pointer through the studio at framebuffer scales 1
+// and 2, and from the keyboard, and plays on the studio's clock, asking for frames only while it plays.
+void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
+    auto& actions = studio.actions;
+    auto& workbench = studio.workbench;
+    auto& timeline = studio.timeline;
+    const auto& document = studio.document;
+    const auto& undo = studio.undo;
+    const auto& published = studio.accessibility;
+    const auto focus_key = [&] { return studio.keys.get(timeline_focus_key) == ContextValue{true}; };
+
+    // cube-1 keyed at frames 1 and 49: a track with one clip, and the cube's rows below it.
+    studio.document.replace(Document());
+    check(actions.invoke(add_object_operator), "Timeline view: Add Cube did not add cube-1");
+    studio.selection.select("cube-1");
+    draw(studio);
+    studio.workbench.clear_focus();
+    press_key(window, GLFW_KEY_I);
+    go_to_frame(studio, 49);
+    press_key(window, GLFW_KEY_I);
+    const auto sequence = timeline.sequence();
+    check(!sequence.empty() && document.children(sequence).size() == 1, "Timeline view: the keys made no one track");
+    std::string clip;
+    for (const auto& child : document.children(document.children(sequence).front()))
+        if (document.type(child) == clip_type) clip = child;
+    check(!clip.empty(), "Timeline view: the track holds no clip");
+    const auto clip_item = "clip/" + clip;
+
+    // Timeline, in the palette and the View menu, reveals the collapsed panel and focuses the rows.
+    check(palette_lists(actions.actions_at("palette"), timeline_action) &&
+        palette_lists(actions.actions_at("menubar.view"), timeline_action),
+        "Timeline view: Timeline is not in the palette and the View menu");
+    studio.layout.set_collapsed(ViewArea::Panel, true);
+    expect_settles(studio, "Timeline view: the studio did not idle with the panel collapsed");
+    check(!timeline.canvas() || !timeline.canvas()->element()->IsVisible(true),
+        "Timeline view: the collapsed panel still shows the timeline");
+    click(studio, workbench.bounds(menu_bar_title("view")));
+    choose(studio, timeline_action);
+    expect_settles(studio, "Timeline view: revealing the timeline left frames to draw");
+    check(!studio.layout.collapsed(ViewArea::Panel) && timeline.canvas() &&
+        timeline.canvas()->element()->IsVisible(true) && focused(studio, timeline.canvas()->element()) && focus_key(),
+        "Timeline view: Timeline did not reveal the panel and focus the rows");
+    auto& rows = *timeline.canvas();
+    auto& ruler = *timeline.ruler();
+    expect_no_device_errors(studio, "Timeline view: reveal");
+
+    // An open, paused, unchanged timeline draws no frame.
+    for (int frames = 0; frames < 3; ++frames) {
+        draw(studio);
+        check(idles(studio), "Timeline view: an open, paused, unchanged timeline asked for a frame");
+    }
+
+    // The clip, the playhead and a major tick of the ruler draw their theme colors over the panel's background.
+    const auto ratio = [&] { return double(studio.frame.scale * studio.frame.framebuffer_scale); };
+    const auto size_of = [&](Canvas& canvas) {
+        const auto size = canvas.element()->GetBox().GetSize(Rml::BoxArea::Content);
+        return CanvasPoint{size.x / ratio(), size.y / ratio()};
+    };
+    const auto clip_point = [&] {
+        const auto bounds = rows.item_bounds(clip_item);
+        check(bounds.has_value(), "Timeline view: the clip is not drawn");
+        const double left = std::max<double>(bounds->x, 0), right = std::min<double>(bounds->x + bounds->width,
+            size_of(rows).x);
+        return CanvasPoint{left + (right - left) * 3 / 4, bounds->y + bounds->height / 2};
+    };
+    // Below the rows of the track, the cube and its transform.
+    const auto empty_point = [&] {
+        check(size_of(rows).y > timeline_track_height + 2 * timeline_row_height + 8,
+            "Timeline view: the rows canvas has no room below the rows");
+        return CanvasPoint{size_of(rows).x / 2 + 0.5, size_of(rows).y - 3};
+    };
+    const auto major_tick = [&]() -> CanvasPoint {
+        for (int number = 0; number <= 250; ++number) {
+            const auto tick = ruler.item_bounds("ruler.tick/" + std::to_string(number));
+            if (tick && tick->height >= timeline_ruler_height - 1 && tick->x > 4 && tick->x < size_of(ruler).x - 4)
+                return {tick->x + tick->width / 2, 3};
+        }
+        check(false, "Timeline view: the ruler shows no major tick");
+        return {};
+    };
+    const auto expect_colors = [&](const char* failure) {
+        const auto base = theme_color(studio, "panel.background");
+        const auto playhead = rows.item_bounds("playhead");
+        check(playhead.has_value(), failure);
+        const auto tick = major_tick();
+        check(shows(frame_pixel(studio, canvas_pixel(studio, rows, empty_point())), base) &&
+            shows(frame_pixel(studio, canvas_pixel(studio, rows, clip_point())),
+                over(theme_color(studio, "charts.blue"), base)) &&
+            shows(frame_pixel(studio, canvas_pixel(studio, rows, {playhead->x + playhead->width / 2,
+                empty_point().y})), over(theme_color(studio, "focusBorder"), base)) &&
+            shows(frame_pixel(studio, canvas_pixel(studio, ruler, tick)),
+                over(theme_color(studio, "editorRuler.foreground"), base)), failure);
+    };
+    expect_colors("Timeline view: the panel, the clip, the playhead or a tick does not draw its theme color");
+    // The pane paints panel.background, not the side bars' color, which the built-in themes happen to share.
+    const auto side_bar = theme_color(studio, "sideBar.background");
+    workbench.set_color_customizations({{"panel.background",
+        ThemeColor{255 - side_bar.r, 255 - side_bar.g, 255 - side_bar.b, 1}}});
+    draw(studio);
+    expect_colors("Timeline view: the timeline does not paint a customized panel.background in one frame");
+    workbench.set_color_customizations({});
+    draw(studio);
+    expect_colors("Timeline view: the timeline did not follow the customization's removal");
+
+    // A click selects the clip, which draws the selected fill in that frame.
+    canvas_click(studio, rows, clip_point());
+    draw(studio);
+    check(timeline.selection().objects() == std::vector<std::string>{clip} &&
+        shows(frame_pixel(studio, canvas_pixel(studio, rows, clip_point())),
+            over(theme_color(studio, "list.activeSelectionBackground"), theme_color(studio, "panel.background"))),
+        "Timeline view: a click did not select the clip under it");
+    expect_settles(studio, "Timeline view: the frame after a click left another frame to draw");
+
+    // Ctrl+wheel zooms the frames and keeps the clip under the pointer within a pixel.
+    const auto anchor = clip_point();
+    const auto under = rows.view().to_content(anchor);
+    const auto scale_x = rows.view().scale_x;
+    const auto hit = rows.hit(anchor);
+    canvas_pointer(studio, rows, anchor);
+    studio.content->ProcessMouseWheel(Rml::Vector2f(0, -2), Rml::Input::KM_CTRL);
+    draw(studio);
+    check(hit == clip_item && rows.view().scale_x > scale_x && rows.view().scale_y == 1 &&
+        std::abs(rows.view().to_view(under).x - anchor.x) * ratio() < 1 && rows.hit(anchor) == hit,
+        "Timeline view: Ctrl+wheel did not zoom the frames about the pointer");
+    expect_settles(studio, "Timeline view: the frame after a zoom left another frame to draw");
+    studio.content->ProcessMouseWheel(Rml::Vector2f(0, 2), Rml::Input::KM_CTRL);
+    draw(studio);
+    expect_settles(studio, "Timeline view: the frame after the zoom back left another frame to draw");
+
+    // The published frame holds the rows' list and the selected clip, in logical pixels.
+    const auto offset = rows.element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+    const auto control = std::string("host/canvas/timeline/item/") + clip_item;
+    check(!published.controls.empty() && published.controls.front().id == "host/canvas/timeline" &&
+        published.controls.front().role == AccessibleRole::List &&
+        std::abs(published.controls.front().bounds.x - offset.x / studio.frame.framebuffer_scale) < 1 &&
+        std::any_of(published.controls.begin(), published.controls.end(), [&](const AccessibleControl& item) {
+            return item.id == control && item.selected == true;
+        }) && canvas_controls(published),
+        "Timeline view: the published frame does not hold the focused rows and the selected clip");
+
+    // Ctrl with Home and End moves item focus, and Enter selects the focused item.
+    const auto key = [&](Rml::Input::KeyIdentifier code, int modifiers) {
+        studio.content->ProcessKeyDown(code, modifiers);
+        studio.content->ProcessKeyUp(code, modifiers);
+        draw(studio);
+    };
+    key(Rml::Input::KI_END, Rml::Input::KM_CTRL);
+    const std::string last(rows.focused_item());
+    key(Rml::Input::KI_RETURN, 0);
+    const auto chosen = timeline.selection().objects();
+    check(!last.empty() && last != clip_item && !chosen.empty() &&
+        std::all_of(chosen.begin(), chosen.end(),
+            [&](const std::string& id) { return document.type(id) == key_type; }) &&
+        published.focused == "host/canvas/timeline/item/" + last,
+        "Timeline view: Ctrl+End and Enter did not focus and select the last diamond");
+    // A refused edit in the key strip reaches the status bar through the timeline's refusals and changes nothing.
+    draw(studio);
+    auto* value = field(studio, "timeline-key-value");
+    check(value != nullptr, "Timeline view: the key strip shows no value for the selected key");
+    const auto unchanged = undo.state();
+    studio.alert.clear();
+    press_enter(*value, "abc");
+    draw_frames(studio, 3);
+    check(shows_alert(studio, "Enter a finite number.") && undo.state() == unchanged,
+        "Timeline view: a refused edit in the key strip did not reach the status bar, or changed the document");
+    studio.alert.clear();
+    draw(studio);
+    key(Rml::Input::KI_HOME, Rml::Input::KM_CTRL);
+    key(Rml::Input::KI_RETURN, 0);
+    check(rows.focused_item() == clip_item && timeline.selection().objects() == std::vector<std::string>{clip},
+        "Timeline view: Ctrl+Home and Enter did not focus and select the clip");
+    expect_no_device_errors(studio, "Timeline view: keys");
+
+    // Keyboard input that moves to the workbench takes the rows' focus, and a click on empty space gives it back. The
+    // Command Palette takes it too, and closing it gives it back.
+    check(workbench.focus_control(add_object_operator), "Timeline view: the toolbar's Add Cube took no focus");
+    draw(studio);
+    check(!focused(studio, rows.element()) && !focus_key() && !canvas_controls(published),
+        "Timeline view: the rows kept keyboard focus while the workbench took it");
+    canvas_click(studio, rows, empty_point());
+    draw(studio);
+    check(focused(studio, rows.element()) && canvas_controls(published),
+        "Timeline view: a click on empty space did not focus the rows");
+    check(studio.shortcut(GLFW_KEY_P, GLFW_PRESS, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT), "Timeline view: no palette");
+    draw(studio);
+    check(!focused(studio, rows.element()) && !canvas_controls(published),
+        "Timeline view: the rows kept keyboard focus under the palette");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio);
+    expect_settles(studio, "Timeline view: closing the palette left frames to draw");
+    check(focused(studio, rows.element()) && focus_key(), "Timeline view: closing the palette did not give the rows "
+        "their focus back");
+
+    // Requests for the rows' controls reach the timeline alone: Focus moves item focus, and Invoke selects.
+    check(workbench.focus_control(add_object_operator), "Timeline view: the toolbar's Add Cube took no focus again");
+    draw(studio);
+    check(studio.route_accessibility({AccessibleAction::Focus, control, ""}) &&
+        studio.route_accessibility({AccessibleAction::Invoke, "host/canvas/timeline/item/" + last, ""}) &&
+        !studio.route_accessibility({AccessibleAction::Focus, "host/canvas/timeline-ruler", ""}) &&
+        !studio.route_accessibility({AccessibleAction::Focus, "host/other", ""}),
+        "Timeline view: the studio did not route the rows' requests to the timeline alone");
+    draw(studio);
+    check(rows.focused_item() == clip_item && focused(studio, rows.element()) &&
+        workbench.focused_control().empty() && timeline.selection().objects() == chosen,
+        "Timeline view: a Focus request did not focus the clip and the rows, or Invoke did not select the diamond");
+    expect_settles(studio, "Timeline view: the requests left frames to draw");
+
+    // A theme switch recolors the timeline in the frame it takes effect.
+    studio.frame.light = true;
+    draw(studio);
+    expect_colors("Timeline view: the light theme did not recolor the timeline in one frame");
+    studio.frame.light = false;
+    draw(studio);
+    expect_colors("Timeline view: the dark theme did not recolor the timeline in one frame");
+    expect_no_device_errors(studio, "Timeline view: themes");
+
+    // A right click on the clip opens the timeline's menu at the pointer, through the studio's menu path with the
+    // request's context, and Delete Timeline Items deletes the clip in one undo step.
+    const auto right_click = [&](CanvasPoint at, int framebuffer_scale) {
+        canvas_pointer(studio, rows, at);
+        workbench.clear_focus();
+        studio.content->ProcessMouseButtonDown(1, 0);
+        studio.content->ProcessMouseButtonUp(1, 0);
+        draw(studio, check_width, check_height, framebuffer_scale);
+        const auto pixel = canvas_pixel(studio, rows, at);
+        const float scale = studio.frame.framebuffer_scale;
+        return std::array<float, 2>{pixel[0] / scale, pixel[1] / scale};
+    };
+    auto pointer = right_click(clip_point(), 1);
+    check(workbench.quick_pick_open() && studio.menu && studio.menu->surface == timeline_context_surface &&
+        menu_at(studio, pointer), "Timeline view: a right click did not open the timeline's menu at the pointer");
+    const auto state = undo.state();
+    choose(studio, delete_timeline_items_operator);
+    draw(studio);
+    check(!document.contains(clip) && undo.undo_label() == "Delete Timeline Items" && !workbench.quick_pick_open(),
+        "Timeline view: Delete Timeline Items in the menu did not delete the clip");
+    check(actions.invoke("edit.undo") && undo.state() == state && document.contains(clip),
+        "Timeline view: undo did not bring the clip back");
+    expect_settles(studio, "Timeline view: the studio did not idle after the menu");
+    // The Menu key opens it for the focused item, and Escape closes it and gives the rows their focus back.
+    canvas_click(studio, rows, empty_point());
+    draw(studio);
+    key(Rml::Input::KI_HOME, Rml::Input::KM_CTRL);
+    key(Rml::Input::KI_APPS, 0);
+    draw(studio);
+    check(workbench.quick_pick_open() && studio.menu && studio.menu->surface == timeline_context_surface &&
+        workbench.quick_pick_bounds(delete_timeline_items_operator).height > 0,
+        "Timeline view: the Menu key did not open the timeline's menu");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio);
+    expect_settles(studio, "Timeline view: closing the menu left frames to draw");
+    check(!workbench.quick_pick_open() && !studio.menu && focused(studio, rows.element()),
+        "Timeline view: closing the menu did not give the rows their focus back");
+    // At framebuffer scale 2 the menu still opens at the pointer, in logical coordinates.
+    draw(studio, check_width, check_height, 2);
+    draw(studio, check_width, check_height, 2);
+    pointer = right_click(clip_point(), 2);
+    draw(studio, check_width, check_height, 2);
+    check(workbench.quick_pick_open() && studio.menu && menu_at(studio, pointer),
+        "Timeline view: at framebuffer scale 2 the menu did not open at the pointer");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio, check_width, check_height, 2);
+    draw(studio);
+    expect_settles(studio, "Timeline view: the studio did not idle after the menu at scale 2");
+
+    // With the rows focused, I keys the selection, and Space plays on the studio's clock: every frame asks for the
+    // next while it plays, and none once Space pauses it.
+    go_to_frame(studio, 13);
+    canvas_click(studio, rows, empty_point());
+    draw(studio);
+    expect_settles(studio, "Timeline view: the studio did not idle with the rows focused");
+    check(focused(studio, rows.element()), "Timeline view: a click on empty space did not focus the rows");
+    const auto keyed = undo.state();
+    press_key(window, GLFW_KEY_I);
+    check(undo.undo_label() == "Key Property" && undo.state() != keyed && actions.invoke("edit.undo") &&
+        undo.state() == keyed, "Timeline view: I with the rows focused did not key the selection");
+    expect_settles(studio, "Timeline view: the studio did not idle after the key");
+    go_to_frame(studio, 1);
+    expect_settles(studio, "Timeline view: the studio did not idle on frame 1");
+    press_key(window, GLFW_KEY_SPACE);
+    draw(studio);
+    check(timeline.transport().playing() && studio.frame_needed(),
+        "Timeline view: Space did not play, or playback asked for no frame");
+    for (int frames = 2; frames <= 4; ++frames) {
+        seconds += 1.0 / 24;
+        draw(studio);
+        check(timeline.transport().playhead() == frame_at_24(frames) &&
+            studio.evaluated.time() == frame_at_24(frames) && studio.frame_needed(),
+            "Timeline view: playback did not show the clock's frame and ask for the next");
+    }
+    press_key(window, GLFW_KEY_SPACE);
+    draw(studio);
+    expect_settles(studio, "Timeline view: a paused timeline asked for frames");
+    check(!timeline.transport().playing() && timeline.transport().playhead() == frame_at_24(4),
+        "Timeline view: Space did not pause on the frame shown");
+    seconds += 1.0 / 24;
+    check(idles(studio), "Timeline view: the clock moved a paused timeline");
+    draw(studio);
+    check(timeline.transport().playhead() == frame_at_24(4), "Timeline view: the clock moved a paused timeline");
+
+    studio.selection.clear();
+    studio.document.replace(Document());
+    expect_settles(studio, "Timeline view: the studio did not idle after the step");
+    expect_no_device_errors(studio, "Timeline view: end");
+}
+
+void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& logged, double& seconds) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
     const auto& document = studio.document;
@@ -3799,6 +4540,7 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     check_anchor_after_delete(studio);
     check_anchor_with_a_foreign_id(studio);
     check_unchanged_selection_keeps_the_draft(studio);
+    check_registry_change(studio);
     check_evaluated_properties(studio);
     expect_settles(studio, "Evaluated: lending the studio's own view again left frames to draw");
     check_time_redraws(studio);
@@ -3809,9 +4551,12 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     check_failures(studio, logged);
     check_toolbar_keys(studio);
     check_detached_refusals(studio);
-    check_animation(studio, logged);
+    check_animation(studio, window, logged);
+    check_key_buttons(studio, window, logged);
+    check_key_pane(studio, logged);
+    check_select_all_drag(studio);
     check_files(studio, window, logged);
-    check_canvas_diagnostics(studio);
+    check_timeline_view(studio, window, seconds);
 
     // 16. Errors.
     const auto errors = studio.gpu.take_errors();
@@ -3824,12 +4569,15 @@ int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font)
     // RmlUi messages logged outside the workbench's own document loading, including the content document's. The check
     // expects none. The log can run until the workbench is gone, so this outlives the studio.
     std::vector<std::string> logged;
+    // The studio's clock, which the check moves by hand, so playback is exact.
+    double seconds = 0;
     try {
         StudioOptions options;
         options.offscreen = true;
         options.log = [&logged](std::string_view message) { logged.emplace_back(message); };
+        options.clock = [&seconds] { return seconds; };
         Studio studio(window, font, std::move(options));
-        run_steps(studio, window, logged);
+        run_steps(studio, window, logged, seconds);
     } catch (const GpuUnavailable& error) {
         std::cout << "rmlui_visual_studio: skipped: " << error.what() << '\n';
         return 77;

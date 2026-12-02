@@ -1,7 +1,6 @@
 #pragma once
 
 #include <rmlui_visual/actions.hpp>
-#include <rmlui_visual/animation.hpp>
 #include <rmlui_visual/context_keys.hpp>
 #include <rmlui_visual/dawn_backend.hpp>
 #include <rmlui_visual/document.hpp>
@@ -13,12 +12,11 @@
 #include <rmlui_visual/operators.hpp>
 #include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/scene.hpp>
+#include <rmlui_visual/timeline.hpp>
 #include <rmlui_visual/viewport.hpp>
 #include <rmlui_visual/views.hpp>
 #include <rmlui_visual/widget_manager.hpp>
 #include <rmlui_visual/workbench.hpp>
-
-#include "canvas_diagnostics_view.hpp"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -47,8 +45,8 @@ inline constexpr auto new_action = "studio.new";          // Ctrl+N
 inline constexpr auto open_action = "studio.open";        // Ctrl+O, prompts for a path
 inline constexpr auto save_action = "studio.save";        // Ctrl+S, Save As without a path
 inline constexpr auto save_as_action = "studio.save_as";  // Ctrl+Shift+S, prompts for a path
-// Interim, removed with the Canvas Diagnostics view: opens its tab, or selects and focuses it.
-inline constexpr auto canvas_diagnostics_action = "studio.canvasDiagnostics";
+// Reveals the timeline in the panel, expanding the panel, and focuses its rows.
+inline constexpr auto timeline_action = "studio.timeline";
 
 // The file job that runs. There is at most one at a time.
 enum class FileOperation { None, Save, Open };
@@ -59,6 +57,8 @@ struct StudioOptions {
     // Receives RmlUi errors and warnings as Options::log does. It can run until the workbench is gone, so its captures
     // outlive the studio.
     std::function<void(std::string_view message)> log;
+    // Seconds on a monotonic clock for the timeline's playback. Empty: std::chrono::steady_clock.
+    std::function<double()> clock;
 };
 
 // What the parts that a frame places before its dispatch show: the toolbar, the side bars, the status bar and the
@@ -85,6 +85,10 @@ struct StudioShown {
     // The toolbar's labels and enabled states as the frame's update() received them, before present() synced the
     // context keys that their enablement may read.
     std::vector<std::pair<std::string, bool>> tools;
+    // Each editor group's tabs and selected tab, and the focused group. The editor tabs live outside the layout, so a
+    // tab closed between frames changes only these.
+    std::vector<std::pair<std::vector<std::string>, std::string>> editors;
+    std::size_t focused_editor = 0;
 };
 
 // The loop's wait after a frame, in seconds: 0 draws the next frame at once, and infinity waits for input alone. A
@@ -102,31 +106,6 @@ struct LoopDecision {
     double timeout = 0;
 };
 
-// Interim, until a timeline module owns the animation: drives the studio's view from the document's first sequence, the
-// first root of type "sequence" in document order, through an AnimationIndex and its provider, and registers the
-// timeline's object types (sequences shown, tracks, clips, channels and keys hidden). It follows the document: a change
-// that creates, removes or moves a root sequence, or a replace, picks the first sequence again, so deleting the first
-// of two sequences falls back to the next, and with no sequence left nothing is driven. Other changes cost a look at
-// their touched objects and never a scan. The provider has no commit operator, so edits of driven values are refused.
-class StudioAnimation {
-    const Document& document_;
-    EvaluatedView& view_;
-    ObjectTypes& types_;
-    std::shared_ptr<AnimationIndex> index_;
-    std::size_t subscription_ = 0;
-
-    void follow(const DocumentChange& change);
-
-public:
-    // The document and the view outlive it, and the view and the types hold nothing of the animation yet.
-    StudioAnimation(const Document& document, EvaluatedView& view, ObjectTypes& types);
-    // Removes the provider, which holds the index, and the types, and stops following the document.
-    ~StudioAnimation();
-    StudioAnimation(const StudioAnimation&) = delete;
-    StudioAnimation& operator=(const StudioAnimation&) = delete;
-    const AnimationIndex& index() const { return *index_; }
-};
-
 struct Studio;
 
 // Listens for presses in the content document in the capture phase. A press cancels the focus restore that the
@@ -142,10 +121,10 @@ public:
 };
 
 // The studio's host state. ~Studio() releases the input router, restores the window callbacks it replaced, detaches the
-// modules in reverse order, destroys the Canvas Diagnostics view, removes the content press listener and removes the
-// content context. The members then go in reverse order, so the interim animation removes its provider and types before
-// the type registry and the evaluated view go, the evaluated view goes before the document it reads, the workbench and
-// its backend go before the device, and the job system goes last.
+// modules in reverse order, so the timeline removes its provider and types while the view, the registry and the content
+// it borrows still exist, removes the content press listener and removes the content context. The members then go in
+// reverse order, so the evaluated view goes before the document it reads, the workbench and its backend go before the
+// device, and the job system goes last.
 struct Studio {
     GLFWwindow* window;
     // Whether something outside the frames asks for one: the job system's wake callback sets it from a worker thread
@@ -174,9 +153,6 @@ struct Studio {
     Selection selection;
     // The modules register their object types here on attach, and the Outliner and Select All follow it.
     ObjectTypes types;
-    // Declared after the view, the document and the types it lends its provider and types to, and before the
-    // modules, the context and the prompt, which read through the view.
-    StudioAnimation animation{document, evaluated, types};
     Frame frame;
     // The editor area below the toolbar, where the last frame placed the editor groups, in logical coordinates.
     Rect view_bounds;
@@ -184,7 +160,8 @@ struct Studio {
     float title_height = 0;
     // The actions that the open Command Palette or menu offers, captured when it opened.
     std::vector<ActionTarget> offered;
-    // The request of the menu bar menu that the Quick Pick shows, if it shows one.
+    // The request of the menu that the Quick Pick shows, if it shows one: a menu bar menu, or the timeline's menu,
+    // whose request names no menu bar menu and whose anchor is where the timeline asked for it.
     std::optional<MenuBarRequest> menu;
     // The theme sheet at the head of the content document, which follows the workbench's theme.
     std::string theme_sheet;
@@ -219,9 +196,10 @@ struct Studio {
     std::string file_alert;
     SceneModule scene;
     InspectorModule inspector;
+    // Owns the view's time and the animation, and draws the timeline panel. It ticks before the viewport, so a frame
+    // draws the time that its tick set.
+    TimelineModule timeline;
     ViewportModule viewport;
-    // Interim: the canvas's consumer until a timeline module replaces it. It goes before the content context.
-    std::unique_ptr<CanvasDiagnosticsView> canvas_diagnostics;
     // The host controls of the last frame, as it passed them to Workbench::publish_accessibility().
     AccessibilityFrame accessibility;
     // Whether the workbench held keyboard input in the last frame, through a focused control or the open Quick Pick,
@@ -230,7 +208,8 @@ struct Studio {
     bool workbench_keys = false;
     Rml::ObserverPtr<Rml::Element> content_return, content_parked;
     ContentPressListener content_press{*this};
-    // The attached modules in the order of attachment. Only these are ticked.
+    // The attached modules, which are the ones ticked: the studio's own in the order scene, inspector, timeline and
+    // viewport whenever each was attached, and others after them in the order of attachment.
     std::vector<Module*> attached;
     std::unique_ptr<GlfwInput> input;
     // Whether a module's tick in the last frame asked for another frame that the frame did not provide. The viewport's
@@ -265,9 +244,10 @@ struct Studio {
     // otherwise poll, wait or wait with a timeout as idle_timeout() says.
     LoopDecision next_step(bool drawn, bool empty) const;
     // The GlfwInputOptions::key handler. Ctrl+Z runs edit.undo, Ctrl+Shift+Z edit.redo, Ctrl+N New, Ctrl+O Open, Ctrl+S
-    // Save and Ctrl+Shift+S Save As, and Ctrl+Shift+P opens the Command Palette. The actions run through the prompt's
-    // guard, so an exception shows as the alert, and a file command that waits for a running file job shows why.
-    // Returns true for those keys.
+    // Save and Ctrl+Shift+S Save As, and Ctrl+Shift+P opens the Command Palette. A plain I runs Key Transform unless a
+    // form field in the content or the workbench holds keyboard input, where it is typed. The actions run through the
+    // prompt's guard, so an exception shows as the alert, and a file command that waits for a running file job shows
+    // why. Returns true for those keys. Other keys, Space and Enter among them, go on to the workbench or the content.
     bool shortcut(int key, int action, int mods);
     // Captures the palette actions with the selected object as their item and opens them in Quick Pick.
     void open_palette();
@@ -283,14 +263,14 @@ struct Studio {
     bool save_as(const std::filesystem::path& file);
     // The file's name without its extension, or "Untitled", after "● " while the document has unsaved changes.
     std::string document_title() const;
-    // Attaches a module of the studio and records it as attached. Attaching an attached module throws, and a module
-    // whose attach() throws is detached again, so none of its contributions remain.
+    // Attaches a module of the studio and records it as attached, in the studio's order of ticks. Attaching an attached
+    // module throws, and a module whose attach() throws is detached again, so none of its contributions remain.
     void attach(Module& module);
     // Detaches a module and forgets it. A module that is not attached is left alone.
     void detach(Module& module);
-    // Routes an accessibility request that the workbench drained to the host control it names, and returns whether a
-    // control handled it. A request that moves focus to the canvas moves keyboard input to the content, as a click
-    // there does.
+    // Routes an accessibility request that the workbench drained to the host control it names, the timeline's rows,
+    // and returns whether a control handled it. A request that moves focus to the rows moves keyboard input to the
+    // content, as a click there does.
     bool route_accessibility(const AccessibilityRequest& request);
 };
 

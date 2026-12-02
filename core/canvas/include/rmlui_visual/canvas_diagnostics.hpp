@@ -6,7 +6,8 @@
 
 namespace rmlui_visual {
 
-// Interim: deleted, with its consumers, when a real consumer replaces them.
+// A fixed scene of many clips that exercises every kind of canvas item: the example's canvas check and the canvas
+// tests draw it to hold the canvas to its picture, hits, culling and cost on both backends.
 struct CanvasDiagnostics {
     std::size_t clips = 1000;      // rounded rectangles in rows of 40, each labelled "Clip <n>"
     double frames_per_clip = 24;   // content x units per clip slot
