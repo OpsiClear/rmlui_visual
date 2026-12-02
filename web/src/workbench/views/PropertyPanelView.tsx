@@ -5,6 +5,7 @@ import type { PropertyField, PropertyKeyState } from "../types.ts";
 interface PropertyPanelProps {
   fields: readonly PropertyField[];
   readOnly?: boolean;
+  timeUnit?: "frame" | "flicks";
   onFieldChange?: (id: string, value: unknown, draft: string) => void;
   onComponentChange?: (
     id: string,
@@ -166,7 +167,7 @@ function FieldRow(props: PropertyPanelProps & { field: PropertyField }) {
           >
             <NumericInput
               label={field().kind === "Time"
-                ? field().label + " (frame)"
+                ? field().label + " (" + (props.timeUnit ?? "frame") + ")"
                 : field().label}
               draft={field().draft}
               placeholder={field().placeholder}

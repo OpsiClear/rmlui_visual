@@ -33,6 +33,10 @@ import {
   type UiConfig,
 } from "./config/index.ts";
 import { createWorkbenchViewRenderer } from "./workbench/views/renderWorkbenchView.tsx";
+import {
+  bindLayer1Workbench,
+  createLayer1ViewInteractions,
+} from "./workbench/protocol/index.ts";
 
 // Theme system
 import { ThemeProvider, useTheme } from "./theme/index.ts";
@@ -675,7 +679,25 @@ const ViewerContents: Component<{
 
   const workbench = viewer.workbenchStore;
   const standalone = viewer.messageSource === "standalone";
-  const renderView = createWorkbenchViewRenderer(workbench, standalone);
+  const liveInteractions = createLayer1ViewInteractions(
+    workbench,
+    viewer.documentStore,
+    viewer.layer1State,
+    viewer.layer1Sender,
+    viewer.websocketConnected,
+  );
+  const renderView = createWorkbenchViewRenderer(
+    workbench,
+    standalone,
+    liveInteractions,
+  );
+  onCleanup(bindLayer1Workbench(
+    workbench,
+    viewer.layer1State,
+    viewer.layer1Sender,
+    viewer.websocketConnected,
+    viewer.documentStore,
+  ));
   if (standalone && props.config) {
     const { diagnostics } = applyUiConfigToRuntime({
       config: props.config,
@@ -786,7 +808,7 @@ const ViewerContents: Component<{
   // =========================================================================
 
   createEffect(() => {
-    if (standalone) return;
+    if (standalone || viewer.layer1SessionActive()) return;
     const vscodeThemeJson =
       controlPanelServerState()?.appearanceDefaults.vscodeThemeJson ?? null;
     theme.setServerDefaultVSCodeTheme(vscodeThemeJson);

@@ -10,12 +10,17 @@ export type CollectionInteraction =
 export function CollectionView(props: {
   collection: CollectionSnapshot;
   standalone?: boolean;
+  selectedRow?: string | null;
   onInteract?: (interaction: CollectionInteraction) => void;
 }) {
   const [selection, setSelection] = createSignal<ReadonlySet<string>>(
     new Set(),
   );
   const [focused, setFocused] = createSignal<string>();
+  const selected = (id: string) =>
+    props.selectedRow === undefined
+      ? selection().has(id)
+      : props.selectedRow === id;
   const [expansion, setExpansion] = createSignal<ReadonlyMap<string, boolean>>(
     new Map(),
   );
@@ -159,9 +164,9 @@ export function CollectionView(props: {
                   elements.set(id, element);
                 }}
                 class="workbench-list-row workbench-collection-row"
-                classList={{ selected: selection().has(id) }}
+                classList={{ selected: selected(id) }}
                 role={props.collection.tree ? "treeitem" : "option"}
-                aria-selected={selection().has(id)}
+                aria-selected={selected(id)}
                 aria-expanded={props.collection.tree ? expanded(id) : undefined}
                 aria-level={props.collection.tree ? row().depth + 1 : undefined}
                 tabIndex={tabStop() === id ? 0 : -1}

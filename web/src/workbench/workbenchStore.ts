@@ -504,6 +504,7 @@ export function createWorkbenchStore(
     0,
   );
 
+  const builtInActions = new Map(actions);
   return {
     layoutVersion,
     viewLayout: () => readLayout().clone(),
@@ -610,6 +611,9 @@ export function createWorkbenchStore(
     allActions,
     describeAction,
     invokeAction,
+    isBuiltInAction: (id: string) =>
+      builtInActions.has(id) &&
+      builtInActions.get(id) === actions.get(id),
     onActionInvoke: (listener: ActionListener) =>
       subscribe(actionListeners, listener),
   };

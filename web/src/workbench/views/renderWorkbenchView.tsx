@@ -1,6 +1,7 @@
 import { Match, Switch } from "solid-js";
 import type { PropertyField, PropertyKeyState } from "../types.ts";
 import type { WorkbenchStore } from "../workbenchStore.ts";
+import type { createLayer1ViewInteractions } from "../protocol/layer1Handler.ts";
 import {
   type CollectionInteraction,
   CollectionView,
@@ -16,6 +17,7 @@ const toggleKey = (key?: PropertyKeyState): PropertyKeyState | undefined => {
 export function createWorkbenchViewRenderer(
   store: WorkbenchStore,
   standalone: boolean,
+  live?: ReturnType<typeof createLayer1ViewInteractions>,
 ) {
   function editField(
     viewId: string,
@@ -38,6 +40,8 @@ export function createWorkbenchViewRenderer(
         view: viewId,
         scope: store.collections()[viewId]?.scope,
       });
+    } else {
+      live?.interact(viewId, interaction.id, interaction.type === "expand");
     }
     if (standalone && interaction.type === "expand") {
       store.setCollections((collections) => {
@@ -69,18 +73,20 @@ export function createWorkbenchViewRenderer(
         : undefined;
     const lines = () =>
       Object.hasOwn(store.logs(), id) ? store.logs()[id] : undefined;
-    const changeField = (fieldId: string, value: unknown, draft: string) =>
+    const changeField = (fieldId: string, value: unknown, draft: string) => {
       editField(id, fieldId, (field) => ({
         ...field,
         draft,
         ...(value === undefined ? {} : { value }),
       }));
+      live?.changeProperty(id, fieldId, value, draft);
+    };
     const changeComponent = (
       fieldId: string,
       index: number,
       value: number | undefined,
       draft: string,
-    ) =>
+    ) => {
       editField(id, fieldId, (field) => ({
         ...field,
         value: value === undefined
@@ -99,6 +105,14 @@ export function createWorkbenchViewRenderer(
           position === index ? { ...component, draft } : component
         ),
       }));
+      const field = fields()?.find((field) => field.id === fieldId);
+      live?.changeProperty(
+        id,
+        fieldId,
+        value === undefined ? undefined : field?.value,
+        draft,
+      );
+    };
     const changeKey = (fieldId: string, index?: number) =>
       editField(
         id,
@@ -119,6 +133,8 @@ export function createWorkbenchViewRenderer(
           {(snapshot) => (
             <CollectionView
               collection={snapshot()}
+              standalone={live?.localExpansion(id)}
+              selectedRow={live?.selectedRow(id)}
               onInteract={(interaction) => interact(id, interaction)}
             />
           )}
@@ -127,7 +143,8 @@ export function createWorkbenchViewRenderer(
           {(properties) => (
             <PropertyPanelView
               fields={properties()}
-              readOnly={!standalone}
+              readOnly={!standalone && !live?.enabled()}
+              timeUnit={live?.timeUnit(id)}
               onFieldChange={changeField}
               onComponentChange={changeComponent}
               onKey={changeKey}

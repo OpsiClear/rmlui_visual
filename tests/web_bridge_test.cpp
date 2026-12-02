@@ -1,0 +1,467 @@
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+#include <rmlui_visual/operators.hpp>
+#include <rmlui_visual/web_bridge.hpp>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <thread>
+#include <utility>
+
+namespace {
+
+using namespace rmlui_visual;
+using Json = nlohmann::json;
+using Bytes = std::vector<std::uint8_t>;
+using Clock = std::chrono::steady_clock;
+
+#ifdef _WIN32
+using Socket = SOCKET;
+constexpr Socket invalid_socket = INVALID_SOCKET;
+void close_socket(Socket socket) { closesocket(socket); }
+#else
+using Socket = int;
+constexpr Socket invalid_socket = -1;
+void close_socket(Socket socket) { close(socket); }
+#endif
+
+void check(bool condition, const std::string& message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+struct Sockets {
+    Sockets() {
+#ifdef _WIN32
+        WSADATA data{};
+        check(WSAStartup(MAKEWORD(2, 2), &data) == 0, "WSAStartup failed");
+#endif
+    }
+    ~Sockets() {
+#ifdef _WIN32
+        WSACleanup();
+#endif
+    }
+};
+
+struct StaticFiles {
+    std::filesystem::path root;
+    explicit StaticFiles() {
+        root = std::filesystem::current_path() /
+            ("web-bridge-fixture-" + std::to_string(Clock::now().time_since_epoch().count()));
+        check(std::filesystem::create_directory(root), "create static fixture");
+        check(std::filesystem::create_directory(root / "static"), "create static child");
+        std::ofstream(root / "static/index.html") << "<h1>bridge</h1>";
+        std::ofstream(root / "static/test file.mjs") << "export {};";
+        std::ofstream(root / "secret.txt") << "private";
+        std::error_code error;
+        std::filesystem::create_symlink(root / "secret.txt", root / "static/escape.txt", error);
+    }
+    ~StaticFiles() {
+        std::error_code error;
+        for (const auto* child : {"static/index.html", "static/test file.mjs", "static/escape.txt", "static",
+                 "secret.txt"})
+            std::filesystem::remove(root / child, error);
+        std::filesystem::remove(root, error);
+    }
+};
+
+struct Frame {
+    int opcode;
+    Bytes payload;
+};
+
+class Client {
+public:
+    explicit Client(WebBridge& bridge) : bridge_(bridge) {
+        socket_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        check(socket_ != invalid_socket, "create loopback socket");
+        sockaddr_in peer{};
+        peer.sin_family = AF_INET;
+        peer.sin_port = htons(bridge.port());
+        peer.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (connect(socket_, reinterpret_cast<const sockaddr*>(&peer), sizeof(peer)) != 0) {
+            close_socket(socket_);
+            throw std::runtime_error("connect loopback socket");
+        }
+#ifdef _WIN32
+        DWORD timeout = 5000;
+#else
+        timeval timeout{5, 0};
+#endif
+        setsockopt(socket_, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    }
+    ~Client() { close_socket(socket_); }
+    Client(const Client&) = delete;
+    Client& operator=(const Client&) = delete;
+
+    void send_text(std::string_view text) { send_all(text.data(), text.size()); }
+
+    std::string headers() {
+        const auto deadline = Clock::now() + std::chrono::seconds(5);
+        for (;;) {
+            const auto end = buffer_.find("\r\n\r\n", offset_);
+            if (end != std::string::npos) return take(end + 4 - offset_);
+            check(receive(deadline), "EOF while reading headers");
+        }
+    }
+
+    std::string body_until_close() {
+        const auto deadline = Clock::now() + std::chrono::seconds(5);
+        while (receive(deadline)) {}
+        return take(buffer_.size() - offset_);
+    }
+
+    void upgrade(std::string_view path) {
+        send_text("GET " + std::string(path) + " HTTP/1.1\r\nHost: localhost\r\n"
+            "Connection: keep-alive, Upgrade\r\nUpgrade: WebSocket\r\nSec-WebSocket-Version: 13\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            "Sec-WebSocket-Protocol: viser-v1.0.0, alternative\r\n\r\n");
+        const auto response = headers();
+        check(response.find("HTTP/1.1 101 Switching Protocols\r\n") == 0, "HTTP upgrade failed: " + response);
+        check(response.find("\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n") != std::string::npos,
+            "RFC WebSocket accept mismatch");
+        check(response.find("\r\nSec-WebSocket-Protocol: viser-v1.0.0\r\n") != std::string::npos,
+            "Viser protocol was not echoed");
+    }
+
+    void send_frame(int opcode, const Bytes& payload, bool fin = true) {
+        Bytes bytes{static_cast<std::uint8_t>((fin ? 0x80 : 0) | opcode)};
+        const std::uint64_t size = payload.size();
+        if (size <= 125) {
+            bytes.push_back(static_cast<std::uint8_t>(0x80 | size));
+        } else {
+            bytes.push_back(size <= 65535 ? 0xfe : 0xff);
+            for (int shift = size <= 65535 ? 8 : 56; shift >= 0; shift -= 8)
+                bytes.push_back(static_cast<std::uint8_t>(size >> shift));
+        }
+        constexpr std::array<std::uint8_t, 4> mask{0x15, 0xe4, 0xa3, 0x6f};
+        bytes.insert(bytes.end(), mask.begin(), mask.end());
+        for (std::size_t i = 0; i < payload.size(); ++i) bytes.push_back(payload[i] ^ mask[i % mask.size()]);
+        send_all(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    }
+
+    void send_message(const Json& message) { send_frame(2, Json::to_msgpack(message)); }
+
+    Frame read_frame() {
+        const auto deadline = Clock::now() + std::chrono::seconds(5);
+        const auto header = read_exactly(2, deadline);
+        check((header[0] & 0xf0) == 0x80 && (header[1] & 0x80) == 0, "invalid server frame flags");
+        std::uint64_t length = header[1] & 0x7f;
+        if (length >= 126) {
+            const auto extended = read_exactly(length == 126 ? 2 : 8, deadline);
+            length = 0;
+            for (unsigned char byte : extended) length = (length << 8) | byte;
+        }
+        check(length <= 16 * 1024 * 1024, "invalid server frame size");
+        const auto payload = read_exactly(static_cast<std::size_t>(length), deadline);
+        return {header[0] & 0xf, Bytes(payload.begin(), payload.end())};
+    }
+
+    Json batch(bool replay = false) {
+        const auto frame = read_frame();
+        check(frame.opcode == 2, "expected binary frame");
+        const auto data = Json::from_msgpack(frame.payload);
+        check(data.at("messages").is_array() && data.at("timestampSec").is_number_float(), "invalid batch");
+        check(replay ? data.at("replayBroadcast") == true : !data.contains("replayBroadcast"), "invalid replay flag");
+        const auto generation = data.at("broadcastGeneration").get<std::uint64_t>();
+        check(generation > generation_, "broadcast generation did not advance");
+        generation_ = generation;
+        return data.at("messages");
+    }
+
+private:
+    WebBridge& bridge_;
+    Socket socket_;
+    std::string buffer_;
+    std::size_t offset_ = 0;
+    std::uint64_t generation_ = 0;
+
+    void send_all(const char* bytes, std::size_t size) {
+        while (size) {
+#ifdef MSG_NOSIGNAL
+            constexpr int flags = MSG_NOSIGNAL;
+#else
+            constexpr int flags = 0;
+#endif
+            const auto sent = send(socket_, bytes, static_cast<int>(std::min<std::size_t>(size, 65536)), flags);
+            check(sent > 0, "TCP send failed");
+            bytes += sent;
+            size -= sent;
+        }
+    }
+
+    bool receive(Clock::time_point deadline) {
+        while (Clock::now() < deadline) {
+            bridge_.poll();
+#ifdef _WIN32
+            WSAPOLLFD ready{socket_, POLLIN, 0};
+            const int result = WSAPoll(&ready, 1, 5);
+#else
+            pollfd ready{socket_, POLLIN, 0};
+            const int result = poll(&ready, 1, 5);
+#endif
+            check(result >= 0, "socket poll failed");
+            if (result == 0) continue;
+            std::array<char, 64 * 1024> chunk;
+            const auto received = recv(socket_, chunk.data(), static_cast<int>(chunk.size()), 0);
+            check(received >= 0, "TCP receive failed");
+            buffer_.append(chunk.data(), static_cast<std::size_t>(received));
+            return received != 0;
+        }
+        throw std::runtime_error("TCP receive timed out");
+    }
+
+    std::string take(std::size_t length) {
+        auto result = buffer_.substr(offset_, length);
+        offset_ += length;
+        if (offset_ == buffer_.size()) {
+            buffer_.clear();
+            offset_ = 0;
+        }
+        return result;
+    }
+
+    std::string read_exactly(std::size_t length, Clock::time_point deadline) {
+        while (buffer_.size() - offset_ < length) check(receive(deadline), "EOF while reading frame");
+        return take(length);
+    }
+};
+
+Json message(const Json& batch, std::string_view type) {
+    for (const auto& item : batch)
+        if (item.at("type").get_ref<const std::string&>() == type) return item;
+    throw std::runtime_error("Missing " + std::string(type));
+}
+
+std::pair<std::string, std::string> get(WebBridge& bridge, std::string_view path) {
+    Client client(bridge);
+    client.send_text("GET " + std::string(path) + " HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    auto headers = client.headers();
+    return {std::move(headers), client.body_until_close()};
+}
+
+template <typename Condition>
+void pump(WebBridge& bridge, Condition condition, const char* failure) {
+    const auto deadline = Clock::now() + std::chrono::seconds(5);
+    while (!condition() && Clock::now() < deadline) {
+        bridge.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    check(condition(), failure);
+}
+
+void test(const std::filesystem::path& config_path) {
+    Sockets sockets;
+    StaticFiles files;
+    auto loaded = load_ui_config_file(config_path);
+    check(bool(loaded), loaded.error);
+    auto layout = build_view_layout(*loaded.config);
+    Document document;
+    document.apply(Change().create("world", "scene").create_child("world", "camera", "camera"));
+    UndoStack undo(document);
+    ActionRegistry actions;
+    OperatorRegistry operators(document, undo, actions);
+    operators.add({"doc.createObject", "Create", "Document"},
+        [](const Document&, const OperatorParams& params, const ActionContext& context) {
+            check(context.view == "scene.tree", "operator context was not passed through");
+            return Change().create_child("world", std::get<std::string>(params.at("id")), "mesh");
+        });
+    operators.add({"doc.setProperty", "Set Property", "Document"},
+        [](const Document&, const OperatorParams& params, const ActionContext&) {
+            Change change;
+            for (const auto& [name, value] : params) change.set("world", name, value);
+            return change;
+        });
+    actions.add({"action.layout", "Move Sidebar", "Layout"}, [&] { layout.set_sidebar_position(SideBarPosition::Left); });
+
+    WebBridgeOptions options;
+    options.port = 0;
+    options.static_dir = files.root / "static";
+    options.ui_config = std::move(loaded.config);
+    WebBridgeHost host;
+    host.document = &document;
+    host.undo = &undo;
+    host.actions = &actions;
+    host.operators = &operators;
+    host.layout = &layout;
+    unsigned layout_changes = 0;
+    host.on_layout_changed = [&] { ++layout_changes; };
+    std::string property, interaction;
+    host.on_property_change = [&](auto view, auto field, auto value, auto draft) {
+        property = std::string(view) + '/' + std::string(field) + '/' + std::string(value) + '/' + std::string(draft);
+    };
+    host.on_collection_interaction = [&](auto view, auto row, bool expand) {
+        interaction = std::string(view) + '/' + std::string(row) + (expand ? "/expand" : "");
+    };
+    Bytes custom;
+    host.on_custom_message = [&](std::uint64_t, const Bytes& bytes) { custom = bytes; };
+    const auto base_listeners = document.listener_count();
+    WebBridge bridge(std::move(options), std::move(host));
+    std::string error;
+    if (!bridge.start(&error)) throw std::runtime_error(error);
+    check(bridge.running() && bridge.port() != 0, "ephemeral port was not opened");
+
+    const auto index = get(bridge, "/");
+    check(index.first.find("HTTP/1.1 200 OK\r\n") == 0 && index.second == "<h1>bridge</h1>", "index response");
+    const auto script = get(bridge, "/test%20file.mjs?cache=1");
+    check(script.first.find("Content-Type: text/javascript\r\n") != std::string::npos && script.second == "export {};",
+        "encoded static path or script MIME type");
+    const auto config = get(bridge, "/ui-config.json");
+    check(config.first.find("Content-Type: application/json\r\n") != std::string::npos &&
+        config.first.find("Access-Control-Allow-Origin: *\r\n") != std::string::npos &&
+        config.first.find("Cache-Control: no-store\r\n") != std::string::npos &&
+        Json::parse(config.second).at("schemaVersion") == 1, "config response");
+    for (const auto* path : {"/../secret.txt", "/%2e%2E/secret.txt", "/%5c..%5csecret.txt", "/escape.txt"}) {
+        const auto response = get(bridge, path);
+        check(response.first.find("HTTP/1.1 403 ") == 0 || response.first.find("HTTP/1.1 404 ") == 0,
+            std::string("private file path was served: ") + path);
+    }
+
+    CollectionSnapshot collection;
+    collection.id = "scene.tree";
+    collection.label = "Scene";
+    bridge.publish_collection(collection);
+    UiPropertyFieldConfig field;
+    field.id = "amount";
+    field.label = "Amount";
+    field.kind = UiPropertyKind::Integer;
+    field.value_json = "7";
+    bridge.publish_property_panel("inspector.properties", {field});
+
+    Client a(bridge);
+    a.upgrade("/");
+    const auto initial = a.batch(true);
+    check(message(initial, "WorkbenchConfigMessage").at("config") == Json::parse(config.second), "replayed config");
+    check(message(initial, "ThemeTokensMessage").at("theme").at("type") == "dark", "replayed theme");
+    check(message(initial, "LayoutSnapshotMessage").at("snapshot") == layout.serialize(), "replayed layout");
+    check(message(initial, "DocumentSnapshotMessage").at("objects").at("world").at("children") ==
+        Json::array({"camera"}), "replayed document");
+    check(message(initial, "CollectionSnapshotMessage").at("snapshot").at("id") == "scene.tree", "replayed collection");
+    check(message(initial, "PropertyPanelMessage").at("fields").at(0).at("value") == 7, "replayed property panel");
+
+    Client b(bridge);
+    b.upgrade("/ws?resume_broadcast_generation=99");
+    b.batch(true);
+    check(bridge.client_count() == 2, "two upgraded clients");
+
+    const auto patch_both = [&] {
+        const auto first = message(a.batch(), "DocumentPatchMessage");
+        const auto second = message(b.batch(), "DocumentPatchMessage");
+        check(first == second && first.at("revision") == document.revision(), "patch fan-out or revision mismatch");
+        return first;
+    };
+    a.send_message({{"type", "WorkbenchOperatorInvokeMessage"}, {"id", "doc.createObject"},
+        {"params", {{"id", "mesh"}}}, {"context", {{"view", "scene.tree"}}}});
+    auto patch = patch_both();
+    check(document.contains("mesh") && patch.at("objects").at("mesh").at("parent") == "world" &&
+        patch.at("objects").at("world").at("children") == Json::array({"camera", "mesh"}), "created child patch");
+
+    document.apply(Change().set("world", "label", std::string("native")));
+    patch = patch_both();
+    check(patch.at("objects").at("world").at("properties").at("label") == "native", "native patch");
+
+    auto updated_layout = layout;
+    updated_layout.set_sidebar_position(SideBarPosition::Right);
+    a.send_message({{"type", "WorkbenchLayoutUpdateMessage"}, {"snapshot", updated_layout.serialize()}});
+    check(message(a.batch(), "LayoutSnapshotMessage") == message(b.batch(), "LayoutSnapshotMessage") &&
+        layout.sidebar_position() == SideBarPosition::Right && layout_changes == 1, "layout update");
+    a.send_message({{"type", "WorkbenchActionInvokeMessage"}, {"id", "action.layout"}});
+    check(message(a.batch(), "LayoutSnapshotMessage") == message(b.batch(), "LayoutSnapshotMessage") &&
+        layout.sidebar_position() == SideBarPosition::Left && layout_changes == 2, "layout action");
+
+    a.send_message({{"type", "WorkbenchUndoRedoMessage"}, {"operation", "undo"}});
+    patch = patch_both();
+    check(!document.contains("mesh") && patch.at("changes").at(0).at("removed") == true &&
+        patch.at("objects").at("world").at("children") == Json::array({"camera"}), "undo patch");
+    a.send_message({{"type", "WorkbenchUndoRedoMessage"}, {"operation", "redo"}});
+    patch = patch_both();
+    check(document.contains("mesh") && patch.at("changes").at(0).at("created") == true, "redo patch");
+
+    const auto params = Json{{"integer", {{"$type", "int"}, {"value", -13}}}, {"real", 1.25}, {"flag", true},
+        {"vector", {{"$type", "vec3"}, {"value", {1, 2, 3}}}},
+        {"transform", {{"$type", "transform"}, {"translation", {1, 2, 3}}, {"rotation", {4, 5, 6}},
+            {"scale", {1, 1, 1}}}},
+        {"color", {{"$type", "color"}, {"value", "#FF00FF80"}}},
+        {"target", {{"$type", "ref"}, {"id", "camera"}}}, {"time", {{"$type", "time"}, {"flicks", 200}}},
+        {"label", std::string(256, 'a')}};
+    const auto encoded = Json::to_msgpack(
+        Json{{"type", "WorkbenchOperatorInvokeMessage"}, {"id", "doc.setProperty"}, {"params", params}});
+    const auto middle = encoded.begin() + encoded.size() / 2;
+    a.send_frame(2, Bytes(encoded.begin(), middle), false);
+    a.send_frame(9, {1, 2, 3});
+    const auto pong = a.read_frame();
+    check(pong.opcode == 10 && pong.payload == Bytes({1, 2, 3}), "interleaved ping/pong");
+    a.send_frame(0, Bytes(middle, encoded.end()));
+    patch = patch_both();
+    check(patch.at("objects").at("world").at("properties") == params, "fragmented typed parameters");
+
+    a.send_message({{"type", "WorkbenchPropertyChangeMessage"}, {"viewId", "inspector"}, {"fieldId", "amount"},
+        {"value", 7}, {"draft", "007"}});
+    a.send_message({{"type", "WorkbenchCollectionInteractionMessage"}, {"viewId", "scene"}, {"rowId", "mesh"},
+        {"expandToggle", true}});
+    const auto passthrough = Json::to_msgpack(Json{{"type", "CustomMessage"}, {"payload", Json::binary(Bytes(70000, 4))}});
+    a.send_frame(2, passthrough);
+    pump(bridge, [&] { return custom == passthrough; }, "custom message with 64-bit frame length");
+    check(property == "inspector/amount/7/007" && interaction == "scene/mesh/expand", "owner-thread callbacks");
+
+    // Queue more than a typical socket send buffer before either client reads.
+    const auto large = Json{{"payload", Json::binary(Bytes(4 * 1024 * 1024, 0xb7))}};
+    bridge.broadcast_viser_message_msgpack("CustomMessage", Json::to_msgpack(large));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    for (auto* client : {&a, &b}) {
+        const auto custom_message = message(client->batch(), "CustomMessage");
+        check(custom_message.at("payload") == large.at("payload"), "large partially written outbound frame");
+    }
+
+    Document replacement;
+    replacement.apply(Change().create("replacement", "scene"));
+    document.replace(std::move(replacement));
+    patch = patch_both();
+    check(patch.at("replaced") == true && patch.at("objects").size() == 1 &&
+        patch.at("objects").contains("replacement"), "replacement patch");
+
+    a.send_frame(8, {3, 232});
+    const auto closed = a.read_frame();
+    check(closed.opcode == 8 && closed.payload == Bytes({3, 232}) && a.body_until_close().empty(), "close handshake");
+    pump(bridge, [&] { return bridge.client_count() == 1; }, "disconnect count");
+    bridge.stop();
+    check(!bridge.running() && bridge.port() == 0 && bridge.client_count() == 0 &&
+        document.listener_count() == base_listeners, "stop or document unsubscription");
+    check(bridge.start(), "restart");
+    Client restarted(bridge);
+    restarted.upgrade("/");
+    check(message(restarted.batch(true), "DocumentSnapshotMessage").at("objects").contains("replacement"),
+        "restarted snapshot");
+}
+
+}
+
+int main(int argc, char** argv) {
+    try {
+        check(argc == 2, "expected path to the UI config fixture");
+        test(std::filesystem::u8path(argv[1]));
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

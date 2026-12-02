@@ -1,5 +1,4 @@
 import { decode, encode } from "@msgpack/msgpack";
-import { Message } from "./WebsocketMessages.ts";
 import { VISER_VERSION } from "./VersionInfo.ts";
 import type {
   WsWorkerIncoming,
@@ -278,7 +277,10 @@ export function registerWebsocketServerWorker(
       jsTimeMinusPythonTime: number;
     } = { jsTimeMinusPythonTime: Infinity };
     type SerializedStruct = {
-      messages: Message[];
+      messages: Extract<
+        WsWorkerOutgoing,
+        { type: "message_batch" }
+      >["messages"];
       timestampSec: number;
       broadcastGeneration?: number;
       replayBroadcast?: boolean;

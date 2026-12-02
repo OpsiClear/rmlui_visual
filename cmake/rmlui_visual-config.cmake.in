@@ -6,10 +6,18 @@ set(rmlui_visual_model_FOUND TRUE)
 set(rmlui_visual_jobs_FOUND FALSE)
 set(rmlui_visual_extensions_FOUND FALSE)
 set(rmlui_visual_workbench_FOUND FALSE)
+set(rmlui_visual_operators_FOUND FALSE)
+set(rmlui_visual_web_bridge_FOUND FALSE)
 
 set(_rmlui_visual_components ${rmlui_visual_FIND_COMPONENTS})
 if(NOT _rmlui_visual_components AND @RMLUI_VISUAL_BUILD_WORKBENCH@)
   list(APPEND _rmlui_visual_components workbench)
+elseif(NOT _rmlui_visual_components AND @RMLUI_VISUAL_BUILD_WEB_BRIDGE@)
+  list(APPEND _rmlui_visual_components web_bridge)
+endif()
+
+if(@RMLUI_VISUAL_BUILD_WEB_BRIDGE@ AND "web_bridge" IN_LIST _rmlui_visual_components)
+  list(APPEND _rmlui_visual_components jobs extensions operators)
 endif()
 
 if("jobs" IN_LIST _rmlui_visual_components)
@@ -19,10 +27,20 @@ if("jobs" IN_LIST _rmlui_visual_components)
   set(rmlui_visual_jobs_FOUND TRUE)
 endif()
 
-if(@RMLUI_VISUAL_BUILD_WORKBENCH@ AND
+if((@RMLUI_VISUAL_BUILD_WORKBENCH@ OR @RMLUI_VISUAL_BUILD_WEB_BRIDGE@) AND
     ("extensions" IN_LIST _rmlui_visual_components OR "workbench" IN_LIST _rmlui_visual_components))
   include("${CMAKE_CURRENT_LIST_DIR}/rmlui_visual-extensions-targets.cmake")
   set(rmlui_visual_extensions_FOUND TRUE)
+endif()
+
+if(@RMLUI_VISUAL_BUILD_WEB_BRIDGE@ AND "operators" IN_LIST _rmlui_visual_components)
+  include("${CMAKE_CURRENT_LIST_DIR}/rmlui_visual-operators-targets.cmake")
+  set(rmlui_visual_operators_FOUND TRUE)
+endif()
+
+if(@RMLUI_VISUAL_BUILD_WEB_BRIDGE@ AND "web_bridge" IN_LIST _rmlui_visual_components)
+  include("${CMAKE_CURRENT_LIST_DIR}/rmlui_visual-web_bridge-targets.cmake")
+  set(rmlui_visual_web_bridge_FOUND TRUE)
 endif()
 
 if(@RMLUI_VISUAL_BUILD_WORKBENCH@ AND "workbench" IN_LIST _rmlui_visual_components)

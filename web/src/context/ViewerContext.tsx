@@ -58,6 +58,14 @@ import {
 import { ImageViewerApp } from "../apps/imageViewer/index.ts";
 import type { Message } from "../WebsocketMessages.ts";
 import {
+  createDocumentStore,
+  createLayer1BridgeState,
+  createLayer1Sender,
+  type DocumentStore,
+  type Layer1BridgeState,
+  type Layer1Sender,
+} from "../workbench/protocol/index.ts";
+import {
   createWorkbenchStore,
   type WorkbenchStore,
 } from "../workbench/index.ts";
@@ -94,6 +102,11 @@ export interface ViewerContextValue {
   animationEditorStore: AnimationEditorStore;
   timelineStore: TimelineStore;
   workbenchStore: WorkbenchStore;
+  documentStore: DocumentStore;
+  layer1State: Layer1BridgeState;
+  layer1SessionActive: Accessor<boolean>;
+  layer1Sender: Layer1Sender;
+  setLayer1Transport: (send: ((message: unknown) => void) | null) => void;
 
   // Module system
   moduleRegistry: ModuleRegistry;
@@ -158,6 +171,10 @@ const ViewerContext = createContext<ViewerContextValue>();
 
 export function useWorkbenchStore(): WorkbenchStore {
   return useViewer().workbenchStore;
+}
+
+export function useDocumentStore(): DocumentStore {
+  return useViewer().documentStore;
 }
 
 /**
@@ -407,6 +424,12 @@ export function ViewerProvider(props: ViewerProviderProps) {
   };
   const [timelinePanelOpen, setTimelinePanelOpen] = createSignal(true);
   const workbenchStore = createWorkbenchStore();
+  const documentStore = createDocumentStore();
+  const layer1State = createLayer1BridgeState();
+  let sendLayer1Message: ((message: unknown) => void) | null = null;
+  const layer1Sender = createLayer1Sender((message) =>
+    sendLayer1Message?.(message)
+  );
   workbenchStore.setAreaCollapsed("Panel", true);
   if (props.messageSource === "file_playback") {
     workbenchStore.setTitleBar({
@@ -432,6 +455,13 @@ export function ViewerProvider(props: ViewerProviderProps) {
     animationEditorStore,
     timelineStore,
     workbenchStore,
+    documentStore,
+    layer1State,
+    layer1SessionActive: layer1State.hasLayer1Session,
+    layer1Sender,
+    setLayer1Transport: (send) => {
+      sendLayer1Message = send;
+    },
     moduleRegistry,
     appRegistry,
     miniAppRegistry,

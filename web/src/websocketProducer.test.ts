@@ -1,6 +1,5 @@
-import {
-  assertEquals,
-} from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { decode } from "@msgpack/msgpack";
 import {
   createEffect,
   createRoot,
@@ -23,6 +22,7 @@ import {
   type WebsocketWorkerLike,
 } from "./websocketProducer.ts";
 import { timelineHandler } from "./message-handlers/handlers/timeline.ts";
+import { createLayer1Sender } from "./workbench/protocol/layer1Handler.ts";
 
 function createSenderAndTransport(
   sharedStates: Record<string, Record<string, unknown>>,
@@ -61,7 +61,10 @@ function flushEffects() {
   });
 }
 
-function createHarness(options: { reactiveSharedState?: boolean } = {}) {
+function createHarness(options: {
+  reactiveSharedState?: boolean;
+  onLayer1Message?: (message: unknown) => void;
+} = {}) {
   const syncCalls: string[] = [];
   const guiConnectedStates: boolean[] = [];
   const appConnectionStates: boolean[] = [];
@@ -70,6 +73,10 @@ function createHarness(options: { reactiveSharedState?: boolean } = {}) {
   const loggerErrors: string[] = [];
   const loggerLogs: string[] = [];
   const protocolResets: string[] = [];
+  let layer1Transport: ((message: unknown) => void) | null = null;
+  const layer1Sender = createLayer1Sender((message) =>
+    layer1Transport?.(message)
+  );
 
   type MockWorker = WebsocketWorkerLike & {
     posts: WsWorkerIncoming[];
@@ -154,6 +161,10 @@ function createHarness(options: { reactiveSharedState?: boolean } = {}) {
         }
       },
       sender: mutable.sender,
+      onLayer1Message: options.onLayer1Message,
+      setLayer1Transport: (send) => {
+        layer1Transport = send;
+      },
       transport: mutable.transport,
       scenePointerInfo: mutable.interaction.scenePointerInfo,
       viewport: mutable.viewport,
@@ -190,6 +201,7 @@ function createHarness(options: { reactiveSharedState?: boolean } = {}) {
     loggerLogs,
     protocolResets,
     workers,
+    layer1Sender,
   };
 }
 
@@ -447,6 +459,81 @@ Deno.test("attachWebsocketProducer preserves protocol and shared state on replay
   }]);
 
   harness.dispose();
+});
+
+Deno.test("attachWebsocketProducer dispatches mixed Layer 1 batches immediately and keeps Layer 2 order", async () => {
+  const dispatched: unknown[] = [];
+  const harness = createHarness({
+    onLayer1Message: (message) => dispatched.push(message),
+  });
+  try {
+    await flushEffects();
+    const before = { type: "BeforeMessage" } as unknown as Message;
+    const after = { type: "AfterMessage" } as unknown as Message;
+    const layout = { type: "LayoutSnapshotMessage", snapshot: "{}" } as const;
+    const theme = {
+      type: "ThemeTokensMessage",
+      theme: { colors: {} },
+    } as const;
+    harness.workers[0].onmessage?.({
+      data: { type: "message_batch", messages: [before, layout, theme, after] },
+    } as MessageEvent<WsWorkerOutgoing>);
+    assertEquals(dispatched, [layout, theme]);
+    assertEquals(harness.mutable.transport.messageQueue, [before, after]);
+  } finally {
+    harness.dispose();
+  }
+});
+
+Deno.test("Layer 1 outbound bytes omit undefined context values and preserve document number types", async () => {
+  const harness = createHarness();
+  try {
+    await flushEffects();
+    const worker = harness.workers[0];
+    worker.onmessage?.({
+      data: {
+        type: "connected",
+        replayBroadcast: true,
+        broadcastGeneration: 1,
+      },
+    } as MessageEvent<WsWorkerOutgoing>);
+    harness.layer1Sender.invokeAction("edit.undo", {
+      view: "scene.tree",
+      scope: undefined,
+    });
+    harness.layer1Sender.invokeOperator("doc.setProperty", {
+      id: "camera",
+      property: "lens",
+      value: 35,
+    });
+    harness.layer1Sender.invokeOperator("doc.setProperty", {
+      id: "camera",
+      property: "time",
+      value: { $type: "time", flicks: 5 },
+    });
+    const bytes = worker.posts.flatMap((message: WsWorkerIncoming) =>
+      message.type === "send_bytes" ? [message.bytes] : []
+    );
+    assertEquals(decode(bytes[0]), {
+      type: "WorkbenchActionInvokeMessage",
+      id: "edit.undo",
+      context: { view: "scene.tree" },
+    });
+    assertEquals(decode(bytes[1]), {
+      type: "WorkbenchOperatorInvokeMessage",
+      id: "doc.setProperty",
+      params: { id: "camera", property: "lens", value: 35 },
+    });
+    assertEquals(bytes[1].at(-9), 0xcb); // float64 tag
+    assertEquals(bytes[2].at(-1), 5); // positive fixint
+    worker.onmessage?.(
+      { data: { type: "closed" } } as MessageEvent<WsWorkerOutgoing>,
+    );
+    harness.layer1Sender.undoRedo("redo");
+    assertEquals(worker.posts.length, 4);
+  } finally {
+    harness.dispose();
+  }
 });
 
 Deno.test("attachWebsocketProducer clears shared scene pointer drag state on connect", async () => {

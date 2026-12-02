@@ -3,8 +3,9 @@ project(rmlui_visual VERSION 0.1.0 LANGUAGES C CXX)
 
 include(GNUInstallDirs)
 
+option(RMLUI_VISUAL_BUILD_WEB_BRIDGE "Build the opt-in headless HTTP/WebSocket web bridge" OFF)
 option(RMLUI_VISUAL_BUILD_WORKBENCH "Build the GLFW/OpenGL workbench renderer" ON)
-option(RMLUI_VISUAL_BUILD_EXAMPLE "Build the standalone workbench example" ${PROJECT_IS_TOP_LEVEL})
+option(RMLUI_VISUAL_BUILD_EXAMPLE "Build the standalone examples for enabled components" ${PROJECT_IS_TOP_LEVEL})
 option(RMLUI_VISUAL_INSTALL "Install the rmlui_visual CMake package" ${PROJECT_IS_TOP_LEVEL})
 option(RMLUI_VISUAL_BUILD_TESTS "Build and register the workbench tests" ${PROJECT_IS_TOP_LEVEL})
 option(RMLUI_VISUAL_BUILD_DAWN "Build the Dawn device and renderer from VispyNativeSDK" OFF)
@@ -59,7 +60,35 @@ if(RMLUI_VISUAL_NOTICE_DIRECTORY)
   install(FILES third_party/utf8proc/LICENSE.md DESTINATION "${RMLUI_VISUAL_NOTICE_DIRECTORY}/utf8proc")
 endif()
 
-if(NOT RMLUI_VISUAL_BUILD_WORKBENCH)
+function(rmlui_visual_add_tests)
+  add_test(NAME design_tokens_literals
+    COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckDesignTokens.cmake)
+  add_test(NAME boundaries
+    COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
+  # Each fixture must produce its own message, so a broken script cannot satisfy these tests.
+  function(add_boundary_fixture name fixture expected)
+    add_test(NAME ${name}
+      COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/${fixture} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
+    set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
+  endfunction()
+  add_boundary_fixture(boundaries_detect_violation boundary_fixture
+    "model may not include[ \n]+rmlui_visual/workbench[.]hpp")
+  add_boundary_fixture(boundaries_reject_unmapped boundary_fixture_unmapped
+    "core/mystery has no entry in the[ \n]+allowed-dependency map")
+  add_boundary_fixture(boundaries_reject_quoted_owner boundary_fixture_quoted_owner
+    "quoted[.]cpp:1: model may not include[ \n]+rmlui_visual/workbench[.]hpp")
+  add_boundary_fixture(boundaries_reject_dawn boundary_fixture_dawn
+    "dawn[.]cpp:1: workbench may not include[ \n]+webgpu/webgpu[.]h")
+  add_boundary_fixture(boundaries_reject_module_dependency boundary_fixture_layers
+    "scene[.]cpp:1: scene may not include[ \n]+rmlui_visual/inspector[.]hpp")
+  add_boundary_fixture(boundaries_reject_app_private_include boundary_fixture_layers
+    "main[.]cpp:1: studio may not include")
+  add_test(NAME boundaries_accept_unresolved_quoted
+    COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/boundary_fixture_quoted_ok -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
+  add_subdirectory(tests)
+endfunction()
+
+if(NOT RMLUI_VISUAL_BUILD_WORKBENCH AND NOT RMLUI_VISUAL_BUILD_WEB_BRIDGE)
   if(RMLUI_VISUAL_INSTALL)
     include(cmake/InstallPackage.cmake)
   endif()
@@ -86,6 +115,34 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
 endif()
 
 add_subdirectory(core/extensions)
+
+if(RMLUI_VISUAL_BUILD_WEB_BRIDGE)
+  add_subdirectory(core/web_bridge)
+  if(RMLUI_VISUAL_BUILD_EXAMPLE)
+    add_executable(rmlui_visual_web_bridge_headless examples/web_bridge_headless.cpp)
+    target_link_libraries(rmlui_visual_web_bridge_headless PRIVATE rmlui_visual::web_bridge
+      rmlui_visual::operators rmlui_visual::extensions rmlui_visual::model)
+  endif()
+endif()
+
+if(NOT RMLUI_VISUAL_BUILD_WORKBENCH)
+  if(RMLUI_VISUAL_BUILD_TESTS)
+    enable_testing()
+    rmlui_visual_add_tests()
+  endif()
+  if(RMLUI_VISUAL_INSTALL)
+    include(cmake/InstallPackage.cmake)
+  endif()
+  if(RMLUI_VISUAL_NOTICE_DIRECTORY)
+    install(FILES LICENSE DESTINATION "${RMLUI_VISUAL_NOTICE_DIRECTORY}/rmlui_visual")
+    install(FILES third_party/vscode/LICENSE.txt DESTINATION "${RMLUI_VISUAL_NOTICE_DIRECTORY}/vscode")
+    install(FILES third_party/material-symbols/LICENSE DESTINATION "${RMLUI_VISUAL_NOTICE_DIRECTORY}/material-symbols")
+  endif()
+  if(RMLUI_VISUAL_NOTICE_DIRECTORY AND workbench_json_source)
+    install(FILES "${workbench_json_source}/LICENSE.MIT" DESTINATION "${RMLUI_VISUAL_NOTICE_DIRECTORY}/nlohmann-json")
+  endif()
+  return()
+endif()
 
 if(NOT TARGET glfw)
   set(GLFW_BUILD_DOCS OFF)
@@ -213,6 +270,10 @@ if(RMLUI_VISUAL_BUILD_EXAMPLE)
   add_executable(rmlui_visual_example examples/workbench.cpp)
   target_link_libraries(rmlui_visual_example PRIVATE rmlui_visual::workbench rmlui_visual::canvas RmlUi::Core glfw
     OpenGL::GL)
+  if(RMLUI_VISUAL_BUILD_WEB_BRIDGE)
+    target_link_libraries(rmlui_visual_example PRIVATE rmlui_visual::web_bridge)
+    target_compile_definitions(rmlui_visual_example PRIVATE RMLUI_VISUAL_WITH_WEB_BRIDGE=1)
+  endif()
   # The --check mode loads the test fixture theme extension unless --theme names another folder.
   target_compile_definitions(rmlui_visual_example PRIVATE
     "RMLUI_VISUAL_THEME_FIXTURE=\"${PROJECT_SOURCE_DIR}/tests/theme_fixtures/ext\"")
@@ -223,32 +284,7 @@ endif()
 
 if(RMLUI_VISUAL_BUILD_TESTS)
   enable_testing()
-  add_test(NAME design_tokens_literals
-    COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckDesignTokens.cmake)
-  add_test(NAME boundaries
-    COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
-  # Each fixture must produce its own message, so a broken script cannot satisfy these tests.
-  function(add_boundary_fixture name fixture expected)
-    add_test(NAME ${name}
-      COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/${fixture} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
-    set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
-  endfunction()
-  add_boundary_fixture(boundaries_detect_violation boundary_fixture
-    "model may not include[ \n]+rmlui_visual/workbench[.]hpp")
-  add_boundary_fixture(boundaries_reject_unmapped boundary_fixture_unmapped
-    "core/mystery has no entry in the[ \n]+allowed-dependency map")
-  add_boundary_fixture(boundaries_reject_quoted_owner boundary_fixture_quoted_owner
-    "quoted[.]cpp:1: model may not include[ \n]+rmlui_visual/workbench[.]hpp")
-  add_boundary_fixture(boundaries_reject_dawn boundary_fixture_dawn
-    "dawn[.]cpp:1: workbench may not include[ \n]+webgpu/webgpu[.]h")
-  add_boundary_fixture(boundaries_reject_module_dependency boundary_fixture_layers
-    "scene[.]cpp:1: scene may not include[ 
-]+rmlui_visual/inspector[.]hpp")
-  add_boundary_fixture(boundaries_reject_app_private_include boundary_fixture_layers
-    "main[.]cpp:1: studio may not include")
-  add_test(NAME boundaries_accept_unresolved_quoted
-    COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/boundary_fixture_quoted_ok -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
-  add_subdirectory(tests)
+  rmlui_visual_add_tests()
   if(RMLUI_VISUAL_BUILD_STUDIO)
     add_test(NAME studio
       COMMAND rmlui_visual_studio "${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf" --check)

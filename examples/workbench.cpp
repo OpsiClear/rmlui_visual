@@ -22,6 +22,11 @@
 #include <rmlui_visual/views.hpp>
 #include <rmlui_visual/workbench_layout.hpp>
 #include <rmlui_visual/widget_manager.hpp>
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+#include <rmlui_visual/operators.hpp>
+#include <rmlui_visual/web_bridge.hpp>
+#include <charconv>
+#endif
 #include <RmlUi/Core.h>
 // Windows headers come before GLFW's, which then keeps their APIENTRY.
 #ifdef _WIN32
@@ -4301,8 +4306,52 @@ struct Events {
     bool alt_alone = false, menu_bar = false;
 };
 
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+struct WebBridgeConfig {
+    std::optional<std::uint16_t> port;
+    std::filesystem::path static_dir;
+};
+
+void register_document_operators(OperatorRegistry& operators) {
+    operators.add({"doc.createObject", "Create Object", "Document"},
+        [](const Document& document, const OperatorParams& params, const ActionContext&) {
+            const auto read_string = [&](const char* key, std::string fallback = {}) {
+                const auto found = params.find(key);
+                return found == params.end() ? std::move(fallback) : std::get<std::string>(found->second);
+            };
+            auto id = read_string("id");
+            for (unsigned suffix = 1; id.empty(); ++suffix) {
+                auto candidate = "object-" + std::to_string(suffix);
+                if (!document.contains(candidate)) id = std::move(candidate);
+            }
+            const auto type = read_string("type", "object");
+            const auto parent = read_string("parent");
+            Change change;
+            if (parent.empty()) change.create(std::move(id), type);
+            else change.create_child(parent, std::move(id), type);
+            return change;
+        });
+    operators.add({"doc.setProperty", "Set Property", "Document"},
+        [](const Document&, const OperatorParams& params, const ActionContext&) {
+            return Change().set(std::get<std::string>(params.at("id")), std::get<std::string>(params.at("property")),
+                params.at("value"));
+        });
+    operators.add({"doc.removeObject", "Remove Object", "Document"},
+        [](const Document& document, const OperatorParams& params, const ActionContext&) {
+            return remove_with_referrers(document, {std::get<std::string>(params.at("id"))});
+        });
+}
+#endif
+
 void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify_only,
-        std::shared_ptr<const ColorTheme> theme) {
+        std::shared_ptr<const ColorTheme> theme
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+        , const WebBridgeConfig& web_config
+#endif
+) {
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+    const auto custom_theme = !verify_only && web_config.port ? theme : nullptr;
+#endif
     auto options = verify_only ? check_options(font) : sample_options(font);
     // The interactive example draws VS Code's title bar in place of the native caption.
     if (!verify_only) options.title_bar = TitleBar::Custom;
@@ -4379,8 +4428,50 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
         [&] { light = !light; });
     actions.add({"example.reset", "Reset Layout", "", "", "", {{"menubar.view", 3, 2}}}, [&] { views.reset(); });
     MenuBarHost menu_bar{workbench, actions, {{"file", "File", "menubar.file"}, {"view", "View", "menubar.view"}}};
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+    std::optional<Document> document;
+    std::optional<UndoStack> undo;
+    std::optional<OperatorRegistry> operators;
+    std::optional<WebBridge> bridge;
+    bool last_light = light;
+    const auto builtin_theme = [&] {
+        return &builtin_color_theme(light ? BuiltinTheme::Light2026 : BuiltinTheme::Dark2026);
+    };
+    if (web_config.port) {
+        document.emplace();
+        document->apply(Change().create("world", "scene")
+            .create_child("world", "camera", "camera")
+            .create_child("world", "mesh-0", "mesh"));
+        undo.emplace(*document);
+        operators.emplace(*document, *undo, actions);
+        register_document_operators(*operators);
+
+        WebBridgeOptions options;
+        options.port = *web_config.port;
+        options.static_dir = web_config.static_dir;
+        const auto* active_theme = custom_theme ? custom_theme.get() : builtin_theme();
+        bridge.emplace(std::move(options), WebBridgeHost{&*document, &*undo, &*operators, &actions, &views,
+            active_theme});
+        std::string error;
+        if (!bridge->start(&error)) throw std::runtime_error(error);
+        std::printf("WebBridge listening on http://127.0.0.1:%u\n", static_cast<unsigned>(bridge->port()));
+        std::fflush(stdout);
+    }
+#endif
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+        std::string last_layout;
+        if (bridge) {
+            bridge->poll();
+            // Incoming layout changes already broadcast from poll().
+            last_layout = views.serialize();
+            if (!custom_theme && light != last_light) {
+                bridge->publish_theme(builtin_theme());
+                last_light = light;
+            }
+        }
+#endif
         auto input = events.input;
         const auto keys = std::move(events.keys);
         const bool focus_menu_bar = std::exchange(events.menu_bar, false);
@@ -4391,6 +4482,12 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
         glfwGetWindowSize(window, &frame.width, &frame.height);
         glfwGetFramebufferSize(window, &fb_width, &fb_height);
         if (!fb_width || !fb_height || !frame.width || !frame.height) {
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+            if (bridge) {
+                glfwWaitEventsTimeout(0.05);
+                continue;
+            }
+#endif
             glfwWaitEvents();
             continue;
         }
@@ -4443,6 +4540,9 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
             else if (id == "reset") views.reset();
             else toggle_view(id);
         }
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+        if (bridge && views.serialize() != last_layout) bridge->publish_layout();
+#endif
         glfwSetWindowTitle(window, view == "find" ? "Workbench example / Find" : "Workbench example / Explorer");
 
         glViewport(0, 0, fb_width, fb_height);
@@ -4479,11 +4579,26 @@ int main(int argc, char** argv) {
     bool verify = false, usage = argc < 2;
     std::filesystem::path theme_folder;
     std::string theme_id;
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+    WebBridgeConfig web_config;
+#endif
     for (int i = 2; i < argc && !usage; ++i) {
         const std::string_view argument = argv[i];
         if (argument == "--check") verify = true;
         else if (argument == "--theme" && i + 1 < argc) theme_folder = std::filesystem::u8path(argv[++i]);
         else if (argument == "--theme-id" && i + 1 < argc) theme_id = argv[++i];
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+        else if (argument == "--web-bridge" && i + 1 < argc) {
+            const std::string_view value = argv[++i];
+            std::uint16_t port = 0;
+            const auto end = value.data() + value.size();
+            const auto parsed = std::from_chars(value.data(), end, port);
+            if (parsed.ec != std::errc() || parsed.ptr != end) usage = true;
+            else web_config.port = port;
+        } else if (argument == "--web-static" && i + 1 < argc) {
+            web_config.static_dir = std::filesystem::u8path(argv[++i]);
+        }
+#endif
         else usage = true;
     }
 #ifdef RMLUI_VISUAL_THEME_FIXTURE
@@ -4491,7 +4606,11 @@ int main(int argc, char** argv) {
     if (verify && theme_folder.empty()) theme_folder = std::filesystem::u8path(RMLUI_VISUAL_THEME_FIXTURE);
 #endif
     if (usage || (!theme_id.empty() && theme_folder.empty())) {
-        std::fprintf(stderr, "Usage: rmlui_visual_example font-file [--check] [--theme folder [--theme-id id]]\n");
+        std::fprintf(stderr, "Usage: rmlui_visual_example font-file [--check] [--theme folder [--theme-id id]]"
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+            " [--web-bridge port] [--web-static dir]"
+#endif
+            "\n");
         return 2;
     }
     try {
@@ -4519,7 +4638,11 @@ int main(int argc, char** argv) {
         check(bool(window), "Cannot create an OpenGL window");
         glfwMakeContextCurrent(window.get());
         glfwSwapInterval(1);
-        run(window.get(), font, verify, std::move(theme));
+        run(window.get(), font, verify, std::move(theme)
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+            , web_config
+#endif
+        );
         if (verify) {
             verify_editor_context(window.get(), font);
             verify_editor_views(window.get(), font);
