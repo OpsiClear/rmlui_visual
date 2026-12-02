@@ -352,7 +352,9 @@ public:
     // The menu the last right click asked for, once.
     std::optional<TimelineMenuRequest> take_menu_request();
     // The accessibility controls of the rows canvas while the view shows; the host passes the frame on to
-    // Workbench::publish_accessibility().
+    // Workbench::publish_accessibility(). They are the only part of the pane that reaches UI Automation: the toolbar,
+    // the header rows, the sequence picker and the key strip's fields carry names in aria-label attributes, which
+    // nothing publishes yet, as for Properties' fields.
     void describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const;
     // Handles a request for one of the rows canvas's controls: Select, AddSelection and RemoveSelection change the
     // timeline selection by the item's members as the canvas moves item focus to it, mapped through the document as it

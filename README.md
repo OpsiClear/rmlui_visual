@@ -2176,7 +2176,10 @@ rows canvas's controls, `host/canvas/timeline` and its items, while the view
 shows; the ruler publishes none and is no Tab stop. Pass requests whose IDs
 start with `host/canvas/` to `handle_accessibility()`: Select, AddSelection
 and RemoveSelection change the timeline selection by the item's members, and
-Invoke activates.
+Invoke activates. Only the rows canvas reaches UI Automation. The toolbar, the
+header rows, the sequence picker and the key strip's fields carry their names
+in `aria-label` attributes, which nothing publishes yet, as for the fields of
+Properties.
 
 **Scenes and axes.** `timeline_rows()`, `timeline_scene()`, `ruler_layer()`,
 `playhead_layer()` and `TimelineLayers` in `rmlui_visual/timeline_scene.hpp`
