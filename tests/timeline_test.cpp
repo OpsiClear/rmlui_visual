@@ -6,6 +6,8 @@
 #include "check.hpp"
 #include "cost.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -666,7 +668,110 @@ void following_costs_the_change_not_the_document() {
                 sized.f.document.apply(Change().set("cube-1", "name", std::string(i % 2 ? "A" : "B")));
         });
     };
-    check(constant_cost(edit(small), edit(large)), "following the sequences costs the document");
+    auto fastest_small = Seconds::max();
+    const auto small_edits = edit(small);
+    const bool constant = constant_cost([&] {
+        const auto taken = small_edits();
+        fastest_small = std::min(fastest_small, taken);
+        return taken;
+    }, edit(large));
+    check(fastest_small.count() >= 0.002, "the small run is too short to time");
+    check(constant, "following the sequences costs the document");
+}
+
+// Properties commits a field to every selected driven cube through its driver's commit operator, in one group.
+void properties_commits_two_driven_cubes_in_one_step() {
+    Fixture f;
+    f.add(2);
+    f.selection.replace({"cube-1", "cube-2"});
+    check(bool(f.key("", "translation.x", frame(0))), "the keys");
+    f.undo.clear();
+    const auto before = snapshot(f.document);
+    f.view.set_time(frame(12));
+    check(bool(commit_property(f.operators, f.view, f.selection, "inspector-location-x", "5", nullptr, &f.types)),
+        "the multi-edit was refused");
+    check(f.undo_steps() == 1 && f.undo.undo_label() == "Set Transform at Time", "the multi-edit is not one step");
+    check(f.key_count() == 4 && f.shown("cube-1", frame(12)).translation.x == 5 &&
+        f.shown("cube-2", frame(12)).translation.x == 5 && f.shown("cube-1", frame(0)).translation.x == 0 &&
+        f.shown("cube-2", frame(0)).translation.x == 0, "each cube was not keyed exactly once at its time");
+    check(f.stored(object_transform_property, "cube-1") == Transform{} &&
+        f.stored(object_transform_property, "cube-2") == Transform{}, "a driven commit wrote a stored value");
+    check(f.undo.undo() && snapshot(f.document) == before, "undo was not exact");
+}
+
+// A viewport drag over a driven and an undriven cube sends each move as a group with the drag's key: the undriven cube
+// through object.set_transform, the driven one through its commit operator at the time the drag began.
+void a_drag_over_driven_and_undriven_cubes_is_one_step() {
+    Fixture f;
+    f.add(2);
+    check(bool(f.key("cube-1", "translation.x", frame(0))), "the key");
+    f.undo.clear();
+    const auto before = snapshot(f.document);
+    constexpr std::int64_t gesture = 3;
+    for (double x : {1.0, 2.0, 3.0}) {
+        Transform moved;
+        moved.translation.x = x;
+        const std::vector<std::pair<const char*, OperatorParams>> runs{
+            {animated_transform_operator, {{"object", std::string("cube-1")}, {"transform", moved},
+                {"time", frame(24)}, {"gesture", gesture}}},
+            {set_transform_operator, {{"object", std::string("cube-2")}, {"transform", moved}, {"gesture", gesture}}}};
+        for (const auto& [id, params] : runs) check(bool(f.operators.poll(id, params)), "a move's poll was refused");
+        OperatorGroup group(f.operators, "Set Transform at Time", "viewport.drag:3");
+        for (const auto& [id, params] : runs) check(bool(f.operators.run(id, params)), "a move was refused");
+    }
+    check(f.undo_steps() == 1, "the drag is not one step");
+    check(f.shown("cube-1", frame(24)).translation.x == 3 && f.shown("cube-1", frame(0)).translation.x == 0 &&
+        f.key_count() == 2 && f.stored(object_transform_property, "cube-2").translation.x == 3,
+        "the drag did not key the driven cube and store the undriven one");
+    check(f.undo.undo() && snapshot(f.document) == before, "undo was not exact");
+}
+
+// A Properties multi-edit or a viewport drag commits every selected driven cube in one group, and the cubes' channels
+// share one clip, so each run must cost its own channel, not the clip.
+void a_group_of_commits_over_one_clip_costs_its_runs() {
+    struct Sized {
+        Fixture f;
+        int cubes = 0, round = 0;
+        explicit Sized(int count) : cubes(count) {
+            f.add(cubes);
+            std::vector<std::string> all;
+            for (int i = 0; i < cubes; ++i) all.push_back("cube-" + std::to_string(i + 1));
+            f.selection.replace(all);
+            check(bool(f.key("", "", frame(0))) && f.count(clip_type) == 1 &&
+                f.count(channel_type) == std::size_t(9 * cubes), "the cubes' channels do not share one clip");
+            f.selection.clear();
+            f.undo.clear();
+        }
+        // Every run is polled before the group runs them, as the inspector does.
+        Seconds group() {
+            if (f.undo.can_undo()) f.undo.undo();
+            Transform moved;
+            moved.translation.x = ++round;
+            std::vector<OperatorParams> runs;
+            for (int i = 0; i < cubes; ++i)
+                runs.push_back({{"object", "cube-" + std::to_string(i + 1)}, {"transform", moved},
+                    {"time", frame(10)}});
+            const auto start = std::chrono::steady_clock::now();
+            for (const auto& run : runs) check(bool(f.operators.poll(animated_transform_operator, run)), "a poll");
+            {
+                OperatorGroup steps(f.operators, "Move");
+                for (const auto& run : runs) check(bool(f.operators.run(animated_transform_operator, run)), "a run");
+            }
+            const Seconds taken(std::chrono::steady_clock::now() - start);
+            check(f.key_count() == std::size_t(10 * cubes), "a run did not key its cube");
+            return taken;
+        }
+    };
+    constexpr int cubes = 40;
+    Sized small(cubes), large(8 * cubes);
+    auto fastest_small = Seconds::max();
+    const auto ratio = cost_ratio([&] {
+        const auto taken = small.group();
+        fastest_small = std::min(fastest_small, taken);
+        return taken;
+    }, [&] { return large.group(); }, linear_runs);
+    check(fastest_small.count() >= 0.002, "the small run is too short to time");
+    check(ratio < linear_bound, "a group of commits over one clip grows faster than its runs");
 }
 
 }
@@ -688,5 +793,8 @@ int main() {
         {"a_fallback_view_without_a_lent_one", a_fallback_view_without_a_lent_one},
         {"asking_for_the_commit_operator_changes_nothing", asking_for_the_commit_operator_changes_nothing},
         {"following_costs_the_change_not_the_document", following_costs_the_change_not_the_document},
+        {"properties_commits_two_driven_cubes_in_one_step", properties_commits_two_driven_cubes_in_one_step},
+        {"a_drag_over_driven_and_undriven_cubes_is_one_step", a_drag_over_driven_and_undriven_cubes_is_one_step},
+        {"a_group_of_commits_over_one_clip_costs_its_runs", a_group_of_commits_over_one_clip_costs_its_runs},
     });
 }

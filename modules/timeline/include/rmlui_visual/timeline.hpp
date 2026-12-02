@@ -29,9 +29,9 @@ struct TimelineOptions {
 // - indexes the current sequence with an AnimationIndex and adds its provider, "animation", to
 //   ModuleContext::evaluated, or to a view of its own when the host lends none, which only the module reads. The
 //   provider names animation.set_transform as the commit operator of "transform", animation.set_color as that of
-//   "color" and animation.key_property as its key operator. Asking for an operator's name has no side effect. The host changes
-//   ModuleContext::evaluated only while the module is detached, and a lent view of another document throws
-//   std::logic_error;
+//   "color" and animation.key_property as its key operator. Asking for an operator's name has no side effect. The
+//   host changes ModuleContext::evaluated only while the module is detached, and a lent view of another document
+//   throws std::logic_error;
 // - registers three operators in the category "Animation", without placements, each with a declared schema:
 //   animation.key_property  "Key Property". Parameters "object", "property" (required), "component" and "time"
 //                           (required). Keys the component, or every component, of the property at the time in the
@@ -54,6 +54,8 @@ struct TimelineOptions {
 // view attach used, the operators and the document listener.
 // The current sequence is the document's first root of type "sequence", chosen again when a change creates, removes or
 // moves a root sequence or the current one, or replaces the document; other changes cost a look at what they touched.
+// The rule follows the first root sequence only. Once a user can choose another sequence, a create or move of a root
+// sequence must not choose again: only a replace, the current sequence's disappearance or the lack of one may.
 class TimelineModule final : public Module {
     struct Impl;
     std::unique_ptr<Impl> impl_;
