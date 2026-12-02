@@ -142,17 +142,19 @@ struct TimelineModule::Impl {
         published = true;
     }
 
-    // Shows the playhead in the view when they differ.
+    // The one place the module sets the view's time: to the playhead, when they differ and there is a range to hold
+    // the playhead. Without a sequence the view keeps the time the host gave it.
     void show() {
-        if (view->time() != transport.playhead()) view->set_time(transport.playhead());
+        if (transport.range() && view->time() != transport.playhead()) view->set_time(transport.playhead());
     }
 
-    // Follows the current sequence's range after a change; a new current sequence pauses first.
+    // Follows the current sequence's range after a change; a new current sequence pauses first. The one playhead
+    // stays where it is when the new range holds it.
     void follow(bool pause) {
         const auto before = transport.playhead();
         if (pause) transport.pause();
         transport.set_range(sequence_range(context->document, index->sequence()));
-        if (transport.playhead() != before) view->set_time(transport.playhead());
+        if (transport.playhead() != before) show();
         publish();
     }
 
@@ -167,13 +169,12 @@ struct TimelineModule::Impl {
         publish();
     }
 
-    // The run of a commit operator, before it builds its change: the frame shown is the frame keyed.
+    // The run of a commit operator, before it builds its change: the frame shown is the frame keyed, as far as the
+    // range lets the playhead go. The change keys the run's own time either way.
     void pause_for_edit(Time time) {
         transport.pause();
-        if (transport.playhead() != time) {
-            transport.seek(time, false);
-            view->set_time(time);
-        }
+        if (transport.playhead() != time) transport.seek(time, false);
+        show();
         publish();
     }
 
@@ -340,7 +341,7 @@ void TimelineModule::attach(ModuleContext& context) {
     impl.types = context.types;
     impl.transport = Transport();
     impl.transport.set_range(sequence_range(context.document, impl.index->sequence()));
-    if (impl.transport.range()) impl.show();
+    impl.show();
     impl.publish();
 }
 
@@ -376,7 +377,7 @@ bool TimelineModule::tick(ModuleContext&) {
         const auto before = impl.transport.playhead();
         impl.transport.advance(impl.now());
         // One time per frame shown: a display faster than the sequence's rate leaves the view alone between frames.
-        if (impl.transport.playhead() != before) impl.view->set_time(impl.transport.playhead());
+        if (impl.transport.playhead() != before) impl.show();
     }
     impl.publish();
     return impl.transport.playing();

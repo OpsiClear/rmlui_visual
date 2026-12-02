@@ -1736,6 +1736,50 @@ void a_driven_edit_pauses_and_seeks_to_its_time() {
         "a color commit did not pause at its time");
 }
 
+// The view shows the playhead, which the range holds: a commit beyond the range keys its own time and shows the
+// range's last flick.
+void a_commit_outside_the_range_shows_the_playhead() {
+    Fixture f;
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    const auto last_flick = frame(240) - Time{1};
+    // An unchanged value records nothing, so the view's revision moves only with its time: once, to the clamped time.
+    f.play_to(30);
+    const auto unchanged = f.shown("cube-1", frame(300));
+    auto revision = f.view.revision();
+    check(bool(f.commit("cube-1", unchanged, frame(300))) && !f.undo.can_undo(), "unchanged");
+    check(!f.timeline.transport().playing() && f.timeline.transport().playhead() == last_flick &&
+        f.view.time() == last_flick && f.view.revision() == revision + 1,
+        "the view did not move once to the playhead");
+    // A changed value keys the committed time; the playhead and the view stay at the range's last flick.
+    auto moved = f.shown("cube-1", frame(300));
+    moved.translation.x = 7;
+    revision = f.view.revision();
+    check(bool(f.commit("cube-1", moved, frame(300))) && f.undo_steps() == 1, "the commit");
+    std::size_t at_300 = 0;
+    for (const auto& key : f.keys()) at_300 += std::get<Time>(*f.document.get(key, time_property)) == frame(300);
+    check(at_300 == 1 && f.shown_x(300) == 7 && f.timeline.transport().range()->duration == frame(240),
+        "the key is not at the committed time");
+    check(f.timeline.transport().playhead() == last_flick && f.view.time() == last_flick, "the view left the playhead");
+    // Before the range the playhead and the view go to its start.
+    moved = f.shown("cube-1", frame(-10));
+    moved.translation.x = -3;
+    check(bool(f.commit("cube-1", moved, frame(-10))) && f.timeline.transport().playhead() == Time{} &&
+        f.view.time() == Time{} && f.shown_x(-10) == -3, "a commit before the range");
+}
+
+// Without a sequence there is no playhead to move: a commit writes the stored value and the view keeps its time.
+void a_commit_without_a_sequence_moves_nothing() {
+    Fixture f;
+    f.add(1);
+    f.view.set_time(frame(12));
+    Transform moved;
+    moved.translation.x = 5;
+    check(bool(f.commit("cube-1", moved, frame(20))) && f.stored(object_transform_property).translation.x == 5 &&
+        f.sequences() == 0, "the stored write");
+    check(!f.timeline.transport().playing() && f.timeline.transport().playhead() == Time{} &&
+        f.view.time() == frame(12), "a commit without a sequence moved the playhead or the view");
+}
+
 void a_refused_commit_does_not_pause() {
     Fixture f;
     f.add_cube_keyed_at({0, 0}, {48, 4});
@@ -2032,6 +2076,8 @@ int main() {
         {"playback_runs_with_the_view_hidden", playback_runs_with_the_view_hidden},
         {"asking_for_the_commit_operator_never_pauses", asking_for_the_commit_operator_never_pauses},
         {"a_driven_edit_pauses_and_seeks_to_its_time", a_driven_edit_pauses_and_seeks_to_its_time},
+        {"a_commit_outside_the_range_shows_the_playhead", a_commit_outside_the_range_shows_the_playhead},
+        {"a_commit_without_a_sequence_moves_nothing", a_commit_without_a_sequence_moves_nothing},
         {"a_refused_commit_does_not_pause", a_refused_commit_does_not_pause},
         {"key_actions_do_not_pause", key_actions_do_not_pause},
         {"a_properties_commit_pauses_at_the_shown_frame", a_properties_commit_pauses_at_the_shown_frame},

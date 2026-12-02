@@ -149,14 +149,17 @@ struct TimelineOptions {
 //   the selection, read when asked, holds none; a refused run waits in take_refusal().
 // - with ModuleContext::keys, publishes timeline.playing, timeline.loop, timeline.focus and timeline.hasSequence, at
 //   once when they change and in tick().
-// The transport is view state: none of it enters the document or undo. Its range is the current sequence's start,
-// duration and rate, or 240 frames at 24 fps from 0 when the sequence has no valid range, followed on every change of
-// the sequence's properties; a new current sequence pauses, and a replace pauses at the start of the new document's
-// first sequence. Every move of the playhead, by an action, a range change or tick(), sets the view's time at once.
-// tick() reads the clock only while playing, sets the view's time only when the frame changed, and returns whether it
-// is playing; it does not depend on any view, so playback goes on while the timeline is hidden.
+// The transport is view state: none of it enters the document or undo. The module keeps one playhead. Its range is the
+// current sequence's start, duration and rate, or 240 frames at 24 fps from 0 when the sequence has no valid range,
+// followed on every change of the sequence's properties; a new current sequence pauses and keeps the playhead when its
+// range holds it, else moves it to the start, and a replace pauses at the start of the new document's first sequence.
+// The view always shows the playhead: every move of the playhead, by an action, a range change, a commit or tick(),
+// sets the view's time to the playhead at once, and nothing else sets it. Without a sequence the module leaves the
+// view's time alone. tick() reads the clock only while playing, sets the view's time only when the frame changed, and
+// returns whether it is playing; it does not depend on any view, so playback goes on while the timeline is hidden.
 // The run of animation.set_transform or animation.set_color first pauses playback and, when the playhead is not at the
-// run's "time", seeks there without snapping and sets the view's time, so the frame shown is the frame keyed. Their
+// run's "time", seeks there without snapping, so the frame shown is the frame keyed. The range clamps the seek: a run
+// whose time lies outside it still keys its own time, while the playhead and the view stop at the range's edge. Their
 // polls, asking for their names, animation.key_property, the other timeline operators and the key actions never pause,
 // and a refused run never reaches the pause.
 // A throwing attach registers nothing. Detach removes the types from the registry attach used, the provider from the
