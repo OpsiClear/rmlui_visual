@@ -2440,7 +2440,6 @@ void transport_polls_and_ticks_cost_no_keys() {
     constexpr int keys = 4000;
     Sized small(keys), large(8 * keys);
     const auto run_small = timed([] {}, [&] { small.run(); }), run_large = timed([] {}, [&] { large.run(); });
-    check(fastest(run_small).count() >= 0.002, "the small run is too short to time");
     const auto ratio = cost_ratio(run_small, run_large, constant_runs);
     check_that(ratio < constant_bound, "polls or ticks grow with the keys: " + std::to_string(ratio));
 }
@@ -2770,12 +2769,10 @@ void scene_cost_follows_the_keys() {
         check(layer_of(small.scene, far) == "clips.outside", "far clips go to the outside clips layer");
     const auto build_small = timed([] {}, [&] { for (int i = 0; i < builds; ++i) small.build(); });
     const auto build_large = timed([] {}, [&] { for (int i = 0; i < builds; ++i) large.build(); });
-    check(fastest(build_small).count() >= 0.002, "the small build is too short to time");
     auto ratio = cost_ratio(build_small, build_large, linear_runs);
     check_that(ratio < linear_bound, "building the scene grows faster than the keys: " + std::to_string(ratio));
     const auto select_small = timed([] {}, [&] { for (int i = 0; i < selects; ++i) small.select(); });
     const auto select_large = timed([] {}, [&] { for (int i = 0; i < selects; ++i) large.select(); });
-    check(fastest(select_small).count() >= 0.002, "the small selection is too short to time");
     ratio = cost_ratio(select_small, select_large, linear_runs);
     check_that(ratio < linear_bound, "mapping a selection grows faster than the keys: " + std::to_string(ratio));
 }
@@ -3788,7 +3785,6 @@ void a_far_key_keeps_hits_cheap() {
     };
     const auto small = timed([&] { show_keys(f, keys); }, hit);
     const auto large = timed([&] { show_keys(f, 8 * keys); }, hit);
-    check(fastest(small).count() >= 0.002, "the small hits are too short to time");
     const auto ratio = cost_ratio(small, large, constant_runs);
     check_that(ratio < constant_bound, "a hit grows with the keys: " + std::to_string(ratio));
 }
@@ -3806,7 +3802,6 @@ void an_idle_tick_costs_no_keys() {
         for (int i = 0; i < ticks; ++i) check(!f.timeline.tick(f.context), "an idle tick asked for a frame");
     };
     const auto small = timed([&] { show(keys); }, idle), large = timed([&] { show(8 * keys); }, idle);
-    check(fastest(small).count() >= 0.002, "the small ticks are too short to time");
     const auto ratio = cost_ratio(small, large, constant_runs);
     check_that(ratio < constant_bound, "an idle tick grows with the keys: " + std::to_string(ratio));
 }
@@ -4051,7 +4046,6 @@ void ctrl_deselecting_a_large_diamond_is_linear() {
     };
     constexpr int keys = 4000;
     const auto small = timed([&] { select(keys); }, toggle), large = timed([&] { select(8 * keys); }, toggle);
-    check(fastest(small, linear_runs).count() >= 0.002, "the small toggle is too short to time");
     const auto ratio = cost_ratio(small, large, linear_runs);
     check_that(ratio < linear_bound, "a Ctrl toggle grows faster than the keys: " + std::to_string(ratio));
     // An accessibility RemoveSelection takes the same path.
@@ -4677,7 +4671,6 @@ void a_drag_of_many_keys_commits_once() {
             check(stored_time(f.document, "c-" + std::to_string(c) + "-x-" + std::to_string(k), time_property) ==
                 frame(k * 3 + 5), "a key did not move by 5 frames");
     const auto small = timed([&] { press(keys); }, release), large = timed([&] { press(8 * keys); }, release);
-    check(fastest(small, linear_runs).count() >= 0.002, "the small release is too short to time");
     const auto ratio = cost_ratio(small, large, linear_runs);
     check_that(ratio < linear_bound, "a release grows faster than the keys: " + std::to_string(ratio));
 }
@@ -4706,7 +4699,6 @@ void a_marquee_over_many_keys_is_linear() {
     };
     constexpr int keys = 2000;
     const auto small = timed([&] { show(keys); }, toggle), large = timed([&] { show(8 * keys); }, toggle);
-    check(fastest(small, linear_runs).count() >= 0.002, "the small boxes are too short to time");
     const auto ratio = cost_ratio(small, large, linear_runs);
     check_that(ratio < linear_bound, "a box grows faster than the keys: " + std::to_string(ratio));
 }
@@ -5002,7 +4994,6 @@ void a_preview_costs_the_dragged_keys() {
         moved = moved || (preview && preview->x + preview->width / 2 > from.x + 10 * f.rows().view().scale_x);
     };
     const auto small = timed([&] { press(dragged); }, move), large = timed([&] { press(8 * dragged); }, move);
-    check(fastest(small).count() >= 0.002, "the small moves are too short to time");
     const auto ratio = cost_ratio(small, large, constant_runs);
     release();
     check(moved, "the moves did not move the preview");
@@ -5288,8 +5279,9 @@ void a_value_edit_keeps_the_view_current() {
     check(f.rows().item_bounds(diamond).has_value() && name() == named, "the key that became finite is not drawn");
 }
 
-// A recording drag commits a value edit at each move: 50 gesture commits that edit one key's value cost the same
-// beside 2,000 and 16,000 other keys, whose scene the commits never build again.
+// A recording drag commits a value edit at each move: drags of 50 gesture commits that edit one key's value cost the
+// same beside 2,000 and 16,000 other keys, whose scene the commits never build again. A run holds four drags, to pass
+// the 2 ms floor.
 void value_edits_cost_no_scene() {
     ViewFixture f;
     const auto show = [&f](int others) {
@@ -5316,12 +5308,14 @@ void value_edits_cost_no_scene() {
     };
     std::int64_t gesture = 0;
     const auto commits = [&] {
-        ++gesture;
-        for (int i = 1; i <= 50; ++i) {
-            Transform moved;
-            moved.translation.x = double(i);
-            check(bool(f.commit("cube-1", moved, frame(0), gesture)), "a commit was refused");
-            check(!f.timeline.tick(f.context), "a commit asked for another frame");
+        for (int drag = 0; drag < 4; ++drag) {
+            ++gesture;
+            for (int i = 1; i <= 50; ++i) {
+                Transform moved;
+                moved.translation.x = double(i);
+                check(bool(f.commit("cube-1", moved, frame(0), gesture)), "a commit was refused");
+                check(!f.timeline.tick(f.context), "a commit asked for another frame");
+            }
         }
     };
     const auto small = timed([&] { show(2000); }, commits), large = timed([&] { show(16000); }, commits);

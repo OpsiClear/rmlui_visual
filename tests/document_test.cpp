@@ -1024,17 +1024,17 @@ int main() {
             // n against 8n referrers of one hub: an edit that finds its entry in O(1) costs about the same, one
             // that scans the hub's referrers about 8 times as much.
             const auto cost = [](int n) {
-                Document document;
+                auto document = std::make_shared<Document>();
                 Change make;
                 make.create("hub", "x").create("other", "x");
                 for (int i = 0; i < n; ++i) make.create("r" + std::to_string(i), "x", {{"to", Ref{"hub"}}});
-                document.apply(make);
-                return fastest(timed([] {}, [&] {
+                document->apply(make);
+                return timed([] {}, [document] {
                     for (int i = 0; i < 4000; ++i)
-                        document.apply(Change().set("r0", "to", Ref{i % 2 ? "hub" : "other"}));
-                }));
+                        document->apply(Change().set("r0", "to", Ref{i % 2 ? "hub" : "other"}));
+                });
             };
-            check(cost(40000) / cost(5000) < constant_bound, "a reference edit scans the referrers");
+            check(constant_cost(cost(5000), cost(40000)), "a reference edit scans the referrers");
         }},
         {"references_are_judged_on_the_final_state", [] {
             // t is the target, r refers to it, u is another object.
@@ -1399,18 +1399,18 @@ int main() {
         {"removing_a_referenced_object_does_not_scan_the_document", [] {
             // The same 2 000 removals of a target with its referrer, each undone, among n and 8n other objects.
             const auto cost = [](int n) {
-                Document document;
+                auto document = std::make_shared<Document>();
                 Change make;
                 make.create("g", "group").create_child("g", "hub", "x")
                     .create_child("g", "ref", "x", {{"to", Ref{"hub"}}});
                 for (int i = 0; i < n; ++i) make.create(numbered(i), "x", {{"to", Ref{numbered(n - 1 - i)}}});
-                document.apply(make);
+                document->apply(make);
                 const auto remove = Change().remove("hub").remove("ref");
-                return fastest(timed([] {}, [&] {
-                    for (int i = 0; i < 2000; ++i) document.apply(document.apply(remove));
-                }));
+                return timed([] {}, [document, remove] {
+                    for (int i = 0; i < 2000; ++i) document->apply(document->apply(remove));
+                });
             };
-            check(cost(40000) / cost(5000) < constant_bound, "removing a referenced object scans the document");
+            check(constant_cost(cost(5000), cost(40000)), "removing a referenced object scans the document");
         }},
         {"remove_with_referrers_takes_chains", [] {
             Document document;
@@ -1510,17 +1510,17 @@ int main() {
             // The same removal, a target with 10 referrers, among n and 8n other objects: about the same cost, where
             // a scan of the document costs about 8 times as much.
             const auto among = [](int n) {
-                Document document;
+                auto document = std::make_shared<Document>();
                 Change make;
                 make.create("hub", "x");
                 for (int i = 0; i < 10; ++i) make.create("r" + std::to_string(i), "x", {{"to", Ref{"hub"}}});
                 for (int i = 0; i < n; ++i) make.create(numbered(i), "x", {{"to", Ref{numbered(n - 1 - i)}}});
-                document.apply(make);
-                return fastest(timed([] {}, [&] {
-                    for (int i = 0; i < 2000; ++i) remove_with_referrers(document, {"hub"});
-                }));
+                document->apply(make);
+                return timed([] {}, [document] {
+                    for (int i = 0; i < 2000; ++i) remove_with_referrers(*document, {"hub"});
+                });
             };
-            check(among(40000) / among(5000) < constant_bound, "remove_with_referrers scans the document");
+            check(constant_cost(among(5000), among(40000)), "remove_with_referrers scans the document");
             // A chain of n and 8n objects, each referring to the one before, where rescanning what each step
             // removed is quadratic.
             const auto chain = [](int n) {

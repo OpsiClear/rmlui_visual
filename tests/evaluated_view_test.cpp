@@ -443,13 +443,15 @@ int main() {
         {"reads_after_an_evaluation_cost_a_lookup", [] {
             // The same 200 000 reads with 2 500 and with 20 000 overrides, half of them of undriven pairs. A read
             // must not evaluate again or walk the table: constant against linear, 8n against n, a bound of 3.
-            const auto cost = [](int n) {
-                auto document = numbers(n);
-                document.apply(Change().create("plain", "cube", {{"x", 1.0}}));
-                EvaluatedView view(document);
-                view.add_provider(everything(n));
-                view.get("o0", "x");
-                return fastest([&] {
+            struct Setup {
+                Document document;
+                EvaluatedView view;
+                explicit Setup(int n) : document(numbers(n)), view(document) {
+                    document.apply(Change().create("plain", "cube", {{"x", 1.0}}));
+                    view.add_provider(everything(n));
+                    view.get("o0", "x");
+                }
+                Seconds run() {
                     const auto start = std::chrono::steady_clock::now();
                     double sum = 0;
                     for (int i = 0; i < 100000; ++i) {
@@ -458,9 +460,11 @@ int main() {
                     }
                     check(sum == 100000, "values");
                     return Seconds(std::chrono::steady_clock::now() - start);
-                });
+                }
             };
-            check(cost(20000) / cost(2500) < constant_bound, "a read grows with the table");
+            Setup small(2500), large(20000);
+            check(constant_cost([&] { return small.run(); }, [&] { return large.run(); }),
+                "a read grows with the table");
         }},
         {"an_evaluation_is_linear_in_its_overrides", [] {
             // Time changes, each read once, with n and 8n overrides: linear against quadratic, a bound of 24. The two
