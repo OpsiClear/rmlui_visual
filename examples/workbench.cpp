@@ -106,6 +106,16 @@ ViewLayout sample_views() {
 
 void verify_models() {
     {
+        ContextKeyService keys;
+        keys.set("n", 100.0);
+        for (const auto expression : {"n >= 1e+2", "n >= 1E+2", "n >= 1e2", "n >= 100", "n > 1e-2"}) {
+            const auto clause = WhenClause::parse(expression);
+            check(clause && clause->evaluate(keys), "when_clause_accepts_signed_exponents: valid exponent was refused");
+        }
+        check(!WhenClause::parse("n >= 1e+") && !WhenClause::parse("n >= 1e++2") && !WhenClause::parse("n >= 1e+ 2"),
+            "a malformed exponent was accepted");
+    }
+    {
         for (const auto& invalid : {std::string(1025, 'x'), std::string("x\0y", 3)}) {
             bool rejected = false;
             try { Settings settings({{"choice", "Choice", {}, std::string("ok"), {"ok", invalid}}}); }
