@@ -466,12 +466,18 @@ first in the workbench and Quick Pick documents, so a host stylesheet
 redefines any variable in its own `body { … }` rule. A change of theme,
 customizations, `Frame::light` or `Frame::contrast` replaces the sheet in the
 live documents without a reload. `theme_stylesheet()` returns the active
-sheet. Put it first in the host's own documents and replace it there after
-such a change.
+sheet followed by the icon rule, which draws `$(name)` glyphs in `.icon`
+elements and centers the glyph of a `button.has-icon`. Put it first in the
+host's own documents and replace it there after such a change, so their
+glyphs and colors follow the theme.
 
 The body classes follow the theme type: `vs` for light, `vs-dark` for dark,
 `hc-black` for high-contrast dark and `hc-light` for high-contrast light. The
 light type also sets `light`, and both high-contrast types set `contrast`.
+`theme_type()` returns the active theme's `ColorThemeType`. Put the same class
+on the body of each host document, so its sheets can scope rules by the theme
+type as the workbench's do; the studio sets it on its content document after
+each theme change.
 Without a system palette, a high-contrast theme defines the
 `--workbench-contrast-*` colors from its editor background, foreground, focus
 border and disabled foreground. They remain for host stylesheets. Under a
@@ -644,7 +650,11 @@ sheet, for example with `Rml::Factory::InstanceStyleSheetString()` and
   in every document, a host's own `DocumentFiles` and content documents
   included: `.icon` sets the icon font in a 16 dp box, and a `button` with
   `has-icon` centers its content with flex layout. Rename host classes that
-  use either name.
+  use either name. A content document gets these rules from
+  `theme_stylesheet()`. The rule `body button.has-icon { display: flex }`
+  outranks a host rule with one class, such as `.property-key { display:
+  none }`, so give such a rule at least that specificity, as in
+  `body button.property-key`, and put it after the theme sheet.
 - `OperatorRegistry` places Undo and Redo on the `menubar.edit` surface as
   well as on `palette`. A host that builds its Edit menu from that surface and
   also lists them by hand shows them twice.
@@ -761,6 +771,15 @@ too, is applied by itself and must leave the document consistent, so a group
 removes a referrer before its target. Undo and redo apply a whole step at once
 and are never refused, because every state a step joins was consistent.
 
+`discard(merge_key)` takes back a cancelled gesture without a trace. When the
+last step was made by commits or groups with that merge key and no step came
+after it, it applies the step's inverse and drops it, so redo cannot bring it
+back, and the redo steps that the gesture's first commit dropped come back
+after the cursor as they were. A commit outside the step, an undo, a redo or a
+clear in between keeps those redo steps dropped. It returns false and changes
+nothing for any other last step or an empty key, and throws
+`std::logic_error` while a group is open, as `undo()` does.
+
 Every document edit goes through an operator in `OperatorRegistry`, and every
 operator is also an action, so the palette, menus and shortcuts reach it.
 
@@ -850,9 +869,9 @@ action's status, which hosts ask for every frame, carries no message, so log
 would without running. An `OperatorGroup` makes the runs made during its
 lifetime one undo step, and ends the group even when a run throws. Pass it a
 merge key to continue the step of the group before it with the same key, as a
-drag whose every move runs several operators does. `begin_group()` and
-`end_group()` forward to the `UndoStack` for a module that holds only the
-registry.
+drag whose every move runs several operators does. `begin_group()`,
+`end_group()` and `discard()` forward to the `UndoStack` for a module that
+holds only the registry.
 
 ### Evaluated values
 
@@ -912,6 +931,12 @@ The other members are optional:
   the document and the time only. The view calls it on every read, so it must
   cost O(1) and should not throw: a throw drops the provider's overrides until
   it answers again.
+- `bind` returns the provider for another document, normally a copy of this
+  one, that evaluates it as this provider evaluates its own.
+  `EvaluatedView::bound_to(document)` returns a view of that document at this
+  view's time with every provider bound through its `bind`, in the same
+  order, or added as it is without one. The document must outlive that view,
+  and the call costs what each `bind` costs, such as indexing the copy.
 
 `driver(object, property)` returns the provider whose override `get()` returns,
 or null. It and `keying()` stay valid until a provider is added or removed.
@@ -923,10 +948,9 @@ with the view's time when the edit is made (for a drag, the time of each
 move) and, for a drag, "gesture" when the operator declares it or is
 undeclared. A drag that keys while the time moves takes each move's base from
 the values as they stood when it began: copy the document then and read it
-through `bound_to(copy)`, which binds each provider to the copy through its
-`bind`, because the live view already holds the drag's own keys. Without a commit
-operator the edit is refused with "The property is animated. Edit its keys
-instead."
+through `bound_to(copy)`, because the live view already holds the drag's own
+keys and would count its offset twice. Without a commit operator the edit is
+refused with "The property is animated. Edit its keys instead."
 
 `revision()` is never 0. It advances on a document change, a different time,
 an added or removed provider and a change of a provider's revision, so compare
@@ -1106,6 +1130,11 @@ rate with positive parts, so one flick before zero is frame -1.
 `frame_at(time, rate)` returns the fractional frame as a `double`, exactly the
 frame for a time on one, and NaN for a rate whose parts are not both positive.
 Use `frame_floor()`, not a conversion of `frame_at()`, for an integer frame.
+`time_at(frame, rate)` goes the other way for a fractional frame: the time
+rounded to the nearest flick, half away from zero, from an exact product. It
+returns nothing for a frame that is not finite, a rate whose parts are not
+both positive or a time beyond `time_limit`, and a whole frame of an exact rate
+gives `frame_time()`.
 
 A channel animates one number, a component of a property's value.
 `components(value)` lists the addresses a value has: `""` for a `double`; `x`,
@@ -1175,9 +1204,18 @@ content time, `Animated` when it writes, and `Stored` otherwise. An empty
 component asks about the whole property, which is `Keyed` when any winning
 channel is keyed.
 
+`value(time, object, property)` returns the stored value with the index's
+channels at the time laid over it, as `evaluate()` would set it, or the stored
+value when no channel writes it, and nothing when the document does not store
+the property. It costs a search per unmuted track that holds a channel of the
+property. `animates(object, property, component)` says whether an unmuted
+animation track of the sequence holds a channel for the component with a key
+the index reads, at any time; it is false for a component that does not fit
+the stored value.
+
 The index subscribes to the document, which outlives it, and keeps itself
-current clip by clip: a change rebuilds only the clips above the keys,
-channels and clips it touched, so a key edit costs its clip. A replace
+current from each change: a key edit reads its channel's keys again, so it
+costs its channel, and another change under a clip rebuilds that clip. A replace
 rebuilds everything. The index also compares the document's revision when it
 is read, and rebuilds fully when its listener has not seen the change yet, as
 when a listener subscribed before it reads it. Read values in a frame or a
@@ -1191,7 +1229,11 @@ with the index's evaluation, state and revision. It has no commit or key
 operator, so the view refuses edits of the values it drives. It throws
 `std::invalid_argument` for a null index, and its functions throw
 `std::logic_error` when the view's document is not the index's. Its ID is
-fixed, so one view takes one animation provider.
+fixed, so one view takes one animation provider. Its `bind` gives another
+document, such as a copy taken when a drag began, a provider over an index of
+its own on the sequence with the same ID. The timeline module adds a provider
+of the same ID that also names commit and key operators (see
+[Timeline](#timeline)).
 
 `key_property(document, request)` builds the change that keys a property, for
 an operator to return. A `KeyRequest` names the `object` and `property`, the
@@ -1202,9 +1244,13 @@ returns an `AnimationEdit` with the `change`, or with an empty change and the
 full-sentence `refusal`:
 - It creates what is missing in one change: a sequence of 24 fps over frames
   1 to 250 (Blender's defaults), an animation track, a clip covering the
-  sequence and the time, and a channel per component. New objects are named `<type>-<N>`, with
-  N counted up from the document's size + 1 to the first free ID, and a new
-  sequence, track or clip is also named "Sequence N", "Track N" or "Clip N".
+  sequence and the time, and a channel per component. New objects get the ID
+  `<type>-<N>`, with N counted up from the document's size + 1 to the first
+  free ID. A new sequence, track or clip is also named "Sequence N", "Track N"
+  or "Clip N", with N counted per type: one more than the root sequences, the
+  sequence's tracks or the track's clips, stepped past a name one of them
+  already has. So the first sequence of a document of two objects is
+  "Sequence 1".
 - Each component's key goes, among the sequence's unmuted animation tracks,
   (a) to the channel that drives the component at the time, as the index picks
   it; else (b) to a channel of the component that writes nothing at the time,
@@ -1271,6 +1317,59 @@ operators.add(OperatorDefinition{{"animation.key_x", "Key Location X", "Animatio
     });
 ```
 
+`commit_value(document, index, request)` records an edit of a driven
+property, for a commit operator to return. A `CommitRequest` names the
+`object` and `property`, the whole new `value` of the stored type and the
+sequence `time`. In one change, each component that the index `animates()` and
+whose number differs from the one `value()` shows is keyed through
+`key_property()` in the index's sequence, and each other component whose
+number differs from the stored one is written to the stored value. An
+unchanged value gives an empty change, so it adds no undo step. When keying
+grows a clip whose other channels would change a shown component of the
+property, that component is keyed too, so the result evaluates to exactly the
+requested numbers. It refuses with `key_property()`'s reasons in their order,
+and every component must be finite, keyed or not. No key can lie at exactly
+`time_limit`, so a commit there that keys is refused while one that only
+writes the stored value is accepted. It throws `std::invalid_argument` when the
+index reads another document, and it costs the object's channels, never a
+copy of the document.
+
+`rmlui_visual/animation_edits.hpp` has the pure builders of the other edits,
+each returning an `AnimationEdit` whose change passes `Document::apply()` and
+undoes exactly, or an empty change with a full-sentence refusal. A change that
+alters nothing is empty without a reason. Times are flicks, and a clip holds
+the half-open range `[start, start + duration)`.
+- `add_sequence()` makes a root sequence of 24 fps over frames 1 to 250 with
+  one animation track. `set_sequence_range()` and `set_sequence_rate()` keep
+  every clip and key time, and the rate must be exact.
+- `add_track()` appends an unmuted animation track, and `set_tracks_mute()`
+  mutes or unmutes tracks.
+- `add_clip()` appends a clip with offset 0. Where it would overlap a clip of
+  the track, it goes as "Clip 1" on a new track placed right after the full
+  one, as Blender's NLA does, so the new clip wins where the two meet.
+- `set_clip_ranges()` sets clip ranges and offsets, judged on the end state,
+  so clips that trade places are accepted; an overlap that involves a listed
+  clip refuses with "Clips on one track cannot overlap."
+- `split_clip()` ends a clip at a time strictly inside it and copies every
+  channel and key into a new clip after it with an offset that continues the
+  content time, so every value stays as it was.
+- `delete_items()` removes sequences, tracks, clips, channels and keys with
+  their descendants and referrers; a channel left without keys goes too.
+- `insert_key()` keys a channel at a content time, Bezier by default, with the
+  same flat third handles as `key_property()`. `set_key_times()` judges the
+  end state, and a key that lands on another key of its channel replaces it.
+  `set_key_values()`, `set_key_interpolation()` and `set_key_handles()` edit
+  the listed keys; Bezier fills only the handle sides that are zero.
+- `adjacent_key_time()` returns the nearest key time of a sequence after or
+  before a time, as the timeline shows the keys.
+
+A key's time is a content time of its clip, which shows it at sequence time
+`start - offset + time`. The refusals name what is wrong in a fixed order,
+such as "Select a clip.", "A duration must be longer than zero.", "A frame rate
+must give whole flicks per frame." and "The time must lie inside the clip.";
+the header lists them. New objects are named per type, as `key_property()`
+names them.
+
 ## Dawn renderer and modules
 
 The workbench can also draw with Dawn, the WebGPU implementation in the
@@ -1288,8 +1387,8 @@ SDK, so a subdirectory build stays on OpenGL.
   `lib/cmake/VispyNativeSDK` directory.
 - `RMLUI_VISUAL_BUILD_MODULES` builds the `project` file format, the
   `animation` core, the `module` contract, a static library that also holds
-  the parameter prompt, and the `scene` and `inspector` modules, and the
-  `viewport` module when Dawn is on.
+  the parameter prompt, and the `scene`, `inspector` and `timeline` modules,
+  and the `viewport` module when Dawn is on.
 - `RMLUI_VISUAL_BUILD_STUDIO` builds the `rmlui_visual_studio` reference app.
   It needs both other options.
 
@@ -1408,18 +1507,22 @@ outlives every attached module:
   when it is null;
 - the `ObjectTypes` registry from `rmlui_visual/object_types.hpp`, which
   decides what the Outliner lists and Select All selects. Modules `add()` the
-  types they create on attach, with an `ObjectTypeInfo` label and whether the
-  Outliner lists them, and `remove()` them on detach. `add()` throws
-  `std::invalid_argument` for an empty or registered type. `find()` returns a
-  type's info, and `shown()` is true for an unregistered type. A hidden type
-  hides its objects' whole subtrees: `shown_objects()` lists the objects whose
-  type and every ancestor's type are shown, in pre-order. `revision()`
-  advances on every add and remove, and a moved-from registry is empty with
-  revision 0. The host may change the registry between
-  frames, and null lists and selects every object. Besides those two, only
-  Set Parent reads it, to refuse a hidden parent: the selection takes any ID,
-  the other operators act on any object, Delete removes hidden descendants
-  with their parent, and Properties shows any selected object;
+  types they create on attach, with an `ObjectTypeInfo` label, whether the
+  Outliner lists them and whether they are `spatial`, and `remove()` them on
+  detach. `add()` throws `std::invalid_argument` for an empty or registered
+  type. `find()` returns a type's info, and `shown()` and `spatial()` are true
+  for an unregistered type. A hidden type hides its objects' whole subtrees:
+  `shown_objects()` lists the objects whose type and every ancestor's type are
+  shown, in pre-order. `revision()` advances on every add and remove, and a
+  moved-from registry is empty with revision 0. The host may change the
+  registry between frames, and null lists and selects every object and treats
+  every type as spatial. Set Parent refuses a hidden parent. A spatial object
+  has a transform, a color and a parent in the scene's sense: Set Transform,
+  Set Color, Set Parent and Clear Parent skip or refuse a non-spatial object,
+  Properties shows only its name, and a viewport's Ctrl+drag leaves it in
+  place. Nothing else reads the registry: the selection takes any ID, Delete
+  and Rename act on any object, Delete removes hidden descendants with their
+  parent, and a viewport draws what its renderer draws;
 - the `EvaluatedView` (see [Evaluated values](#evaluated-values)) whose values
   the modules show and edit at the host's time. Without one, each module reads
   through a pass-through view of its own: `evaluated_view(context, fallback)`
@@ -1434,12 +1537,21 @@ The module functions that show values read them through a view:
 `parent_world_matrix()` and the `TestSceneRenderer` constructor take a
 `const EvaluatedView&` where they took a `const Document&`, and
 `outliner_rows()` takes an optional `const ObjectTypes*` after the document.
+`property_fields()`, `commit_property()` and `key_property_field()` take an
+optional `const ObjectTypes*` last, which decides the spatial objects.
 A module gets its view from `evaluated_view(context, fallback)`.
 
 Call `Module::tick()` on every attached module once per frame, after
 dispatching that frame's input, and never on a detached one. Inside it a
 module may change the selection, run operators and publish context keys. A
-module returns true to ask for another frame.
+module returns true to ask for another frame. Tick the modules that move the
+time or edit the document before those that show it. The studio ticks the
+scene, the timeline, the viewport and the inspector in that order and detaches
+them in reverse: the timeline sets the time and applies its input, the
+viewport draws that time and keys what a drag records at it, and the
+inspector shows both in the same frame. A context key that a tick publishes
+reaches the workbench's own parts, such as the toolbar and the undo label, in
+the next frame, because the workbench placed them before the ticks.
 
 An operator invoked as an action runs without parameters. Its action's
 status is its poll with the parameters' initial values filled in, as a run
@@ -1538,9 +1650,16 @@ the contract:
   descendants deeper than `document_max_depth`: "The hierarchy cannot be deeper
   than 256 levels." It refuses a parent whose type, or an ancestor's type,
   `ModuleContext::types` hides, with "An object cannot go under a parent that
-  the Outliner hides." A transform or color that holds NaN or an infinity is
-  refused with "A transform must hold finite numbers." or "A color must hold
-  finite numbers.", because a project file cannot hold it. Transform commits
+  the Outliner hides." Acting on the selection or the context item, Set
+  Transform, Set Color, Set Parent and Clear Parent skip a non-spatial object,
+  and the carry rule counts spatial objects only. An "object" parameter that
+  names one is refused with "The object has no transform.", "The object has no
+  color." or "Only scene objects can be parented.", and Set Parent refuses a
+  non-spatial parent with "Only scene objects can be parents." before it asks
+  whether the Outliner hides it. A transform or color that holds NaN or an
+  infinity is refused with "A transform must hold finite numbers." or "A
+  color must hold finite numbers.", because a project file cannot hold it.
+  Transform commits
   that share a "gesture" parameter merge into one undo step. A transform, name
   or color equal to the stored one adds no undo step. The selection drops the
   objects that stop existing, pruned from each change. Polls without
@@ -1586,15 +1705,22 @@ the contract:
   ticking the modules, so the rows show it in the same frame. The inspector's
   tick asks for another frame after a row collapses or expands, after a change
   of the type registry rebuilt the Outliner, and after Properties commits a
-  draft while it is placed. It also asks once when the shown Properties pane's
-  view, or its revision, moved since the pane was placed, as after a time
-  change that came after the side bars, so an idle host stays idle.
+  draft while it is placed. Properties refreshes its values in place when the
+  host places the pane and again in the tick, so a view, a time or a type
+  registry that moved after the side bars, as an earlier module's tick moves
+  the time, shows in the same frame without another one. When the tick cannot
+  show it in place, as when the selection changed after the pane was placed,
+  it asks once for another frame, so an idle host stays idle.
   Properties needs the content element. A field commits on Enter or when it
   loses focus, and only after the user edits it. A focused field without an
   edit follows undo, redo and the time, and keeps its focus and caret.
   `property_fields(view, selection)` builds the form for the selection: the
   name, then location, rotation and scale as vector fields with X, Y and Z,
-  then the color, with the values the view shows at its time. It shows the
+  then the color, with the values the view shows at its time. The name covers
+  every selected object, and the transform and color fields cover the spatial
+  ones, so a selection without a spatial object, such as a sequence, shows the
+  name alone, and a commit of those fields writes only the spatial objects; it
+  is refused with "The field does not exist." when there is none. It shows the
   primary's values, relative to its parent. A value that differs
   across the selected objects shows an empty field with the placeholder "Mixed",
   where colors compare as their `#RRGGBBAA` text. With several objects selected,
@@ -1622,11 +1748,29 @@ the contract:
   any time. `commit_property()` returns an
   `OperatorResult` whose reason says in a full sentence why a commit was
   refused, such as "Enter a finite number." or the operator's reason.
-  `InspectorModule::take_refusal()` gives the refusals of Properties commits and
-  of the Outliner's Add Cube one per call, in the order they happened. Show each
-  reason and log each error. A commit that applies drops the earlier refusals
-  without an error. `ViewportModule::take_refusal()` gives the refusals of
-  Ctrl+drag commits and failed copies the same way.
+  While the view has a keying provider (`EvaluatedView::keying()`), each
+  location, rotation and scale component and the color field carry a key
+  state from `view.state()` for the object whose values they show: `Keyed`
+  and `Animated` as the view says, `Unkeyed` for a stored value. The form then
+  shows a key button after each of them, and the name never has one. Without
+  a keying provider every state is `None` and the form has no key button. A
+  click on a button, or Enter or Space on a focused one, runs
+  `key_property_field(operators, view, selection, control)`, which keys the
+  button's property of every selected spatial object at `view.time()` through
+  the keying provider's `key_operator` in one undo step: `"<field id>-key"`
+  keys the whole color, and `"<field id>-<suffix>-key"` one transform
+  component, such as `inspector-location-x-key` for `translation.x`. It polls
+  every run first and refuses, changing nothing, with "The field does not
+  exist.", "Select an object.", "The property cannot be keyed." or the
+  operator's reason. Pressing a button takes the focus from a field first,
+  which commits its edit. A button that appears or goes builds the form again
+  and keeps the focused field's edit and caret, and a state change flips the
+  button's class in place.
+  `InspectorModule::take_refusal()` gives the refusals of Properties commits
+  and keys and of the Outliner's Add Cube one per call, in the order they
+  happened. Show each reason and log each error. A commit that applies drops
+  the earlier refusals without an error. `ViewportModule::take_refusal()`
+  gives the refusals of Ctrl+drag commits and failed copies the same way.
 - `ViewportModule` shows the document's cubes in `ViewportView`s, drawn on
   the shared device by one `TestSceneRenderer` at their world matrices, in
   each object's color or `default_object_color`, and in the selection tint
@@ -1677,25 +1821,43 @@ the contract:
   undo step, on the view plane through the primary, whatever their depth
   and their parents' rotation and scale. It skips an object whose ancestor
   is also selected, which moves with it, and one whose parent is scaled to
-  nothing. A drag starts from the transforms and world matrices the view
-  shows. A stored transform is written through `object.set_transform`. A
-  driven one goes through its driver's commit operator with "object",
-  "transform" holding the whole new transform, "time" holding the view's time
-  when the drag began, and "gesture" when the operator declares it or is
-  undeclared. A drag keys one time: every move sends the pose the view showed
-  when the drag began plus the offset so far, even when the view's time moves
-  during the drag. A driven object whose driver has no commit operator is
-  left out of the drag, which reports "The property is animated. Edit its keys
-  instead." once, and the other objects still move. Each move polls every
-  commit first and runs none when one is refused, and every move of a drag is
-  an `OperatorGroup` with the drag's merge key, so the drag is one undo step.
-  A `Document::replace()` during the drag ends it. Camera input is
+  nothing. It moves the spatial objects only: a non-spatial member stays put,
+  and the plane goes through the primary when it is spatial, or else through
+  the last spatial member. A drag starts from the transforms and world
+  matrices the view shows. A stored transform is written through
+  `object.set_transform`. A driven one goes through its driver's commit
+  operator with "object", "transform" holding the whole new transform, "time"
+  holding the view's time at that move, and "gesture" when the operator
+  declares it or is undeclared. A drag records, as Blender's auto-keying does
+  during playback: each move sends the pose that the values as they stood when
+  the drag began show at the view's time now, plus the offset so far, and keys
+  that time. While the time stands still, as when paused, that is the
+  drag-start pose plus the offset at one time. With the pointer still, the
+  module's tick sends the last offset again whenever the view's time differs
+  from the one the drag last keyed, so playback keys every frame it shows. The
+  base never comes from the live view, which already holds the drag's own
+  keys: a drag with a driven object copies the document at its start and
+  reads the copy through `EvaluatedView::bound_to()`, so its start costs a copy
+  of the document and indexing the copy's sequence. A driven object whose
+  driver has no commit operator is left out of the drag, which reports "The
+  property is animated. Edit its keys instead." once, and the other objects
+  still move. Each move polls every commit first and runs none when one is
+  refused, and every move of a drag is an `OperatorGroup` with the drag's
+  merge key, so the drag is one undo step. Escape, with or without Ctrl, or a
+  lost focus cancels the drag: `OperatorRegistry::discard()` takes back
+  everything it recorded, leaves no undo step and restores the redo steps its
+  first commit dropped, and the rest of the gesture edits nothing. A cancel
+  after another step was committed on top cannot take the drag back; the drag
+  then stays as recorded, and the cancel reports nothing. A
+  `Document::replace()` during the drag ends it. Camera input is
   view state and is never undoable. A host that drives a `ViewportView`
   without `ViewportModule` mounts it with `mount()`, places it each frame and
   handles its input itself: `on_pointer()` receives a `ViewportPointer` for a
   click (`Kind::Click`, the pressed pixel) or a box (`Kind::Box`, its `box`),
   in framebuffer pixels of the view's texture, with the Ctrl and Shift state,
   and `on_object_drag()` receives a Ctrl+drag's world offset and gesture.
+  `on_object_drag_cancel()` receives the gesture that Escape or a lost focus
+  ended, after which the rest of the gesture reports nothing.
   `invalidate()` makes the next `place()` render, `needs_render()` says
   whether it would, `shown()` says whether the view shows, and `focus()`
   gives it keyboard focus. The views clear to (31, 31, 31) unless
@@ -1735,11 +1897,275 @@ a pane paints `sideBar.background`, a field `input.background` with an
 over `editor.inactiveSelectionBackground`, which VS Code requires to be
 translucent.
 
+A `PropertyKind::Time` field drafts a time as frames of its `frame_rate`, a
+`PropertyFrameRate` of numerator and denominator (24 / 1 by default).
+`time_draft(flicks, rate)` writes the draft: the frame rounded once to the
+nearest thousandth, without trailing zeros, so a time on a frame shows that
+frame's number, and an empty string for a rate whose parts are not both
+positive. `validate_property()` reads a decimal number of frames, with an
+optional sign and exponent, and returns `std::int64_t` flicks: the first flick
+at or after the exact time of that many frames, so a typed whole frame lands
+in that frame at every rate. It refuses a number that is not finite, one whose
+flicks leave `std::int64_t`, and a draft longer than 100 characters, unread,
+with "Enter a finite number". `property_flicks_per_second` equals
+`flicks_per_second` for hosts that link the workbench without `operators`.
+
+`PropertyField::key` and `PropertyComponent::key` take a `PropertyKeyState`:
+`None` shows no key button, `Unkeyed` one for a value that can be keyed but is
+not animated, `Animated` one for a value that keys drive, and `Keyed` one for
+a value with a key at the time the form shows. A Vector field takes its
+components' states and has no button of its own. The button follows the
+field's input as a `button` with the classes `property-key`, then
+`property-animated` or `property-keyed`, then `has-icon`; its ID is
+`<field id>-key`, or `<field id>-<suffix>-key` for a component, and it is
+named "Key <label>". It holds only the `$(diamond)` glyph, which
+`theme_stylesheet()` styles and centers, and has no size, color or tab index
+until the host's sheet gives it them. A click on the glyph targets the button,
+and a disabled field's button carries `disabled`. The `-key` suffix is
+reserved: a field ID must not end in `-key`. A field with a key state puts
+its input and button in a `div.property-controls` row; a field without key
+states writes the markup it wrote before key states. The studio's sheet sizes
+the button as a `--size-row` square and tints it `charts.green` when animated
+and `charts.yellow` when keyed.
+
+### Timeline
+
+`modules/timeline` builds `rmlui_visual::timeline`, a linked module that
+depends on `scene`, `animation` and `canvas` and is not installed.
+`TimelineModule` owns the animation of the document's current sequence, the
+operators that edit animation, the transport and the timeline selection, and
+draws a `ViewArea::Panel` view on two canvases. Construct it with
+`TimelineOptions`, whose `clock` returns seconds on a monotonic clock; empty
+uses `std::chrono::steady_clock`, and the module reads the clock only while
+playing.
+
+The timeline follows Blender for animation, as the workbench follows VS Code.
+I inserts a key. New keys are Bezier with flat handles a third of each
+neighbouring segment long, and a neighbour's facing handle that is zero is
+filled the same way. An edit never pauses playback: it keys the time shown
+when it was made. A Ctrl+drag in the viewport during playback records each
+frame it moves at, and Escape or a lost focus cancels it and gives back the
+redo history. Add Clip on a full track puts the clip on a new track. A later
+track draws on top and wins where tracks meet. A new sequence covers frames 1
+to 250 at 24 fps. Shift+Left and Shift+Right jump to the range's ends, Space
+pauses on the frame shown, and Insert Key Here keys the channels the row under
+the pointer already animates.
+
+**What it borrows.** On attach the module:
+- registers the types `sequence` (shown) and `track`, `clip`, `channel` and
+  `key` (hidden) in `ModuleContext::types`, all non-spatial, and throws
+  `std::invalid_argument` when one is taken;
+- indexes the current sequence and adds its provider, `"animation"`, to
+  `ModuleContext::evaluated`, or to a view of its own that only it reads when
+  the host lends none. The provider names `animation.set_transform` as the
+  commit operator of "transform", `animation.set_color` as that of "color" and
+  `animation.key_property` as its key operator, so with the timeline attached
+  an edit of a driven value keys instead of being refused. The module keeps
+  the view it attached to until it detaches, so change that pointer only while
+  the timeline is detached; a lent view of another document throws
+  `std::logic_error`;
+- registers its operators, and with `ModuleContext::actions` its actions, with
+  `ModuleContext::keys` the context keys `timeline.playing`, `timeline.loop`,
+  `timeline.focus` and `timeline.hasSequence`, and with
+  `ModuleContext::content` the view `timeline` (titled "Timeline").
+
+Detach removes all of it, clears the timeline selection and pauses. Titles,
+labels and refusals go through `ModuleContext::translate`.
+
+**Operators.** Each has a declared schema and a poll that refuses with the
+reason of the builder it wraps. Runs that share a "gesture" merge into one
+undo step. Without its item parameter an operator acts on
+`ActionContext::item` alone when the timeline selection does not hold it, or
+else on the selection's members of its type, with the carry rule. No timeline
+operator changes the object selection or selects what it creates.
+
+| ID | Title | Parameters (required in bold) | Builds |
+|---|---|---|---|
+| `animation.key_property` | Key Property | "object", **"property"**, "component", **"time"** | `key_property()`; without "object" the selection's spatial members, in one change |
+| `animation.set_transform` | Set Transform at Time | **"object"**, **"transform"**, **"time"**, "gesture" | `commit_value()` |
+| `animation.set_color` | Set Color at Time | **"object"**, **"color"**, **"time"** | `commit_value()` |
+| `sequence.add` | Add Sequence | "name" | `add_sequence()` |
+| `sequence.set_range` | Set Sequence Range | "sequence", **"start"**, **"duration"** | `set_sequence_range()` |
+| `sequence.set_rate` | Set Frame Rate | "sequence", **"numerator"**, **"denominator"** | `set_sequence_rate()` |
+| `track.add` | Add Track | **"sequence"**, "name" | `add_track()` |
+| `track.set_mute` | Mute Track | "track", **"mute"** | `set_tracks_mute()` |
+| `clip.add` | Add Clip | **"track"**, **"start"**, **"duration"** | `add_clip()` |
+| `clip.set_range` | Set Clip Range | "clip", **"start"**, **"duration"**, "offset", "gesture" | `set_clip_ranges()` |
+| `clip.move` | Move Clips | "clip", **"delta"**, "gesture" | `set_clip_ranges()`, every clip by the delta with its keys |
+| `clip.split` | Split Clip | "clip", **"time"** | `split_clip()` |
+| `key.insert` | Insert Key | **"channel"**, **"time"**, **"value"**, "interpolation" | `insert_key()` |
+| `key.set_time` | Set Key Time | "key", **"time"**, "gesture" | `set_key_times()` |
+| `key.move` | Move Keys | "key", **"delta"**, "gesture" | `set_key_times()`, every key by the delta |
+| `key.set_value` | Set Key Value | "key", **"value"**, "gesture" | `set_key_values()` |
+| `key.set_interpolation` | Set Interpolation | "key", **"interpolation"** | `set_key_interpolation()` |
+| `key.set_handles` | Set Key Handles | "key", **"left_time"**, **"right_time"**, **"left_value"**, **"right_value"** | `set_key_handles()` |
+| `timeline.delete` | Delete Timeline Items | "item" | `delete_items()` |
+
+The first three are in the category "Animation" without placements, the rest
+in "Timeline". Add Sequence, Set Key Value, Set Interpolation and Delete
+Timeline Items are on the palette, and Delete Timeline Items also on the
+`timeline.context` surface. The sequence operators act on the current
+sequence without "sequence" and refuse with "Add a sequence first." without
+one. `key.insert` and `key.set_time` take a content time of the key's clip.
+`key.set_time` aligns keys of different channels at the time, and refuses two
+keys of one channel there with "Two keys of one channel cannot move to one
+time."; `key.move` drops a key onto another, which it replaces. A poll without
+parameters is remembered until the document, the timeline selection, the
+context item or the current sequence changes.
+
+`animation.set_transform` and `animation.set_color` record the whole shown
+value at their "time". While the transport plays they key that time and leave
+the playhead playing; while paused, a run whose time is not the playhead first
+seeks there without snapping, so the frame shown is the frame keyed. Asking a
+provider for the commit operator, a poll and a refused run never seek.
+
+**Actions and keys.** These are in the category "Timeline" with shortcut
+labels but no `when` clause, so the palette always lists them and the host
+maps the keys: Play/Pause ("Space"), Stop, Loop Playback (checked while
+looping), Next Frame ("Right"), Previous Frame ("Left"), First Frame ("Home"),
+Last Frame ("End"), Next Key ("Up"), Previous Key ("Down"), Key Transform
+("I") and Key Color, as `timeline.play_pause` to `timeline.key_color` on the
+palette. Without a current sequence the transport actions are disabled with
+"Add a sequence first."; at a rate that is not exact, Play/Pause, the frame
+steps and First and Last Frame are disabled with "A frame rate must give
+whole flicks per frame." Key Transform and Key Color run
+`animation.key_property` at the playhead for every component of the
+transform or the color of the selection's spatial members, creating the
+sequence when there is none, and are disabled with "Select an object to key."
+The menu actions `timeline.interpolation.constant`, `.linear` and `.bezier`
+and `timeline.insert_key` (Insert Key Here) sit on `timeline.context` beside
+`timeline.delete`.
+
+**Transport and time.** The transport is view state: nothing of it enters the
+document or undo. `transport()` returns the module's `Transport` from
+`rmlui_visual/transport.hpp`, a pure class over a `SequenceRange` that takes
+the clock's seconds and reads no clock. Playback is anchored, so an hour of
+playback lands on exactly the frame an hour holds, it floors to the
+sequence's frames, and loop is on by default. Without a loop it stops on the
+last frame, and Play from the last frame starts at the first. The range is the
+current sequence's start, duration and rate, or frames 1 to 250 at 24 fps
+when it has none valid. The module owns the view's time while attached: every
+move of the playhead sets it at once, and nothing else does, so a host's own
+`set_time()` on that view holds only until the next move. Without a sequence
+the playhead rests on frame 1, where a new sequence starts. The current
+sequence, `sequence()`, is the document's first root sequence until the view's
+sequence picker or its Add Sequence button chooses another; a replace, or the
+removal of the current one, chooses the first again. A replace pauses at the
+start of the new document's first sequence.
+
+The timeline selection, `selection()`, holds keys, clips and tracks, apart
+from the object selection. It is pruned from each change and cleared on a
+replace, on detach and when the current sequence changes.
+
+**Each frame.** Call `tick()` before the content context's `Update()`. It
+applies the view's queued input before the playhead advances, so Space pauses
+on the frame shown, and a frame draws everything its input and the document
+changed. It asks for another frame only while playing, after a menu action
+ran, when a right click or the Menu key raised a menu, and when a draft that
+a hide held committed; an open, paused, unchanged timeline draws nothing.
+Playback goes on while the view is hidden. Then drain:
+- `take_menu_request()`, once per request, and open the menu of its
+  `surface` as a menu bar menu at its `anchor` with the actions
+  `ActionRegistry::capture_actions(surface, context)` lists, invoking the one
+  chosen with that context. The anchor is the pointer as an empty rectangle,
+  or the focused item's bounds, in the content context's pixels divided by the
+  framebuffer scale, which are the window's logical coordinates when the
+  content context's origin is the window's. A replace, a hide, detach or a
+  change that removes the menu's item drops a request not yet taken;
+- `take_refusal()`, the refused or failed runs of the timeline's own input,
+  oldest first.
+
+Call `commit_draft()` before a command that must see what the key strip
+shows, such as a save. It commits the strip's pending draft now and returns
+the refusal's sentence, which it does not also queue, or empty.
+
+**The view.** The pane holds a toolbar (First Frame, Previous Frame, Play or
+Pause, Next Frame, Last Frame and Loop Playback, the playhead's frame, the
+sequence picker, Add Sequence, Add Track and Add Clip), a column of track
+headers, the ruler canvas `timeline-ruler` above the rows canvas `timeline`,
+and a key strip below. Without a sequence it shows "No sequence yet." and an
+Add Sequence button. Append `timeline_stylesheet` from
+`rmlui_visual/timeline_stylesheet.hpp` to the content document's sheet after
+`theme_stylesheet()`, and replace both after a theme change. `canvas()` and
+`ruler()` return the canvases while the view shows.
+- Rows, from the top: one track row per track in reverse sibling order, so the
+  later track, which wins, is on top; under it one object row per target
+  object and one property row per animated property. Row IDs are
+  `track/<track>`, `object/<track>/<object>` and
+  `property/<track>/<object>/<property>`. A disclosure collapses a row, a
+  mute toggle runs `track.set_mute`, a track's header selects the track and an
+  object's or property's header selects the object in the object selection.
+- Items: `clip/<clip>` and its `label/<clip>`, `keys/<property row>/<flicks>`
+  (a diamond for the keys of a property row at one sequence time, named "Key
+  at frame <n>") and `summary/<object row>/<flicks>` ("Keys at frame <n>"),
+  `separator/<row>`, the `playhead`, and on the ruler `ruler.tick/<frame>` and
+  `ruler.label/<frame>`. Every document ID and property name in a row or item
+  ID is escaped, `%` as `%25` and `/` as `%2F`, so map an ID back through
+  `TimelineScene::members` and the rows, never by splitting it. The layers are
+  `rows`, `clips`, `clips.outside`, `keys`, `keys.outside`, `playhead` and,
+  during a drag, `drag`; clips and keys far outside the sequence's range go to
+  the `.outside` layers, so one far key does not spread the main ones.
+- Pointer: Ctrl+wheel zooms the frames about the pointer and a wheel pans; a
+  click selects a clip or a diamond's keys (Shift adds, Ctrl toggles), empty
+  space clears, and a drag from empty space draws a box. A drag on a diamond
+  or a clip moves the selected items, and one within `timeline_clip_edge`
+  (4 dp) of a clip's edge trims it, which shows the horizontal resize cursor.
+  A drag snaps to the playhead, a clip edge or a whole frame within
+  `timeline_snap_distance`, Alt or an inexact rate leaves it unsnapped, and the
+  release commits once through `key.move`, `clip.move` or `clip.set_range`, one
+  undo step. Until then the dragged items draw in the `drag` layer and nothing
+  changes in the document. Escape, a lost focus, a hide, a selection change, a
+  replace and detach end a drag without a commit; so does a change to what the
+  timeline draws, which `take_refusal()` reports once as "The drag was
+  cancelled because the timeline changed." A press or drag on the ruler seeks
+  to the nearest frame and gives the rows canvas keyboard focus.
+- Keys, while the rows canvas has keyboard focus (`timeline.focus`): Space,
+  Left, Right, Home, End, Up and Down run the transport actions above,
+  Shift+Left and Shift+Right run First and Last Frame, Ctrl with an arrow,
+  Home or End moves item focus, Enter selects the focused item, Delete runs
+  `timeline.delete`, and Escape ends a drag or a box or clears the timeline
+  selection. A right click, the Menu key or Shift+F10 selects the item under
+  the pointer, or the focused one, and raises a `TimelineMenuRequest`.
+- The key strip names the selected key, `key_caption()` with "<index> of
+  <count>" when its diamond stands for more keys, and shows `key_fields()`:
+  time, value and interpolation, and the handles of a Bezier key. It edits the
+  one key it names, through `commit_key_field()`, on Enter, on blur, before it
+  shows another key, before a hide and before detach; the menu's
+  interpolation actions act on the selection. The strip's row stays while the
+  pane has a sequence, so selecting a key moves no row.
+
+RmlUi keeps one focus element per context, so a host whose content context
+sits beside the workbench's blurs the content's focus when keyboard input
+moves to the workbench, or the rows canvas keeps reporting focus and
+`timeline.focus` stays true.
+
+**Accessibility.** `describe_accessibility(frame, framebuffer_scale)` adds the
+rows canvas's controls, `host/canvas/timeline` and its items, while the view
+shows; the ruler publishes none and is no Tab stop. Pass requests whose IDs
+start with `host/canvas/` to `handle_accessibility()`: Select, AddSelection
+and RemoveSelection change the timeline selection by the item's members, and
+Invoke activates.
+
+**Scenes and axes.** `timeline_rows()`, `timeline_scene()`, `ruler_layer()`,
+`playhead_layer()` and `TimelineLayers` in `rmlui_visual/timeline_scene.hpp`
+build the rows and canvas layers from a document, for a host that draws its
+own timeline. `TimeAxis` in `rmlui_visual/time_axis.hpp`, part of the installed
+`model`, maps frames to dp with `first_frame` and `frames_per_dp`, zooms about
+a point and scrolls. `ticks(min_spacing_dp, frames_per_second)` returns
+`TimeTick`s at the first step whose spacing is wide enough: 1, 2, 5 and 10
+frames, then frame steps up to half a second, then 1, 2, 5, 10, 15 and 30
+seconds, the same in minutes, then hours, with majors on round values such as
+every fifth frame, and at most `time_axis_max_ticks`. A tick keeps its `index`
+across pans. It covers any frame range in doubles, where the workbench's
+`TimelineAxis` in `media_widgets.hpp` maps a fixed count of integer frame
+slots for `TimelineScrubber`.
+
 ### Studio
 
 `apps/studio` assembles all of this into one window: the viewport as an
-editor tab, the Outliner and Properties in the side bars, Add Cube, Undo and
-Redo in the toolbar, and the last operator in the status bar. Selecting that
+editor tab, the Outliner and Properties in the side bars, the timeline in the
+panel, which shows from the start, Add Cube, Undo and Redo in the toolbar, and
+the last operator in the status bar. Selecting that
 status item undoes it. The window uses `TitleBar::Custom`. Its title bar holds
 the File, Edit and View menus, which list the actions on `menubar.file`,
 `menubar.edit` and `menubar.view`, the command center, and layout controls
@@ -1749,18 +2175,25 @@ Ctrl+Shift+P open the Command Palette. Ctrl+Z undoes and Ctrl+Shift+Z redoes.
 `palette`. The viewport's tab splits from its context menu or when it is
 dragged to its group's edge. The Viewport action in the View menu and the
 palette opens the viewport's tab again after it was closed, or selects and
-focuses it. The interim Canvas Diagnostics action, in the View menu and the
-palette, opens an editor tab with the canvas's diagnostics scene, or selects
-and focuses it (see [Canvas](#canvas)). The studio passes the canvas's
-controls to `publish_accessibility()` and routes their requests to it. When
-the workbench takes keyboard input, through a focused control or the open
-Quick Pick, a content element other than a field loses keyboard focus, so the
-canvas reports the loss, and it gets the focus back when the workbench lets go
-unless the content focused something else or took a press meanwhile. A field
-keeps its focus, so a command run meanwhile commits its draft first. Rename Object and Set
-Color from the palette ask for the name or the color in the Quick Pick. A
-refused palette or menu run, prompt or Properties commit shows its reason as
-an alert in the status bar, a `StatusItem` with `alert` set, until a click
+focuses it. The Timeline action (`studio.timeline`), in the View menu and the
+palette, reveals the timeline in the panel, expanding the panel, and focuses
+its rows. A plain I runs Key Transform, as Blender's I inserts a keyframe,
+except while a form field in the content or the workbench holds keyboard
+input, where it is typed; so I does nothing while the Outliner or another
+workbench control has focus. `StudioOptions::clock` lends the timeline its
+clock, which the check moves by hand. The timeline's context menu opens as a
+menu bar menu at the request's anchor, and the studio closes it when the
+pane hides, the timeline detaches or the document is replaced. The studio
+passes the timeline's controls to `publish_accessibility()` and routes their
+requests to it. When the workbench takes keyboard input, through a focused
+control or the open Quick Pick, a content element other than a field loses
+keyboard focus, so the timeline's rows report the loss, and they get the
+focus back when the workbench lets go unless the content focused something
+else or took a press meanwhile. A field keeps its focus, so a command run
+meanwhile commits its draft first. Rename Object and Set Color from the
+palette ask for the name or the color in the Quick Pick. A refused palette or
+menu run, prompt, Properties commit or key, or timeline run shows its reason
+as an alert in the status bar, a `StatusItem` with `alert` set, until a click
 dismisses it, a run applies or the undo state changes.
 
 The File menu and the palette hold New (Ctrl+N), Open (Ctrl+O), Save (Ctrl+S)
@@ -1771,9 +2204,11 @@ for a path in the Quick Pick. A relative path resolves against the working
 directory when it is answered. Save As adds `.rvis-project` to a path without
 it and asks Replace or Cancel before it replaces another existing file. Save
 of an untitled document asks for a path as Save As does. Save commits a
-focused Properties field's draft first. New, Open, Exit and closing the window
-commit it too, then ask Save, Don't Save or Cancel while the document has
-unsaved changes, and Save continues with the command once the save succeeded.
+focused Properties field's draft and the timeline key strip's pending draft,
+through `TimelineModule::commit_draft()`, first. New, Open, Exit and closing
+the window commit them too, then ask Save, Don't Save or Cancel while the
+document has unsaved changes, and Save continues with the command once the
+save succeeded.
 A refused draft stops the command and shows its reason. New and Open clear the
 selection, because the opened document can reuse the IDs. Saves and loads run on
 the `JobSystem`, one at a time. While one runs, the file commands are disabled
@@ -1788,17 +2223,13 @@ window title show the file's name without its extension, or "Untitled", after
 
 The studio owns an `EvaluatedView` over its document and an `ObjectTypes`
 registry and lends both to its modules, so the Outliner, Properties and the
-viewport show values at the view's time. An interim `StudioAnimation` in
-`apps/studio/src/studio.hpp` drives the view from the document's first root
-`sequence` through an `AnimationIndex` and its provider, and registers the
-animation types: `sequence` shown, `track`, `clip`, `channel` and `key` hidden.
-A change that creates, removes or moves a root sequence, or a replace, picks
-the first sequence again, and with no sequence nothing is driven. The provider
-has no commit operator, so the studio refuses edits of driven values. `Studio`
-declares the view after the document and before the modules, and the interim
-animation after the view and the registry, so on destruction the modules detach
-first, the animation removes its provider and types, and the view goes before
-the document it reads.
+viewport show values at the view's time. The timeline registers the animation
+types, drives the view from the current sequence and owns its time, so edits
+of driven values key through its commit operators. `Studio` declares the view
+after the document and before the modules, and `~Studio()` detaches the
+modules in reverse order while the view, the registry and the content they
+borrow still exist, so the timeline removes its provider and types first and
+the view goes before the document it reads.
 
 The studio draws frames only when something changed. After each frame,
 `next_step()` tells the loop to close, poll, wait for events or wait with a
@@ -1806,64 +2237,94 @@ timeout. `frame_needed()` says whether to draw the next frame at once: a
 module's tick asked for one, a job completion is ready, a window event
 arrived, or the document, undo state, selection, object types, the lent
 view's revision (as on a time change), alert, layout, context keys, toolbar
-states, open Quick Pick, theme, document title, file job or a pending focus
-request changed since the frame placed its side bars and status bar.
-Otherwise the loop waits for events for `idle_timeout()` seconds, the time
-until the workbench's or the content's RmlUi context needs an update, which is
-infinite when nothing animates. A text caret keeps blinking and transitions
-finish. `loop_wait()` turns a NaN or negative delay into one immediate frame
-and then a wait for input, so it never spins. Input wakes the loop by itself.
-The `JobSystem` wake callback and the window's refresh, size, framebuffer
-size, content scale, focus and close callbacks post an empty event. A frame
-places the editor groups after dispatching its input and ticking the modules,
-so a viewport renders what that frame changed. The Canvas Diagnostics view
-applies its canvas's events before the content's update, so the frame that
-takes them draws them, and an unchanged view asks for no frame. While the
-editor tab's menu holds the Quick Pick, the studio neither places the Quick
-Pick nor takes its result.
+states, open Quick Pick, theme, document title, file job, editor tabs or a
+pending focus request changed since the frame placed its side bars and status
+bar. Otherwise the loop waits for events for `idle_timeout()` seconds, the
+time until the workbench's or the content's RmlUi context needs an update,
+which is infinite when nothing animates. A text caret keeps blinking and
+transitions finish. `loop_wait()` turns a NaN or negative delay into one
+immediate frame and then a wait for input, so it never spins. Input wakes the
+loop by itself. The `JobSystem` wake callback and the window's refresh, size,
+framebuffer size, content scale, focus and close callbacks post an empty
+event. While the timeline plays, its tick asks for each next frame; paused, it
+asks for none.
+
+A frame dispatches its input, then ticks the modules in the order scene,
+timeline, viewport, inspector: the timeline applies its input and sets the
+time, the viewport draws that time and keys what a Ctrl+drag records at it,
+and the inspector shows both in the same frame. The frame takes the lent
+view's revision as shown after the inspector's tick. It then places the editor
+groups, so a viewport renders what that frame changed, opens a menu the
+timeline asked for, and updates the content context twice: the second update
+finds the element under a still pointer with this frame's layout, so content
+that the ticks rebuilt under the pointer gets its hover state in the same
+frame; with nothing new it walks clean elements only. While the editor tab's
+menu holds the Quick Pick, the studio neither places the Quick Pick nor takes
+its result.
 
 ```sh
 build-dawn/Release/rmlui_visual_studio examples/notes/resources/IBMPlexSans-Regular.ttf
 ```
 
 Add `--check` after the font to run its scenario in a hidden window with
-offscreen frames. CTest runs it as `studio`. It first checks that frames without
-input leave nothing to draw, and that an edit, a job completion, a window event,
-a module's request, an alert and a theme change each ask for a frame. It adds,
-selects, drags, renames and deletes a cube through the studio's controls, reads
-back viewport and frame pixels, and checks each undo step. It edits several
-cubes at once in Properties, colors them, selects cubes with clicks and a box in
-the viewport, and checks that frames without input do not render the viewport
-again. It then opens the menus, collapses the menu bar in a narrow frame and
-switches to the light theme, and reads its expected colors from `theme_color()`.
-It splits the viewport's tab and closes the copy. With a view lent to the
-modules, it checks that Properties shows the values at the view's time and
-follows a time change in one frame, that a driven draft is refused at any
-time and a stored draft commits the stored value, that a time change redraws
-the viewport in one frame, and that a Ctrl+drag over a driven and an undriven
-cube moves the undriven one alone and reports the refusal once. It parents a
-cube and collapses it in the Outliner, and replaces the document with a draft
-pending. It renames
-and colors a cube through the palette's prompts, cancels a prompt with Escape,
-and checks the alerts of a refused run, a throwing operator, a throwing poll and
-a rejected draft, and the commit of a draft left in a field when another
-Outliner row is clicked. It then keys a cube through `key_property()` with a
-check-only operator and checks the animation end to end: the Outliner lists
-the cube and the sequence alone, Set Parent refuses the hidden track as a
-parent, the viewport draws the cube where each time puts it and the studio
-idles between times, driven edits and drags are refused while undriven ones
-apply, undo and redo cross the keys, a save writes format 2 and opens again,
-Delete takes the cube's channel in one step, and with two sequences the first
-drives. Then it runs New, Open, Save, Save As and Exit with
-their questions on files in a temporary directory, including a newer, a
-damaged and a dangling-reference file, the version 2 fixture, which opens
-without an alert and saves back to the same bytes, a failed save, a draft
-committed before the command, and loads that land while the user works.
-Last, it opens Canvas Diagnostics from the palette and checks its clip, tick
-and playhead colors, that it idles, a click that selects, Ctrl+wheel about the
-pointer, the published list and items, the arrows and Enter, keyboard focus
-moving to a toolbar control and to the palette and back, routed accessibility
-requests and a theme switch in one frame.
+offscreen frames, on a clock it moves by hand. CTest runs it as `studio`. It
+first checks that frames without input leave nothing to draw, and that an
+edit, a job completion, a window event, a module's request, an alert and a
+theme change each ask for a frame. It adds, selects, drags, renames and
+deletes a cube through the studio's controls, reads back viewport and frame
+pixels, and checks each undo step. It edits several cubes at once in
+Properties, colors them, selects cubes with clicks and a box in the viewport,
+and checks that frames without input do not render the viewport again. It
+then opens the menus, collapses the menu bar in a narrow frame and switches to
+the light theme, and reads its expected colors from `theme_color()`. It
+splits the viewport's tab and closes the copy, and checks that Properties
+shows the name alone for a type registered non-spatial. With a view lent to
+the modules, it checks that Properties shows the values at the view's time
+and follows a time change in the same frame, that a draft driven by a
+provider without a commit operator is refused at any time and a stored draft
+commits the stored value, that a time change redraws the viewport in one
+frame, and that a Ctrl+drag over such a driven and an undriven cube moves the
+undriven one alone and reports the refusal once. It parents a cube and
+collapses it in the Outliner, and replaces the document with a draft pending.
+It renames and colors a cube through the palette's prompts, cancels a prompt
+with Escape, and checks the alerts of a refused run, a throwing operator, a
+throwing poll and a rejected draft, and the commit of a draft left in a field
+when another Outliner row is clicked.
+
+The timeline steps follow. "Animation" keys a cube with I through the
+window's key callback, from an empty document that rests on frame 1, which
+creates Sequence 1 over frames 1 to 250, and checks that K keys nothing, that
+driven Properties edits and Ctrl+drags key at the frame shown while undriven
+objects store their edits, that the Outliner lists the cube and the sequence
+alone, that the viewport draws the cube where each time puts it and the
+studio idles between times, that undo and redo cross the keys, that a save
+writes format 2 and opens again, that Delete takes the cube's channels in one
+step, and that with two sequences the first drives. "Timeline" runs the whole
+scenario through the window's keys, the content's pointer and the timeline's
+canvases: keys at frames 1 and 49, a Ctrl+drag during playback that records
+each frame it moves at from the curve it began with, Ctrl+Escape that takes
+it back and leaves the redo step, play that draws every frame and pause that
+idles, ruler clicks that seek, loop on and off, playback with the panel
+collapsed, a key drag and a clip drag of one step each, the published
+controls, and every edit undone to the empty document and redone byte for
+byte. "Timeline files" saves that document, opens it again while playing and
+compares poses, rows and pixels, and runs New while the timeline plays and
+drags. Then come the key buttons in Properties and their states, a keyer the
+check controls, Select All with a sequence and a Ctrl+drag, and New, Open,
+Save, Save As and Exit with their questions on files in a temporary
+directory, including a newer, a damaged and a dangling-reference file, the
+version 2 fixture, which opens without an alert and saves back to the same
+bytes, a failed save, a draft committed before the command, and loads that
+land while the user works. Last, it reveals the timeline from the View menu
+and checks its colors in two themes, that it idles while paused, clicks,
+zoom, item focus with Ctrl and the arrows, its published controls and their
+requests, keyboard focus moving to the workbench and back, its context menu
+at framebuffer scales 1 and 2 and from the keyboard, that file commands
+commit the key strip's draft, and that the menu closes with the pane, on
+detach and on a replace. Its `Options::log` collector fails the check on any
+RmlUi error or warning, and after the studio is gone a teardown probe checks
+that the inspector, the viewport and the timeline removed their panes, in
+that order, before the content context went.
 
 ## View and command contributions
 
@@ -2093,11 +2554,12 @@ thousands of simple items in a zoomable plane: rectangles, rounded rectangles,
 polylines, curves, diamond markers and text runs, with hit testing, input
 events, item widgets and accessibility. It is built whenever the workbench is
 and links it, and it is not installed: link `rmlui_visual::canvas` from a
-target in the same build. Its consumers today are interim. The example's
-`--check` and the studio show the diagnostics scene of
-`rmlui_visual/canvas_diagnostics.hpp` (`show_canvas_diagnostics()`,
-`set_diagnostic_playhead()`) in a "Canvas Diagnostics" editor view, and those
-go when a real consumer arrives.
+target in the same build. The timeline module draws its ruler and rows on
+it (see [Timeline](#timeline)). `rmlui_visual/canvas_diagnostics.hpp`
+(`show_canvas_diagnostics()`, `set_diagnostic_playhead()`) holds a fixed
+scene of many clips that exercises every kind of item; the example's
+`--check` and the canvas tests draw it to hold the canvas to its picture,
+hits, culling and cost on both renderers.
 
 Construct a `Canvas` with a parent element in a document and an ID without a
 `/`. It appends its own element, which is `position: relative`,
@@ -2235,7 +2697,10 @@ view as RmlUi dispatched it, the item it captured and the modifiers:
   still pointer gives no `Move`, so call `hit()` after changing the view.
 - `Wheel` with RmlUi's wheel deltas in lines. It does not scroll the document.
 - `Activate` for Enter on the focused item, and `Key` for every other key the
-  canvas element receives while it has keyboard focus.
+  canvas element receives while it has keyboard focus. Its `CanvasKey` names
+  Escape, Delete, Backspace, Enter, Space, the arrows, Home, End, `Menu`, the
+  context menu key, and `F10`, so Shift+F10 arrives as `F10` with Shift held;
+  any other key is `Other`.
 - `Focus` when the canvas element gains keyboard focus, or loses it with
   `left` set, and when an accessibility request moves item focus. A loss
   during a press comes after the press's cancelled `Up`, and RmlUi
@@ -2260,7 +2725,9 @@ and item focus stay yours.
 Items with an `accessible_name` are reachable from the keyboard. The canvas
 never moves item focus on a key by itself, so choose the keys: call
 `neighbor(from, key)` with Left, Right, Up, Down, Home or End to find the
-next item and `focus_item()` to move there. `focused_item()` names the item.
+next item and `focus_item()` to move there. `focused_item()` names the item,
+and `clear_item_focus()` forgets it, so an item that a new document draws
+under the same ID is not focused.
 Item focus queues no `Focus` event, because you moved it. The canvas does not
 draw item focus: draw your own highlight at `item_bounds()` in the theme's
 `focusBorder` color.
@@ -2533,6 +3000,100 @@ These changes can affect a host that worked with the previous release:
   one, in the same undo step.
 - `module.hpp` no longer includes `<algorithm>`, `<utility>` and
   `<vector>`. Include what you use.
+
+### The timeline release
+
+These changes came with the timeline. The installed `model` and `workbench`
+changed by addition only; the other targets build in the source tree.
+- `PropertyKind` in `rmlui_visual/property_panel.hpp` gains `Time`. A
+  `switch` over `PropertyKind` without a `default` no longer covers every
+  value: compilers warn under `/W4` or `-Wswitch`, and a Time field falls to
+  the host's fallback. Add a `case PropertyKind::Time`: its draft is
+  `time_draft()` of the field's flicks at its `frame_rate`, and
+  `validate_property()` returns `std::int64_t` flicks.
+- `PropertyField` gains the trailing members `frame_rate` and `key`, and
+  `PropertyComponent` a trailing `key`. Brace initialization by position still
+  compiles, but the structs' layout changed, so rebuild the host against the
+  new header instead of linking objects built against the old one.
+- The timeline scrubber of `media_widgets.hpp` draws theme colors instead of
+  fixed ones: its track reads `--vscode-input-background`, its range
+  `--vscode-scrollbarSlider-activeBackground` (`-background` when disabled),
+  and its handle `--vscode-foreground`, `--vscode-focusBorder` when focused
+  and `--vscode-disabledForeground` when disabled, and under high contrast it
+  outlines its track in `contrastBorder`. Its pixels change with the theme. A
+  scrubber in a document without the theme sheet now draws nothing, so put
+  `Workbench::theme_stylesheet()` first in that document.
+- The embedded icon font gains `diamond`, `skip_previous`, `skip_next` and
+  `repeat`. A label that wrote `$(diamond)`, `$(skip_previous)`,
+  `$(skip_next)` or `$(repeat)` now shows the icon where it showed the literal
+  text; write `\$(name)` to keep the text.
+- `Workbench::theme_stylesheet()` ends with the icon rule (`.icon` and
+  `button.has-icon`), so a content document that puts it first draws `$(name)`
+  glyphs without rules of its own. Drop a copied `.icon` rule from a host
+  sheet. `body button.has-icon { display: flex }` outranks a one-class host
+  rule such as `.property-key { display: none }`; raise that rule's
+  specificity. `Workbench::theme_type()` is new: put its class (`vs`,
+  `vs-dark`, `hc-black` or `hc-light`) on the content document's body after
+  each theme change, as the workbench does on its own.
+- `ObjectTypeInfo` gains a trailing `spatial`, true by default, so
+  `{label, outliner}` still compiles. With a type registered non-spatial, the
+  scene's Set Transform, Set Color, Set Parent and Clear Parent skip its
+  objects when acting on the selection or the context item, and refuse them
+  by "object" with "The object has no transform.", "The object has no color."
+  or "Only scene objects can be parented."; Set Parent refuses a non-spatial
+  parent with "Only scene objects can be parents." A viewport's Ctrl+drag
+  leaves such objects in place.
+- `property_fields()` and `commit_property()` take a trailing
+  `const ObjectTypes*`, defaulted to null, which treats every type as spatial.
+  Pass `ModuleContext::types` to get the module's behavior: Properties shows
+  only the name for a selection without a spatial object, and a transform or
+  color commit writes the spatial objects alone.
+- `key_property()` names a new sequence, track or clip per type: the first
+  sequence of a document is "Sequence 1" whatever the document's size, where
+  it was "Sequence N" with N from the object count. IDs are unchanged. Update
+  a check or a host that expected the old names.
+- With the timeline attached, its provider names `animation.set_transform`
+  and `animation.set_color` as the commit operators of "transform" and
+  "color", so an edit of a driven value keys at the view's time where it was
+  refused with "The property is animated. Edit its keys instead." A host that
+  showed that refusal for the animation provider now sees keys; the sentence
+  remains for a driver without a commit operator.
+- New keys are Bezier with flat handles a third of each neighbouring segment
+  long, where they were linear: `KeyRequest::interpolation` and
+  `insert_key()` default to Bezier, and so does `key.insert` without
+  "interpolation". A neighbour's zero facing handle is filled the same way.
+  Values between new keys ease instead of moving linearly; stored keys keep
+  their interpolation. Pass `Interpolation::Linear` for the old keys.
+- A new sequence, from `key_property()`, `add_sequence()` or `sequence.add`,
+  covers frames 1 to 250 at 24 fps, Blender's defaults; without a sequence the
+  timeline's playhead rests on frame 1, so a first key lands on the frame
+  shown. Stored sequences keep their ranges.
+- `add_clip()` and `clip.add` put a clip that would overlap a clip of its
+  track on a new track right after it, in the same undo step, instead of
+  refusing with "Clips on one track cannot overlap." `set_clip_ranges()`
+  still refuses an overlap.
+- `animation.set_transform` and `animation.set_color` never pause playback:
+  while playing they key their own "time", and while paused they seek the
+  playhead to it first. A host that paused before an edit to key the frame
+  shown passes the view's time with each edit instead.
+- Key Transform's shortcut label is "I", Blender's Insert Keyframe; map a
+  plain I to `timeline.key_transform` where no field or workbench control
+  holds the keyboard, as the studio does. Shift+Left and Shift+Right on the
+  focused rows go to the first and last frame.
+- The viewport's Ctrl+drag of a driven object keys the view's time at each
+  move, from the curve the drag began with, where it keyed the time it began
+  at; while paused that is still one time. Escape, with or without Ctrl, or a
+  lost focus cancels a Ctrl+drag and takes back its edits through
+  `OperatorRegistry::discard()`. A host that drives a `ViewportView` itself
+  handles `on_object_drag_cancel()`.
+- The timeline draws the later track, which wins where tracks meet, on top,
+  and Add Clip without a selected track takes the top track. Row order is
+  reversed against sibling order; read rows from `timeline_rows()` instead of
+  assuming sibling order.
+- Properties refreshes its values in the inspector's tick too. Tick the
+  inspector after the modules that move the time or edit the document, as the
+  studio ticks scene, timeline, viewport and inspector, so their changes show
+  in the frame that makes them.
 
 ## Source and licenses
 

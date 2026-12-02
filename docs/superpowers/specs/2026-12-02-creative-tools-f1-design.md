@@ -254,9 +254,11 @@ public:
   overlapping clips, wrong parents, inexact rates, non-finite values, times beyond `time_limit` and
   addresses that do not fit. The evaluator tolerates hand-edited files: overlapping clips resolve
   to the later sibling, and an address that no longer fits is skipped.
-- **Duplicate key times.** **Call:** inserting at an existing time replaces that key's value; a drag
-  may leave two keys at one time, which evaluates as a step to the later sibling. Cost if wrong: a
-  merge at drag end, as Blender does, or a later "Clean Keys" operator.
+- **Duplicate key times.** **Call:** inserting at an existing time replaces that key's value; a key
+  moved or dragged onto another key of its channel replaces it in the same change (the listed key that
+  comes last among its siblings stays), and `key.set_time` refuses to put two keys of one channel at one
+  time. Keys at one time in a hand-edited file evaluate as a step to the later sibling. Cost if wrong:
+  a merge rule, or a later "Clean Keys" operator.
 - **Addresses.** **Call:** one channel per scalar, as Blender's F-curves: `""` for a `double`, `x`,
   `y`, `z` for a `Vec3`, `translation.x` through `scale.z` for a `Transform`, `r`, `g`, `b`, `a`
   for a `DocumentColor`. Integers, booleans, text and references are not animatable in F1. Cost if
