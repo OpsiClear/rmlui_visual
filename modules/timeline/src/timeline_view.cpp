@@ -442,8 +442,8 @@ void TimelineView::measure() {
 
 void TimelineView::hide() {
     if (!alive()) return;
-    // The strip's queued drafts and a focused one commit as a blur would, in the next tick; the rest of the queued input
-    // goes. Only an edit is held, judged while the strip still shows what it showed.
+    // The strip's queued drafts and a focused one commit as a blur would, in the next tick; the rest of the queued
+    // input goes. Only an edit is held, judged while the strip still shows what it showed.
     for (auto& command : std::exchange(commands_, {})) {
         if (command.name != "strip") continue;
         const auto shown = strip_shown_.find(command.row);

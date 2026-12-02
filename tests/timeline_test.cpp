@@ -4034,8 +4034,8 @@ void header_rows_take_the_keyboard() {
     for (const auto theme : {BuiltinTheme::Dark2026, BuiltinTheme::HighContrastDark}) {
         f.h->set_theme(theme);
         f.settle();
-        check(near_rgb(left_border(f, *row), over(f.h->theme_color("focusBorder"), f.h->theme_color("panel.background"))),
-            "a focused header row has no focus outline");
+        const auto ring = over(f.h->theme_color("focusBorder"), f.h->theme_color("panel.background"));
+        check(near_rgb(left_border(f, *row), ring), "a focused header row has no focus outline");
     }
     // Under the pointer, whose hover outlines a button in contrastActiveBorder, the focus ring still shows.
     const auto at = row->GetAbsoluteOffset(Rml::BoxArea::Border) + row->GetBox().GetSize(Rml::BoxArea::Border) / 2.f;

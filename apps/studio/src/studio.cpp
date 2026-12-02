@@ -858,9 +858,9 @@ void open_menu(Studio& studio, const MenuBarRequest& request) {
 
 // Runs what the frame's input asked for, after run_commands() has run the toolbar's and the title bar's commands and
 // the controller has dispatched the views. The status bar's undo and palette and menu runs, which go through the
-// prompt's invoke(), become the alert. The menu bar's request is taken before the open Quick Pick's result, so the result
-// closes a menu before the menu that replaces it opens. A result of the prompt's question answers it, and the next
-// question opens in its place.
+// prompt's invoke(), become the alert. The menu bar's request is taken before the open Quick Pick's result, so the
+// result closes a menu before the menu that replaces it opens. A result of the prompt's question answers it, and the
+// next question opens in its place.
 void dispatch(Studio& studio) {
     auto& workbench = studio.workbench;
     for (const auto& event : workbench.take_status_actions()) {
