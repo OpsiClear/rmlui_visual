@@ -23,11 +23,18 @@ import {
   onMount,
   Show,
 } from "solid-js";
-import { createStore, reconcile } from "solid-js/store";
+
+import { GlobalCodeEditor } from "./app/GlobalCodeEditor.tsx";
+import { GlobalImageViewer } from "./app/GlobalImageViewer.tsx";
+import {
+  getDefaultServerFromUrl,
+  getInitialViewerUrlState,
+  reportUiConfigDiagnostics,
+} from "./app/viewerBootState.ts";
+import { ViewerRuntimeFallback } from "./app/ViewerRuntimeFallback.tsx";
 
 import {
   applyUiConfigToRuntime,
-  detectStandaloneBootConfig,
   loadStandaloneUiConfig,
   resolveUiConfigTheme,
   type UiConfig,
@@ -63,32 +70,13 @@ import { TopPanel } from "./solid-control-panel/TopPanel.tsx";
 import { ToolbarPanel } from "./solid-control-panel/ToolbarPanel.tsx";
 import { StatusPanel } from "./solid-control-panel/StatusPanel.tsx";
 import { NotificationContainer } from "./solid-components/NotificationContainer.tsx";
-import { CodeEditorDialog } from "./solid-components/CodeEditorDialog.tsx";
 import { MacWindowWrapper } from "./MacWindowWrapper.tsx";
 
-// Image Viewer App
-import { ImageViewerFloatingPanel } from "./apps/imageViewer/ImageViewerFloatingPanel.tsx";
-import type { ImageViewerComposition } from "./apps/imageViewer/index.ts";
-import {
-  useAppClientState,
-  useAppServerState,
-} from "./apps/hooks/useAppState.ts";
-import { useComposedApp } from "./apps/hooks/useAppState.ts";
 import {
   useControlPanelClientActions,
   useControlPanelClientState,
   useControlPanelServerState,
 } from "./apps/hooks/index.ts";
-import type {
-  ImageViewerClientState,
-  ImageViewerPanelState,
-  ImageViewerServerState,
-  ImageViewerSessionState,
-} from "./apps/imageViewer/types.ts";
-import {
-  createInitialImageViewerSessionState,
-  partitionImageViewerPanelStateUpdates,
-} from "./apps/imageViewer/types.ts";
 
 // Layout system
 import { AppShell, useShellLayoutState } from "./layout/index.ts";
@@ -96,19 +84,13 @@ import { AppShell, useShellLayoutState } from "./layout/index.ts";
 // 3D Components
 import { PlaybackFromFile } from "./solid-3d/FilePlayback.tsx";
 import { createLiveTimelineController } from "./solid-3d/timeline/createLiveTimelineController.ts";
-import {
-  getEmbeddedPlaybackData,
-  getEmbeddedPlaybackDefaultMode,
-} from "./utils/embeddedPlayback.ts";
 import ContextMenu from "./solid-3d/ContextMenu.tsx";
 import { ViserModal } from "./solid-3d/Modal.tsx";
 import { Viewer3DViewport } from "./solid-3d/Viewer3DViewport.tsx";
 
 // Utilities
-import { searchParamKey } from "./SearchParamsUtils.tsx";
 import { shouldRenderApp } from "./apps/utils.ts";
 import { LogCategory, logger } from "./utils/logger.ts";
-import type { Message } from "./WebsocketMessages.ts";
 
 // Icons
 import { WorkbenchIcon } from "./icons/WorkbenchIcon.tsx";
@@ -124,80 +106,6 @@ import { ACTIVITY_BAR_WIDTH_PX } from "./layout/responsiveLayout.ts";
 // Styles
 import "./App.css.ts";
 import "./index.css";
-
-/**
- * Gets default WebSocket server URL based on current window location.
- */
-const getDefaultServerFromUrl = (): string => {
-  if (
-    globalThis.location.protocol !== "http:" &&
-    globalThis.location.protocol !== "https:"
-  ) {
-    return "ws://localhost:8080";
-  }
-
-  const locationUrl = new URL(globalThis.location.href);
-  locationUrl.protocol = locationUrl.protocol === "https:" ? "wss:" : "ws:";
-  locationUrl.search = "";
-  locationUrl.hash = "";
-  let server = locationUrl.toString();
-  if (server.endsWith("/")) server = server.slice(0, -1);
-  return server;
-};
-
-function getInitialViewerUrlState() {
-  const searchParams = new URLSearchParams(globalThis.location.search);
-  const playbackPath = searchParams.get("playbackPath");
-  const embeddedPlaybackData = getEmbeddedPlaybackData();
-  const embeddedDarkMode = getEmbeddedPlaybackDefaultMode();
-  const servers = searchParams.getAll(searchParamKey);
-  const initialServer = servers.length >= 1
-    ? servers[0]
-    : getDefaultServerFromUrl();
-  const embeddedConfig = document.getElementById("rmlui-ui-config");
-  const bootConfig = detectStandaloneBootConfig({
-    search: globalThis.location.search,
-    embeddedJsonText: embeddedConfig instanceof HTMLScriptElement &&
-        embeddedConfig.type === "application/json"
-      ? embeddedConfig.textContent
-      : null,
-    globalConfig:
-      (globalThis as typeof globalThis & { __RMLUI_UI_CONFIG__?: unknown })
-        .__RMLUI_UI_CONFIG__,
-  });
-  const messageSource = bootConfig.standalone
-    ? "standalone" as const
-    : playbackPath === null && embeddedPlaybackData === null
-    ? "websocket" as const
-    : "file_playback" as const;
-  const effectivePlaybackPath = playbackPath ?? "__embedded__";
-
-  return {
-    initialServer,
-    playbackPath,
-    embeddedPlaybackData,
-    embeddedDarkMode,
-    messageSource,
-    bootConfig,
-    appearanceStorageScope: messageSource === "standalone"
-      ? undefined
-      : createViewerAppearanceStorageScope({
-        path: globalThis.location.pathname,
-        messageSource,
-        server: initialServer,
-        playbackPath: messageSource === "file_playback"
-          ? effectivePlaybackPath
-          : null,
-        defaultServer: getDefaultServerFromUrl(),
-      }),
-  };
-}
-
-function reportUiConfigDiagnostics(diagnostics: readonly string[]) {
-  for (const diagnostic of diagnostics) {
-    logger.warn(LogCategory.HANDLER, "[UI config] " + diagnostic);
-  }
-}
 
 // ======= Main component tree =======
 
@@ -337,280 +245,6 @@ const ViewerRoot: Component<{
         </ViewerContents>
       </NotificationProvider>
     </ViewerProvider>
-  );
-};
-
-/**
- * Global code editor dialog component.
- *
- * Renders the Monaco editor dialog when a file is opened for editing.
- * Reads state from the editorStore and renders CodeEditorDialog.
- */
-const GlobalCodeEditor: Component = () => {
-  const viewer = useViewer();
-  const sendMessage = useMessageSender();
-  const { state, actions } = viewer.editorStore;
-
-  const handleClose = (dirty: boolean) => {
-    // Send close message to server
-    if (state.componentUuid && state.filePath) {
-      sendMessage({
-        type: "FileEditorCloseMessage",
-        uuid: state.componentUuid,
-        file_path: state.filePath,
-        dirty,
-      });
-    }
-    actions.closeEditor();
-  };
-
-  const handleSave = (content: string) => {
-    // Send save message to server
-    if (state.componentUuid && state.filePath) {
-      sendMessage({
-        type: "FileEditorSaveMessage",
-        uuid: state.componentUuid,
-        file_path: state.filePath,
-        content,
-      });
-    }
-  };
-
-  return (
-    <CodeEditorDialog
-      open={state.isOpen}
-      filePath={state.filePath ?? ""}
-      content={state.content}
-      language={state.language}
-      readonly={state.readonly}
-      onClose={handleClose}
-      onSave={handleSave}
-    />
-  );
-};
-
-/**
- * Global Image Viewer component.
- *
- * Renders the ImageViewerFloatingPanel when images are available.
- * The panel is centered, properly sized, and draggable.
- */
-const GlobalImageViewer: Component = () => {
-  const sendMessage = useMessageSender();
-  const serverState = useAppServerState<ImageViewerServerState>("image_viewer");
-  const preferencesState = useAppClientState<ImageViewerClientState>(
-    "image_viewer",
-  );
-  const app = useComposedApp<ImageViewerComposition>("image_viewer");
-  const [sessionState, setSessionState] = createStore<ImageViewerSessionState>(
-    createInitialImageViewerSessionState(),
-  );
-
-  // Check if there are images to display
-  const hasImages = createMemo(() => {
-    const state = serverState();
-    return state && Object.keys(state.images).length > 0;
-  });
-
-  // Track image count to auto-open when new images are added
-  const imageCount = createMemo(() => {
-    const state = serverState();
-    return state ? Object.keys(state.images).length : 0;
-  });
-
-  const panelState = createMemo<ImageViewerPanelState | undefined>(() => {
-    const preferences = preferencesState();
-    if (!preferences) {
-      return undefined;
-    }
-    return {
-      ...preferences,
-      ...sessionState,
-    };
-  });
-
-  // State visibility toggle
-  const [isOpen, setIsOpen] = createSignal(true);
-
-  // Auto-open when new images are added (allows viewer.show() to reopen panel)
-  createEffect(() => {
-    const count = imageCount();
-    if (count > 0) {
-      setIsOpen(true);
-    }
-  });
-
-  createEffect((previousViewerUuid: string | null | undefined) => {
-    const nextViewerUuid = serverState()?.viewerUuid ?? null;
-    if (
-      previousViewerUuid !== undefined && nextViewerUuid !== previousViewerUuid
-    ) {
-      setSessionState(reconcile(createInitialImageViewerSessionState()));
-    }
-    return nextViewerUuid;
-  });
-
-  createEffect((previousHadImages = false) => {
-    const nextHasImages = hasImages();
-    if (previousHadImages && !nextHasImages) {
-      setSessionState(reconcile(createInitialImageViewerSessionState()));
-    }
-    return nextHasImages;
-  });
-
-  createEffect((previousComparisonSignature: string | undefined) => {
-    const state = serverState();
-    const nextComparisonSignature = state
-      ? [
-        state.viewerUuid ?? "",
-        state.comparisonMode,
-        ...state.comparisonImageUuids,
-      ].join("|")
-      : "";
-    if (
-      previousComparisonSignature !== undefined &&
-      nextComparisonSignature !== previousComparisonSignature
-    ) {
-      setSessionState("activeComparisonMode", null);
-    }
-    return nextComparisonSignature;
-  });
-
-  createEffect((previousZoomSignature: string | undefined) => {
-    const state = serverState();
-    const activeImageUuid = state?.activeImageUuid;
-    const remoteZoom = activeImageUuid
-      ? state?.zoomStateFromImageUuid[activeImageUuid]
-      : undefined;
-    const nextZoomSignature = activeImageUuid && remoteZoom
-      ? [
-        state?.viewerUuid ?? "",
-        activeImageUuid,
-        remoteZoom.zoomLevel,
-        remoteZoom.panOffset.x,
-        remoteZoom.panOffset.y,
-      ].join("|")
-      : "";
-
-    if (
-      previousZoomSignature !== undefined &&
-      nextZoomSignature !== previousZoomSignature &&
-      remoteZoom
-    ) {
-      setSessionState("zoomLevel", remoteZoom.zoomLevel);
-      setSessionState("panOffset", remoteZoom.panOffset);
-    }
-
-    return nextZoomSignature;
-  });
-
-  // Handle panel state changes
-  const handlePanelStateChange = (
-    updates: Partial<ImageViewerPanelState>,
-  ) => {
-    const { clientUpdates, sessionUpdates } =
-      partitionImageViewerPanelStateUpdates(updates);
-    const appInstance = app();
-    if (Object.keys(clientUpdates).length > 0 && appInstance?.clientState) {
-      appInstance.clientState.update(clientUpdates);
-    }
-    if (Object.keys(sessionUpdates).length > 0) {
-      setSessionState(sessionUpdates);
-    }
-  };
-
-  // Send message to server
-  const handleSendMessage = (message: Message) => {
-    sendMessage(message);
-  };
-
-  // Handle close
-  const handleClose = () => {
-    setIsOpen(false);
-  };
-
-  return (
-    <Show when={hasImages() && isOpen() && serverState() && panelState()}>
-      <ImageViewerFloatingPanel
-        serverState={serverState()!}
-        panelState={panelState()!}
-        onPanelStateChange={handlePanelStateChange}
-        onSendMessage={handleSendMessage}
-        onClose={handleClose}
-      />
-    </Show>
-  );
-};
-
-const ViewerRuntimeFallback: Component<{ error: unknown }> = (props) => {
-  const errorText = createMemo(() => {
-    const error = props.error;
-    if (error instanceof Error && error.message.length > 0) {
-      return error.message;
-    }
-    return String(error);
-  });
-
-  return (
-    <div
-      style={{
-        width: "100%",
-        height: "100%",
-        display: "flex",
-        "align-items": "center",
-        "justify-content": "center",
-        padding: "var(--viser-spacing-lg)",
-        background: "var(--vscode-editor-background)",
-        color: "var(--vscode-editor-foreground)",
-      }}
-    >
-      <div
-        style={{
-          width: "min(32rem, 100%)",
-          padding: "var(--viser-spacing-md)",
-          border: "1px solid var(--vscode-panel-border)",
-          "border-radius": "var(--viser-radius-sm)",
-          background: "var(--vscode-sideBar-background)",
-          display: "flex",
-          "flex-direction": "column",
-          gap: "var(--viser-spacing-sm)",
-          "box-shadow": "var(--viser-shadow-panel)",
-        }}
-      >
-        <div
-          style={{
-            "font-size": "var(--viser-typography-fontSize-md)",
-            "font-weight": 600,
-          }}
-        >
-          Viewer runtime failed
-        </div>
-        <div
-          style={{
-            color: "var(--vscode-descriptionForeground)",
-            "font-size": "var(--viser-typography-fontSize-sm)",
-            "line-height": "1.4",
-          }}
-        >
-          The client hit an unrecoverable viewport error. Reload the viewer to
-          restore the session.
-        </div>
-        <code
-          style={{
-            display: "block",
-            padding: "var(--viser-spacing-sm)",
-            background: "var(--vscode-editor-background)",
-            border: "1px solid var(--vscode-panel-border)",
-            "border-radius": "var(--viser-radius-xs)",
-            "font-size": "var(--viser-typography-fontSize-sm)",
-            "white-space": "pre-wrap",
-            "word-break": "break-word",
-          }}
-        >
-          {errorText()}
-        </code>
-      </div>
-    </div>
   );
 };
 
