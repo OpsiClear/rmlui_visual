@@ -270,14 +270,13 @@ class HttpWsServer::Impl {
 public:
     explicit Impl(Config config) : config(std::move(config)) {}
 
-    Config config;
+    const Config config;
     std::filesystem::path static_root;
     std::mutex mutex;
     std::vector<WsEvent> events;
     struct Outgoing {
         std::vector<std::uint64_t> clients;
         Packet packet;
-        bool all;
     };
     std::vector<Outgoing> outgoing;
     std::size_t event_bytes = 0;
@@ -304,7 +303,7 @@ public:
     void handle_frames(Client& client);
     bool emit(WsEvent::Kind kind, std::uint64_t id, Bytes payload = {});
     void deliver_outgoing();
-    void enqueue(std::vector<std::uint64_t> targets, const Bytes& payload, bool all = false);
+    void enqueue(std::vector<std::uint64_t> targets, const Bytes& payload);
 };
 
 bool HttpWsServer::Impl::start(std::string* error) {
@@ -465,9 +464,10 @@ void HttpWsServer::Impl::handle_http(Client& client) {
     }
     if (*path == "/ui-config.json") {
         constexpr auto config_headers = "Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\n";
-        const auto json = config.ui_config_json ? config.ui_config_json() : std::nullopt;
-        if (json) return client.respond("200 OK", "application/json", *json, config_headers);
-        return client.respond("404 Not Found", "application/json", {}, config_headers);
+        constexpr auto content_type = "application/json; charset=utf-8";
+        const auto& json = config.ui_config_json;
+        if (json) return client.respond("200 OK", content_type, *json, config_headers);
+        return client.respond("404 Not Found", content_type, {}, config_headers);
     }
     serve_static(client, static_root, *path);
 }
@@ -586,11 +586,11 @@ void HttpWsServer::Impl::write(Client& client) {
     if (client.closing) client.finish();
 }
 
-void HttpWsServer::Impl::enqueue(std::vector<std::uint64_t> targets, const Bytes& payload, bool all) {
-    if (!all && targets.empty()) return;
+void HttpWsServer::Impl::enqueue(std::vector<std::uint64_t> targets, const Bytes& payload) {
+    if (targets.empty()) return;
     auto packet = frame(2, payload);
     std::lock_guard<std::mutex> lock(mutex);
-    if (active) outgoing.push_back({std::move(targets), std::move(packet), all});
+    if (active) outgoing.push_back({std::move(targets), std::move(packet)});
 }
 
 void HttpWsServer::Impl::deliver_outgoing() {
@@ -602,7 +602,7 @@ void HttpWsServer::Impl::deliver_outgoing() {
     for (const auto& item : batch) {
         for (auto& [socket, client] : clients) {
             if (!client.upgraded || client.closing || client.dead) continue;
-            if (item.all || std::find(item.clients.begin(), item.clients.end(), client.id) != item.clients.end())
+            if (std::find(item.clients.begin(), item.clients.end(), client.id) != item.clients.end())
                 client.enqueue(item.packet);
         }
     }
@@ -668,10 +668,6 @@ std::vector<WsEvent> HttpWsServer::drain_events() {
 
 void HttpWsServer::send_binary(std::uint64_t client_id, Bytes payload) {
     impl_->enqueue({client_id}, payload);
-}
-
-void HttpWsServer::broadcast_binary(const Bytes& payload) {
-    impl_->enqueue({}, payload, true);
 }
 
 void HttpWsServer::broadcast_binary_to(const std::vector<std::uint64_t>& clients, const Bytes& payload) {

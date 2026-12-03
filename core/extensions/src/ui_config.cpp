@@ -393,14 +393,14 @@ ViewLayout make_layout(const UiConfig& config, std::vector<std::string>* diagnos
         if (view.contribution.id.empty() || !views.emplace(view.contribution.id, &view).second)
             throw std::invalid_argument("Empty or duplicate view ID: " + view.contribution.id);
     }
-    std::map<std::string_view, std::string_view> membership;
+    std::set<std::string_view> membership;
     for (const auto& container : config.containers) {
         for (const auto& id : container.contribution.views) {
             const auto view = views.find(id);
             if (view == views.end()) throw std::invalid_argument("Unknown container member: " + id);
             const auto& declared = view->second->container;
             if ((!declared.empty() && declared != container.contribution.id) ||
-                !membership.emplace(id, container.contribution.id).second)
+                !membership.emplace(id).second)
                 throw std::invalid_argument("Conflicting container membership for view: " + id);
         }
     }

@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -24,8 +23,7 @@ public:
         std::string host;
         std::uint16_t port = 0;
         std::filesystem::path static_dir;
-        // Invoked on the I/O thread.
-        std::function<std::optional<std::string>()> ui_config_json;
+        std::optional<std::string> ui_config_json;
     };
 
     explicit HttpWsServer(Config config);
@@ -38,7 +36,6 @@ public:
 
     std::vector<WsEvent> drain_events();
     void send_binary(std::uint64_t client_id, std::vector<std::uint8_t> payload);
-    void broadcast_binary(const std::vector<std::uint8_t>& payload);
     void broadcast_binary_to(const std::vector<std::uint64_t>& clients, const std::vector<std::uint8_t>& payload);
 
 private:

@@ -326,7 +326,7 @@ void test(const std::filesystem::path& config_path) {
     check(script.first.find("Content-Type: text/javascript\r\n") != std::string::npos && script.second == "export {};",
         "encoded static path or script MIME type");
     const auto config = get(bridge, "/ui-config.json");
-    check(config.first.find("Content-Type: application/json\r\n") != std::string::npos &&
+    check(config.first.find("Content-Type: application/json; charset=utf-8\r\n") != std::string::npos &&
         config.first.find("Access-Control-Allow-Origin: *\r\n") != std::string::npos &&
         config.first.find("Cache-Control: no-store\r\n") != std::string::npos &&
         Json::parse(config.second).at("schemaVersion") == 1, "config response");

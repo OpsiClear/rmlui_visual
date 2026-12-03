@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <set>
 #include <stdexcept>
@@ -182,9 +183,8 @@ Json binding_json(UiViewBinding binding) {
 
 class WebBridge::Impl {
 public:
-    Impl(WebBridgeOptions options, WebBridgeHost host)
+    Impl(WebBridgeOptions options, WebBridgeHost host, std::optional<std::string> config_text)
         : host(std::move(host)),
-          config_text(options.ui_config ? std::optional(serialize_ui_config_json(*options.ui_config)) : std::nullopt),
           config_message(config_text ? Json{{"type", "WorkbenchConfigMessage"}, {"config", Json::parse(*config_text)}} :
               Json()),
           default_theme(options.ui_config ? resolve_ui_config_theme(*options.ui_config) :
@@ -194,10 +194,9 @@ public:
               for (const auto& [id, color] : this->host.color_customizations) customization[id] = color;
               return customization;
           }())),
-          server({std::move(options.host), options.port, std::move(options.static_dir), [this] { return config_text; }}) {}
+          server({std::move(options.host), options.port, std::move(options.static_dir), std::move(config_text)}) {}
 
     WebBridgeHost host;
-    const std::optional<std::string> config_text;
     const Json config_message;
     const ColorTheme default_theme;
     Json theme;
@@ -385,8 +384,10 @@ void WebBridge::Impl::poll() {
     }
 }
 
-WebBridge::WebBridge(WebBridgeOptions options, WebBridgeHost host)
-    : impl_(std::make_unique<Impl>(std::move(options), std::move(host))) {}
+WebBridge::WebBridge(WebBridgeOptions options, WebBridgeHost host) {
+    auto config_text = options.ui_config ? std::optional(serialize_ui_config_json(*options.ui_config)) : std::nullopt;
+    impl_ = std::make_unique<Impl>(std::move(options), std::move(host), std::move(config_text));
+}
 WebBridge::~WebBridge() { stop(); }
 bool WebBridge::start(std::string* error) { return impl_->start(error); }
 void WebBridge::stop() { impl_->stop(); }
