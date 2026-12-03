@@ -62,11 +62,10 @@ def check_cmap(path, table):
             sys.exit(f"{path}: Unicode cmap does not match codepoints.txt")
 
 
-def export_web(check=False):
-    table = read_codepoints(OUT / "codepoints.txt")
-    expected = web_map(table).encode("utf-8")
+def export_web(table, check=False):
+    map_bytes = web_map(table).encode("utf-8")
     if check:
-        if not WEB_MAP.is_file() or WEB_MAP.read_bytes() != expected:
+        if not WEB_MAP.is_file() or WEB_MAP.read_bytes() != map_bytes:
             sys.exit(f"{WEB_MAP}: stale or missing; run subset.py --web-only")
         if not WEB_FONT.is_file():
             sys.exit(f"{WEB_FONT}: missing; run subset.py --web-only")
@@ -77,7 +76,7 @@ def export_web(check=False):
     with TTFont(OUT / "MaterialSymbolsOutlined-subset.ttf", recalcTimestamp=False) as font:
         font.flavor = "woff2"
         font.save(WEB_FONT)
-    WEB_MAP.write_text(web_map(table), encoding="utf-8", newline="\n")
+    WEB_MAP.write_bytes(map_bytes)
 
 
 def read_names(path):
@@ -92,9 +91,9 @@ def main(argv):
     args = parser.parse_args(argv[1:])
     if args.web_only and args.source is not None:
         parser.error("--web-only uses the committed subset; omit the source directory")
-    if args.check:
+    if args.check or args.web_only:
+        table = read_codepoints(OUT / "codepoints.txt")
         if not args.web_only:
-            table = read_codepoints(OUT / "codepoints.txt")
             names = read_names(OUT / "icons.txt")
             if len(set(names)) != len(names) or set(names) != set(table):
                 sys.exit("codepoints.txt names do not match icons.txt")
@@ -103,19 +102,13 @@ def main(argv):
                 source_table = read_codepoints(args.source / (STEM + ".codepoints"))
                 if any(source_table.get(name) != code for name, code in table.items()):
                     sys.exit("codepoints.txt does not match the source codepoints")
-        export_web(check=True)
-        return
-    if args.web_only:
-        export_web()
+        export_web(table, check=args.check)
         return
     if args.source is None:
         parser.error("provide a source directory or --web-only / --check")
     source = args.source
     font = source / (STEM + ".ttf")
-    table = {}
-    for line in (source / (STEM + ".codepoints")).read_text().splitlines():
-        name, code = line.split()
-        table[name] = int(code, 16)
+    table = read_codepoints(source / (STEM + ".codepoints"))
 
     names = read_names(OUT / "icons.txt")
     if len(set(names)) != len(names):
@@ -132,8 +125,11 @@ def main(argv):
         subprocess.run([sys.executable, "-m", "fontTools.varLib.instancer", str(subset), *AXES, "--static",
                         "--no-recalc-timestamp", "-o", str(OUT / "MaterialSymbolsOutlined-subset.ttf")], check=True)
 
-    (OUT / "codepoints.txt").write_text("".join("%s %04x\n" % (n, table[n]) for n in names), newline="\n")
-    export_web()
+    subset_table = {name: table[name] for name in names}
+    (OUT / "codepoints.txt").write_text(
+        "".join(f"{name} {code:04x}\n" for name, code in subset_table.items()), newline="\n"
+    )
+    export_web(subset_table)
 
 
 if __name__ == "__main__":

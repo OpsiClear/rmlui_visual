@@ -1562,7 +1562,8 @@ export interface ColorRegistryEntry {
     entries = [{"id": key, "defaults": dict(zip(WEB_TYPES.values(), map(web_expr, registry[key])))}
                for key in sorted(registry)]
     registry_ts = header + types + "export const VSCODE_COLOR_REGISTRY: readonly ColorRegistryEntry[] = " + ts_data(entries) + ";\n\n"
-    registry_ts += "export const VSCODE_COLOR_IDS: readonly string[] = " + ts_data(sorted(registry)) + ";\n"
+    registry_ts += ("export const VSCODE_COLOR_IDS: readonly string[] = VSCODE_COLOR_REGISTRY\n"
+                    "  .map((entry) => entry.id);\n")
     data = {}
     for theme, (key, theme_id) in zip(themes, WEB_THEMES):
         data[key] = {"id": theme_id, "label": theme.label, "type": WEB_TYPES[theme.type],
