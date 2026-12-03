@@ -5,7 +5,7 @@ import {
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { encode } from "@msgpack/msgpack";
 
-import type { Message } from "./WebsocketMessages.ts";
+import type { Message } from "../WebsocketMessages.ts";
 import {
   __TRANSFERABLE_TOP_LEVEL_KEYS_FOR_TESTING,
   collectArrayBuffers,

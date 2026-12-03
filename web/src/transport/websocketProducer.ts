@@ -1,30 +1,31 @@
 import { type Accessor, createRenderEffect, onCleanup } from "solid-js";
 import { encode } from "@msgpack/msgpack";
 
-import type { Message } from "./WebsocketMessages.ts";
+import type { Message } from "../WebsocketMessages.ts";
 import type {
   WsWorkerIncoming,
   WsWorkerOutgoing,
 } from "./websocketWorkerTypes.ts";
-import type { AppConnectionInfo, AppDisconnectInfo } from "./apps/types.ts";
+import type { AppConnectionInfo, AppDisconnectInfo } from "../apps/types.ts";
 import type {
   ViewerInteractionMutable,
   ViewerMessageSenderMutable,
   ViewerTransportRuntimeMutable,
   ViewerViewportMutable,
-} from "./context/ViewerContext.tsx";
-import { resetScenePointerOverlayState } from "./solid-3d/viewportInteractionUtils.ts";
+} from "../context/ViewerContext.tsx";
+import { resetScenePointerOverlayState } from "../solid-3d/viewportInteractionUtils.ts";
 import {
   isLayer1Message,
   type Layer1InboundMessage,
-} from "./workbench/protocol/layer1Messages.ts";
+} from "../workbench/protocol/layer1Messages.ts";
 
 export interface WebsocketWorkerLike {
   onmessage: ((event: MessageEvent<WsWorkerOutgoing>) => void) | null;
-  postMessage: (
+  postMessage(data: WsWorkerIncoming, transfer: Transferable[]): void;
+  postMessage(
     data: WsWorkerIncoming,
-    transferOrOptions?: Transferable[] | StructuredSerializeOptions,
-  ) => void;
+    options?: StructuredSerializeOptions,
+  ): void;
 }
 
 type WebsocketProducerSender = Pick<ViewerMessageSenderMutable, "sendMessage">;

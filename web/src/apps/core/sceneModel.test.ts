@@ -65,7 +65,7 @@ Deno.test("createSceneNodeLayers preserves projection/runtime fields while track
   // createSceneNodeLayers intentionally resets poseUpdateState to
   // "waitForMakeObject" on every (re)create — the Three.js object must be
   // (re)made before the pose effect can transition the state to
-  // "needsUpdate"/"updated". See SolidMessageHandler.tsx for context.
+  // "needsUpdate"/"updated". See ../../transport/SolidMessageHandler.tsx.
   assertEquals(updatedSameType.runtime.poseUpdateState, "waitForMakeObject");
   assertEquals(updatedSameType.runtime.messageVersion, 2);
   assertEquals(updatedSameType.runtime.messageTypeVersion, 1);

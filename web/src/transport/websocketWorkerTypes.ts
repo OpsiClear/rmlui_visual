@@ -1,5 +1,5 @@
-import type { Message } from "./WebsocketMessages.ts";
-import type { Layer1InboundMessage } from "./workbench/protocol/layer1Messages.ts";
+import type { Message } from "../WebsocketMessages.ts";
+import type { Layer1InboundMessage } from "../workbench/protocol/layer1Messages.ts";
 
 export type WsWorkerIncoming =
   | { type: "send"; message: Message }

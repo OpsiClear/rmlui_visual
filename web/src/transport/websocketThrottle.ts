@@ -1,4 +1,4 @@
-import type { Message } from "./WebsocketMessages.ts";
+import type { Message } from "../WebsocketMessages.ts";
 
 export interface TimeoutApi {
   clearTimeout: (timeoutId: number) => void;

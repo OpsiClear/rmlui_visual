@@ -36,7 +36,7 @@ import {
   useControlPanelServerActions,
   useControlPanelServerState,
 } from "../apps/hooks/index.ts";
-import { makeThrottledMessageSender } from "../websocketThrottle.ts";
+import { makeThrottledMessageSender } from "../transport/websocketThrottle.ts";
 import HoverTooltip from "../solid-components/HoverTooltip.tsx";
 
 /** Root of generated inputs. */

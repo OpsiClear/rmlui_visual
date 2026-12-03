@@ -25,7 +25,6 @@ function suppressWasmWarnings(): Plugin {
     buildStart() {
       // Intercept console.warn to filter WASM-related warnings
       const originalWarn = console.warn;
-      const originalError = console.error;
 
       console.warn = (...args: unknown[]) => {
         const msg = String(args[0] || "");

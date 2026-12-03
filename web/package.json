@@ -3,6 +3,7 @@
   "version": "1.0.16",
   "private": true,
   "dependencies": {
+    "@iconify-json/tabler": "^1.2.25",
     "@kobalte/core": "^0.13.11",
     "@msgpack/msgpack": "^3.1.2",
     "@sparkjsdev/spark": "^2.1.0",
@@ -12,6 +13,7 @@
     "browserslist": "^4.24.4",
     "camera-controls": "^3.1.2",
     "fflate": "^0.8.2",
+    "lucide": "^0.561.0",
     "meshoptimizer": "^0.25.0",
     "qrcode-generator": "^2.0.4",
     "solid-js": "^1.9.10",
@@ -28,7 +30,7 @@
     "preview": "deno task preview",
     "lint": "deno lint",
     "format": "deno fmt",
-    "typecheck": "deno check src/SolidApp.tsx",
+    "typecheck": "deno task typecheck",
     "test": "deno task test"
   },
   "browserslist": {

@@ -1,5 +1,5 @@
 import { decode, encode } from "@msgpack/msgpack";
-import { VISER_VERSION } from "./VersionInfo.ts";
+import { VISER_VERSION } from "../VersionInfo.ts";
 import type {
   WsWorkerIncoming,
   WsWorkerOutgoing,

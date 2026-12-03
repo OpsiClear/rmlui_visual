@@ -1,7 +1,7 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 
 import { makeThrottledMessageSender } from "./websocketThrottle.ts";
-import type { Message } from "./WebsocketMessages.ts";
+import type { Message } from "../WebsocketMessages.ts";
 
 function createHarness() {
   const sent: Message[] = [];

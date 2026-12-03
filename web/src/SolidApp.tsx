@@ -51,8 +51,8 @@ import {
 import { NotificationProvider } from "./stores/NotificationProvider.tsx";
 
 // WebSocket and message handling
-import { WebsocketMessageProducer } from "./SolidWebsocketInterface.tsx";
-import { FrameSynchronizedMessageHandler } from "./SolidMessageHandler.tsx";
+import { WebsocketMessageProducer } from "./transport/SolidWebsocketInterface.tsx";
+import { FrameSynchronizedMessageHandler } from "./transport/SolidMessageHandler.tsx";
 
 // UI Components
 import LeftPanel, {

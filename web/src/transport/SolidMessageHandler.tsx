@@ -15,19 +15,19 @@ import {
   useViewerMessageSenderMutable,
   useViewerTransportRuntimeMutable,
   useViewerViewportMutable,
-} from "./context/ViewerContext.tsx";
-import { useControlPanelServerActions } from "./apps/hooks/index.ts";
-import { LogCategory, logger } from "./utils/logger.ts";
-import { Message, type SceneNodeMessage } from "./WebsocketMessages.ts";
-import { useFrame } from "./three/useFrame.ts";
-import { useThree } from "./three/useThree.ts";
-import { computeT_threeworld_world } from "./SolidWorldTransformUtils.ts";
-import { rootNodeMessageTemplate } from "./stores/sceneTreeStore.ts";
+} from "../context/ViewerContext.tsx";
+import { useControlPanelServerActions } from "../apps/hooks/index.ts";
+import { LogCategory, logger } from "../utils/logger.ts";
+import { Message, type SceneNodeMessage } from "../WebsocketMessages.ts";
+import { useFrame } from "../three/useFrame.ts";
+import { useThree } from "../three/useThree.ts";
+import { computeT_threeworld_world } from "../SolidWorldTransformUtils.ts";
+import { rootNodeMessageTemplate } from "../stores/sceneTreeStore.ts";
 import {
   categorizeGuiMessages,
   isImmediateGuiMessage,
-} from "./message-handlers/guiBatching.ts";
-import { mergeSceneTreeUpdates } from "./message-handlers/sceneBatching.ts";
+} from "../message-handlers/guiBatching.ts";
+import { mergeSceneTreeUpdates } from "../message-handlers/sceneBatching.ts";
 
 // Import message handler infrastructure
 import {
@@ -36,7 +36,7 @@ import {
   dispatchViewerMessage,
   registerAllHandlers,
   type SceneTreeUpdate,
-} from "./message-handlers/index.ts";
+} from "../message-handlers/index.ts";
 
 // =============================================================================
 // Message Handler Hook

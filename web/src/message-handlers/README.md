@@ -194,7 +194,7 @@ registry.registerFactory(createMyStatefulHandler);
 ## Special Handling
 
 Immediate GUI traffic is still separated from scene traffic in
-`SolidMessageHandler.tsx` so GUI updates are not delayed behind scene batches.
+[`SolidMessageHandler.tsx`](../transport/SolidMessageHandler.tsx) so GUI updates are not delayed behind scene batches.
 That split is only about scheduling and batching:
 
 - The routing table is the ownership source of truth for app-routed messages

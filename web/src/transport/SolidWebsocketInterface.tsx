@@ -1,22 +1,19 @@
-// @ts-expect-error Vite worker import syntax (`?worker`) is processed by the bundler but not the Deno typechecker.
-import WebsocketServerWorker from "./WebsocketServerWorker.ts?worker";
-
 import {
   useViewer,
   useViewerInteractionMutable,
   useViewerMessageSenderMutable,
   useViewerTransportRuntimeMutable,
   useViewerViewportMutable,
-} from "./context/ViewerContext.tsx";
-import { syncSearchParamServer } from "./SearchParamsUtils.tsx";
+} from "../context/ViewerContext.tsx";
+import { syncSearchParamServer } from "../SearchParamsUtils.tsx";
 import { attachWebsocketProducer } from "./websocketProducer.ts";
-import { useTheme } from "./theme/index.ts";
-import { LogCategory, logger } from "./utils/logger.ts";
+import { useTheme } from "../theme/index.ts";
+import { LogCategory, logger } from "../utils/logger.ts";
 import {
   handleLayer1Message,
   type Layer1HandlerDeps,
   resetLayer1Session,
-} from "./workbench/protocol/index.ts";
+} from "../workbench/protocol/index.ts";
 
 /**
  * Component for handling websocket connections.
@@ -40,7 +37,10 @@ export function WebsocketMessageProducer() {
   attachWebsocketProducer({
     server: viewer.serverUrl,
     syncSearchParamServer,
-    createWorker: () => new WebsocketServerWorker(),
+    createWorker: () =>
+      new Worker(new URL("./WebsocketServerWorker.ts", import.meta.url), {
+        type: "module",
+      }),
     setWebsocketConnected: (connected) => {
       if (!connected) viewer.layer1State.setLayer1Active(false);
       viewer.setWebsocketConnected(connected);

@@ -7,22 +7,22 @@ import {
   onCleanup,
 } from "npm:solid-js@^1.9.10/dist/solid.js";
 
-import { createAnimationEditorStore } from "./stores/animationEditorStore.ts";
-import { createAnimationStore } from "./stores/animationStore.ts";
-import { createTimelineStore } from "./stores/timelineStore.ts";
-import { createSharedStateStore } from "./stores/sharedStateStore.ts";
-import type { Message } from "./WebsocketMessages.ts";
+import { createAnimationEditorStore } from "../stores/animationEditorStore.ts";
+import { createAnimationStore } from "../stores/animationStore.ts";
+import { createTimelineStore } from "../stores/timelineStore.ts";
+import { createSharedStateStore } from "../stores/sharedStateStore.ts";
+import type { Message } from "../WebsocketMessages.ts";
 import type {
   WsWorkerIncoming,
   WsWorkerOutgoing,
 } from "./websocketWorkerTypes.ts";
-import type { MessageHandlerContext } from "./message-handlers/types.ts";
+import type { MessageHandlerContext } from "../message-handlers/types.ts";
 import {
   attachWebsocketProducer,
   type WebsocketWorkerLike,
 } from "./websocketProducer.ts";
-import { timelineHandler } from "./message-handlers/handlers/timeline.ts";
-import { createLayer1Sender } from "./workbench/protocol/layer1Handler.ts";
+import { timelineHandler } from "../message-handlers/handlers/timeline.ts";
+import { createLayer1Sender } from "../workbench/protocol/layer1Handler.ts";
 
 function createSenderAndTransport(
   sharedStates: Record<string, Record<string, unknown>>,

@@ -33,7 +33,7 @@
     "dev": "deno run -A npm:vite --host",
     "build": "deno run -A npm:vite build",
     "preview": "deno run -A npm:vite preview",
-    "typecheck": "deno check src/SolidApp.tsx",
+    "typecheck": "deno check src/index.tsx src/SolidApp.tsx src/transport/WebsocketServerWorker.ts",
     "lint": "deno lint",
     "fmt": "deno fmt",
     "check:tokens": "deno run --allow-read scripts/checkDesignTokens.ts",
@@ -55,9 +55,6 @@
       ],
       "include": [
         "ban-untagged-todo"
-      ],
-      "exclude": [
-        "no-unused-vars"
       ]
     }
   },

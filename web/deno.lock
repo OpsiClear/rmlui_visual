@@ -1951,6 +1951,7 @@
     ],
     "packageJson": {
       "dependencies": [
+        "npm:@iconify-json/tabler@^1.2.25",
         "npm:@kobalte/core@~0.13.11",
         "npm:@msgpack/msgpack@^3.1.2",
         "npm:@sparkjsdev/spark@^2.1.0",
@@ -1963,6 +1964,7 @@
         "npm:browserslist@^4.24.4",
         "npm:camera-controls@^3.1.2",
         "npm:fflate@~0.8.2",
+        "npm:lucide@0.561",
         "npm:meshoptimizer@0.25",
         "npm:qrcode-generator@^2.0.4",
         "npm:rollup-plugin-visualizer@^6.0.5",
