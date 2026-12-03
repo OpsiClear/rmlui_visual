@@ -93,8 +93,6 @@ export default defineConfig({
       "three-stdlib",
       "camera-controls",
       "@kobalte/core",
-      "immer",
-      "uuid",
     ],
   },
   server: {
@@ -145,7 +143,7 @@ export default defineConfig({
           // Plotting and visualization libraries
           "plotting": ["uplot"],
           // Core framework and utilities
-          "vendor": ["solid-js", "immer", "uuid"],
+          "vendor": ["solid-js"],
         },
         assetFileNames: "assets/[name]-[hash][extname]",
       },

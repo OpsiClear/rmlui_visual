@@ -82,11 +82,8 @@ const DEFAULT_CAMERA_POSE: CameraPoseState = {
   imageWidth: 800,
   imageHeight: 600,
 };
-// Cast to any to work around Deno type issues - runtime works correctly
-const CameraControlsImpl = CameraControlsLib as any;
-
 // Install camera-controls subsets of THREE.js
-CameraControlsImpl.install({ THREE });
+CameraControlsLib.install({ THREE });
 
 // Rotation sensitivity factors
 const ROTATE_SPEED = 0.002;
@@ -110,7 +107,7 @@ type CameraControlsBindingMutable = {
 function installCameraPointerHandlers(params: {
   canvas: HTMLElement;
   interaction: CameraControlsInteractionMutable;
-  getControls: () => any;
+  getControls: () => CameraControlsLib | null;
   setInteractionActive: (active: boolean) => void;
   applyTrackballRotation: (movementX: number, movementY: number) => void;
   applyTruck: (
@@ -211,7 +208,7 @@ export function SynchronizedCameraControls() {
   const viewer3dSyncStore = createMemo(() => viewer3dApp()?.syncState);
 
   // Camera controls instance and initial state
-  let cameraControlsRef: any = null;
+  let cameraControlsRef: CameraControlsLib | null = null;
   let initialCameraRef:
     | { camera: PerspectiveCamera; lookAt: THREE.Vector3 }
     | undefined;
@@ -243,7 +240,6 @@ export function SynchronizedCameraControls() {
   const [cameraAnimation, setCameraAnimation] = createSignal<
     CameraAnimation | null
   >(null);
-  const ANIMATION_DURATION = 0.5;
 
   const bindingMutable: CameraControlsBindingMutable = {
     viewport,
@@ -592,7 +588,7 @@ export function SynchronizedCameraControls() {
     }
 
     // Create controls WITHOUT domElement (matches @react-three/drei pattern)
-    const controls = new CameraControlsImpl(camera);
+    const controls = new CameraControlsLib(camera);
 
     // Configure controls
     controls.minDistance = 0.01;
@@ -609,10 +605,10 @@ export function SynchronizedCameraControls() {
     }
 
     // Disable library rotation/truck - custom handlers do everything
-    controls.mouseButtons.left = CameraControlsImpl.ACTION.NONE;
-    controls.mouseButtons.right = CameraControlsImpl.ACTION.NONE;
-    controls.mouseButtons.middle = CameraControlsImpl.ACTION.NONE;
-    controls.mouseButtons.wheel = CameraControlsImpl.ACTION.DOLLY;
+    controls.mouseButtons.left = CameraControlsLib.ACTION.NONE;
+    controls.mouseButtons.right = CameraControlsLib.ACTION.NONE;
+    controls.mouseButtons.middle = CameraControlsLib.ACTION.NONE;
+    controls.mouseButtons.wheel = CameraControlsLib.ACTION.DOLLY;
 
     // Store reference and connect
     cameraControlsRef = controls;

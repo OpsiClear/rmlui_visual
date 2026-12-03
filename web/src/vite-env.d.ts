@@ -22,7 +22,7 @@ interface EyeDropper {
   open(options?: { signal?: AbortSignal }): Promise<EyeDropperResult>;
 }
 
-declare var EyeDropper: {
+declare const EyeDropper: {
   prototype: EyeDropper;
   new (): EyeDropper;
 } | undefined;

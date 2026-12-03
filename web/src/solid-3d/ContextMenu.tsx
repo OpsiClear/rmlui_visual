@@ -2,7 +2,6 @@ import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { useControlPanelServerState } from "../apps/hooks/index.ts";
 import GeneratedGuiContainer from "../solid-control-panel/Generated.tsx";
-import { useViewer } from "../context/ViewerContext.tsx";
 import { attachDelayedDismissListeners } from "../utils/delayedDismiss.ts";
 
 export default function ContextMenu(props: {
@@ -12,7 +11,6 @@ export default function ContextMenu(props: {
   onClose: () => void;
 }) {
   let ref: HTMLDivElement | undefined;
-  const viewer = useViewer();
   const controlPanelState = useControlPanelServerState();
 
   // Clamped position signals — start at click position, then adjust after measuring.
@@ -24,7 +22,6 @@ export default function ContextMenu(props: {
   const hasItems = () => {
     const state = controlPanelState();
     if (!state) return false;
-    // deno-lint-ignore no-unused-vars
     const _version = state.containerVersion["context_menu"] ?? 0;
     return Object.keys(
       state.guiUuidSetFromContainerUuid["context_menu"] ?? {},

@@ -131,7 +131,7 @@ export function createClientStateStore<T extends Record<string, unknown>>(
       if (def.persist && def.persistKey) {
         try {
           localStorage.removeItem(def.persistKey);
-        } catch (e) {
+        } catch {
           // Ignore
         }
       }

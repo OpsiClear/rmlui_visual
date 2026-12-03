@@ -399,7 +399,6 @@ const RangeBar: Component<{
   getRulerElement: () => HTMLDivElement | undefined;
 }> = (barProps) => {
   const ctx = useTimelineBarContext();
-  const controllerProps = ctx.props;
   const range = () => ctx.displayedRangeForKind(barProps.kind);
   const active = () => ctx.activeRangeEdit()?.kind === barProps.kind;
   const edgeActive = (edge: TimelineSequenceRangeEdge) =>

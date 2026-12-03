@@ -1,7 +1,6 @@
 import type { Accessor } from "solid-js";
 import * as THREE from "three";
 
-import type { SceneNodeDomainState } from "../apps/core/sceneModel.ts";
 import type { ViewerInteractionMutable } from "../context/ViewerContext.tsx";
 import type { SceneTreeStore } from "../stores/sceneTreeStore.ts";
 import { useFrame } from "../three/useFrame.ts";

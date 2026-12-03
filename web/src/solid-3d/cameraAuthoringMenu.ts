@@ -12,7 +12,6 @@ import type { SceneNodeMessage } from "../WebsocketMessages.ts";
 import {
   collectTimelineBindingOptions,
   getTimelineBindingId,
-  type TimelineBindingOption,
 } from "./timeline/timelineBindingOptions.ts";
 import {
   collectBindingMarkers,
@@ -395,14 +394,6 @@ export function collectCameraAuthoringMenuSections(
   return [...sectionMap.values()]
     .filter((section) => section.items.length > 0)
     .sort((a, b) => compareSectionId(a.id, b.id));
-}
-
-export function flattenSelectableCameraAuthoringItems(
-  sections: readonly CameraAuthoringMenuSection[],
-): TimelineBindingOption["id"][] {
-  return sections.flatMap((section) =>
-    section.items.filter((item) => item.selectable).map((item) => item.id)
-  );
 }
 
 export function collectCameraAuthoringRowSections(

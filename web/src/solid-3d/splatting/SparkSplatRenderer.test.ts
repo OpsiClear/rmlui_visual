@@ -42,7 +42,6 @@ function makeFakeSparkModule() {
           this.disposed = true;
         }
       },
-      // deno-lint-ignore no-explicit-any
       PackedSplats: class FakePackedSplats {
         // deno-lint-ignore no-explicit-any
         constructor(opts: { construct: (splats: any) => void }) {

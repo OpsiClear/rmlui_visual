@@ -1,6 +1,7 @@
 import { createEffect, on, onCleanup } from "solid-js";
 import * as THREE from "three";
 import { TransformControls } from "three-stdlib";
+import { asTransformControlsInternal } from "../gizmoTypes.ts";
 
 import { computeT_threeworld_world } from "../../SolidWorldTransformUtils.ts";
 import type {
@@ -116,7 +117,7 @@ export function shouldRebuildBatchedFrustumsForRenderer(params: {
 }
 
 export function createCameraFrustum(
-  message: CameraFrustumMessage,
+  _message: CameraFrustumMessage,
 ): ObjectFactoryResult {
   const group = new THREE.Group();
 
@@ -334,8 +335,7 @@ export function createBatchedCameraFrustums(
       let currentGizmoInstanceIndex: number | null = null;
       let instanceDragging = false;
       let cleanupInstanceHoverBridge: (() => void) | null = null;
-      let instanceDraggingChanged: (event: { value: boolean }) => void =
-        () => {};
+      let instanceDraggingChanged: (event: unknown) => void = () => {};
       let instanceChange: () => void = () => {};
       let desiredGizmoState: {
         instanceIndex: number;
@@ -380,11 +380,12 @@ export function createBatchedCameraFrustums(
         }
 
         if (instanceControls) {
-          (instanceControls as any).removeEventListener(
+          const internal = asTransformControlsInternal(instanceControls);
+          internal.removeEventListener(
             "dragging-changed",
             instanceDraggingChanged,
           );
-          (instanceControls as any).removeEventListener(
+          internal.removeEventListener(
             "change",
             instanceChange,
           );
@@ -482,8 +483,9 @@ export function createBatchedCameraFrustums(
           const controls = new TransformControls(camera, canvas);
           controls.attach(instanceProxy);
           controls.setSize(gizmoScale);
-          (controls as any).mode = mode;
-          (controls as any).space = mode === "scale" ? "local" : space;
+          const internal = asTransformControlsInternal(controls);
+          internal.mode = mode;
+          internal.space = mode === "scale" ? "local" : space;
           scene.add(controls);
           instanceControls = controls;
           cleanupInstanceHoverBridge = installTransformControlsHoverBridge(
@@ -492,12 +494,13 @@ export function createBatchedCameraFrustums(
             hoverMutable,
           );
 
-          instanceDraggingChanged = (event: { value: boolean }) => {
+          instanceDraggingChanged = (event: unknown) => {
+            const { value } = event as { value: boolean };
             const cameraControl = getCameraControl();
             const wasDragging = instanceDragging;
-            instanceDragging = event.value;
+            instanceDragging = value;
 
-            if (event.value && !wasDragging) {
+            if (value && !wasDragging) {
               if (cameraControl) cameraControl.enabled = false;
               if (currentGizmoUuid && currentGizmoInstanceIndex !== null) {
                 sendMessage({
@@ -507,7 +510,7 @@ export function createBatchedCameraFrustums(
                   instance_index: currentGizmoInstanceIndex,
                 });
               }
-            } else if (!event.value && wasDragging) {
+            } else if (!value && wasDragging) {
               if (cameraControl) {
                 cameraControl.enabled = true;
               }
@@ -530,7 +533,7 @@ export function createBatchedCameraFrustums(
           };
 
           instanceChange = () => {
-            if (!(controls as any).dragging || !instanceProxy) return;
+            if (!internal.dragging || !instanceProxy) return;
             if (!currentGizmoUuid) return;
 
             instanceProxy.updateMatrixWorld(true);
@@ -588,19 +591,20 @@ export function createBatchedCameraFrustums(
             });
           };
 
-          (controls as any).addEventListener(
+          internal.addEventListener(
             "dragging-changed",
             instanceDraggingChanged,
           );
-          (controls as any).addEventListener("change", instanceChange);
+          internal.addEventListener("change", instanceChange);
         } else {
           boundGizmoResources = resources;
           if (instanceProxy) {
             instanceProxy.position.copy(worldPosition);
             instanceProxy.quaternion.copy(worldQuaternion);
           }
-          (instanceControls as any).mode = mode;
-          (instanceControls as any).space = mode === "scale" ? "local" : space;
+          const internal = asTransformControlsInternal(instanceControls);
+          internal.mode = mode;
+          internal.space = mode === "scale" ? "local" : space;
           instanceControls.setSize(gizmoScale);
         }
 

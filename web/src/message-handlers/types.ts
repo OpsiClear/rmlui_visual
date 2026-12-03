@@ -5,7 +5,6 @@
  * Following the Strategy pattern for extensible message processing.
  */
 
-import type { Accessor } from "solid-js";
 import type { Message, SceneNodeMessage } from "../WebsocketMessages.ts";
 import type {
   SceneNodeDomainStatePatch,

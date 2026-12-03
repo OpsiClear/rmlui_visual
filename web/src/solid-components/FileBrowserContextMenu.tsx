@@ -6,7 +6,6 @@
  */
 
 import {
-  Component,
   createEffect,
   createMemo,
   createSignal,

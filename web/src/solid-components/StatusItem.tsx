@@ -13,7 +13,7 @@ const LABEL_FONT_STYLE = {
 };
 
 const StatusItemComponent: Component<{ uuid: string }> = (props) => {
-  const { config, visible, disabled, label, hint } = useGuiConfig<
+  const { config, visible, disabled, label } = useGuiConfig<
     GuiStatusMessage
   >(props.uuid);
   const { sendMessage } = useGuiActions();

@@ -8,6 +8,7 @@ import {
   applyPressedCameraKeys,
   type CameraKeyboardCode,
   clearPressedCameraKeys,
+  type KeyboardNavigableCameraControl,
   releasePressedCameraKey,
   trackPressedCameraKey,
 } from "./keyboardControlUtils.ts";
@@ -17,7 +18,7 @@ import {
  * Returns a counter that indicates when keyboard navigation is active (for crosshair display).
  */
 export function useKeyboardControls(
-  getCameraControl: () => any | null,
+  getCameraControl: () => KeyboardNavigableCameraControl | null,
 ): () => number {
   const [keyboardCrosshairCounter, setKeyboardCrosshairCounter] = createSignal(
     0,

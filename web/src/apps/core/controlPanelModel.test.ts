@@ -5,7 +5,6 @@ import {
   batchAddGuiComponents,
   controlPanelAppearanceDefaultsFromThemeConfiguration,
   controlPanelChromeConfigFromThemeConfiguration,
-  type ControlPanelServerState,
   createDefaultControlPanelAppearanceDefaults,
   createDefaultControlPanelChromeConfig,
   createDefaultThemeConfiguration,

@@ -217,7 +217,6 @@ export function createToolbarStore(): ToolbarStore {
 
     getSortedButtons() {
       // Access buttonsVersion to establish SolidJS reactivity on button changes
-      // deno-lint-ignore no-unused-vars
       const _version = state.buttonsVersion;
       return Object.values(state.buttons).sort(
         (a, b) => (a.priority ?? 100) - (b.priority ?? 100),

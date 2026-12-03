@@ -34,7 +34,6 @@ import {
   type LaneSegmentWithLayout,
   markerPercentsForLane,
 } from "./timelineBarHelpers.ts";
-import type { TimelineLaneEditResult } from "./timelineLaneEditing.ts";
 import { formatTimelineFrameCount } from "./timelineDisplay.ts";
 
 export const TimelineLaneEditor: Component = () => {

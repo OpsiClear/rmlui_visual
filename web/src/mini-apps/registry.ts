@@ -5,7 +5,6 @@
  * Does NOT replace the toolbar store — coexists with it.
  */
 
-import { createMemo } from "solid-js";
 import { createStore, produce } from "solid-js/store";
 import type { MiniAppDefinition, MiniAppRenderTarget } from "./types.ts";
 

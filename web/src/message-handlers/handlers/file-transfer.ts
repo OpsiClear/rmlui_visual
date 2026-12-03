@@ -8,7 +8,6 @@
  */
 
 import type {
-  MessageHandler,
   MessageHandlerContext,
   MessageHandlerFactory,
 } from "../types.ts";

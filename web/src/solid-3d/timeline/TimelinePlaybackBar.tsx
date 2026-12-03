@@ -5,7 +5,7 @@
  * mode toggle, keyframe value editor, and the fps / speed / playhead inputs.
  */
 
-import { type Component, For, Index, Show } from "solid-js";
+import { type Component, Index, Show } from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 
 import HoverTooltip from "../../solid-components/HoverTooltip.tsx";

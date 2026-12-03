@@ -13,11 +13,7 @@ import {
   setupGizmoDragHandlers,
   worldToViserCoords,
 } from "../gizmoUtils.ts";
-import {
-  asTransformControlsInternal,
-  clearAttachedTransformControlsIf,
-  setAttachedTransformControls,
-} from "../gizmoTypes.ts";
+import { asTransformControlsInternal } from "../gizmoTypes.ts";
 import { syncTransformControlsVisibility } from "../transformControlsVisibility.ts";
 import { useFrame } from "../../three/useFrame.ts";
 import {
@@ -204,10 +200,6 @@ export function createTransformControls(
           internal.removeEventListener("mouseDown", handleMouseDown);
           internal.removeEventListener("mouseUp", handleMouseUp);
           internal.removeEventListener("change", handleChange);
-          clearAttachedTransformControlsIf(container, activeControls);
-          if (resources?.wrapper) {
-            clearAttachedTransformControlsIf(resources.wrapper, activeControls);
-          }
           if (resources) {
             cleanupGizmoControls(activeControls, resources.scene);
           } else {
@@ -253,9 +245,6 @@ export function createTransformControls(
         nextControls.attach(resources.wrapper);
         resources.scene.add(nextControls);
         controls = nextControls;
-
-        setAttachedTransformControls(container, nextControls);
-        setAttachedTransformControls(resources.wrapper, nextControls);
 
         cleanupHoverBridge = installTransformControlsHoverBridge(
           resources.canvas,

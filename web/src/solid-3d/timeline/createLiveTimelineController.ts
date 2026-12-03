@@ -376,11 +376,6 @@ export function createLiveTimelineController(
     const activeBindingEnumValue = typeof activeBindingValue === "string"
       ? activeBindingValue
       : null;
-    const activeBindingLabel = activeBinding.ownerKind === "scene"
-      ? activeSpec?.display_name ?? activeBinding.propertyId
-      : `${activeBinding.targetRef} \u00b7 ${
-        activeSpec?.display_name ?? activeBinding.propertyId
-      }`;
     const captureKeyframe = (mode: "add" | "overwrite") => {
       const binding = readActiveBinding();
       sendTimelineMessage({

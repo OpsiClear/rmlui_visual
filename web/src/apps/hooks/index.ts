@@ -46,10 +46,7 @@ export {
 } from "./useControlPanelState.ts";
 export { useStatusBarState } from "./useStatusBarState.ts";
 export {
-  useViewer3DClientState,
   useViewer3DEnvironmentState,
   useViewer3DServerState,
-  useViewer3DState,
-  useViewer3DSyncState,
 } from "./useViewer3DState.ts";
 export { type GuiConfigAccessors, useGuiConfig } from "./useGuiConfig.ts";

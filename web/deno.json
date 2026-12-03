@@ -19,7 +19,6 @@
     "@three.ez/instanced-mesh": "npm:@three.ez/instanced-mesh@^0.3.11",
     "camera-controls": "npm:camera-controls@^3.1.2",
     "fflate": "npm:fflate@^0.8.2",
-    "immer": "npm:immer@^11.0.1",
     "@iconify-json/tabler": "npm:@iconify-json/tabler@^1.2.25",
     "lucide": "npm:lucide@^0.561.0",
     "meshoptimizer": "npm:meshoptimizer@^0.25.0",
@@ -28,8 +27,7 @@
     "three": "npm:three@^0.182.0",
     "three-stdlib": "npm:three-stdlib@^2.36.1",
     "troika-three-text": "npm:troika-three-text@^0.52.4",
-    "uplot": "npm:uplot@^1.6.32",
-    "uuid": "npm:uuid@^14.0.0"
+    "uplot": "npm:uplot@^1.6.32"
   },
   "tasks": {
     "dev": "deno run -A npm:vite --host",

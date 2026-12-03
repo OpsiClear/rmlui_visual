@@ -34,7 +34,6 @@ export function useLeftPanelActivityTitle() {
   const activityBarItemConfigs = createMemo(() => {
     const s = serverState();
     if (!s) return [];
-    // deno-lint-ignore no-unused-vars
     const _version = s.containerVersion["activity_bar"] ?? 0;
     const idSet = s.guiUuidSetFromContainerUuid["activity_bar"];
     if (!idSet) return [];

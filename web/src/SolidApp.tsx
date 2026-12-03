@@ -652,12 +652,10 @@ const ViewerContents: Component<{
     const state = controlPanelServerState();
     if (!state) return false;
     // Check activity bar
-    // deno-lint-ignore no-unused-vars
     const _abVersion = state.containerVersion["activity_bar"] ?? 0;
     const abSet = state.guiUuidSetFromContainerUuid["activity_bar"];
     if (abSet && Object.keys(abSet).length > 0) return true;
     // Check left_panel container
-    // deno-lint-ignore no-unused-vars
     const _lpVersion = state.containerVersion["left_panel"] ?? 0;
     const lpSet = state.guiUuidSetFromContainerUuid["left_panel"];
     if (lpSet && Object.keys(lpSet).length > 0) return true;
@@ -797,7 +795,6 @@ const ViewerContents: Component<{
     const state = controlPanelServerState();
     if (!state) return false;
     // Track container version for reactivity
-    // deno-lint-ignore no-unused-vars
     const _version = state.containerVersion["toolbar_panel"] ?? 0;
     const idSet = state.guiUuidSetFromContainerUuid["toolbar_panel"];
     return idSet !== undefined && Object.keys(idSet).length > 0;

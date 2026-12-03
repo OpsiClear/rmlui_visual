@@ -12,7 +12,6 @@
     "browserslist": "^4.24.4",
     "camera-controls": "^3.1.2",
     "fflate": "^0.8.2",
-    "immer": "^11.0.1",
     "meshoptimizer": "^0.25.0",
     "qrcode-generator": "^2.0.4",
     "solid-js": "^1.9.10",
@@ -20,7 +19,6 @@
     "three-stdlib": "^2.36.1",
     "troika-three-text": "^0.52.4",
     "uplot": "^1.6.32",
-    "uuid": "^14.0.0",
     "vite": "^5.4.21",
     "vite-plugin-solid": "^2.11.0"
   },

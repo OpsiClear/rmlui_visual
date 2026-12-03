@@ -1,5 +1,4 @@
 import type { Message } from "../WebsocketMessages.ts";
-import type { SceneNodeLayeredPatch } from "../apps/core/sceneModel.ts";
 import type { SceneTreeUpdate, SceneTreeUpdateBatch } from "./types.ts";
 
 /**

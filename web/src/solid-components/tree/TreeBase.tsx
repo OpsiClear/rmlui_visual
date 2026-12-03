@@ -1,7 +1,7 @@
 /**
  * TreeBase - Main container component for tree rendering.
  */
-import { Accessor, Component, createMemo, For, JSX } from "solid-js";
+import { Accessor, createMemo, For, JSX } from "solid-js";
 import {
   TreeContextValue,
   TreeNodeData,

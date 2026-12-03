@@ -481,16 +481,6 @@ export function createBatchedCameraFrustums(
 }
 
 /**
- * Dispose cached geometries (call on application shutdown if needed)
- */
-export function disposeFrustumGeometryCache(): void {
-  for (const geometry of frustumGeometryCache.values()) {
-    geometry.dispose();
-  }
-  frustumGeometryCache.clear();
-}
-
-/**
  * Update hit mesh positions when batched_positions changes
  * This keeps the invisible hit detection spheres in sync with visible frustums
  */

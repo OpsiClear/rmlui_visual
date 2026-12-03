@@ -46,7 +46,7 @@ export {
 export interface SceneTreeActions {
   addSceneNode: (message: SceneNodeMessage) => void;
   removeSceneNode: (name: string) => void;
-  updateSceneNodeProps: (name: string, updates: { [key: string]: any }) => void;
+  updateSceneNodeProps: (name: string, updates: Record<string, unknown>) => void;
   resetScene: () => void;
   updateNodeDomainState: (
     name: string,

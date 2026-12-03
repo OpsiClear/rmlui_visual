@@ -6,7 +6,6 @@ import {
   Show,
 } from "solid-js";
 import { GuiUploadButtonMessage, type Message } from "../WebsocketMessages.ts";
-import { v4 as uuid } from "uuid";
 import {
   useMessageSender,
   useViewer,
@@ -18,6 +17,7 @@ import { useGuiConfig } from "./hooks/index.ts";
 import { ViserDisplayComponent } from "./common.tsx";
 import { iconNameToSvg } from "../utils/iconResolver.ts";
 import { deriveInputAria } from "./ariaAttributes.ts";
+import { generateUploadUuid } from "./uploadUuid.ts";
 
 const UploadButtonComponent: Component<{ uuid: string }> = (props) => {
   const viewer = useViewer();
@@ -152,7 +152,7 @@ function createFileUpload(options: {
       return;
     }
 
-    const { notificationId, filename } = state;
+    const { filename } = state;
     if (state.uploadedBytes === 0) {
       console.log(`Uploading ${filename} (${totalBytesString()})`);
       setIsUploading(true);
@@ -174,7 +174,7 @@ function createFileUpload(options: {
   async function upload(file: File) {
     const chunkSize = 512 * 1024;
     const numChunks = Math.ceil(file.size / chunkSize);
-    const transferUuid = uuid();
+    const transferUuid = generateUploadUuid();
     const notificationId = "upload-" + transferUuid;
 
     viewer.setUploadsInProgress((prev) => ({

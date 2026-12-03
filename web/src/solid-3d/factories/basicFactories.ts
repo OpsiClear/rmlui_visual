@@ -440,8 +440,7 @@ export function createLabel(message: LabelMessage): ObjectFactoryResult {
       background.renderOrder = 9999;
       group.add(background);
 
-      (group as any)._labelText = text;
-      (group as any)._labelBackground = background;
+      Object.assign(group, { _labelText: text, _labelBackground: background });
 
       return group;
     },

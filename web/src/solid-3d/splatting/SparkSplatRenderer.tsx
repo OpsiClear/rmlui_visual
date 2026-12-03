@@ -38,10 +38,12 @@ let SparkModule: any = null;
  * Lazily load SparkJS module. Returns { SparkRenderer, SplatMesh, PackedSplats }.
  * SparkJS is a heavy dependency, so we only import it when Gaussian splats are used.
  */
-// deno-lint-ignore no-explicit-any
 type SparkModuleShape = {
+  // deno-lint-ignore no-explicit-any
   SparkRenderer: any;
+  // deno-lint-ignore no-explicit-any
   SplatMesh: any;
+  // deno-lint-ignore no-explicit-any
   PackedSplats: any;
 };
 

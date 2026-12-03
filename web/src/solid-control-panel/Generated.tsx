@@ -156,7 +156,6 @@ function GuiContainer(props: {
     const controlPanelState = state();
     if (!controlPanelState) return [];
     // Read containerVersion to create dependency on this specific container
-    // deno-lint-ignore no-unused-vars
     const _version = controlPanelState.containerVersion[props.containerUuid] ??
       0;
     const idSet =

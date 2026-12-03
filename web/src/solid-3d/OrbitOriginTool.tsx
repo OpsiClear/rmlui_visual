@@ -8,9 +8,10 @@
  * - Bidirectional sync: gizmo <-> camera look-at
  */
 
-import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { createSignal, onCleanup, onMount } from "solid-js";
 import * as THREE from "three";
 import { TransformControls } from "three-stdlib";
+import { asTransformControlsInternal } from "./gizmoTypes.ts";
 import {
   useViewer,
   useViewerInteractionMutable,
@@ -31,13 +32,6 @@ const GRID_SECTION_COLOR = 0xffaaff;
 const GRID_CELL_COLOR = 0xffccff;
 const GRID_SIZE = 20;
 const GRID_DIVISIONS = 20;
-
-// Gizmo colors
-const GIZMO_AXIS_COLORS: [string, string, string] = [
-  "#ffaaff",
-  "#ff33ff",
-  "#ffaaff",
-];
 
 // Pre-allocated temporaries for frame-loop math (avoid GC pressure)
 const _targetVec = new THREE.Vector3();
@@ -241,7 +235,8 @@ export function OrbitOriginTool() {
       if (!dragHandlers.isDragging() || !targetObject) return;
       mainGroup!.position.copy(targetObject.position);
     };
-    (transformControls as any).addEventListener("change", handleChange);
+    const internal = asTransformControlsInternal(transformControls);
+    internal.addEventListener("change", handleChange);
 
     // Hover bridge for camera control coordination
     const cleanupHoverBridge = installTransformControlsHoverBridge(
@@ -266,7 +261,7 @@ export function OrbitOriginTool() {
       if (targetObject && scene) scene.remove(targetObject);
       if (transformControls) {
         dragHandlers.cleanup();
-        (transformControls as any).removeEventListener("change", handleChange);
+        internal.removeEventListener("change", handleChange);
         cleanupHoverBridge();
         cleanupGizmoControls(transformControls, scene);
       }

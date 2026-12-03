@@ -8,7 +8,6 @@
 
 import { type Component, createMemo, Show, useContext } from "solid-js";
 import { useControlPanelServerState } from "../apps/hooks/index.ts";
-import { useViewer } from "../context/ViewerContext.tsx";
 import GeneratedGuiContainer from "./Generated.tsx";
 import { TOOLBAR_PANEL } from "../solid-components/StyleConstants.ts";
 import { GuiComponentContext } from "./GuiComponentContext.tsx";
@@ -22,7 +21,6 @@ import { useUiDebugLabel } from "../solid-components/uiDebugLabel.ts";
  * Styled to match professional application toolbars.
  */
 export const ToolbarPanel: Component = () => {
-  const viewer = useViewer();
   const controlPanelState = useControlPanelServerState();
   const parentContext = useContext(GuiComponentContext);
   const debug = useUiDebugLabel();
@@ -32,7 +30,6 @@ export const ToolbarPanel: Component = () => {
     const state = controlPanelState();
     if (!state) return false;
     // Track container version for reactivity
-    // deno-lint-ignore no-unused-vars
     const _version = state.containerVersion["toolbar_panel"] ?? 0;
     const idSet = state.guiUuidSetFromContainerUuid["toolbar_panel"];
     return idSet !== undefined && Object.keys(idSet).length > 0;

@@ -60,8 +60,6 @@ function useMessageHandler() {
     const store = sceneInfo?.store ?? viewer.sceneTreeStore;
     const actions = store.actions;
 
-    const currentNode = store.domainState[message.name];
-
     // Make sure parents exist
     const sceneState = store.domainState;
     const parentName = message.name.split("/").slice(0, -1).join("/");

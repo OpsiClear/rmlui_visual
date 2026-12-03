@@ -23,7 +23,6 @@ export {
   ExpansionIndicator,
   type ExpansionIndicatorProps,
 } from "./ExpansionIndicator.tsx";
-export { HierarchyLine, type HierarchyLineProps } from "./HierarchyLine.tsx";
 
 // Re-export hooks for convenience
 export {

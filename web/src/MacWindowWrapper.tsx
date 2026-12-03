@@ -1,4 +1,4 @@
-import { type JSX, type ParentComponent } from "solid-js";
+import { type ParentComponent } from "solid-js";
 
 export const MacWindowWrapper: ParentComponent<{
   title: string;

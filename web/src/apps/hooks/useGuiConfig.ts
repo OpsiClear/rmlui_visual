@@ -192,33 +192,3 @@ export function useGuiConfig<
     containerUuid,
   };
 }
-
-/**
- * Access a GUI component's props directly.
- *
- * Simpler hook when you just need the full config object.
- *
- * @param uuid The component's unique identifier
- * @returns Accessor to the component config, or undefined if not found
- *
- * @example
- * ```typescript
- * const config = useGuiConfigRaw<GuiFolderMessage>(props.uuid);
- *
- * // Access the full config
- * const expandByDefault = () => config()?.props?.expand_by_default ?? false;
- * ```
- */
-export function useGuiConfigRaw<
-  T extends GuiComponentMessage = GuiComponentMessage,
->(
-  uuid: string,
-): Accessor<T | undefined> {
-  const controlPanelState = useControlPanelServerState();
-
-  return createMemo(() => {
-    const state = controlPanelState();
-    if (!state) return undefined;
-    return state.guiConfigFromUuid[uuid] as T | undefined;
-  });
-}

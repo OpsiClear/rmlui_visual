@@ -198,7 +198,6 @@ export default function RightPanel(props: RightPanelProps) {
   const showGenerated = createMemo(() => {
     const s = state();
     if (!s) return false;
-    // deno-lint-ignore no-unused-vars
     const _version = s.containerVersion["root"] ?? 0;
     const rootSet = s.guiUuidSetFromContainerUuid["root"];
     return rootSet !== undefined && Object.keys(rootSet).length > 0;

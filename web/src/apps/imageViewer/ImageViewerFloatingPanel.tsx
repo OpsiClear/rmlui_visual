@@ -15,7 +15,6 @@ import {
   createSignal,
   onCleanup,
   onMount,
-  Show,
 } from "solid-js";
 import { ImageViewerPanel } from "./ImageViewerPanel.tsx";
 import type { ImageViewerPanelState, ImageViewerServerState } from "./types.ts";

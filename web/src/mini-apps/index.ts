@@ -11,8 +11,4 @@ export type {
 export type { MiniAppRegistry, MiniAppRegistryState } from "./registry.ts";
 export { createMiniAppRegistry } from "./registry.ts";
 
-export {
-  useActiveMiniApp,
-  useMiniAppRegistry,
-  useMiniAppsForTarget,
-} from "./hooks.ts";
+export { useMiniAppRegistry } from "./hooks.ts";

@@ -16,7 +16,7 @@ import { iconNameToSvg } from "../utils/iconResolver.ts";
 
 const MenuComponent: Component<{ uuid: string }> = (props) => {
   const guiContext = useContext(GuiComponentContext)!;
-  const { config, visible, disabled, label, hint } = useGuiConfig<
+  const { config, visible, disabled, label } = useGuiConfig<
     GuiMenuMessage
   >(props.uuid);
   const { setValue } = useGuiActions();

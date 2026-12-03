@@ -69,7 +69,6 @@ export const LucideIcon: Component<LucideIconProps> = (props) => {
     return result;
   });
 
-  // deno-lint-ignore no-explicit-any
   return (
     <span
       class={props.class}
@@ -81,5 +80,5 @@ export const LucideIcon: Component<LucideIconProps> = (props) => {
       }}
       innerHTML={svg()}
     />
-  ) as any;
+  );
 };

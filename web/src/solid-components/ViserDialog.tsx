@@ -21,11 +21,9 @@
  * ```
  */
 import {
-  Component,
   createContext,
   JSX,
   Show,
-  splitProps,
   useContext,
 } from "solid-js";
 import { Dialog } from "@kobalte/core/dialog";

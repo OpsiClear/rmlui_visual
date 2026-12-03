@@ -113,7 +113,7 @@ async function withWorkerHarness(
     queueNow: (...values: number[]) => void;
     runNextTimer: () => void;
     sockets: () => MockWebSocket[];
-  }) => Promise<void>,
+  }) => void | Promise<void>,
 ) {
   const outgoing: OutgoingPost[] = [];
   const errors: string[] = [];
@@ -314,7 +314,7 @@ Deno.test(
 );
 
 Deno.test("worker catches `send_bytes` websocket send failures", async () => {
-  await withWorkerHarness(async (harness) => {
+  await withWorkerHarness((harness) => {
     harness.dispatch({ type: "set_server", server: "ws://send-bytes" });
     const socket = harness.sockets()[0];
     socket.open();

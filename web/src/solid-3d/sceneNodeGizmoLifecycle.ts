@@ -1,6 +1,7 @@
 import { type Accessor, createEffect, createSignal, onCleanup } from "solid-js";
 import * as THREE from "three";
 import { TransformControls } from "three-stdlib";
+import { asTransformControlsInternal } from "./gizmoTypes.ts";
 
 import type { ViewerMutable } from "../context/viewerMutable.ts";
 import type { SceneTreeStore } from "../stores/sceneTreeStore.ts";
@@ -147,7 +148,8 @@ export function setupSceneNodeGizmoLifecycle(params: {
       if (!dragHandlers.isDragging()) return;
       throttledChange.trigger();
     };
-    (controls as any).addEventListener("change", handleChange);
+    const internal = asTransformControlsInternal(controls);
+    internal.addEventListener("change", handleChange);
 
     hooks.createEffect(() => {
       const currentNode = params.store.domainState[params.name];
@@ -160,7 +162,7 @@ export function setupSceneNodeGizmoLifecycle(params: {
       throttledChange.cancel();
       dragHandlers.cleanup();
       cleanupHoverBridge();
-      (controls as any).removeEventListener("change", handleChange);
+      internal.removeEventListener("change", handleChange);
       isGizmoDragging = false;
       cleanupGizmoControls(controls, activeScene);
     });

@@ -11,12 +11,10 @@ import {
   Show,
 } from "solid-js";
 import {
-  TreeNodeData,
   TreeRowRenderContext,
   useTreeContext,
 } from "./TreeContext.tsx";
 import { ExpansionIndicator } from "./ExpansionIndicator.tsx";
-import { HierarchyLine } from "./HierarchyLine.tsx";
 import { TREE } from "../StyleConstants.ts";
 
 export interface TreeRowProps<TExtra = unknown> {

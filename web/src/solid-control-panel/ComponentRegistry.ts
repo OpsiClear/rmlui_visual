@@ -96,14 +96,6 @@ const componentRegistry: Partial<Record<GuiComponentType, Component<any>>> = {
   GuiToolbarDropdownMessage: ToolbarDropdownComponent,
 };
 
-// Special components that need custom handling
-export const specialComponents = {
-  // FolderComponent needs nextGuiUuid prop
-  GuiFolderMessage: FolderComponent,
-  // ToolbarButtonMessage is handled by toolbar store, returns null
-  GuiToolbarButtonMessage: null,
-} as const;
-
 /**
  * Get the component for a given message type.
  * Returns undefined if no component is registered.
@@ -114,24 +106,10 @@ export function getComponent(type: string): Component<any> | undefined {
 }
 
 /**
- * Check if a type requires special handling.
- */
-export function isSpecialComponent(type: string): boolean {
-  return type in specialComponents;
-}
-
-/**
  * Get the folder component (needs special props).
  */
 export function getFolderComponent() {
-  return specialComponents.GuiFolderMessage;
-}
-
-/**
- * Check if a type is registered (including special components).
- */
-export function isRegisteredType(type: string): boolean {
-  return type in componentRegistry || type in specialComponents;
+  return FolderComponent;
 }
 
 // Re-export FolderComponent for use in Generated.tsx

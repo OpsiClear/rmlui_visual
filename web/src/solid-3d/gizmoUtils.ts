@@ -12,6 +12,7 @@
 
 import * as THREE from "three";
 import type { TransformControls } from "three-stdlib";
+import { asTransformControlsInternal } from "./gizmoTypes.ts";
 import {
   computeT_threeworld_world,
   type WorldTransformViewerContext,
@@ -52,16 +53,6 @@ export interface TransformControlsRuntime {
     type: string,
     listener: (event: E) => void,
   ): void;
-}
-
-/**
- * Cast a `TransformControls` instance to its runtime view. Centralised here
- * so individual call sites do not need their own ad-hoc `as any` casts.
- */
-export function asTransformControlsRuntime(
-  controls: TransformControls,
-): TransformControlsRuntime {
-  return controls as unknown as TransformControlsRuntime;
 }
 
 // Re-usable temporaries for coordinate conversion (avoid per-frame allocation)
@@ -163,17 +154,19 @@ export function setupGizmoDragHandlers(opts: GizmoDragHandlerOptions): {
   isDragging: () => boolean;
   cleanup: () => void;
 } {
+  const internal = asTransformControlsInternal(opts.controls);
   let dragging = false;
 
-  const handleDraggingChanged = (event: { value: boolean }) => {
+  const handleDraggingChanged = (event: unknown) => {
+    const { value } = event as { value: boolean };
     const cameraControl = opts.getCameraControl();
     const wasDragging = dragging;
-    dragging = event.value;
+    dragging = value;
 
-    if (event.value && !wasDragging) {
+    if (value && !wasDragging) {
       if (cameraControl) cameraControl.enabled = false;
       opts.onDragStart?.();
-    } else if (!event.value && wasDragging) {
+    } else if (!value && wasDragging) {
       if (cameraControl) cameraControl.enabled = true;
       if (opts.resetHoveredOnEnd && opts.viewerMutable) {
         opts.viewerMutable.transformControlsHovered = false;
@@ -182,7 +175,7 @@ export function setupGizmoDragHandlers(opts: GizmoDragHandlerOptions): {
     }
   };
 
-  (opts.controls as any).addEventListener(
+  internal.addEventListener(
     "dragging-changed",
     handleDraggingChanged,
   );
@@ -194,7 +187,7 @@ export function setupGizmoDragHandlers(opts: GizmoDragHandlerOptions): {
         const cameraControl = opts.getCameraControl();
         if (cameraControl) cameraControl.enabled = true;
       }
-      (opts.controls as any).removeEventListener(
+      internal.removeEventListener(
         "dragging-changed",
         handleDraggingChanged,
       );
@@ -214,12 +207,13 @@ export function installTransformControlsHoverBridge(
   controls: TransformControls,
   viewerMutable: Pick<ViewerInteractionMutable, "transformControlsHovered">,
 ): () => void {
+  const internal = asTransformControlsInternal(controls);
   const syncHovered = () => {
-    viewerMutable.transformControlsHovered = (controls as any).axis !== null;
+    viewerMutable.transformControlsHovered = internal.axis !== null;
   };
 
   const clearHovered = () => {
-    if (!(controls as any).dragging) {
+    if (!internal.dragging) {
       viewerMutable.transformControlsHovered = false;
     }
   };
