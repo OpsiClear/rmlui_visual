@@ -118,27 +118,76 @@ export function clearThemeColors(
 // Theme JSON Parsing
 // =============================================================================
 
+function stripJsonc(text: string): string {
+  const output: string[] = [];
+  let inString = false;
+  let previousToken = "";
+  let trailingComma = -1;
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (inString) {
+      output.push(char);
+      if (char === "\\" && i + 1 < text.length) {
+        output.push(text[++i]);
+      } else if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === "/" && text[i + 1] === "/") {
+      i++;
+      while (i + 1 < text.length && !/[\r\n]/.test(text[i + 1])) i++;
+      continue;
+    }
+
+    if (char === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      if (end === -1) throw new SyntaxError("Unterminated block comment");
+      // Keep adjacent tokens from joining across a comment.
+      output.push(" ");
+      i = end + 1;
+      continue;
+    }
+
+    if (!/[ \t\r\n]/.test(char)) {
+      if ((char === "}" || char === "]") && trailingComma !== -1) {
+        output[trailingComma] = "";
+      }
+      trailingComma = char === "," && previousToken !== "[" &&
+          previousToken !== "{"
+        ? output.length
+        : -1;
+      previousToken = char;
+      inString = char === '"';
+    }
+    output.push(char);
+  }
+
+  return output.join("");
+}
+
+function parseThemeEntry(json: string): {
+  theme: VSCodeTheme;
+  include?: string;
+} {
+  const parsed = JSON.parse(stripJsonc(json));
+  return {
+    theme: {
+      name: parsed.name || "Imported Theme",
+      type: parsed.type || "dark",
+      colors: parsed.colors || {},
+    },
+    include: typeof parsed.include === "string" ? parsed.include : undefined,
+  };
+}
+
 /**
  * Parse VS Code theme JSON (supports JSONC format with comments).
  */
 export function parseThemeJson(json: string): VSCodeTheme {
-  // Remove single-line comments
-  const withoutSingleLineComments = json.replace(/\/\/.*$/gm, "");
-  // Remove multi-line comments
-  const withoutComments = withoutSingleLineComments.replace(
-    /\/\*[\s\S]*?\*\//g,
-    "",
-  );
-  // Remove trailing commas
-  const withoutTrailingCommas = withoutComments.replace(/,(\s*[}\]])/g, "$1");
-
-  const parsed = JSON.parse(withoutTrailingCommas);
-
-  return {
-    name: parsed.name || "Imported Theme",
-    type: parsed.type || "dark",
-    colors: parsed.colors || {},
-  };
+  return parseThemeEntry(json).theme;
 }
 
 // =============================================================================
@@ -149,45 +198,61 @@ export function parseThemeJson(json: string): VSCodeTheme {
  * Fetch and parse a VS Code theme from a URL.
  */
 export async function fetchVSCodeTheme(url: string): Promise<VSCodeTheme> {
+  return (await fetchThemeEntry(url)).theme;
+}
+
+async function fetchThemeEntry(url: string) {
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error(
       `Failed to fetch theme: ${response.status} ${response.statusText}`,
     );
   }
-  const text = await response.text();
-  return parseThemeJson(text);
+  return parseThemeEntry(await response.text());
 }
 
 /**
  * Fetch a VS Code theme with support for the "include" directive.
  */
-export async function fetchVSCodeThemeWithIncludes(
+export function fetchVSCodeThemeWithIncludes(
   url: string,
 ): Promise<VSCodeTheme> {
-  const theme = await fetchVSCodeTheme(url);
+  const documentBase = globalThis.document?.baseURI;
+  const relativeOrigin = "https://relative.invalid";
+  const visited = new Set<string>();
 
-  // Check for include directive
-  const baseUrl = url.substring(0, url.lastIndexOf("/") + 1);
-  const rawTheme = JSON.parse(
-    JSON.stringify(theme),
-  ) as VSCodeTheme & { include?: string };
-
-  if (rawTheme.include) {
-    const includeUrl = rawTheme.include.startsWith("http")
-      ? rawTheme.include
-      : baseUrl + rawTheme.include;
-
-    try {
-      const parentTheme = await fetchVSCodeThemeWithIncludes(includeUrl);
-      // Merge: parent colors as base, current colors override
-      theme.colors = { ...parentTheme.colors, ...theme.colors };
-    } catch (e) {
-      console.warn("Failed to load included theme:", e);
+  async function load(requestUrl: string): Promise<VSCodeTheme> {
+    const resolvedUrl = new URL(requestUrl, documentBase ?? relativeOrigin);
+    // HTTP requests identify the same resource regardless of the fragment.
+    resolvedUrl.hash = "";
+    if (visited.has(resolvedUrl.href)) {
+      throw new Error("Cyclic theme include: " + requestUrl);
     }
+    visited.add(resolvedUrl.href);
+
+    const { theme, include } = await fetchThemeEntry(requestUrl);
+    if (include) {
+      try {
+        const parent = new URL(include, resolvedUrl);
+        let parentUrl = parent.href;
+        if (!documentBase && parent.origin === relativeOrigin) {
+          // Keep path-only requests usable when there is no browser base URL.
+          const path = parent.pathname + parent.search;
+          parentUrl = requestUrl.startsWith("/") || include.startsWith("/")
+            ? path
+            : path.slice(1);
+        }
+        const parentTheme = await load(parentUrl);
+        theme.colors = { ...parentTheme.colors, ...theme.colors };
+      } catch (error) {
+        console.warn("Failed to load included theme:", error);
+      }
+    }
+
+    return theme;
   }
 
-  return theme;
+  return load(url);
 }
 
 /**
