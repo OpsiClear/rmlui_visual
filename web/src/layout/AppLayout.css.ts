@@ -1,12 +1,4 @@
-import { createVar, globalStyle, style } from "@vanilla-extract/css";
-
-// ============================================================================
-// CSS Custom Properties (reactive sizing)
-// ============================================================================
-
-export const topBarHeightVar = createVar();
-export const toolbarPanelHeightVar = createVar();
-export const statusBarHeightVar = createVar();
+import { globalStyle, style } from "@vanilla-extract/css";
 
 // ============================================================================
 // App Shell - Root Grid Container
@@ -16,8 +8,6 @@ export const appShell = style({
   display: "grid",
   gridTemplateAreas: '"top-bar" "toolbar-panel" "workspace" "status-bar"',
   gridTemplateColumns: "minmax(0, 1fr)",
-  gridTemplateRows:
-    `${topBarHeightVar} ${toolbarPanelHeightVar} minmax(0, 1fr) ${statusBarHeightVar}`,
   width: "100%",
   height: "100%",
   overflow: "hidden",

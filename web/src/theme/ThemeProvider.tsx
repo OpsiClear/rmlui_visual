@@ -30,7 +30,7 @@ import {
   type ColorCustomizations,
   formatCssColor,
   resolveColorRegistry,
-  resolveThemeVariables,
+  resolveThemeVariablesFromResolved,
 } from "./colorResolver.ts";
 import { VSCODE_COLOR_REGISTRY } from "./generated/vscodeColorRegistry.generated.ts";
 import { getDefaultVSCodeTheme } from "./themes/vscode/index.ts";
@@ -87,6 +87,20 @@ function isTokenTree(
   value: TokenTree[string],
 ): value is TokenTree {
   return typeof value === "object" && value !== null;
+}
+
+function applyTokenVars(
+  obj: TokenTree,
+  prefix: string,
+  root: HTMLElement,
+): void {
+  for (const [key, value] of Object.entries(obj)) {
+    if (isTokenTree(value)) {
+      applyTokenVars(value, `${prefix}-${key}`, root);
+    } else if (typeof value === "string") {
+      root.style.setProperty(`${prefix}-${key}`, value);
+    }
+  }
 }
 
 // =============================================================================
@@ -239,21 +253,6 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
   // Track previous CSS variable keys for cleanup
   let previousVizVarKeys: string[] = [];
 
-  // Helper to apply nested token object as CSS variables
-  const applyTokenVars = (
-    obj: TokenTree,
-    prefix: string,
-    root: HTMLElement,
-  ) => {
-    for (const [key, value] of Object.entries(obj)) {
-      if (isTokenTree(value)) {
-        applyTokenVars(value, `${prefix}-${key}`, root);
-      } else if (typeof value === "string") {
-        root.style.setProperty(`${prefix}-${key}`, value);
-      }
-    }
-  };
-
   let lastInvalidThemeJson: string | null = null;
 
   const resolvedUserOrServerTheme = createMemo<VSCodeTheme | null>(() => {
@@ -294,19 +293,14 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
   const resolvedColors = createMemo(() =>
     resolveColorRegistry(
       VSCODE_COLOR_REGISTRY,
-      {
-        type: resolvedVSCodeTheme().type,
-        colors: resolvedVSCodeTheme().colors,
-      },
+      resolvedVSCodeTheme(),
       colorCustomizations(),
     )
   );
   const themeVariables = createMemo(() =>
-    resolveThemeVariables(
-      {
-        type: resolvedVSCodeTheme().type,
-        colors: resolvedVSCodeTheme().colors,
-      },
+    resolveThemeVariablesFromResolved(
+      resolvedVSCodeTheme(),
+      resolvedColors(),
       colorCustomizations(),
     )
   );
@@ -369,56 +363,7 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
     );
 
     // Apply static layout tokens (fixed spacing/typography, not mode-dependent)
-    applyTokenVars(
-      layoutTokens.spacing,
-      "--viser-spacing",
-      root,
-    );
-    applyTokenVars(
-      layoutTokens.typography,
-      "--viser-typography",
-      root,
-    );
-    applyTokenVars(
-      layoutTokens.radius,
-      "--viser-radius",
-      root,
-    );
-    applyTokenVars(
-      layoutTokens.shadow,
-      "--viser-shadow",
-      root,
-    );
-    applyTokenVars(
-      layoutTokens.overlay,
-      "--viser-overlay",
-      root,
-    );
-    applyTokenVars(
-      layoutTokens.error,
-      "--viser-error",
-      root,
-    );
-    applyTokenVars(
-      layoutTokens.panel,
-      "--viser-panel",
-      root,
-    );
-    applyTokenVars(
-      layoutTokens.opacity,
-      "--viser-opacity",
-      root,
-    );
-    applyTokenVars(
-      layoutTokens.motion,
-      "--viser-motion",
-      root,
-    );
-    applyTokenVars(
-      layoutTokens.zIndex,
-      "--viser-zIndex",
-      root,
-    );
+    applyTokenVars(layoutTokens, "--viser", root);
 
     // Apply shorthand font size aliases for backwards compatibility
     root.style.setProperty(
@@ -631,29 +576,8 @@ export function applyThemeFromMessage(config: {
   }
 
   if (config.vizTokens) {
-    applyTokensToRoot(config.vizTokens, "--viser-viz");
+    applyTokenVars(config.vizTokens, "--viser-viz", document.documentElement);
   }
-}
-
-/**
- * Helper to apply nested token object as CSS variables
- */
-function applyTokensToRoot(
-  tokens: TokenTree,
-  prefix: string,
-): void {
-  function recurse(obj: TokenTree, path: string[]): void {
-    for (const key in obj) {
-      const value = obj[key];
-      if (isTokenTree(value)) {
-        recurse(value, [...path, key]);
-      } else if (value !== undefined && value !== null) {
-        const varName = [prefix, ...path, key].join("-");
-        document.documentElement.style.setProperty(varName, String(value));
-      }
-    }
-  }
-  recurse(tokens, []);
 }
 
 // =============================================================================

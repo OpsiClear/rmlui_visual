@@ -1,5 +1,4 @@
 import { type Component, createMemo, type JSX, onMount, Show } from "solid-js";
-import { assignInlineVars } from "@vanilla-extract/dynamic";
 import type {
   ActivityBarPosition,
   PanelAlignment,
@@ -13,11 +12,8 @@ import {
   leftPanelArea,
   rightPanelArea,
   statusBarArea,
-  statusBarHeightVar,
   toolbarPanelArea,
-  toolbarPanelHeightVar,
   topBarArea,
-  topBarHeightVar,
   workbenchPanelArea,
   workspaceArea,
 } from "./AppLayout.css.ts";
@@ -74,14 +70,6 @@ export interface AppShellProps {
 const AppShell: Component<AppShellProps> = (props) => {
   let workspaceRef: HTMLDivElement | undefined;
 
-  // Compute CSS custom properties for dynamic sizing
-  const cssVars = createMemo(() =>
-    assignInlineVars({
-      [topBarHeightVar]: props.topBarHeight ?? "auto",
-      [toolbarPanelHeightVar]: props.toolbarPanelHeight ?? "auto",
-      [statusBarHeightVar]: props.statusBarHeight ?? "auto",
-    })
-  );
   // Slot ownership changes only when visibility or content changes. Resizing
   // or moving a region should keep its component instances mounted.
   const showActivityBar = createMemo(() =>
@@ -125,7 +113,11 @@ const AppShell: Component<AppShellProps> = (props) => {
   return (
     <div
       class={`${appShell}${props.class ? ` ${props.class}` : ""}`}
-      style={cssVars()}
+      style={{
+        "grid-template-rows": `${props.topBarHeight ?? "auto"} ${
+          props.toolbarPanelHeight ?? "auto"
+        } minmax(0, 1fr) ${props.statusBarHeight ?? "auto"}`,
+      }}
     >
       {/* Top Bar */}
       <div class={topBarArea}>

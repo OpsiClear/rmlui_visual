@@ -302,6 +302,14 @@ export function resolveThemeVariables(
     theme,
     customizations,
   );
+  return resolveThemeVariablesFromResolved(theme, colors, customizations);
+}
+
+export function resolveThemeVariablesFromResolved(
+  theme: ResolvableColorTheme,
+  colors: Readonly<Record<string, ThemeRgba>>,
+  customizations: ColorCustomizations = {},
+): Record<string, string> {
   const hc = theme.type === "hc" || theme.type === "hcLight";
   const light = theme.type === "light" || theme.type === "hcLight";
   const fallbacks = new Map(

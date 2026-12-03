@@ -9,8 +9,11 @@
  */
 
 import { VSCODE_BUILTIN_THEMES } from "./generated/vscodeBuiltinThemes.generated.ts";
-import type { VSCodeTheme } from "./VSCodeTheme.ts";
-import { mergeWithDefaults, parseThemeJson } from "./VSCodeTheme.ts";
+import {
+  fetchVSCodeTheme,
+  mergeWithDefaults,
+  type VSCodeTheme,
+} from "./VSCodeTheme.ts";
 import {
   catppuccinMocha,
   dracula,
@@ -484,20 +487,15 @@ export const vscodeThemeCatalog: CatalogTheme[] = [
 export async function loadTheme(
   source: VSCodeTheme | string,
 ): Promise<VSCodeTheme> {
-  if (typeof source === "string") {
-    // It's a URL - fetch the theme JSON/JSONC
-    const response = await fetch(source);
-    if (!response.ok) {
-      throw new Error(
-        `Failed to fetch theme from ${source}: ${response.statusText}`,
-      );
-    }
-    // Use parseThemeJson to handle JSONC format (comments, trailing commas)
-    const text = await response.text();
-    return parseThemeJson(text);
-  } else {
-    // It's already a theme object - use it directly
-    return source;
+  if (typeof source !== "string") return source;
+
+  try {
+    return await fetchVSCodeTheme(source);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to load theme from ${source}: ${message}`, {
+      cause: error,
+    });
   }
 }
 
@@ -508,20 +506,6 @@ export function getThemesByType(
   type: "dark" | "light" | "hc" | "hcLight",
 ): CatalogTheme[] {
   return vscodeThemeCatalog.filter((theme) => theme.type === type);
-}
-
-/**
- * Get bundled themes (source is a JSON object, not a URL)
- */
-export function getBundledThemes(): CatalogTheme[] {
-  return vscodeThemeCatalog.filter((theme) => typeof theme.source !== "string");
-}
-
-/**
- * Get remote themes (source is a URL string)
- */
-export function getRemoteThemes(): CatalogTheme[] {
-  return vscodeThemeCatalog.filter((theme) => typeof theme.source === "string");
 }
 
 /**

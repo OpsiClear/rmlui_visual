@@ -17,7 +17,6 @@ import {
   resolveThemeVariables,
 } from "./colorResolver.ts";
 import { VSCODE_COLOR_REGISTRY } from "./generated/vscodeColorRegistry.generated.ts";
-import { VSCODE_BUILTIN_THEMES } from "./generated/vscodeBuiltinThemes.generated.ts";
 
 // Re-export types for consumers that import from this module
 export type { VSCodeTheme, VSCodeThemeColors } from "./types.ts";
@@ -199,17 +198,4 @@ export async function loadVSCodeThemeFromFile(
 ): Promise<VSCodeTheme> {
   const text = await file.text();
   return parseThemeJson(text);
-}
-
-// =============================================================================
-// Default Theme Getter
-// =============================================================================
-
-/**
- * Get a default VS Code theme for the given mode.
- */
-export function getDefaultVSCodeTheme(mode: "light" | "dark"): VSCodeTheme {
-  const theme =
-    VSCODE_BUILTIN_THEMES[mode === "dark" ? "dark2026" : "light2026"];
-  return { name: theme.label, type: theme.type, colors: { ...theme.colors } };
 }

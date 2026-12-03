@@ -9,6 +9,7 @@ import {
   type ResolvableColorTheme,
   resolveColorRegistry,
   resolveThemeVariables,
+  resolveThemeVariablesFromResolved,
   WEB_COMPAT_COLOR_FALLBACKS,
 } from "./colorResolver.ts";
 import {
@@ -35,6 +36,35 @@ import {
   vscodeThemePresets,
 } from "./themes/vscode/index.ts";
 import { vscodeThemeCatalog } from "./VSCodeThemeCatalog.ts";
+
+Deno.test("single-pass CSS variables retain customized high-contrast colors", () => {
+  for (const type of ["hc", "hcLight"] as const) {
+    const theme: ResolvableColorTheme = {
+      type,
+      colors: { "editor.background": "#111111", contrastBorder: "#222222" },
+    };
+    const customizations: ColorCustomizations = {
+      "editor.background": "#abcdef",
+      contrastBorder: "#fedcba",
+      "widget.shadow": "invalid",
+    };
+    const colors = resolveColorRegistry(
+      VSCODE_COLOR_REGISTRY,
+      theme,
+      customizations,
+    );
+    const variables = resolveThemeVariablesFromResolved(
+      theme,
+      colors,
+      customizations,
+    );
+
+    assertEquals(variables, resolveThemeVariables(theme, customizations));
+    assertEquals(variables["--vscode-editor-background"], "#abcdefff");
+    assertEquals(variables["--vscode-contrastBorder"], "#fedcbaff");
+    assertEquals(variables["--workbench-contrast-window"], "#abcdefff");
+  }
+});
 
 const none: ColorValueExpr = { kind: "none" };
 const hex = (text: string): ColorValueExpr => ({
