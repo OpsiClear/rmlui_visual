@@ -122,12 +122,10 @@ function getCachedFrustumGeometry(
 }
 
 // Custom vertex shader for instanced frustum lines
-// Uses vec3 instanceScale for non-uniform scaling (matches scale gizmo axes)
 const instancedLineVertexShader = `
   attribute vec3 instancePosition;
   attribute vec4 instanceQuaternion;
   attribute vec3 instanceColor;
-  attribute vec3 instanceScale;
 
   varying vec3 vColor;
 
@@ -142,10 +140,8 @@ const instancedLineVertexShader = `
   void main() {
     vColor = instanceColor;
 
-    // Apply instance transform: non-uniform scale, then rotate, then translate
-    // instanceScale.xyz corresponds to gizmo X/Y/Z axes
-    vec3 scaled = position * instanceScale;
-    vec3 transformed = applyQuaternion(scaled, instanceQuaternion) + instancePosition;
+    // Rotate the base geometry, then translate the instance
+    vec3 transformed = applyQuaternion(position, instanceQuaternion) + instancePosition;
 
     gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
   }
@@ -314,13 +310,6 @@ export function createBatchedCameraFrustums(
     const instancePositions = new Float32Array(instanceCount * 3);
     const instanceQuaternions = new Float32Array(instanceCount * 4);
     const instanceColors = new Float32Array(instanceCount * 3);
-    const instanceScales = new Float32Array(instanceCount * 3);
-    // Initialize all scales to (1.0, 1.0, 1.0) for each instance
-    for (let i = 0; i < instanceCount; i++) {
-      instanceScales[i * 3] = 1.0;
-      instanceScales[i * 3 + 1] = 1.0;
-      instanceScales[i * 3 + 2] = 1.0;
-    }
 
     for (let i = 0; i < instanceCount; i++) {
       const frustumIndex = indices[i];
@@ -385,10 +374,6 @@ export function createBatchedCameraFrustums(
     instancedGeometry.setAttribute(
       "instanceColor",
       new THREE.InstancedBufferAttribute(instanceColors, 3),
-    );
-    instancedGeometry.setAttribute(
-      "instanceScale",
-      new THREE.InstancedBufferAttribute(instanceScales, 3),
     );
 
     // Create custom shader material for instanced lines
@@ -602,59 +587,4 @@ export function updateSingleInstanceColor(
   colorAttr.needsUpdate = true;
 
   return previousColor;
-}
-
-/**
- * Update a single instance's scale in the visual frustum geometry.
- * Supports both uniform scaling (number) and non-uniform scaling ([x, y, z]).
- * Used for hover highlighting and scale gizmo preview.
- *
- * @param instanceMapping - The mapping from createBatchedCameraFrustums result
- * @param frustumIndex - The original frustum index (not local index in group)
- * @param scale - Scale factor: number for uniform, [x, y, z] for non-uniform
- * @returns The previous scale as [x, y, z] for restoration, or null if not found
- */
-export function updateSingleInstanceScale(
-  instanceMapping: Map<number, FrustumInstanceMapping>,
-  frustumIndex: number,
-  scale: number | [number, number, number],
-): [number, number, number] | null {
-  const mapping = instanceMapping.get(frustumIndex);
-  if (!mapping) {
-    console.warn(
-      `[BatchedCameraFrustums] No mapping found for frustum index ${frustumIndex}`,
-    );
-    return null;
-  }
-
-  const { geometry, localIndex } = mapping;
-  const scaleAttr = geometry.getAttribute(
-    "instanceScale",
-  ) as THREE.InstancedBufferAttribute;
-
-  if (!scaleAttr) {
-    return null;
-  }
-
-  // Normalize input to [x, y, z]
-  const scaleVec: [number, number, number] = typeof scale === "number"
-    ? [scale, scale, scale]
-    : scale;
-
-  const baseIdx = localIndex * 3;
-
-  // Store previous scale before updating
-  const previousScale: [number, number, number] = [
-    scaleAttr.array[baseIdx],
-    scaleAttr.array[baseIdx + 1],
-    scaleAttr.array[baseIdx + 2],
-  ];
-
-  // Update scale (vec3)
-  scaleAttr.array[baseIdx] = scaleVec[0];
-  scaleAttr.array[baseIdx + 1] = scaleVec[1];
-  scaleAttr.array[baseIdx + 2] = scaleVec[2];
-  scaleAttr.needsUpdate = true;
-
-  return previousScale;
 }
