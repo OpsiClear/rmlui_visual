@@ -415,51 +415,6 @@ globalStyle(`${htmlIconWrapper} svg path[stroke="none"]`, {
   display: "none",
 });
 
-// Activity bar icon class - more aggressive styling for clean icons
-export const activityBarIcon = style({
-  // Activity bar icons should be clean without any borders
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  border: "none",
-  outline: "none",
-  background: "transparent",
-  boxShadow: "none",
-});
-
-// Base SVG styling for activity bar icons
-globalStyle(`${activityBarIcon} svg`, {
-  height: "100%",
-  width: "100%",
-  color: "currentColor",
-  border: "none !important",
-  outline: "none !important",
-  background: "transparent !important",
-  display: "block",
-  boxShadow: "none !important",
-});
-
-// Lucide icons are stroke-based - ensure all elements inherit currentColor for stroke
-globalStyle(`${activityBarIcon} svg circle`, {
-  stroke: "currentColor",
-});
-
-globalStyle(`${activityBarIcon} svg rect`, {
-  stroke: "currentColor",
-});
-
-globalStyle(`${activityBarIcon} svg path`, {
-  stroke: "currentColor",
-});
-
-globalStyle(`${activityBarIcon} svg line`, {
-  stroke: "currentColor",
-});
-
-globalStyle(`${activityBarIcon} svg polyline`, {
-  stroke: "currentColor",
-});
-
 // Lucide icons are stroke-based - ensure all elements inherit currentColor for stroke
 globalStyle(`${htmlIconWrapper} svg circle`, {
   stroke: "currentColor",

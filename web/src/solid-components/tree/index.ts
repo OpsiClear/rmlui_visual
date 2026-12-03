@@ -24,6 +24,8 @@ export {
   type ExpansionIndicatorProps,
 } from "./ExpansionIndicator.tsx";
 
+export { getAllExpandedState } from "./treeExpansionState.ts";
+
 // Re-export hooks for convenience
 export {
   type TreeExpansionResult,

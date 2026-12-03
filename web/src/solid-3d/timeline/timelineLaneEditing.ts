@@ -1,3 +1,5 @@
+import { clampNumber, snapTimeToFrame } from "./timelineEditingMath.ts";
+
 export type TimelineLaneEditMode = "move" | "trim_start" | "trim_end";
 
 export type TimelineLaneSnapSource =
@@ -75,15 +77,6 @@ const SNAP_SOURCE_PRIORITY: Record<TimelineLaneSnapSource, number> = {
   timeline_boundary: 3,
   frame: 4,
 };
-
-function clampNumber(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value));
-}
-
-function snapTimeToFrame(time: number, fps: number) {
-  const safeFps = Math.max(fps, 1);
-  return Math.round(time * safeFps) / safeFps;
-}
 
 function minimumLaneDuration(fps: number) {
   return Math.max(1 / Math.max(fps, 1), 1e-6);

@@ -151,11 +151,6 @@ export const panelHeaderCollapsed = style({
   padding: "var(--viser-spacing-xs)",
 });
 
-export const panelDivider = style({
-  borderTop: "1px solid var(--vscode-sideBarSectionHeader-border)",
-  flexShrink: 0,
-});
-
 export const panelContent = style({
   flexGrow: 1,
   // minHeight: 0 is required so the flex child can actually shrink below its
@@ -173,18 +168,6 @@ export const panelTitle = style({
   textOverflow: "ellipsis",
   whiteSpace: "nowrap",
   paddingLeft: "var(--viser-spacing-sm)",
-});
-
-// ============================================================================
-// Panel Toolbar
-// ============================================================================
-
-export const panelToolbar = style({
-  display: "flex",
-  flexDirection: "row",
-  alignItems: "center",
-  gap: "2px",
-  marginLeft: "auto",
 });
 
 // ============================================================================

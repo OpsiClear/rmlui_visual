@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
 
+import { quaternionFromWxyz } from "../utils/coordinateTransforms.ts";
 import type {
   BackgroundImageMessage,
   EnvironmentMapMessage,
@@ -32,12 +33,6 @@ function isTextureLike(
     typeof value === "object" &&
     "isTexture" in value
   );
-}
-
-function quaternionFromWxyz(
-  wxyz: [number, number, number, number],
-): THREE.Quaternion {
-  return new THREE.Quaternion(wxyz[1], wxyz[2], wxyz[3], wxyz[0]);
 }
 
 export function resolveHdriAssetPath(

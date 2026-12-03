@@ -13,7 +13,6 @@ import { Popover } from "@kobalte/core/popover";
 import { LucideIcon } from "../utils/LucideIcon.tsx";
 import HoverTooltip from "../solid-components/HoverTooltip.tsx";
 import {
-  ExpansionIndicator,
   TreeBase,
   TreeNodeData,
   TreeRowRenderContext,
@@ -427,42 +426,6 @@ export default function SceneTreeTable() {
   // Exclusive state for edit popover
   const exclusive = useExclusiveState();
 
-  // Custom indent slot - uses centralized TREE tokens
-  // Wrapped in a Component to ensure SolidJS properly mounts the returned JSX
-  const SceneTreeIndentInner: Component<
-    { ctx: TreeRowRenderContext<SceneNodeExtra> }
-  > = (props) => {
-    return (
-      <div
-        style={{
-          width: `calc(${props.ctx.level} * ${TREE.indentWidth})`,
-          "flex-shrink": "0",
-        }}
-      />
-    );
-  };
-
-  const SceneTreeIndent = (
-    ctx: TreeRowRenderContext<SceneNodeExtra>,
-  ): JSX.Element => {
-    return <SceneTreeIndentInner ctx={ctx} />;
-  };
-
-  // Custom leading slot - expansion indicator using centralized TREE tokens
-  const SceneTreeLeading = (
-    ctx: TreeRowRenderContext<SceneNodeExtra>,
-  ): JSX.Element => {
-    return (
-      <ExpansionIndicator
-        isExpanded={ctx.isExpanded()}
-        hasChildren={ctx.hasChildren}
-        onClick={ctx.toggleExpanded}
-        size={TREE.expansionIconSize}
-        emptyOpacity={0}
-      />
-    );
-  };
-
   // Custom selection indicator - visibility eye icon with painting support
   // Wrapped in a Component to ensure SolidJS properly mounts the returned JSX
   const SceneTreeVisibilityInner: Component<
@@ -792,8 +755,6 @@ export default function SceneTreeTable() {
         rootIds={rootChildren}
         getNode={getNode}
         slots={{
-          indent: SceneTreeIndent,
-          leading: SceneTreeLeading,
           selectionIndicator: SceneTreeVisibility,
           content: SceneTreeContent,
           trailing: SceneTreeTrailing,

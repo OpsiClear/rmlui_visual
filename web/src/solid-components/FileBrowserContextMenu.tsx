@@ -16,6 +16,7 @@ import {
 import { Portal } from "solid-js/web";
 import { useMessageSender } from "../context/ViewerContext.tsx";
 import { LucideIcon } from "../utils/LucideIcon.tsx";
+import { normalizeIconName } from "./normalizeIconName.ts";
 import { attachDelayedDismissListeners } from "../utils/delayedDismiss.ts";
 
 /** Custom action definition from server */
@@ -66,15 +67,6 @@ function getParentPath(path: string): string {
   const parts = path.split("/");
   parts.pop();
   return parts.join("/") || "/";
-}
-
-/**
- * Normalize icon name to kebab-case for LucideIcon.
- * Handles both kebab-case and snake_case inputs.
- */
-function normalizeIconName(name: string | null): string {
-  if (!name) return "circle";
-  return name.replace(/_/g, "-");
 }
 
 /**

@@ -31,18 +31,6 @@ button {
 }
 
 /* ================================================
-   VS CODE ACTIVITY BAR STYLES
-   ================================================ */
-
-.activity-bar-container {
-  display: flex;
-  flex-direction: column;
-  width: var(--size-rail);
-  background-color: var(--vscode-activityBar-background);
-  border-right: var(--border-width) solid var(--vscode-activityBar-border);
-}
-
-/* ================================================
    KOBALTE SELECT (DROPDOWN) STYLES
    ================================================ */
 
@@ -375,43 +363,11 @@ ul.viser-dropdown-listbox-reset > li,
   stroke: currentColor;
 }
 
-/* General icon wrapper */
-.vscode-icon-wrapper {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.vscode-icon-wrapper svg {
-  width: 100%;
-  height: 100%;
-  color: currentColor;
-  background: transparent !important;
-  border: none !important;
-}
-
-/* Lucide icons are stroke-based - apply currentColor to all stroke elements */
-.vscode-icon-wrapper svg path,
-.vscode-icon-wrapper svg circle,
-.vscode-icon-wrapper svg rect,
-.vscode-icon-wrapper svg line,
-.vscode-icon-wrapper svg polyline {
-  stroke: currentColor;
-}
-
 .vscode-menu-item-label {
   flex: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.vscode-menu-item-shortcut {
-  margin-left: auto;
-  padding-left: 20px;
-  font-size: var(--viser-typography-fontSize-sm);
-  opacity: 0.8;
-  color: var(--vscode-menu-foreground);
 }
 
 /* VS Code menu separator */
@@ -731,8 +687,7 @@ tr.selected {
 }
 
 /* Table cell selection states */
-td[aria-selected="true"],
-td.cell-selected {
+td[aria-selected="true"] {
   background-color: var(--vscode-list-activeSelectionBackground) !important;
   color: var(--vscode-list-activeSelectionForeground) !important;
 }
@@ -1193,11 +1148,5 @@ textarea:focus-visible {
 
   .show-mobile {
     display: flex !important;
-  }
-
-  /* Increase touch targets on mobile */
-  .mobile-touch-target {
-    min-height: 48px;
-    min-width: 48px;
   }
 }

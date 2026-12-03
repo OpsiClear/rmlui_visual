@@ -87,7 +87,7 @@ function cloneInstanceGizmoState(
   return { ...gizmo };
 }
 
-export function cloneSceneNodeDomainState(
+function cloneSceneNodeDomainState(
   node: Readonly<SceneNodeDomainState>,
 ): SceneNodeDomainState {
   return {
@@ -105,7 +105,7 @@ export function cloneSceneNodeDomainState(
   };
 }
 
-export function cloneSceneNodeProjectionState(
+function cloneSceneNodeProjectionState(
   node: Readonly<SceneNodeProjectionState>,
 ): SceneNodeProjectionState {
   return {
@@ -114,7 +114,7 @@ export function cloneSceneNodeProjectionState(
   };
 }
 
-export function cloneSceneNodeRuntimeState(
+function cloneSceneNodeRuntimeState(
   node: Readonly<SceneNodeRuntimeState>,
 ): SceneNodeRuntimeState {
   return { ...node };
@@ -278,7 +278,7 @@ export function mergeSceneNodeMessageProps<TMessage extends SceneNodeMessage>(
   return nextMessage as TMessage;
 }
 
-export function getParentNodeName(name: string): string {
+function getParentNodeName(name: string): string {
   if (name === "") return "";
 
   const lastSlash = name.lastIndexOf("/");

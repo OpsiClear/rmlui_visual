@@ -22,6 +22,7 @@ import { INPUT_STYLES, ViserInputComponent } from "./common.tsx";
 import { useGuiActions, useGuiConfig } from "./hooks/index.ts";
 import {
   ExpansionIndicator,
+  getAllExpandedState,
   TreeBase,
   TreeRowRenderContext,
 } from "./tree/index.ts";
@@ -41,17 +42,6 @@ import {
   flattenFileBrowserData,
 } from "./fileBrowserDisplay.ts";
 import { LucideIcon } from "../utils/LucideIcon.tsx";
-
-/**
- * Get default expanded state (all nodes expanded).
- */
-function getAllExpandedState(allNodeIds: string[]): Record<string, boolean> {
-  const state: Record<string, boolean> = {};
-  for (const id of allNodeIds) {
-    state[id] = true;
-  }
-  return state;
-}
 
 /**
  * Custom leading slot - file icon + expansion indicator.
@@ -90,57 +80,6 @@ function FileBrowserLeading(
   ctx: TreeRowRenderContext<FileBrowserNodeExtra>,
 ): JSX.Element {
   return <FileBrowserLeadingInner ctx={ctx} />;
-}
-
-/**
- * Custom indent slot - margin-based indent.
- */
-const FileBrowserIndentInner: Component<{
-  ctx: TreeRowRenderContext<FileBrowserNodeExtra>;
-}> = (props) => {
-  return (
-    <div
-      style={{
-        width: `calc(${props.ctx.level} * ${TREE.indentWidth})`,
-        "flex-shrink": "0",
-      }}
-    />
-  );
-};
-
-function FileBrowserIndent(
-  ctx: TreeRowRenderContext<FileBrowserNodeExtra>,
-): JSX.Element {
-  return <FileBrowserIndentInner ctx={ctx} />;
-}
-
-/**
- * Custom content slot - file/folder name.
- */
-const FileBrowserContentInner: Component<{
-  ctx: TreeRowRenderContext<FileBrowserNodeExtra>;
-}> = (props) => {
-  return (
-    <span
-      style={{
-        "font-size": "var(--viser-typography-fontSize-sm)",
-        "line-height": "1.2",
-        "user-select": "none",
-        "white-space": "nowrap",
-        overflow: "hidden",
-        "text-overflow": "ellipsis",
-        "flex-grow": "1",
-      }}
-    >
-      {props.ctx.node.label}
-    </span>
-  );
-};
-
-function FileBrowserContent(
-  ctx: TreeRowRenderContext<FileBrowserNodeExtra>,
-): JSX.Element {
-  return <FileBrowserContentInner ctx={ctx} />;
 }
 
 /**
@@ -585,8 +524,6 @@ const FileBrowserComponent: Component<{ uuid: string }> = (props) => {
             }}
             slots={{
               leading: FileBrowserLeading,
-              indent: FileBrowserIndent,
-              content: FileBrowserContent,
               selectionIndicator: SelectionIndicator,
               trailing: FileBrowserTrailing,
             }}

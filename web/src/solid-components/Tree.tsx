@@ -2,7 +2,7 @@ import { Component, createMemo, createSignal, JSX, Show } from "solid-js";
 import { GuiTreeMessage } from "../WebsocketMessages.ts";
 import { ViserInputComponent } from "./common.tsx";
 import {
-  ExpansionIndicator,
+  getAllExpandedState,
   TreeBase,
   TreeNodeData,
   TreeRowRenderContext,
@@ -49,81 +49,6 @@ function flattenTreeData(data: GuiTreeNodeData[]): {
 
   rootIds.push(...traverse(data));
   return { nodeMap, rootIds, allNodeIds };
-}
-
-/**
- * Get default expanded state (all nodes expanded).
- */
-function getAllExpandedState(allNodeIds: string[]): Record<string, boolean> {
-  const state: Record<string, boolean> = {};
-  for (const id of allNodeIds) {
-    state[id] = true;
-  }
-  return state;
-}
-
-/**
- * Custom leading slot - expansion indicator.
- */
-function GuiTreeLeading(ctx: TreeRowRenderContext): JSX.Element {
-  return (
-    <ExpansionIndicator
-      isExpanded={ctx.isExpanded()}
-      hasChildren={ctx.hasChildren}
-      onClick={ctx.toggleExpanded}
-      size={TREE.expansionIconSize}
-      emptyOpacity={0}
-    />
-  );
-}
-
-/**
- * Custom indent slot - margin-based indent.
- * Wrapped in a Component to ensure SolidJS properly mounts the returned JSX.
- */
-const GuiTreeIndentInner: Component<{ ctx: TreeRowRenderContext }> = (
-  props,
-) => {
-  return (
-    <div
-      style={{
-        width: `calc(${props.ctx.level} * ${TREE.indentWidth})`,
-        "flex-shrink": "0",
-      }}
-    />
-  );
-};
-
-function GuiTreeIndent(ctx: TreeRowRenderContext): JSX.Element {
-  return <GuiTreeIndentInner ctx={ctx} />;
-}
-
-/**
- * Custom content slot - node label text.
- * Wrapped in a Component to ensure SolidJS properly mounts the returned JSX.
- */
-const GuiTreeContentInner: Component<{ ctx: TreeRowRenderContext }> = (
-  props,
-) => {
-  return (
-    <span
-      style={{
-        "font-size": "var(--viser-typography-fontSize-sm)",
-        "line-height": "1.2",
-        "user-select": "none",
-        "white-space": "nowrap",
-        overflow: "hidden",
-        "text-overflow": "ellipsis",
-        "flex-grow": "1",
-      }}
-    >
-      {props.ctx.node.label}
-    </span>
-  );
-};
-
-function GuiTreeContent(ctx: TreeRowRenderContext): JSX.Element {
-  return <GuiTreeContentInner ctx={ctx} />;
 }
 
 const TreeComponent: Component<{ uuid: string }> = (props) => {
@@ -290,9 +215,6 @@ const TreeComponent: Component<{ uuid: string }> = (props) => {
             disabled: isDisabled,
           }}
           slots={{
-            leading: GuiTreeLeading,
-            indent: GuiTreeIndent,
-            content: GuiTreeContent,
             selectionIndicator: SelectionIndicator,
             trailing: GuiTreeTrailing,
           }}

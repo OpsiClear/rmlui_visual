@@ -1,3 +1,5 @@
+import { clampNumber, snapTimeToFrame } from "./timelineEditingMath.ts";
+
 export type TimelineSequenceRangeKind = "preview" | "work";
 export type TimelineSequenceRangeEdge = "start" | "end";
 
@@ -23,15 +25,6 @@ export interface ResolveTimelineSequenceRangeHandleEditArgs {
   pointerOriginX: number;
   pointerCurrentX: number;
   rulerWidth: number;
-}
-
-function clampNumber(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value));
-}
-
-function snapTimeToFrame(time: number, fps: number) {
-  const safeFps = Math.max(fps, 1);
-  return Math.round(time * safeFps) / safeFps;
 }
 
 export function timelineRangePointerDeltaTime(

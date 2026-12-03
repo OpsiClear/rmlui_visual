@@ -6,6 +6,7 @@
 
 import { Component, For } from "solid-js";
 import { LucideIcon } from "../utils/LucideIcon.tsx";
+import { normalizeIconName } from "./normalizeIconName.ts";
 
 /** Row action definition from server */
 export interface RowAction {
@@ -28,15 +29,6 @@ export interface RowActionButtonsProps {
   isFolder?: boolean;
   /** Callback when an action button is clicked */
   onActionClick: (actionId: string, nodeId: string, event: MouseEvent) => void;
-}
-
-/**
- * Normalize icon name to kebab-case for LucideIcon.
- * Handles both kebab-case and snake_case inputs.
- */
-function normalizeIconName(name: string | null): string {
-  if (!name) return "circle";
-  return name.replace(/_/g, "-");
 }
 
 /**

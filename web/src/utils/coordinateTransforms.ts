@@ -188,30 +188,6 @@ export function threejsToViserQuaternion(wxyz: QuaternionWxyz): QuaternionWxyz {
 }
 
 /**
- * Transform a ray from viser coordinates to Three.js world coordinates.
- *
- * @param origin - Ray origin in viser coordinates.
- * @param direction - Ray direction in viser coordinates.
- * @returns Object with origin and direction in Three.js world coordinates.
- */
-export function viserToThreejsRay(
-  origin: Position,
-  direction: Position,
-): { origin: Position; direction: Position } {
-  const threejsOrigin = viserToThreejsPosition(origin);
-
-  // Transform direction
-  const dir = new THREE.Vector3(direction[0], direction[1], direction[2]);
-  dir.applyQuaternion(ROOT_ROTATION);
-  dir.normalize();
-
-  return {
-    origin: threejsOrigin,
-    direction: [dir.x, dir.y, dir.z],
-  };
-}
-
-/**
  * Transform a ray from Three.js world coordinates to viser coordinates.
  *
  * @param origin - Ray origin in Three.js world coordinates.
@@ -236,40 +212,6 @@ export function threejsToViserRay(
 }
 
 /**
- * Transform a full pose from viser coordinates to Three.js world coordinates.
- *
- * @param position - Position in viser coordinates.
- * @param wxyz - Quaternion in viser coordinates, wxyz format.
- * @returns Object with position and quaternion in Three.js world coordinates.
- */
-export function viserToThreejsTransform(
-  position: Position,
-  wxyz: QuaternionWxyz,
-): { position: Position; wxyz: QuaternionWxyz } {
-  return {
-    position: viserToThreejsPosition(position),
-    wxyz: viserToThreejsQuaternion(wxyz),
-  };
-}
-
-/**
- * Transform a full pose from Three.js world coordinates to viser coordinates.
- *
- * @param position - Position in Three.js world coordinates.
- * @param wxyz - Quaternion in Three.js world coordinates, wxyz format.
- * @returns Object with position and quaternion in viser coordinates.
- */
-export function threejsToViserTransform(
-  position: Position,
-  wxyz: QuaternionWxyz,
-): { position: Position; wxyz: QuaternionWxyz } {
-  return {
-    position: threejsToViserPosition(position),
-    wxyz: threejsToViserQuaternion(wxyz),
-  };
-}
-
-/**
  * Apply a THREE.js Ray to viser coordinates for sending to the server.
  *
  * This is a convenience function for the common pattern of converting
@@ -286,25 +228,4 @@ export function rayToViserCoords(ray: THREE.Ray): {
     [ray.origin.x, ray.origin.y, ray.origin.z],
     [ray.direction.x, ray.direction.y, ray.direction.z],
   );
-}
-
-/**
- * Create a THREE.Matrix4 for the root rotation transform.
- *
- * This is useful when you need to apply the transform to geometry
- * or compose it with other transforms.
- *
- * @returns THREE.Matrix4 representing the root rotation.
- */
-export function getRootRotationMatrix(): THREE.Matrix4 {
-  return new THREE.Matrix4().makeRotationFromQuaternion(ROOT_ROTATION);
-}
-
-/**
- * Create a THREE.Matrix4 for the inverse root rotation transform.
- *
- * @returns THREE.Matrix4 representing the inverse root rotation.
- */
-export function getRootRotationInverseMatrix(): THREE.Matrix4 {
-  return new THREE.Matrix4().makeRotationFromQuaternion(ROOT_ROTATION_INVERSE);
 }
