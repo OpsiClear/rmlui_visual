@@ -65,6 +65,12 @@ function(rmlui_visual_add_tests)
     COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckDesignTokens.cmake)
   add_test(NAME boundaries
     COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckBoundaries.cmake)
+  add_test(NAME code_style
+    COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckCodeStyle.cmake)
+  add_test(NAME code_style_detect_violation
+    COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/style_fixture -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckCodeStyle.cmake)
+  set_tests_properties(code_style_detect_violation PROPERTIES
+    PASS_REGULAR_EXPRESSION "bad[.]cpp: using namespace std is forbidden")
   # Each fixture must produce its own message, so a broken script cannot satisfy these tests.
   function(add_boundary_fixture name fixture expected)
     add_test(NAME ${name}
@@ -79,6 +85,8 @@ function(rmlui_visual_add_tests)
     "quoted[.]cpp:1: model may not include[ \n]+rmlui_visual/workbench[.]hpp")
   add_boundary_fixture(boundaries_reject_dawn boundary_fixture_dawn
     "dawn[.]cpp:1: workbench may not include[ \n]+webgpu/webgpu[.]h")
+  add_boundary_fixture(boundaries_reject_public_rmlui boundary_fixture_public_rmlui
+    "bad[.]hpp:1: workbench may not include[ \n]+RmlUi/Core[.]h")
   add_boundary_fixture(boundaries_reject_module_dependency boundary_fixture_layers
     "scene[.]cpp:1: scene may not include[ \n]+rmlui_visual/inspector[.]hpp")
   add_boundary_fixture(boundaries_reject_app_private_include boundary_fixture_layers
