@@ -56,6 +56,7 @@ class WorkbenchController {
         ViewPaneDescriptor descriptor;
         std::optional<WhenClause> when_clause;
         bool last_visible = false;
+        std::uint64_t registration = 0;
     };
     // The tab whose context menu holds the Quick Pick, and the Quick Pick session the menu opened.
     struct TabMenu {
@@ -78,6 +79,7 @@ class WorkbenchController {
     ViewHeader panel_header_;
     std::map<std::string, std::unique_ptr<ViewStack>, std::less<>> stacks_;
     std::map<std::string, RegisteredView, std::less<>> views_;
+    std::uint64_t next_registration_ = 0;
     std::vector<ContainerDescriptor> containers_;
     WorkbenchLayout last_layout_{Rect{}};
     std::string pending_focus_view_;

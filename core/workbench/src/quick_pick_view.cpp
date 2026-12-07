@@ -209,6 +209,8 @@ QuickPickView::~QuickPickView() { Rml::RemoveContext(context_name); }
 
 void QuickPickView::open(QuickPickPrompt prompt, std::uint64_t session, bool keyboard) {
     accessibility_id_ = "picker/" + std::to_string(session);
+    commands_.clear();
+    items_.clear();
     model_ = {};
     update(prompt, {}, std::string_view{});
     query_.clear();
@@ -226,7 +228,13 @@ void QuickPickView::update(QuickPickPrompt prompt, const QuickPickHeader& header
     empty_ = prompt.empty;
     presentation_ = prompt.presentation;
     selection_action_ = prompt.accept_selection;
-    if (was_multiple != multiple() || (query && !multiple())) model_ = {};
+    if (was_multiple != multiple() || (query && !multiple())) {
+        model_ = {};
+        rows_.clear();
+        separators_.clear();
+        list_->SetInnerRML("");
+        dirty_ = true;
+    }
     surface_->SetClass("view-menu", menu());
     surface_->SetAttribute("role", menu() ? "menu" : "dialog");
     list_->SetAttribute("role", menu() ? "group" : "listbox");

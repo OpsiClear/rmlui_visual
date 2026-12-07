@@ -3831,11 +3831,57 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
     std::puts("Host stylesheet redefined a design token");
 }
 
+void replacement_picker_starts_empty(Workbench& workbench) {
+    workbench.open_quick_pick({"First", "No results"});
+    workbench.place_quick_pick({{"old", "Old", {}, {}}}, {0, 0, 900, 600});
+    workbench.open_quick_pick({"Replacement", "No results"});
+    check(workbench.quick_pick_bounds("old").width == 0, "Replacement picker retained old row bounds");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+    check(!workbench.take_quick_pick_result(), "Replacement picker accepted a previous session's command");
+    check(workbench.quick_pick_bounds("old").width == 0, "Replacement picker retained old row bounds");
+    workbench.publish_accessibility();
+    workbench.place_quick_pick({{"new", "New", {}, {}}}, {0, 0, 900, 600});
+    workbench.update_quick_pick({"Updated", "No results"}, {}, "absent");
+    check(workbench.quick_pick_bounds("new").width == 0, "Picker update retained reset row bounds");
+    workbench.publish_accessibility();
+    workbench.close_quick_pick();
+}
+
+void status_id_conflict_preserves_previous_bar(Workbench& workbench) {
+    auto* document = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
+    auto conflict = document->CreateElement("div");
+    conflict->SetId(status_control_id("save"));
+    auto* reserved = document->AppendChild(std::move(conflict));
+    const StatusBarSnapshot previous{"status", "Status", {{"previous", "Previous"}}};
+    const StatusBarSnapshot next{"status", "Status", {{"save", "Save"}}};
+    const Rect slot{0, 550, 900, 30};
+    workbench.place_status_bar(slot, previous);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        bool rejected = false;
+        try { workbench.place_status_bar(slot, next); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        check(rejected, "A conflicting status item ID was accepted");
+        check(document->GetElementById(status_control_id("previous")),
+            "A conflicting status snapshot removed the previous bar");
+    }
+    const auto box = workbench.bounds(status_control_id("previous"));
+    workbench.input({box.x + box.width / 2, box.y + box.height / 2, 0, true});
+    workbench.input({box.x + box.width / 2, box.y + box.height / 2, 0, false, true});
+    const auto invoked = workbench.take_status_actions();
+    check(invoked.size() == 1 && invoked.front().id == "previous", "The preserved status action is unusable");
+    document->RemoveChild(reserved);
+    workbench.place_status_bar(slot, next);
+    check(workbench.bounds(status_control_id("save")).width > 0, "A valid status replacement failed");
+    workbench.place_status_bar({}, {});
+}
+
 void verify(Workbench& workbench, std::vector<ControlState> states) {
+    replacement_picker_starts_empty(workbench);
     verify_models();
     verify_title_row_model();
     Frame frame{900,600};
     workbench.update(frame, states);
+    status_id_conflict_preserves_previous_bar(workbench);
     workbench.place_rail(0, 0, 600);
     workbench.place_toolbar(240, 0, 660);
     verify_theme_pixels(workbench, states);
@@ -4091,10 +4137,36 @@ void verify_editor_context(GLFWwindow* window, const std::vector<unsigned char>&
 
 // The controller's tab menu holds the Quick Pick only while its own session is open, and focus follows a split into
 // the group it creates.
+void closing_editor_does_not_close_replacement(Workbench& workbench) {
+    ViewLayout layout{{}};
+    ActionRegistry actions;
+    ContextKeyService context;
+    WorkbenchController controller(layout, actions, context);
+    int replacement_closed = 0;
+    ViewPaneDescriptor original;
+    original.id = "replacement";
+    original.default_area = ViewArea::Editor;
+    original.on_visibility_changed = [&](bool shown) {
+        if (shown) return;
+        controller.unregister_view("replacement");
+        ViewPaneDescriptor replacement;
+        replacement.id = "replacement";
+        replacement.default_area = ViewArea::Editor;
+        replacement.on_close = [&] { ++replacement_closed; controller.unregister_view("replacement"); };
+        controller.register_view(std::move(replacement));
+    };
+    controller.register_view(std::move(original));
+    controller.place_editors(workbench, {0, 0, 900, 600});
+    check(controller.close_editor("replacement"), "Closing the original editor failed");
+    check(replacement_closed == 0 && controller.editors().location("replacement"),
+        "Closing an editor closed the newly registered replacement");
+}
+
 void verify_editor_views(GLFWwindow* window, const std::vector<unsigned char>& font) {
     auto options = check_options(font);
     options.controls.clear();
     Workbench workbench(window, std::move(options));
+    closing_editor_does_not_close_replacement(workbench);
     const Frame frame{900, 600};
     auto layout = sample_views();
     ActionRegistry actions;

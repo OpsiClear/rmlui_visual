@@ -108,7 +108,7 @@ void WorkbenchController::register_view(ViewPaneDescriptor view) {
     if (view.default_area == ViewArea::Editor) {
         const std::string id = view.id;
         const bool open = view.open_by_default;
-        views_.insert_or_assign(id, RegisteredView{std::move(view), std::move(when_clause), false});
+        views_.insert_or_assign(id, RegisteredView{std::move(view), std::move(when_clause), false, ++next_registration_});
         if (open && !editors_.location(id)) editors_.open(id);
         return;
     }
@@ -129,7 +129,7 @@ void WorkbenchController::register_view(ViewPaneDescriptor view) {
         }
     }
     const std::string id = view.id;
-    views_.insert_or_assign(id, RegisteredView{std::move(view), std::move(when_clause), false});
+    views_.insert_or_assign(id, RegisteredView{std::move(view), std::move(when_clause), false, ++next_registration_});
 }
 
 bool WorkbenchController::unregister_view(std::string_view id) {
@@ -592,11 +592,12 @@ void WorkbenchController::closed_editors(const std::vector<std::string>& before)
         if (editors_.location(id)) continue;
         auto it = views_.find(id);
         if (it == views_.end()) continue;
+        const auto registration = it->second.registration;
         if (std::exchange(it->second.last_visible, false) && it->second.descriptor.on_visibility_changed) {
             const auto changed = it->second.descriptor.on_visibility_changed;
             changed(false);
             it = views_.find(id);
-            if (it == views_.end()) continue;
+            if (it == views_.end() || it->second.registration != registration) continue;
         }
         if (const auto on_close = it->second.descriptor.on_close) on_close();
     }
