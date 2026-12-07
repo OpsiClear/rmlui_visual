@@ -1783,6 +1783,19 @@ void playback_follows_the_clock_on_whole_frames() {
     check(transport.play(1000) && transport.playhead() == Time{0}, "play from the last frame restarts");
 }
 
+void disabling_loop_finishes_the_current_pass() {
+    for (const double remainder : {0.0, 0.01}) {
+        Transport transport;
+        transport.set_range(frames_at(24));
+        check(transport.play(0) && transport.advance(1.25 + remainder), "wrap the loop");
+        transport.set_loop(false);
+        check(transport.advance(1.25 + remainder) && transport.playhead() == frame(6),
+            "disabling the loop stopped or moved playback at an unchanged clock");
+        check(transport.advance(1.5) && transport.playhead() == frame(12), "the current pass did not continue");
+        check(!transport.advance(2) && transport.playhead() == frame(23), "the current pass did not finish");
+    }
+}
+
 void stepping_clamps_and_stop_returns() {
     Transport transport;
     check(!transport.step(1) && !transport.first() && !transport.last() && !transport.seek(frame(3)) &&
@@ -2748,6 +2761,30 @@ void left_out_items_are_not_drawn() {
     check(layer_of(scene, "clip/clip-1") == "clips" && layer_of(scene, diamond) == "keys", "item IDs are not left out");
 }
 
+void property_row_construction_scales_with_channels() {
+    const auto trial = [](int properties) {
+        SceneDocument s;
+        s.clip("track-1", "clip", Time{}, frame(240));
+        Change change;
+        for (int i = 0; i < properties; ++i)
+            change.create_child("clip", "ch-" + std::to_string(i), channel_type, {{target_property, Ref{"cube-1"}},
+                {channel_property_property, "property-" + std::to_string(i)}});
+        s.document.apply(change);
+        auto document = std::make_shared<Document>(std::move(s.document));
+        const auto rows = timeline_rows(*document, "seq", {});
+        check(rows.rows.size() == static_cast<std::size_t>(properties + 2), "one row per distinct property");
+        for (int i = 0; i < properties; ++i)
+            check(rows.rows[static_cast<std::size_t>(i + 2)].property == "property-" + std::to_string(i),
+                "property rows lost first-channel order");
+        return timed([] {}, [document] {
+            for (int repeat = 0; repeat < 32; ++repeat) timeline_rows(*document, "seq", {});
+        });
+    };
+    const auto small = trial(512), large = trial(4096);
+    const auto ratio = cost_ratio(small, large, linear_runs);
+    check_that(ratio < linear_bound, "property row construction is not linear: " + std::to_string(ratio));
+}
+
 void scene_cost_follows_the_keys() {
     struct Sized {
         SceneDocument s;
@@ -3388,6 +3425,297 @@ void the_view_draws_rows_and_follows_the_playhead() {
     });
 }
 
+void items_can_cross_the_outside_layers() {
+    ViewFixture f;
+    f.keyed();
+    const auto clip = f.clip();
+    const auto sequence = f.first(sequence_type);
+    f.document.apply(Change().set(clip, start_property, f.frame(600)));
+    f.settle();
+    f.focus_rows();
+    check(f.rows().focus_item("clip/" + clip), "focus the outside clip");
+    f.timeline.selection().select(clip);
+    for (const auto duration : {400, 240, 400}) {
+        check(bool(f.operators.run(set_sequence_range_operator,
+            {{"start", Time{}}, {"duration", f.frame(duration)}})), "change the sequence range");
+        f.settle();
+        const auto scene = timeline_scene(f.document, sequence, timeline_rows(f.document, sequence, {}));
+        const auto expected = duration == 400 ? "clips" : "clips.outside";
+        check(layer_of(scene, "clip/" + clip) == expected, "the clip crossed its layer boundary");
+        check(f.rows().focused_item() == "clip/" + clip && f.timeline.selection().contains(clip),
+            "crossing layers lost item focus or selection");
+        check(f.rows().item_bounds("label/" + clip).has_value(), "crossing layers lost the label");
+        check(f.rows().item_bounds(f.diamond(600)).has_value(), "crossing layers lost the key");
+    }
+    check(f.undo.undo(), "undo the range change");
+    f.settle();
+}
+
+void hiding_during_input_discards_the_remaining_events() {
+    ViewFixture f;
+    f.keyed();
+    f.focus_rows();
+    const auto clip = f.clip();
+    f.timeline.selection().select(clip);
+    int hidden = 0;
+    const auto listener = f.document.subscribe([&](const DocumentChange&) {
+        if (!f.document.contains(clip)) {
+            ++hidden;
+            f.views.unregister_view(timeline_view);
+        }
+    });
+    f.move_to(f.rows(), {30, 10});
+    f.h->context().ProcessKeyDown(Rml::Input::KI_DELETE, 0);
+    f.h->context().ProcessKeyUp(Rml::Input::KI_DELETE, 0);
+    f.h->context().ProcessMouseWheel(Rml::Vector2f{0, 1}, 0);
+    f.draw();
+    f.document.unsubscribe(listener);
+    check(hidden == 1 && !f.document.contains(clip) && !f.timeline.canvas(),
+        "deletion did not hide the canvas exactly once");
+}
+
+void selection_uses_live_item_members() {
+    ViewFixture f;
+    f.keyed();
+    check(bool(f.key("cube-1", "translation.y", f.frame(48))), "key the second component");
+    f.settle();
+    const auto item = f.diamond(48);
+    const auto keys = f.keys_at(item);
+    check(keys.size() == 2, "the diamond has two keys");
+    f.move_to(f.rows(), f.centre(item));
+    f.h->context().ProcessMouseButtonDown(0, 0);
+    f.h->context().ProcessMouseButtonUp(0, 0);
+    f.document.apply(Change().set(keys.back(), time_property, f.frame(49)));
+    f.draw();
+    check(f.selected() == std::vector<std::string>{keys.front()}, "the click selected a key that left the diamond");
+    const auto clip = f.clip();
+    const std::string track(f.document.parent(clip));
+    f.timeline.selection().select(track);
+    f.document.apply(Change().remove(clip));
+    for (const auto action : {AccessibleAction::Select, AccessibleAction::AddSelection}) {
+        f.timeline.handle_accessibility({action, "host/canvas/timeline/item/clip/" + clip, ""});
+        check(f.selected() == std::vector<std::string>{track}, "a vanished item's request changed selection");
+        check(f.rows().focused_item() != "clip/" + clip, "a vanished item received focus");
+    }
+}
+
+void item_navigation_before_the_first_tick() {
+    for (const bool populated : {true, false}) {
+        ViewFixture f;
+        if (populated) f.keyed();
+        f.timeline.detach(f.context);
+        f.timeline.attach(f.context);
+        f.draw([&] {
+            f.rows().element()->Focus();
+            f.h->context().ProcessKeyDown(Rml::Input::KI_END, Rml::Input::KM_CTRL);
+            f.h->context().ProcessKeyUp(Rml::Input::KI_END, Rml::Input::KM_CTRL);
+        });
+        const std::string focused(f.rows().focused_item());
+        if (populated) {
+            check(!focused.empty(), "first-tick navigation did not focus an item");
+            check(f.rows().neighbor(focused, CanvasKey::End).value_or(focused) == focused,
+                "first-tick navigation did not focus the last item");
+        } else {
+            check(focused.empty(), "an empty document acquired item focus");
+        }
+    }
+}
+
+void enter_uses_focus_set_earlier_in_the_batch() {
+    for (const bool prior_focus : {false, true}) {
+        ViewFixture f;
+        f.keyed();
+        f.focus_rows();
+        if (prior_focus) check(f.rows().focus_item("clip/" + f.clip()), "focus the first clip");
+        for (const auto key : {Rml::Input::KI_END, Rml::Input::KI_RETURN}) {
+            const int modifiers = key == Rml::Input::KI_END ? Rml::Input::KM_CTRL : 0;
+            f.h->context().ProcessKeyDown(key, modifiers);
+            f.h->context().ProcessKeyUp(key, modifiers);
+        }
+        f.draw();
+        const std::string focused(f.rows().focused_item());
+        const auto scene = timeline_scene(f.document, f.timeline.sequence(),
+            timeline_rows(f.document, f.timeline.sequence(), {}));
+        check(!focused.empty() && f.selected() == members_of(scene, focused),
+            "Enter did not select the item focused earlier in the batch");
+        f.timeline.selection().clear();
+        check(f.timeline.handle_accessibility({AccessibleAction::Invoke,
+            "host/canvas/timeline/item/clip/" + f.clip(), ""}), "invoke the clip");
+        f.settle();
+        check(f.selected() == std::vector<std::string>{f.clip()}, "Invoke lost its explicit target");
+    }
+}
+
+void inexact_rate_trims_preserve_one_frame() {
+    ViewFixture f;
+    SceneDocument s;
+    s.clip("track-1", "clip-1", Time{}, Time{flicks_per_second});
+    s.document.apply(Change().set("seq", frame_rate_numerator_property, std::int64_t(11)));
+    f.document.replace(std::move(s.document));
+    f.settle();
+    for (const bool start : {true, false}) {
+        const auto box = *f.rows().item_bounds("clip/clip-1");
+        f.drag_by({start ? box.x + 2 : box.x + box.width - 2, box.y + box.height / 2}, start ? 20 : -20);
+        check(f.stored_time("clip-1", duration_property) == Time{64145455}, "a trim kept less than one frame");
+        check(f.undo.undo(), "undo the trim");
+        f.settle();
+    }
+}
+
+void add_clip_uses_the_remaining_flicks() {
+    ViewFixture f;
+    SceneDocument s;
+    s.clip("track-1", "existing", Time{1}, Time{1});
+    s.document.apply(Change().set("seq", duration_property, Time{1}));
+    f.document.replace(std::move(s.document));
+    f.settle();
+    f.click_button("Add Clip");
+    const std::string created(f.timeline.selection().primary());
+    check(!created.empty() && created != "existing" && f.document.parent(created) == "track-1" &&
+        f.stored_time(created, start_property) == Time{} && f.stored_time(created, duration_property) == Time{1} &&
+        f.count(track_type) == 1 && !f.timeline.take_refusal(), "Add Clip did not use the remaining flicks");
+}
+
+void invalid_range_uses_the_complete_default() {
+    Fixture f;
+    f.document.apply(Change().create("seq", sequence_type, {{start_property, Time{}}, {duration_property, Time{}},
+        {frame_rate_numerator_property, std::int64_t(30)}, {frame_rate_denominator_property, std::int64_t(1)}})
+        .create_child("seq", "track", track_type));
+    const auto& range = f.timeline.transport().range();
+    check(range && range->rate.numerator == 24 && range->rate.denominator == 1 && range->start == frame(1) &&
+        range->duration == frame(250), "the fallback retained the stored rate");
+    check(f.actions.invoke(last_frame_action) && f.timeline.transport().playhead() == frame(250),
+        "the fallback's last frame");
+    const auto scene = timeline_scene(f.document, "seq", timeline_rows(f.document, "seq", {}));
+    check(scene.rows->size() == 1 && scene.rows->front().points[0].x == -249 &&
+        scene.rows->front().points[1].x == 501, "the scene and transport disagree on the fallback rate");
+}
+
+void picker_and_headers_distinguish_delimiters_in_names() {
+    bool picker_updated = false, header_updated = false;
+    {
+        ViewFixture f;
+        f.document.apply(Change().create("a", sequence_type, {{object_name_property, std::string("A\nb\tB")}}));
+        f.settle();
+        f.document.apply(Change().set("a", object_name_property, std::string("A"))
+            .create("b", sequence_type, {{object_name_property, std::string("B")}}));
+        f.settle();
+        auto* picker = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(f.element("timeline-sequence"));
+        picker_updated = picker && picker->GetNumOptions() == 2;
+        picker->SetValue("b");
+        f.settle();
+        picker_updated = picker_updated && f.timeline.sequence() == "b";
+    }
+    {
+        ViewFixture f;
+        f.document.apply(Change().create("seq", sequence_type)
+            .create_child("seq", "a\tb", track_type, {{object_name_property, std::string("C")}}));
+        f.settle();
+        f.document.apply(Change().remove("a\tb")
+            .create_child("seq", "a", track_type, {{object_name_property, std::string("b\tC")}}));
+        f.settle();
+        f.click_button("Mute Track");
+        const auto* mute = f.document.get("a", mute_property);
+        header_updated = mute && std::get<bool>(*mute);
+    }
+    check(picker_updated, "delimiter-bearing names retained obsolete picker options");
+    check(header_updated, "delimiter-bearing names retained an obsolete header target");
+}
+
+void extending_a_trim_previews_newly_visible_keys() {
+    for (const bool start : {false, true}) {
+        ViewFixture f;
+        SceneDocument s;
+        s.clip("track-1", "clip-1", frame(20), frame(20));
+        s.channel("clip-1", "x", "cube-1", object_transform_property, "translation.x");
+        s.key("x", "retained", frame(start ? -5 : 24));
+        f.document.replace(std::move(s.document));
+        f.settle();
+        const auto item = f.diamond(start ? 15 : 44);
+        const auto summary = "summary/object/track-1/cube-1/" + std::to_string(frame(start ? 15 : 44).flicks);
+        check(!f.rows().item_bounds(item), "the retained key was already visible");
+        const auto revision = f.document.revision();
+        const auto clip = *f.rows().item_bounds("clip/clip-1");
+        f.drag_by({start ? clip.x + 2 : clip.x + clip.width - 2, clip.y + clip.height / 2}, start ? -10 : 10,
+            0, false);
+        const auto preview = f.rows().item_bounds("drag/" + item);
+        check(preview && f.rows().item_bounds("drag/" + summary) && f.document.revision() == revision,
+            "the trim preview omitted the newly visible key or summary");
+        f.h->context().ProcessMouseButtonUp(0, 0);
+        f.settle();
+        const auto committed = f.rows().item_bounds(item);
+        check(committed && f.rows().item_bounds(summary) && near_px(preview->x, committed->x, f.ratio()),
+            "the committed trim differs from its preview");
+    }
+}
+
+void clip_focus_padding_stays_in_dp_after_zoom() {
+    each_harness([](float ratio) {
+        ViewFixture f(ratio);
+        f.keyed();
+        f.focus_rows();
+        const auto item = "clip/" + f.clip();
+        check(f.rows().focus_item(item), "focus the clip");
+        f.settle();
+        const auto padding_is_two = [&] {
+            const auto box = *f.rows().item_bounds(item), focus = *f.rows().item_bounds("focus");
+            return near_px(box.x - focus.x, 2, ratio) &&
+                near_px(focus.x + focus.width - box.x - box.width, 2, ratio);
+        };
+        check(padding_is_two(), "the initial clip focus padding");
+        f.wheel(f.rows(), {0, 10}, -8, Rml::Input::KM_CTRL);
+        check(padding_is_two(), "zoom scaled the clip focus padding");
+    });
+}
+
+void hairlines_stay_one_device_pixel_at_maximum_zoom() {
+    auto h = view_harness(2);
+    Canvas canvas(h->body(), "hairlines");
+    canvas.element()->SetProperty("position", "absolute");
+    canvas.element()->SetProperty("left", "0px");
+    canvas.element()->SetProperty("top", "0px");
+    canvas.element()->SetProperty("width", "400px");
+    canvas.element()->SetProperty("height", "300px");
+    canvas.set_view({{-100 / canvas_max_scale, 0}, canvas_max_scale, 1});
+    h->frame();
+    check(canvas.view_size().y >= 100, "the hairline canvas has no layout");
+    std::vector<std::array<std::uint8_t, 4>> baseline;
+    for (const int y : {100, 44})
+        for (int x = 198; x < 204; ++x) baseline.push_back(h->pixel(x, y));
+    canvas.set_layer("playhead", 1, playhead_layer(0, 100));
+    h->frame();
+    int columns = 0;
+    for (int x = 198; x < 204; ++x) columns += h->pixel(x, 100) != baseline[static_cast<std::size_t>(x - 198)];
+    check_that(columns == 1, "maximum-zoom playhead pixel columns: " + std::to_string(columns));
+    canvas.remove_layer("playhead");
+    TimeAxis axis;
+    axis.first_frame = -100 / canvas_max_scale;
+    axis.frames_per_dp = 1 / canvas_max_scale;
+    axis.width = 200;
+    canvas.set_layer("ruler", 0, ruler_layer(axis, 24));
+    h->frame();
+    columns = 0;
+    for (int x = 198; x < 204; ++x)
+        columns += h->pixel(x, 44) != baseline[static_cast<std::size_t>(6 + x - 198)];
+    check_that(columns == 1, "maximum-zoom ruler tick pixel columns: " + std::to_string(columns));
+}
+
+void invalid_stored_rates_use_unsnapped_input() {
+    ViewFixture f;
+    f.keyed();
+    f.document.apply(Change().set(f.timeline.sequence(), frame_rate_numerator_property, std::int64_t(0)));
+    f.settle();
+    f.wheel(f.rows(), {0, 10}, -6, Rml::Input::KM_CTRL);
+    const auto& view = f.rows().view();
+    f.click_at(f.ruler(), {(10.25 - view.origin.x) * view.scale_x, timeline_ruler_height / 2});
+    check(std::abs(frame_at(f.timeline.transport().playhead(), film) - 10.25) < 0.1,
+        "a ruler seek snapped at an invalid stored rate");
+    const auto key = f.key_at(48);
+    f.drag_by(f.centre(f.diamond(48)), 2.25);
+    check(std::abs(frame_at(f.stored_time(key, time_property), film) - 50.25) < 0.1,
+        "a key drag snapped at an invalid stored rate");
+}
+
 void clicks_boxes_and_escape_select() {
     ViewFixture f;
     f.keyed();
@@ -3836,6 +4164,25 @@ void a_far_key_keeps_hits_cheap() {
     const auto large = timed([&] { show_keys(f, 8 * keys); }, hit);
     const auto ratio = cost_ratio(small, large, constant_runs);
     check_that(ratio < constant_bound, "a hit grows with the keys: " + std::to_string(ratio));
+}
+
+void unchanged_timeline_placement_costs_no_rows() {
+    ViewFixture f;
+    const auto show = [&](int tracks) {
+        SceneDocument s;
+        Change change;
+        for (int i = 1; i < tracks; ++i) change.create_child("seq", "track-" + std::to_string(i + 1), track_type);
+        s.document.apply(change);
+        f.document.replace(std::move(s.document));
+        f.settle();
+        check(f.element("timeline-header-rows")->GetNumChildren() == tracks, "the placement's row count");
+    };
+    const auto place = [&] {
+        for (int i = 0; i < 10000; ++i) f.views.present(f.h->workbench(), f.h->workbench_frame(), {});
+    };
+    const auto small = timed([&] { show(128); }, place), large = timed([&] { show(1024); }, place);
+    const auto ratio = cost_ratio(small, large, constant_runs);
+    check_that(ratio < constant_bound, "unchanged placement grows with the rows: " + std::to_string(ratio));
 }
 
 // An open, unchanged timeline's tick reads nothing that grows with the keys: no scene, no selection mapping.
@@ -5794,6 +6141,19 @@ void a_right_click_raises_the_context_menu() {
 
 std::vector<TestCase> view_cases() {
     return {
+        {"items_can_cross_the_outside_layers", items_can_cross_the_outside_layers},
+        {"hiding_during_input_discards_the_remaining_events", hiding_during_input_discards_the_remaining_events},
+        {"selection_uses_live_item_members", selection_uses_live_item_members},
+        {"item_navigation_before_the_first_tick", item_navigation_before_the_first_tick},
+        {"enter_uses_focus_set_earlier_in_the_batch", enter_uses_focus_set_earlier_in_the_batch},
+        {"inexact_rate_trims_preserve_one_frame", inexact_rate_trims_preserve_one_frame},
+        {"add_clip_uses_the_remaining_flicks", add_clip_uses_the_remaining_flicks},
+        {"invalid_range_uses_the_complete_default", invalid_range_uses_the_complete_default},
+        {"picker_and_headers_distinguish_delimiters_in_names", picker_and_headers_distinguish_delimiters_in_names},
+        {"extending_a_trim_previews_newly_visible_keys", extending_a_trim_previews_newly_visible_keys},
+        {"clip_focus_padding_stays_in_dp_after_zoom", clip_focus_padding_stays_in_dp_after_zoom},
+        {"hairlines_stay_one_device_pixel_at_maximum_zoom", hairlines_stay_one_device_pixel_at_maximum_zoom},
+        {"invalid_stored_rates_use_unsnapped_input", invalid_stored_rates_use_unsnapped_input},
         {"the_view_draws_rows_and_follows_the_playhead", the_view_draws_rows_and_follows_the_playhead},
         {"clicks_boxes_and_escape_select", clicks_boxes_and_escape_select},
         {"navigation_keeps_the_ruler_in_step", navigation_keeps_the_ruler_in_step},
@@ -5810,6 +6170,7 @@ std::vector<TestCase> view_cases() {
         {"the_view_idles_and_follows_layout_and_theme", the_view_idles_and_follows_layout_and_theme},
         {"a_far_key_keeps_hits_cheap", a_far_key_keeps_hits_cheap},
         {"an_idle_tick_costs_no_keys", an_idle_tick_costs_no_keys},
+        {"unchanged_timeline_placement_costs_no_rows", unchanged_timeline_placement_costs_no_rows},
         {"an_inexact_rate_draws_and_seeks_unsnapped", an_inexact_rate_draws_and_seeks_unsnapped},
         {"the_rows_canvas_keeps_keyboard_focus", the_rows_canvas_keeps_keyboard_focus},
         {"high_contrast_and_keyboard_focus_show", high_contrast_and_keyboard_focus_show},
@@ -5946,6 +6307,7 @@ int main(int argc, char** argv) {
         {"polls_with_parameters_are_memoized", polls_with_parameters_are_memoized},
         {"playback_follows_the_clock_on_whole_frames", playback_follows_the_clock_on_whole_frames},
         {"stepping_clamps_and_stop_returns", stepping_clamps_and_stop_returns},
+        {"disabling_loop_finishes_the_current_pass", disabling_loop_finishes_the_current_pass},
         {"inexact_rates_disable_stepping", inexact_rates_disable_stepping},
         {"playback_is_exact_after_hours", playback_is_exact_after_hours},
         {"a_backward_clock_never_moves_the_playhead_back", a_backward_clock_never_moves_the_playhead_back},
@@ -5977,6 +6339,7 @@ int main(int argc, char** argv) {
         {"muted_tracks_and_far_keys", muted_tracks_and_far_keys},
         {"left_out_items_are_not_drawn", left_out_items_are_not_drawn},
         {"scene_cost_follows_the_keys", scene_cost_follows_the_keys},
+        {"property_row_construction_scales_with_channels", property_row_construction_scales_with_channels},
         {"the_ruler_labels_frames_and_keeps_tick_ids", the_ruler_labels_frames_and_keeps_tick_ids},
         {"scene_items_use_theme_colors_and_one_text_size", scene_items_use_theme_colors_and_one_text_size},
         {"layers_rebuild_what_changed", layers_rebuild_what_changed},

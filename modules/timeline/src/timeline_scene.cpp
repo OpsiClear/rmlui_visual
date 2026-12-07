@@ -2,6 +2,8 @@
 #include <rmlui_visual/animation.hpp>
 #include <rmlui_visual/scene.hpp>
 
+#include "timeline_preview.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -13,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -173,6 +176,7 @@ SequenceSpan sequence_span(const Document& document, const std::string& sequence
     const auto* duration = stored<Time>(document, sequence, duration_property);
     const bool valid = start && duration && duration->flicks > 0 && within_time_limit(*start) &&
         within_time_limit(*duration) && within_time_limit(*start + *duration);
+    if (!valid) span.rate = fallback_rate;
     const Time from = valid ? *start : *frame_time(fallback_first_frame, fallback_rate);
     const Time length = valid ? *duration : *frame_time(fallback_frames, fallback_rate);
     span.low = from - length;
@@ -180,9 +184,10 @@ SequenceSpan sequence_span(const Document& document, const std::string& sequence
     return span;
 }
 
-// A line so thin that the canvas draws it one device pixel wide at any scale.
+// The smallest float survives the scales and float densities in double precision; snapping supplies the pixel.
 double hairline_end(double at) {
-    return std::max(at + canvas_min_scale, std::nextafter(at, std::numeric_limits<double>::infinity()));
+    return std::max(at + static_cast<double>(std::numeric_limits<float>::denorm_min()),
+        std::nextafter(at, std::numeric_limits<double>::infinity()));
 }
 
 CanvasItem item_of(std::string id, CanvasShape shape, std::vector<CanvasPoint> points, std::string fill) {
@@ -277,6 +282,7 @@ TimelineRows timeline_rows(const Document& document, std::string_view sequence,
     struct Target {
         std::string object;
         std::vector<std::string> properties;
+        std::unordered_set<std::string_view> seen;
     };
     double top = 0;
     const auto add = [&](TimelineRow row) {
@@ -298,10 +304,9 @@ TimelineRows timeline_rows(const Document& document, std::string_view sequence,
                     const auto parts = channel_of(document, channel);
                     if (!parts) return;
                     const auto [at, added] = found.emplace(*parts->target, targets.size());
-                    if (added) targets.push_back({*parts->target, {}});
-                    auto& properties = targets[at->second].properties;
-                    if (std::find(properties.begin(), properties.end(), *parts->property) == properties.end())
-                        properties.push_back(*parts->property);
+                    if (added) targets.push_back({*parts->target, {}, {}});
+                    auto& target = targets[at->second];
+                    if (target.seen.insert(*parts->property).second) target.properties.push_back(*parts->property);
                 });
             });
         TimelineRow row;
@@ -345,8 +350,10 @@ TimelineRows timeline_rows(const Document& document, std::string_view sequence,
     return out;
 }
 
-TimelineScene timeline_scene(const Document& document, std::string_view sequence, const TimelineRows& rows,
-        const std::unordered_set<std::string>& left_out, const Translate* translate) {
+namespace {
+
+TimelineScene build_scene(const Document& document, std::string_view sequence, const TimelineRows& rows,
+        const std::unordered_set<std::string>& left_out, const Translate* translate, std::string_view trim_clip) {
     TimelineScene scene;
     std::vector<CanvasItem> separators, clips, far_clips, keys, outside;
     if (!is_sequence(document, sequence)) {
@@ -383,6 +390,7 @@ TimelineScene timeline_scene(const Document& document, std::string_view sequence
         const auto track_part = id_part(track);
         const auto* track_row = find_row("track/" + track_part);
         each_child(document, track, clip_type, [&](const std::string& clip) {
+            if (!trim_clip.empty() && clip != trim_clip) return;
             const auto window = clip_window(document, clip);
             if (!window) return;
             if (left_out.count(clip)) return;
@@ -419,7 +427,9 @@ TimelineScene timeline_scene(const Document& document, std::string_view sequence
                     const auto time = key_time(document, key);
                     if (!time) continue;
                     const Time at = window->start + *time - window->offset;
-                    if (at < window->start || at >= window->end) continue;
+                    if (clip == trim_clip) {
+                        if (!within_time_limit(at)) continue;
+                    } else if (at < window->start || at >= window->end) continue;
                     if (property_row) entries.push_back({*property_row, at.flicks, &key, muted});
                     entries.push_back({*object_row, at.flicks, &key, muted});
                 }
@@ -469,6 +479,18 @@ TimelineScene timeline_scene(const Document& document, std::string_view sequence
     scene.keys = layer_of(std::move(keys));
     scene.outside = layer_of(std::move(outside));
     return scene;
+}
+
+}
+
+TimelineScene timeline_scene(const Document& document, std::string_view sequence, const TimelineRows& rows,
+        const std::unordered_set<std::string>& left_out, const Translate* translate) {
+    return build_scene(document, sequence, rows, left_out, translate, {});
+}
+
+TimelineScene timeline_trim_scene(const Document& document, std::string_view sequence, const TimelineRows& rows,
+        const std::string& clip, const Translate* translate) {
+    return build_scene(document, sequence, rows, {}, translate, clip);
 }
 
 CanvasLayer ruler_layer(const TimeAxis& axis, double frames_per_second) {

@@ -77,7 +77,17 @@ bool Transport::playing() const { return playing_; }
 
 bool Transport::loop() const { return loop_; }
 
-void Transport::set_loop(bool loop) { loop_ = loop; }
+void Transport::set_loop(bool loop) {
+    if (loop_ && !loop && playing_ && !anchor_pending_) {
+        const auto position = (anchor_time_ - range_->start).flicks + elapsed_flicks(last_seconds_ - anchor_seconds_);
+        const auto remainder = position % range_->duration.flicks;
+        // Keep the current frame and its elapsed fraction when the next advance finishes this pass.
+        anchor_time_ = playhead_;
+        anchor_seconds_ = last_seconds_ - double(remainder - (playhead_ - range_->start).flicks) /
+            double(flicks_per_second);
+    }
+    loop_ = loop;
+}
 
 bool Transport::play(double now) {
     if (!exact_range()) return false;
