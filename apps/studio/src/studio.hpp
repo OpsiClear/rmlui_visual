@@ -30,6 +30,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -154,6 +155,8 @@ struct Studio {
     // The modules register their object types here on attach, and the Outliner and Select All follow it.
     ObjectTypes types;
     Frame frame;
+    // Window frames follow the monitor's pixels per dp. Offscreen frames keep the caller's frame.scale.
+    std::optional<float> window_content_scale;
     // The editor area below the toolbar, where the last frame placed the editor groups, in logical coordinates.
     Rect view_bounds;
     // The title bar's height in the last frame, in logical coordinates.
@@ -194,6 +197,8 @@ struct Studio {
     bool close_pending = false;
     // Whether Exit's question about unsaved changes is open, so another close request does not ask again.
     bool exit_question = false;
+    // A close flag set after Exit's draft and unsaved checks, rather than by the custom window control.
+    bool exit_approved = false;
     // The alert of the last failed save, which the next successful save clears while it still shows.
     std::string file_alert;
     SceneModule scene;
@@ -213,6 +218,8 @@ struct Studio {
     // The attached modules, which are the ones ticked: the studio's own in the order scene, timeline, viewport and
     // inspector whenever each was attached, and others after them in the order of attachment.
     std::vector<Module*> attached;
+    std::unordered_map<Module*, std::uint64_t> attachment_ids;
+    std::uint64_t next_attachment_id = 0;
     std::unique_ptr<GlfwInput> input;
     // Whether a module's tick in the last frame asked for another frame that the frame did not provide. The viewport's
     // request to render is provided by the frame, which places the editor groups after the ticks.

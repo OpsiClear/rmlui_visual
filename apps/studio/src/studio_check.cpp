@@ -396,6 +396,15 @@ void check_title_bar(Studio& studio) {
     }
 #ifdef _WIN32
     check(workbench.bounds(window_close_id).width > 0, "Title bar: the custom title bar has no window controls");
+    check(studio.undo.modified(), "Custom close: the document has no unsaved changes");
+    const auto before_close = write_project(studio.document);
+    click(studio, workbench.bounds(window_close_id));
+    check(!glfwWindowShouldClose(studio.window) && studio.prompt.active(),
+        "Custom close: unsaved work did not keep the window open and ask to save");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio);
+    check(!glfwWindowShouldClose(studio.window) && !studio.prompt.active() &&
+        write_project(studio.document) == before_close, "Custom close: cancel changed the document or closed");
 #endif
     for (const char* tool : {add_object_operator, "edit.undo", "edit.redo"})
         check(shows_icon(tool), "Title bar: a toolbar button does not show its icon");
@@ -912,6 +921,28 @@ void check_driven_drag(Studio& studio) {
     check(studio.actions.invoke("edit.undo") && studio.undo.state() == state &&
         transform_of(studio, "cube-2") == beside,
         "Driven drag: the drag was not one undo step");
+    studio.selection.select("cube-2");
+    draw(studio);
+    auto* location = field(studio, "inspector-location-x");
+    check(location != nullptr, "Mixed refusals: Location X is missing");
+    const auto mixed_reports = studio.reports;
+    press_enter(*location, "abc");
+    studio.selection.add("cube-1");
+    ctrl_drag(*view->element(), composited(studio, project(*view, beside.translation)), 120);
+    draw_once(studio);
+    check(studio.alert == "Enter a finite number.",
+        "Mixed refusals: the viewport overwrote the inspector's refusal before it could be displayed");
+    const auto displays = [&](std::string_view reason) {
+        auto* item = workbench_document().GetElementById(status_control_id("studio.alert"));
+        return item && item->GetInnerRML().find(reason) != std::string::npos;
+    };
+    draw_once(studio);
+    check(displays("Enter a finite number."), "Mixed refusals: the inspector's reason never reached the status item");
+    draw_once(studio);
+    check(displays("The property is animated. Edit its keys instead.") && studio.reports == mixed_reports + 2,
+        "Mixed refusals: the viewport's reason did not follow the inspector's exactly once");
+    check(studio.actions.invoke("edit.undo") && studio.undo.state() == state &&
+        transform_of(studio, "cube-2") == beside, "Mixed refusals: the second drag did not undo");
     check(studio.evaluated.remove_provider("check.drive"), "Driven drag: the provider was not removed");
     expect_settles(studio, "Driven drag: the studio did not idle after the provider went");
 }
@@ -1572,6 +1603,18 @@ void check_editor_tab(Studio& studio, GLFWwindow* window) {
 // GLFW's callbacks: the toolbar, the shortcuts, the status bar's last-operator item, the Properties pane, the
 // Outliner's Add Cube, a Ctrl+drag and Split Right show it as the alert, which says when the change was made and the
 // undo history cleared, and the exception's message goes to the log as an error. The alert shows a reason's $( as text.
+void with_unmounted_content(Studio& studio, const std::function<void()>& run) {
+    auto* panes = studio.context.content;
+    auto outside = panes->GetOwnerDocument()->CreateElement("div");
+    struct Restore {
+        Rml::Element*& target;
+        Rml::Element* previous;
+        ~Restore() { target = previous; }
+    } restore{studio.context.content, panes};
+    studio.context.content = outside.get();
+    run();
+}
+
 void check_failures(Studio& studio, std::vector<std::string>& logged) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
@@ -1702,11 +1745,24 @@ void check_failures(Studio& studio, std::vector<std::string>& logged) {
 
     // A Split Right whose copy cannot mount is refused, with the alert and the log.
     auto* panes = studio.context.content;
-    auto outside = panes->GetOwnerDocument()->CreateElement("div");
-    studio.context.content = outside.get();
-    context_click(studio, workbench.bounds(editor_tab(studio, viewport_view)));
-    choose(studio, "split-right");
+    bool threw = false, restored = false;
+    try {
+        with_unmounted_content(studio, [&] {
+            context_click(studio, workbench.bounds(editor_tab(studio, viewport_view)));
+            choose(studio, "check-missing-row");
+        });
+    } catch (const std::runtime_error& error) {
+        threw = std::string_view(error.what()) == "The open Quick Pick does not show a row it should";
+        restored = studio.context.content == panes;
+    }
     studio.context.content = panes;
+    check(threw && restored, "Failed split: an exception left the content parent pointing at a destroyed substitute");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio);
+    with_unmounted_content(studio, [&] {
+        context_click(studio, workbench.bounds(editor_tab(studio, viewport_view)));
+        choose(studio, "split-right");
+    });
     draw(studio);
     check(studio.viewport.views().size() == 1 && studio.controller.editors().active_groups().size() == 1 &&
         shows_alert(studio, "The view could not be copied."), "Failures: a failed Split Right did not show the alert");
@@ -1767,7 +1823,42 @@ Callback installed(GLFWwindow* window, Callback (*set)(GLFWwindow*, Callback)) {
 // 0. Idle. Frames without input leave nothing to draw, so the loop waits for input alone. An edit, a job completion
 // and a window event each ask for one frame, which leaves nothing to draw again, and a focused text field makes the
 // loop wait only until its caret blinks.
+void check_module_ticks(Studio& studio) {
+    struct TickModule final : Module {
+        Studio& studio;
+        int ticks = 0;
+        std::function<void()> during_tick;
+
+        explicit TickModule(Studio& studio) : studio(studio) {}
+        ~TickModule() override { studio.detach(*this); }
+        std::string_view id() const override { return "check-tick"; }
+        void attach(ModuleContext&) override {}
+        void detach(ModuleContext&) override {}
+        bool tick(ModuleContext&) override {
+            ++ticks;
+            if (during_tick) during_tick();
+            return false;
+        }
+    } first(studio), second(studio);
+    studio.attach(first);
+    studio.attach(second);
+    first.during_tick = [&] { studio.detach(second); };
+    draw(studio);
+    check(second.ticks == 0, "Module ticks: a detached module was ticked later in the same frame");
+    studio.attach(second);
+    first.during_tick = [&] {
+        studio.detach(second);
+        studio.attach(second);
+    };
+    draw(studio);
+    check(second.ticks == 0, "Module ticks: a new registration was ticked through an old snapshot");
+    first.during_tick = {};
+    draw_once(studio);
+    check(second.ticks == 1, "Module ticks: the new registration did not tick in the next frame");
+}
+
 void check_idle(Studio& studio, GLFWwindow* window) {
+    check_module_ticks(studio);
     auto& actions = studio.actions;
     // The loop's wait: a needed frame and a delay of 0 draw at once, a positive delay is the wait, and a NaN or
     // negative delay draws at once only once in a row and then waits for input alone.
@@ -1805,6 +1896,20 @@ void check_idle(Studio& studio, GLFWwindow* window) {
         "Type wakes: a removed type did not ask for a frame");
     draw(studio);
     check(idles(studio), "Type wakes: the frame after the removal left another frame to draw");
+
+    const auto background = studio.workbench.theme_color("editor.background");
+    check(background.has_value(), "Theme wakes: the theme has no editor background");
+    studio.workbench.set_color_customizations({{"editor.background",
+        ThemeColor{255 - background->r, 255 - background->g, 255 - background->b, 1}}});
+    check(studio.frame_needed(), "Theme wakes: a stylesheet change left the studio asleep");
+    draw(studio);
+    check(shows(frame_pixel(studio, composited(studio, {2, 2})), theme_color(studio, "editor.background")),
+        "Theme wakes: the viewport did not follow the new editor background");
+    expect_settles(studio, "Theme wakes: the customized frame did not settle");
+    studio.workbench.set_color_customizations({});
+    check(studio.frame_needed(), "Theme wakes: removing a customization left the studio asleep");
+    draw(studio);
+    expect_settles(studio, "Theme wakes: the restored frame did not settle");
 
     bool completed = false;
     auto job = studio.jobs.submit<int>([](JobProgress&) { return 7; },
@@ -2048,12 +2153,14 @@ class TemporaryDirectory {
 public:
     std::filesystem::path path;
 
-    explicit TemporaryDirectory(Studio& studio) : studio_(studio) {
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        path = std::filesystem::temp_directory_path() /
-            ("rvis-studio-check-" + std::to_string(stamp) + "-" + std::to_string(std::random_device()()));
-        std::filesystem::remove_all(path);
-        std::filesystem::create_directories(path);
+    explicit TemporaryDirectory(Studio& studio, std::function<std::filesystem::path()> candidate = {}) : studio_(studio) {
+        for (unsigned attempt = 0; attempt < 128; ++attempt) {
+            const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+            path = candidate ? candidate() : std::filesystem::temp_directory_path() /
+                ("rvis-studio-check-" + std::to_string(stamp) + "-" + std::to_string(std::random_device()()));
+            if (std::filesystem::create_directory(path)) return;
+        }
+        throw std::runtime_error("Could not claim a temporary directory");
     }
     ~TemporaryDirectory() {
         if (studio_.file_operation != FileOperation::None) studio_.file_job.wait();
@@ -2063,6 +2170,25 @@ public:
     TemporaryDirectory(const TemporaryDirectory&) = delete;
     TemporaryDirectory& operator=(const TemporaryDirectory&) = delete;
 };
+
+void check_temporary_directory(Studio& studio) {
+    TemporaryDirectory parent(studio);
+    const auto occupied = parent.path / "occupied", available = parent.path / "available";
+    std::filesystem::create_directory(occupied);
+    const auto sentinel = occupied / "sentinel";
+    write_file(sentinel, "keep");
+    unsigned candidates = 0;
+    {
+        TemporaryDirectory directory(studio, [&] { return candidates++ == 0 ? occupied : available; });
+        check(std::filesystem::exists(sentinel) && directory.path == available && candidates == 2,
+            "Temporary directory: an occupied candidate was erased instead of retried");
+    }
+    std::ifstream stream(sentinel);
+    std::string text;
+    stream >> text;
+    check(text == "keep" && !std::filesystem::exists(available),
+        "Temporary directory: teardown removed an unowned directory or left the owned one");
+}
 
 // Opens a question with a shortcut, and draws the frame that shows its rows.
 void ask_with(Studio& studio, int key, int mods, const char* failure) {
@@ -2216,6 +2342,51 @@ void check_exit(Studio& studio, GLFWwindow* window, const std::filesystem::path&
         studio.alert == "Enter a finite number.", "Exit: a refused draft closed or did not say why");
     studio.alert.clear();
     draw(studio);
+    location = field(studio, "inspector-location-x");
+    check(location && location->Focus(), "Refused blur: Location X did not take focus");
+    location->SetValue("abc");
+    content_document(studio).Focus();
+    request_close(window);
+    check(!closing() && !studio.prompt.active() && studio.alert == "Enter a finite number.",
+        "Refused blur: a close before drawing lost a queued validation refusal");
+    studio.alert.clear();
+    draw(studio);
+}
+
+void check_cancelled_jobs(Studio& studio, GLFWwindow* window, const std::filesystem::path& saved,
+        const std::filesystem::path& directory) {
+    const auto before = write_project(studio.document);
+    const auto generation = studio.generation;
+    {
+        JobGate gate(studio.jobs);
+        check(studio.open(saved), "Cancelled jobs: the load did not start");
+        request_close(window);
+        studio.file_job.cancel();
+        gate.release();
+        finish_file_job(studio, "Cancelled jobs: the cancelled load did not complete");
+    }
+    check(!studio.close_pending && glfwWindowShouldClose(window) && studio.generation == generation &&
+        write_project(studio.document) == before,
+        "Cancelled jobs: the cancelled load stranded a deferred close or changed the document");
+    glfwSetWindowShouldClose(window, GLFW_FALSE);
+    draw(studio);
+    check(studio.actions.invoke(add_object_operator), "Cancelled jobs: Add Cube did not run");
+    const auto snapshot = write_project(studio.document);
+    const auto target = directory / "cancelled-save.rvis-project";
+    check(studio.save_as(target), "Cancelled jobs: Save As did not start");
+    studio.file_job.wait();
+    studio.file_job.cancel();
+    request_close(window);
+    finish_file_job(studio, "Cancelled jobs: the cancelled save did not complete");
+    check(studio.path == target && !studio.undo.modified() && !studio.close_pending &&
+        glfwWindowShouldClose(window) && write_project(load_project(target)) == snapshot,
+        "Cancelled jobs: a committed cancelled save did not reconcile its path, saved state and close");
+    glfwSetWindowShouldClose(window, GLFW_FALSE);
+    draw(studio);
+    check(studio.open(saved), "Cancelled jobs: the subsequent load did not start");
+    finish_file_job(studio, "Cancelled jobs: the subsequent load did not complete");
+    check(!glfwWindowShouldClose(window) && !studio.close_pending,
+        "Cancelled jobs: a later completion replayed the deferred close");
 }
 
 // Loads that land while the user works. A load applies when the undo state did not change while the file loaded, and
@@ -2236,6 +2407,33 @@ void check_loads(Studio& studio, std::vector<std::string>& logged, const std::fi
     };
     load("Load: the first load did not complete");
     draw(studio);
+
+    {
+        JobGate gate(studio.jobs);
+        check(studio.open(saved), "Stale load: the load before a clean replace did not start");
+        studio.document.replace(Document{});
+        const auto replaced = studio.generation;
+        gate.release();
+        finish_file_job(studio, "Stale load: the load after a clean replace did not complete");
+        check(document.objects().empty() && studio.generation == replaced && shows_alert(studio, refused),
+            "Stale load: a load overwrote a clean replacement");
+    }
+    load("Stale load: restoring the saved file did not complete");
+    check(bool(operators.run(rename_object_operator,
+        {{"object", std::string("cube-1")}, {"name", std::string("Changed")}})),
+        "Stale load: the rename did not run");
+    {
+        JobGate gate(studio.jobs);
+        check(studio.open(saved), "Stale load: the load before undo did not start");
+        check(studio.actions.invoke("edit.undo") && !undo.modified(),
+            "Stale load: undo did not reach the saved state");
+        const auto replaced = studio.generation;
+        gate.release();
+        finish_file_job(studio, "Stale load: the load after undo did not complete");
+        check(studio.generation == replaced && undo.can_redo() && shows_alert(studio, refused),
+            "Stale load: a load overwrote an undo to the saved state");
+    }
+    load("Stale load: restoring the saved file after undo did not complete");
 
     // The opened file reuses the IDs of the open document, so an Open clears the selection, and the Outliner's anchor
     // and collapse state start over: Properties shows no object, cube-1's row is expanded again, and a Shift+click
@@ -2359,6 +2557,22 @@ void check_loads(Studio& studio, std::vector<std::string>& logged, const std::fi
     expect_logged(logged, "A command failed: The check listener failed",
         "Load: the listener's exception was not logged");
     studio.alert.clear();
+
+    {
+        JobGate gate(studio.jobs);
+        check(studio.open(saved), "Captured Delete: the load did not start");
+        studio.selection.select("cube-1");
+        studio.open_palette();
+        draw(studio);
+        replace_query(studio, U"Delete Object");
+        check(workbench.quick_pick_bounds(delete_object_operator).height > 0,
+            "Captured Delete: Delete Object was not offered");
+        workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+        gate.release();
+        finish_file_job(studio, "Captured Delete: the load did not complete");
+        check(write_project(document) == saved_text && !undo.can_undo() && !workbench.quick_pick_open(),
+            "Captured Delete: an old palette acceptance edited the loaded document");
+    }
 }
 
 // Drafts that a selection change commits. The pane commits while the frame places the side bars, after the title bar
@@ -2827,6 +3041,7 @@ void check_animation(Studio& studio, GLFWwindow* window, std::vector<std::string
 // 15. Files. New, Open, Save and Save As, from Studio::open() and Studio::save_as(), the shortcuts, the palette, the
 // File menu and their Quick Pick questions. Files go to a new temporary directory.
 void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& logged) {
+    check_temporary_directory(studio);
     namespace fs = std::filesystem;
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
@@ -3259,6 +3474,7 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
 
     check_exit(studio, window, dir);
     check_loads(studio, logged, saved, saved_text);
+    check_cancelled_jobs(studio, window, saved, dir);
     expect_settles(studio, "Files: the studio did not idle after the file steps");
 }
 
@@ -3387,6 +3603,29 @@ void check_registry_change(Studio& studio) {
     check(marked(field(studio, "inspector-location-x")) && types.remove("check-other"),
         "Type registry: a registry change that keeps the form's shape rebuilt the form");
     expect_settles(studio, "Type registry: the studio did not idle after the registry changes");
+
+    ObjectTypes lent = types;
+    auto hidden = spatial;
+    hidden.outliner = false;
+    check(lent.remove(cube_object_type), "Lent types: the cube type was not removed");
+    lent.add(cube_object_type, hidden);
+    struct Restore {
+        ModuleContext& context;
+        ObjectTypes* previous;
+        ~Restore() { context.types = previous; }
+    } restore{studio.context, studio.context.types};
+    studio.context.types = &lent;
+    check(studio.frame_needed(), "Lent types: changing the registry that drives the UI did not wake the studio");
+    draw(studio);
+    check(outliner_bounds(studio, "cube-1").height == 0, "Lent types: the Outliner still shows a hidden cube");
+    expect_settles(studio, "Lent types: the hidden cubes did not settle");
+    check(lent.remove(cube_object_type), "Lent types: the hidden cube type was not removed");
+    lent.add(cube_object_type, spatial);
+    check(studio.frame_needed(), "Lent types: a mutation of the lent registry did not wake the studio");
+    draw(studio);
+    check(outliner_bounds(studio, "cube-1").height > 0, "Lent types: the Outliner did not show the cube again");
+    studio.context.types = &types;
+    expect_settles(studio, "Lent types: restoring the original registry did not settle");
 }
 
 // Key buttons. The timeline's provider keys through animation.key_property, so Properties shows a key button for each
@@ -4103,6 +4342,34 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
         workbench.focused_control().empty() && timeline.selection().objects() == chosen,
         "Timeline view: a Focus request did not focus the clip and the rows, or Invoke did not select the diamond");
     expect_settles(studio, "Timeline view: the requests left frames to draw");
+
+    for (int part = 0; part < 3; ++part) {
+        press_key(window, GLFW_KEY_F6);
+        draw(studio);
+    }
+    check(focused(studio, rows.element()) && !workbench.keyboard_active(),
+        "F6 return: cycling through toolbar and status bar did not restore the canvas focus");
+    press_key(window, GLFW_KEY_DOWN, GLFW_MOD_CONTROL);
+    draw(studio);
+    check(rows.focused_item() != clip_item, "F6 return: the next arrow did not reach the canvas");
+    press_key(window, GLFW_KEY_UP, GLFW_MOD_CONTROL);
+    draw(studio);
+    check(rows.focused_item() == clip_item, "F6 return: the canvas focus did not return to the clip");
+
+    const std::string focus_before(rows.focused_item());
+    const auto selection_before = timeline.selection().objects();
+    studio.open_palette();
+    check(!studio.route_accessibility({AccessibleAction::Focus, "host/canvas/timeline/item/" + last, ""}) &&
+        !studio.route_accessibility({AccessibleAction::Invoke, control, ""}) &&
+        rows.focused_item() == focus_before && timeline.selection().objects() == selection_before,
+        "Modal accessibility: background canvas requests were accepted while the picker owned input");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw(studio);
+    studio.frame.blocked = true;
+    check(!studio.route_accessibility({AccessibleAction::Focus, control, ""}) &&
+        !studio.route_accessibility({AccessibleAction::Invoke, control, ""}),
+        "Modal accessibility: background canvas requests were accepted while the frame was blocked");
+    studio.frame.blocked = false;
 
     // A theme switch recolors the timeline in the frame it takes effect.
     studio.frame.light = true;
@@ -5829,6 +6096,63 @@ public:
     }
 };
 
+void check_window_density(GLFWwindow* window, const std::vector<unsigned char>& font, std::vector<std::string>& logged) {
+    StudioOptions options;
+    options.log = [&logged](std::string_view message) { logged.emplace_back(message); };
+    Studio studio(window, font, std::move(options));
+    draw_once(studio);
+    const auto scale = installed(window, glfwSetWindowContentScaleCallback);
+    scale(window, 1.5f, 1.5f);
+    draw_once(studio);
+    const auto ratio = [&] {
+        return studio.content->GetDensityIndependentPixelRatio() == 1.5f &&
+            workbench_document().GetContext()->GetDensityIndependentPixelRatio() == 1.5f;
+    };
+    check(ratio() && std::abs(studio.title_height -
+        design_metric(content_document(studio), "--size-header") * 1.5f) < .5f,
+        "Window density: content scale did not enlarge token-sized controls with equal framebuffer and window sizes");
+    draw_once(studio, check_width, check_height, 2);
+    check(ratio() && studio.frame.scale == .75f,
+        "Window density: framebuffer scale counted the monitor density twice");
+    const auto errors = studio.gpu.take_errors();
+    check(errors.empty(), "Window density: the device reported an error");
+}
+
+void check_callback_teardown(GLFWwindow* window, const std::vector<unsigned char>& font,
+        std::vector<std::string>& logged) {
+    const auto refresh = +[](GLFWwindow*) {};
+    const auto size = +[](GLFWwindow*, int, int) {};
+    const auto scale = +[](GLFWwindow*, float, float) {};
+    const auto focus = +[](GLFWwindow*, int) {};
+    const auto old_refresh = installed(window, glfwSetWindowRefreshCallback);
+    const auto old_size = installed(window, glfwSetWindowSizeCallback);
+    const auto old_framebuffer = installed(window, glfwSetFramebufferSizeCallback);
+    const auto old_scale = installed(window, glfwSetWindowContentScaleCallback);
+    const auto old_focus = installed(window, glfwSetWindowFocusCallback);
+    const auto old_close = installed(window, glfwSetWindowCloseCallback);
+    {
+        StudioOptions options;
+        options.offscreen = true;
+        options.log = [&logged](std::string_view message) { logged.emplace_back(message); };
+        Studio studio(window, font, std::move(options));
+        glfwSetWindowRefreshCallback(window, refresh);
+        glfwSetWindowSizeCallback(window, size);
+        glfwSetFramebufferSizeCallback(window, size);
+        glfwSetWindowContentScaleCallback(window, scale);
+        glfwSetWindowFocusCallback(window, focus);
+        glfwSetWindowCloseCallback(window, refresh);
+    }
+    const auto saved_refresh = glfwSetWindowRefreshCallback(window, old_refresh);
+    const auto saved_size = glfwSetWindowSizeCallback(window, old_size);
+    const auto saved_framebuffer = glfwSetFramebufferSizeCallback(window, old_framebuffer);
+    const auto saved_scale = glfwSetWindowContentScaleCallback(window, old_scale);
+    const auto saved_focus = glfwSetWindowFocusCallback(window, old_focus);
+    const auto saved_close = glfwSetWindowCloseCallback(window, old_close);
+    check(saved_refresh == refresh && saved_size == size && saved_framebuffer == size && saved_scale == scale &&
+        saved_focus == focus && saved_close == refresh,
+        "Callback teardown: destroying Studio replaced a callback installed by a newer owner");
+}
+
 }
 
 int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font) {
@@ -5840,6 +6164,8 @@ int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font)
     // Watches the studio's teardown, so it outlives the studio.
     TeardownProbe teardown;
     try {
+        check_window_density(window, font, logged);
+        check_callback_teardown(window, font, logged);
         StudioOptions options;
         options.offscreen = true;
         options.log = [&logged](std::string_view message) { logged.emplace_back(message); };

@@ -18,6 +18,14 @@ add_executable(jobs_test jobs_test.cpp)
 target_link_libraries(jobs_test PRIVATE rmlui_visual::jobs)
 add_test(NAME jobs COMMAND jobs_test)
 
+if(WIN32 AND TARGET rmlui_visual_studio)
+  add_test(NAME studio_cli_unicode
+    COMMAND ${CMAKE_COMMAND} "-DSTUDIO=$<TARGET_FILE:rmlui_visual_studio>"
+      "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}" "-DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/studio-cli"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/studio_cli_unicode.cmake")
+  set_tests_properties(studio_cli_unicode PROPERTIES RUN_SERIAL TRUE)
+endif()
+
 add_executable(title_bar_test title_bar_test.cpp)
 target_link_libraries(title_bar_test PRIVATE rmlui_visual::model)
 add_test(NAME title_bar COMMAND title_bar_test)

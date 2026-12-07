@@ -165,6 +165,14 @@ void wake_on(GLFWwindow* window, Args... args) {
     if (const auto previous = found->second.*Previous) previous(window, args...);
 }
 
+void content_scale_changed(GLFWwindow* window, float x, float y) {
+    const auto found = window_wakes().find(window);
+    if (found == window_wakes().end()) return;
+    auto& scale = found->second.studio->window_content_scale;
+    if (scale && std::isfinite(x) && x > 0) scale = x;
+    wake_on<&WindowWake::scale>(window, x, y);
+}
+
 // Installed before the input router, which calls the focus callback it replaces.
 void install_window_wakes(Studio& studio) {
     auto* window = studio.window;
@@ -174,22 +182,29 @@ void install_window_wakes(Studio& studio) {
     wake.refresh = glfwSetWindowRefreshCallback(window, wake_on<&WindowWake::refresh>);
     wake.size = glfwSetWindowSizeCallback(window, wake_on<&WindowWake::size, int, int>);
     wake.framebuffer = glfwSetFramebufferSizeCallback(window, wake_on<&WindowWake::framebuffer, int, int>);
-    wake.scale = glfwSetWindowContentScaleCallback(window, wake_on<&WindowWake::scale, float, float>);
+    wake.scale = glfwSetWindowContentScaleCallback(window, content_scale_changed);
     wake.focus = glfwSetWindowFocusCallback(window, wake_on<&WindowWake::focus, int>);
     // A close request that Windows sends as a message does not end a wait by itself.
     wake.close = glfwSetWindowCloseCallback(window, close_requested);
+}
+
+template <auto Installed, class Callback>
+void restore_window_callback(GLFWwindow* window, Callback (*set)(GLFWwindow*, Callback), Callback previous) {
+    const auto current = set(window, previous);
+    if (current != Installed) set(window, current);
 }
 
 void remove_window_wakes(Studio& studio) {
     const auto found = window_wakes().find(studio.window);
     if (found == window_wakes().end() || found->second.studio != &studio) return;
     const auto& wake = found->second;
-    glfwSetWindowRefreshCallback(studio.window, wake.refresh);
-    glfwSetWindowSizeCallback(studio.window, wake.size);
-    glfwSetFramebufferSizeCallback(studio.window, wake.framebuffer);
-    glfwSetWindowContentScaleCallback(studio.window, wake.scale);
-    glfwSetWindowFocusCallback(studio.window, wake.focus);
-    glfwSetWindowCloseCallback(studio.window, wake.close);
+    restore_window_callback<wake_on<&WindowWake::refresh>>(studio.window, glfwSetWindowRefreshCallback, wake.refresh);
+    restore_window_callback<wake_on<&WindowWake::size, int, int>>(studio.window, glfwSetWindowSizeCallback, wake.size);
+    restore_window_callback<wake_on<&WindowWake::framebuffer, int, int>>(studio.window,
+        glfwSetFramebufferSizeCallback, wake.framebuffer);
+    restore_window_callback<content_scale_changed>(studio.window, glfwSetWindowContentScaleCallback, wake.scale);
+    restore_window_callback<wake_on<&WindowWake::focus, int>>(studio.window, glfwSetWindowFocusCallback, wake.focus);
+    restore_window_callback<close_requested>(studio.window, glfwSetWindowCloseCallback, wake.close);
     window_wakes().erase(found);
 }
 
@@ -213,7 +228,7 @@ StudioShown shown_now(const Studio& studio) {
     shown.reports = studio.reports;
     shown.quick_pick = studio.workbench.quick_pick_open() ? studio.workbench.quick_pick_session() : 0;
     shown.selection_revision = studio.selection.revision();
-    shown.types = studio.types.revision();
+    shown.types = studio.context.types ? studio.context.types->revision() : 0;
     shown.evaluated = studio.context.evaluated ? studio.context.evaluated->revision() : 0;
     shown.alert = studio.alert;
     shown.layout = studio.layout.serialize();
@@ -618,8 +633,7 @@ bool commit_focused_field(Studio& studio) {
         return false;
     }
     auto* focused = studio.content ? studio.content->GetFocusElement() : nullptr;
-    if (!dynamic_cast<Rml::ElementFormControl*>(focused)) return true;
-    focused->Blur();
+    if (dynamic_cast<Rml::ElementFormControl*>(focused)) focused->Blur();
     const auto refusal = studio.inspector.take_refusal();
     if (!refusal) return true;
     report(studio, *refusal);
@@ -636,14 +650,16 @@ bool save_to(Studio& studio, const std::filesystem::path& file, Then then) {
     const auto snapshot = std::make_shared<const Document>(studio.document);
     const auto state = studio.undo.state();
     const auto generation = studio.generation;
-    studio.file_job = studio.jobs.submit<bool>([snapshot, file](JobProgress&) {
+    const auto committed = std::make_shared<std::atomic<bool>>(false);
+    studio.file_job = studio.jobs.submit<bool>([snapshot, file, committed](JobProgress&) {
         save_project(*snapshot, file);
+        *committed = true;
         return true;
-    }, [&studio, file, state, generation, then](JobResult<bool> result) {
+    }, [&studio, file, state, generation, then, committed](JobResult<bool> result) {
         studio.file_operation = FileOperation::None;
-        if (result.cancelled) return;
         complete(studio, [&] {
-            if (!result.value) {
+            if (!*committed) {
+                if (result.cancelled) return;
                 studio.file_alert = fill(translated(studio, "Could not save {file}: {reason}"),
                     {{"file", file_name(file)}, {"reason", sentence(result.error)}});
                 refuse(studio, studio.file_alert);
@@ -656,7 +672,7 @@ bool save_to(Studio& studio, const std::filesystem::path& file, Then then) {
             studio.undo.mark_saved(state);
             if (!studio.file_alert.empty() && studio.alert == studio.file_alert) studio.alert.clear();
             studio.file_alert.clear();
-            if (then) then();
+            if (then && !result.cancelled) then();
         });
         after_file_job(studio);
     });
@@ -752,9 +768,13 @@ void request_exit(Studio& studio) {
         return;
     }
     if (!commit_focused_field(studio)) return;
-    if (!studio.undo.modified()) return glfwSetWindowShouldClose(studio.window, GLFW_TRUE);
+    const auto close = [&studio] {
+        studio.exit_approved = true;
+        glfwSetWindowShouldClose(studio.window, GLFW_TRUE);
+    };
+    if (!studio.undo.modified()) return close();
     studio.exit_question = true;
-    ask_unsaved(studio, [&studio] { glfwSetWindowShouldClose(studio.window, GLFW_TRUE); },
+    ask_unsaved(studio, close,
         [&studio] { request_exit(studio); }, [&studio] { studio.exit_question = false; });
 }
 
@@ -771,6 +791,12 @@ void close_requested(GLFWwindow* window) {
     glfwSetWindowShouldClose(window, GLFW_FALSE);
     // An exception must not leave GLFW's callback, so it shows as the alert.
     complete(studio, [&] { request_exit(studio); });
+}
+
+// The custom window control sets the flag without GLFW's close callback. Check it before the loop can exit.
+void follow_close(Studio& studio) {
+    if (!glfwWindowShouldClose(studio.window)) studio.exit_approved = false;
+    else if (!studio.exit_approved) close_requested(studio.window);
 }
 
 // The studio's file commands, which are actions only: nothing they do is an operator, and their questions keep what
@@ -977,6 +1003,11 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
     : window(window), gpu(GpuDeviceOptions{options.offscreen ? nullptr : window}),
       workbench(window, workbench_options(font, std::move(options.log)), dawn_backend(gpu, backend)),
       timeline(TimelineOptions{std::move(options.clock)}) {
+    if (!options.offscreen) {
+        float x = 1, y = 1;
+        glfwGetWindowContentScale(window, &x, &y);
+        if (std::isfinite(x) && x > 0) window_content_scale = x;
+    }
     jobs.set_wake([this] {
         woken = true;
         glfwPostEmptyEvent();
@@ -988,7 +1019,11 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
     add_file_actions(*this);
     operators.set_prompt([this](std::string_view id, const ActionContext& at) { begin_prompt(*this, id, at); });
     replace_subscription = document.subscribe([this](const DocumentChange& change) {
-        if (change.replaced) ++generation;
+        if (!change.replaced) return;
+        ++generation;
+        if (!offered.empty()) workbench.close_quick_pick();
+        offered.clear();
+        menu.reset();
     });
     content = Rml::CreateContext(content_name, {1, 1});
     if (!content) throw std::runtime_error("The studio content context was not created");
@@ -1020,6 +1055,7 @@ Studio::~Studio() { shut_down(*this); }
 
 bool Studio::draw_frame(int width, int height, int framebuffer_width, int framebuffer_height) {
     woken = false;
+    follow_close(*this);
     jobs.drain();
     if (width <= 0 || height <= 0 || framebuffer_width <= 0 || framebuffer_height <= 0) return false;
     if (!gpu.begin_frame(framebuffer_width, framebuffer_height)) return false;
@@ -1027,6 +1063,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     frame.width = width;
     frame.height = height;
     frame.framebuffer_scale = static_cast<float>(framebuffer_width) / static_cast<float>(width);
+    if (window_content_scale) frame.scale = *window_content_scale / frame.framebuffer_scale;
     content->SetDimensions({framebuffer_width, framebuffer_height});
     // Like the workbench, the content document is in framebuffer pixels, so a dp is the scale times the framebuffer
     // scale.
@@ -1080,10 +1117,13 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     dispatch(*this);
     follow_keyboard(*this);
     frame_requested = false;
-    // A copy, so a tick that attaches or detaches a module does not invalidate the loop.
-    const auto ticked = attached;
+    // A registration stays eligible only until it detaches, even if the same module attaches again during a tick.
+    std::vector<std::pair<Module*, std::uint64_t>> ticked;
+    for (auto* module : attached) ticked.emplace_back(module, attachment_ids.at(module));
     bool render_requested = false;
-    for (Module* module : ticked) {
+    for (const auto& [module, id] : ticked) {
+        const auto live = attachment_ids.find(module);
+        if (live == attachment_ids.end() || live->second != id) continue;
         const bool requested = module->tick(context);
         if (module == &viewport) render_requested = requested;
         else frame_requested = requested || frame_requested;
@@ -1091,13 +1131,13 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         // the document, so only a later change of the view asks for another frame.
         if (module == &inspector) shown.evaluated = context.evaluated ? context.evaluated->revision() : 0;
     }
-    // The refusals of the inspector, the viewport and the timeline become the alert, one of each per frame so that each
+    // The refusals of the inspector, the viewport and the timeline become the alert, one per frame so that each
     // shows in turn. They are taken after the ticks, which queue refusals of their own, such as a timeline drag's
     // release, so each frame takes what its input and its ticks refused, and the changed alert asks for the frame that
     // shows it.
     if (const auto refusal = inspector.take_refusal()) report(*this, *refusal);
-    if (const auto refusal = viewport.take_refusal()) report(*this, *refusal);
-    if (const auto refusal = timeline.take_refusal()) report(*this, *refusal);
+    else if (const auto refusal = viewport.take_refusal()) report(*this, *refusal);
+    else if (const auto refusal = timeline.take_refusal()) report(*this, *refusal);
     // The editor groups go after the input and the ticks, so the viewports render what they changed in this frame,
     // which is what the viewport's tick asked for. The controller handles the tab gestures and the tab menu of the
     // groups that the last frame placed. Without the editors no view shows.
@@ -1131,6 +1171,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     workbench.render(framebuffer_width, framebuffer_height, *content);
     workbench.render_quick_pick(framebuffer_width, framebuffer_height);
     gpu.end_frame();
+    follow_close(*this);
     return true;
 }
 
@@ -1143,7 +1184,8 @@ double loop_wait(bool frame_needed, double delay, bool delay_was_invalid) {
 bool Studio::frame_needed() const { return idle_timeout() == 0; }
 
 double Studio::idle_timeout() const {
-    const bool changed = frame_requested || woken || !same(shown, shown_now(*this));
+    const bool changed = frame_requested || woken || theme_sheet != workbench.theme_stylesheet() ||
+        !same(shown, shown_now(*this));
     return loop_wait(changed, update_delay(*this), delay_was_invalid);
 }
 
@@ -1160,6 +1202,17 @@ bool Studio::shortcut(int key, int action, int mods) {
     constexpr int modifiers = GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER;
     const int held = mods & modifiers;
     const bool pressed = action == GLFW_PRESS || action == GLFW_REPEAT;
+    // The router parks content focus during F6, before the next frame can observe what lost it.
+    if (key == GLFW_KEY_F6 && held == 0 && action == GLFW_PRESS && !workbench.keyboard_active()) {
+        auto* focused = content ? content->GetFocusElement() : nullptr;
+        auto* document = context.content->GetOwnerDocument();
+        if (focused && focused != document && focused->GetOwnerDocument() == document &&
+                !dynamic_cast<Rml::ElementFormControl*>(focused)) {
+            content_return = focused->GetObserverPtr();
+            content_parked = document->GetObserverPtr();
+            workbench_keys = true;
+        }
+    }
     if (key == GLFW_KEY_Z && held == GLFW_MOD_CONTROL) {
         if (pressed) run_action(*this, undo_action);
         return true;
@@ -1200,18 +1253,19 @@ bool Studio::open(const std::filesystem::path& file) {
     const auto target = absolute_path(file);
     if (file_busy(*this) || target.empty()) return false;
     const auto state = undo.state();
+    const auto revision = document.revision();
     file_job = jobs.submit<Document>([target](JobProgress&) { return load_project(target); },
-        [this, target, state](JobResult<Document> result) {
+        [this, target, state, revision](JobResult<Document> result) {
             file_operation = FileOperation::None;
-            if (result.cancelled) return;
             complete(*this, [&] {
+                if (result.cancelled) return;
                 const auto name = file_name(target);
                 if (!result.value) {
                     return refuse(*this, fill(translated(*this, "Could not open {file}: {reason}"),
                         {{"file", name}, {"reason", sentence(result.error)}}));
                 }
                 // Replacing edits made while the file loaded would discard them without a question.
-                if (undo.state() != state && undo.modified()) {
+                if (undo.state() != state || document.revision() != revision) {
                     return refuse(*this, fill(translated(*this,
                         "Could not open {file} because the document changed while it was loading."), {{"file", name}}));
                 }
@@ -1254,16 +1308,19 @@ void Studio::attach(Module& module) {
     const auto later = std::find_if(attached.begin(), attached.end(),
         [&](const Module* other) { return rank(other) > rank(&module); });
     attached.insert(later, &module);
+    attachment_ids.emplace(&module, ++next_attachment_id);
 }
 
 void Studio::detach(Module& module) {
     const auto found = std::find(attached.begin(), attached.end(), &module);
     if (found == attached.end()) return;
     attached.erase(found);
+    attachment_ids.erase(&module);
     module.detach(context);
 }
 
 bool Studio::route_accessibility(const AccessibilityRequest& request) {
+    if (frame.blocked || workbench.quick_pick_open()) return false;
     constexpr std::string_view canvas_controls = "host/canvas/";
     if (request.id.compare(0, canvas_controls.size(), canvas_controls) != 0) return false;
     if (!timeline.handle_accessibility(request)) return false;
