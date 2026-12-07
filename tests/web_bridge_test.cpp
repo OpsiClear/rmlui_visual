@@ -869,6 +869,97 @@ void test_blobs(const std::filesystem::path& config_path) {
     }
 }
 
+void test_stream_channel(const std::filesystem::path& config_path) {
+    Sockets sockets;
+    Document document;
+    document.apply(Change().create("world", "scene"));
+    UndoStack undo(document);
+    ActionRegistry actions;
+    OperatorRegistry operators(document, undo, actions);
+
+    std::string stream_object, stream_prop;
+    std::optional<DocumentValue> stream_value;
+    int stream_callbacks = 0;
+
+    auto loaded = load_ui_config_file(config_path);
+    check(static_cast<bool>(loaded), "stream test ui config fixture");
+    WebBridgeOptions options;
+    options.host = "127.0.0.1";
+    options.port = 0;
+    options.ui_config = std::move(loaded.config);
+
+    WebBridgeHost host;
+    host.document = &document;
+    host.undo = &undo;
+    host.operators = &operators;
+    host.actions = &actions;
+    host.on_stream_override = [&](std::string_view obj, std::string_view prop, std::optional<DocumentValue> val) {
+        stream_object = std::string(obj);
+        stream_prop = std::string(prop);
+        stream_value = std::move(val);
+        ++stream_callbacks;
+    };
+
+    WebBridge bridge(std::move(options), std::move(host));
+    check(bridge.start(), "start stream bridge");
+
+    Client ws(bridge);
+    ws.upgrade("/");
+    (void)ws.batch(true);
+
+    // Outbound WorkbenchStreamOverrideMessage routes to on_stream_override.
+    ws.send_frame(2, Json::to_msgpack(Json{
+        {"type", "WorkbenchStreamOverrideMessage"},
+        {"object", "world"},
+        {"property", "transform"},
+        {"value", {
+            {"$type", "transform"},
+            {"translation", {1.5, 2.5, 3.5}},
+            {"rotation", {0.0, 0.0, 0.0}},
+            {"scale", {1.0, 1.0, 1.0}},
+        }},
+    }));
+    pump(bridge, [&] { return stream_callbacks == 1; }, "WorkbenchStreamOverrideMessage delivered");
+    const auto* streamed_t = stream_value ? std::get_if<Transform>(&*stream_value) : nullptr;
+    check(stream_object == "world" && stream_prop == "transform" && streamed_t && streamed_t->translation.x == 1.5,
+        "stream override callback received transform");
+
+    // Publish StreamFrameMessage containing a Transform and a streamed Blob; verify WS broadcast + replay + GET /blobs.
+    const Bytes frame_bytes = {10, 20, 30, 40, 50, 60};
+    const Blob frame_blob = Blob::from_bytes(frame_bytes, BlobDType::UInt8, {6}, "application/octet-stream");
+    std::map<std::string, Properties, std::less<>> overrides;
+    overrides["world"]["transform"] = Transform{{2.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}};
+    overrides["world"]["points"] = frame_blob;
+    bridge.publish_stream_frame(7, overrides);
+
+    const auto stream_msg = message(ws.batch(), "StreamFrameMessage");
+    check(stream_msg.at("sequence") == 7 &&
+        stream_msg.at("overrides").at("world").at("transform").at("translation").at(0) == 2.0 &&
+        stream_msg.at("overrides").at("world").at("points").at("hash") == frame_blob.hash,
+        "StreamFrameMessage broadcasted sequence, transform, and blob metadata");
+
+    {
+        Client http(bridge);
+        http.send_text("GET /blobs/" + frame_blob.hash + " HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        const auto h = http.headers();
+        const auto body = decode_chunked_body(http.body_until_close());
+        const Bytes got(body.begin(), body.end());
+        check(h.find("HTTP/1.1 200 OK\r\n") == 0 && got == frame_bytes,
+            "streamed blob indexed in BlobStore before broadcast");
+    }
+
+    // Reconnecting client receives StreamFrameMessage inside initial replay.
+    {
+        Client reconnected(bridge);
+        reconnected.upgrade("/");
+        const auto replay_batch = reconnected.batch(true);
+        const auto replayed = message(replay_batch, "StreamFrameMessage");
+        check(replayed.at("sequence") == 7 &&
+            replayed.at("overrides").at("world").at("points").at("hash") == frame_blob.hash,
+            "reconnecting client replayed latest StreamFrameMessage");
+    }
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -878,6 +969,7 @@ int main(int argc, char** argv) {
         test(config_path);
         test_http_and_resume(config_path);
         test_blobs(config_path);
+        test_stream_channel(config_path);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

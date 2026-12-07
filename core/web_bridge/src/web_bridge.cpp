@@ -486,7 +486,7 @@ public:
     std::deque<HistoryEntry> history;
     std::size_t history_bytes = 0;
     std::map<std::string, Json, std::less<>> collections, panels;
-    Json selection_state, timeline_state, status_bar_state;
+    Json selection_state, timeline_state, status_bar_state, stream_state;
     std::map<std::string, std::string, std::less<>> parents;
     std::vector<Json> patches;
 
@@ -535,6 +535,7 @@ void WebBridge::Impl::stop() {
     generation = 1;
     patches.clear();
     parents.clear();
+    stream_state = Json();
     blobs->clear();
 }
 
@@ -664,6 +665,7 @@ void WebBridge::Impl::replay(std::uint64_t client) {
     if (!timeline_state.is_null()) messages.push_back(timeline_state);
     if (!status_bar_state.is_null()) messages.push_back(status_bar_state);
     if (host.document && host.evaluated) messages.push_back(evaluated_json(*host.document, *host.evaluated, blobs.get()));
+    if (!stream_state.is_null()) messages.push_back(stream_state);
     server.send_binary(client, pack(std::move(messages), generation, true));
     ever_replayed = true;
     ready.push_back(client);
@@ -742,6 +744,18 @@ void WebBridge::Impl::dispatch(const WsEvent& event) {
             if (const auto frames = message.find("frames"); frames != message.end() && !frames->is_null())
                 command.frames = read_integer(*frames);
             host.on_timeline_command(command);
+        }
+    } else if (type == "WorkbenchStreamOverrideMessage") {
+        if (host.on_stream_override) {
+            const auto object = message.value("object", "");
+            const auto property = message.value("property", "");
+            const bool clear = message.value("clear", false);
+            const auto value_it = message.find("value");
+            if (clear || value_it == message.end() || value_it->is_null()) {
+                host.on_stream_override(object, property, std::nullopt);
+            } else {
+                host.on_stream_override(object, property, read_value(*value_it, std::nullopt, blobs.get()));
+            }
         }
     } else if (host.on_custom_message) {
         host.on_custom_message(event.client_id, event.payload);
@@ -829,6 +843,25 @@ void WebBridge::publish_status_bar(const std::vector<UiStatusBarItemConfig>& ite
 void WebBridge::publish_evaluated() {
     if (impl_->host.document && impl_->host.evaluated)
         impl_->publish(evaluated_json(*impl_->host.document, *impl_->host.evaluated, impl_->blobs.get()));
+}
+
+void WebBridge::publish_stream_frame(std::uint64_t sequence,
+        const std::map<std::string, Properties, std::less<>>& overrides) {
+    auto objects = Json::object();
+    for (const auto& [id, props] : overrides) {
+        if (props.empty()) continue;
+        auto obj_props = Json::object();
+        for (const auto& [name, value] : props) {
+            obj_props[name] = value_json(value, impl_->blobs.get());
+        }
+        objects[id] = std::move(obj_props);
+    }
+    impl_->stream_state = {
+        {"type", "StreamFrameMessage"},
+        {"sequence", sequence},
+        {"overrides", std::move(objects)},
+    };
+    impl_->publish(impl_->stream_state);
 }
 
 void WebBridge::broadcast_viser_message_msgpack(std::string_view message_type, const Bytes& bytes) {

@@ -1,14 +1,27 @@
-import { type Component, createEffect, onCleanup } from "solid-js";
+import {
+  type Component,
+  createEffect,
+  createMemo,
+  onCleanup,
+} from "solid-js";
 import * as THREE from "three";
 import { TransformControls } from "three-stdlib";
 import { useViewer } from "../context/ViewerContext.tsx";
 import { useThree } from "../three/index.ts";
+import {
+  type BlobCache,
+  createBlobCache,
+} from "../workbench/protocol/blobCache.ts";
 import {
   buildLayer1TransformInvoke,
   decomposeLocalTransform,
   type ProjectedDocumentObject,
   projectDocumentScene,
 } from "./documentSceneProjection.ts";
+import {
+  createLayer1ObjectEntry,
+  type Layer1ObjectEntry,
+} from "./layer1/renderers.ts";
 import { asTransformControlsInternal } from "./gizmoTypes.ts";
 import {
   cleanupGizmoControls,
@@ -18,7 +31,6 @@ import {
 } from "./gizmoUtils.ts";
 import { syncTransformControlsVisibility } from "./transformControlsVisibility.ts";
 
-const SELECTION_TINT = new THREE.Color("#72a4dc");
 const DRAG_SLOP_PX = 3;
 
 export const DocumentSceneLayer: Component = () => {
@@ -29,11 +41,22 @@ export const DocumentSceneLayer: Component = () => {
   group.name = "__rmlui_layer1_document_scene__";
   three.scene.add(group);
 
-  const sharedBoxGeometry = new THREE.BoxGeometry(1, 1, 1);
-  const meshEntries = new Map<
-    string,
-    { mesh: THREE.Mesh; material: THREE.MeshStandardMaterial }
-  >();
+  const blobCache = createMemo<BlobCache | null>((prev) => {
+    prev?.clear();
+    const raw = viewer.serverUrl();
+    if (!raw) return null;
+    try {
+      const url = new URL(raw, globalThis.location?.href ?? "http://localhost");
+      if (url.protocol === "ws:") url.protocol = "http:";
+      else if (url.protocol === "wss:") url.protocol = "https:";
+      const token = url.searchParams.get("token") ?? undefined;
+      return createBlobCache({ baseUrl: url.origin, token });
+    } catch {
+      return null;
+    }
+  });
+
+  const entries = new Map<string, Layer1ObjectEntry>();
   let projectedById = new Map<string, ProjectedDocumentObject>();
 
   const gizmoProxy = new THREE.Object3D();
@@ -103,10 +126,10 @@ export const DocumentSceneLayer: Component = () => {
   const handleGizmoChange = () => {
     if (!dragHandlers.isDragging() || !dragObjectId) return;
     gizmoProxy.updateMatrixWorld(true);
-    const entry = meshEntries.get(dragObjectId);
+    const entry = entries.get(dragObjectId);
     if (entry) {
-      entry.mesh.matrix.copy(gizmoProxy.matrixWorld);
-      entry.mesh.matrixWorldNeedsUpdate = true;
+      entry.object.matrix.copy(gizmoProxy.matrixWorld);
+      entry.object.matrixWorldNeedsUpdate = true;
     }
     throttledCommit.trigger();
   };
@@ -114,16 +137,17 @@ export const DocumentSceneLayer: Component = () => {
   internalControls.addEventListener("change", handleGizmoChange);
 
   function clearMeshes() {
-    for (const entry of meshEntries.values()) {
-      group.remove(entry.mesh);
-      entry.material.dispose();
+    for (const entry of entries.values()) {
+      group.remove(entry.object);
+      entry.dispose();
     }
-    meshEntries.clear();
+    entries.clear();
   }
 
   createEffect(() => {
     const active = viewer.layer1SessionActive();
     const mode = viewer.layer1GizmoMode();
+    const cache = blobCache();
     controls.setMode(mode);
     controls.setSpace(mode === "scale" ? "local" : "world");
 
@@ -142,55 +166,42 @@ export const DocumentSceneLayer: Component = () => {
       roots: viewer.documentStore.roots(),
       objects: viewer.documentStore.objects(),
       evaluatedValues: viewer.documentStore.evaluatedValues(),
+      streamValues: viewer.documentStore.streamValues(),
       selectedIds: new Set(viewer.documentStore.selectedObjectIds()),
       primaryId,
     });
     projectedById = new Map(projected.map((item) => [item.id, item]));
 
     const activeIds = new Set(projected.map((item) => item.id));
-    for (const [id, entry] of meshEntries) {
+    for (const [id, entry] of entries) {
       if (!activeIds.has(id)) {
-        group.remove(entry.mesh);
-        entry.material.dispose();
-        meshEntries.delete(id);
+        group.remove(entry.object);
+        entry.dispose();
+        entries.delete(id);
       }
     }
 
     for (const item of projected) {
-      let entry = meshEntries.get(item.id);
+      let entry = entries.get(item.id);
+      if (entry && entry.type !== item.type) {
+        group.remove(entry.object);
+        entry.dispose();
+        entries.delete(item.id);
+        entry = undefined;
+      }
       if (!entry) {
-        const material = new THREE.MeshStandardMaterial({
-          roughness: 0.55,
-          metalness: 0.08,
-        });
-        const mesh = new THREE.Mesh(sharedBoxGeometry, material);
-        mesh.matrixAutoUpdate = false;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        mesh.userData.documentObjectId = item.id;
-        group.add(mesh);
-        entry = { mesh, material };
-        meshEntries.set(item.id, entry);
-      }
-
-      if (!(isDragging && item.id === dragObjectId)) {
-        entry.mesh.matrix.copy(item.worldMatrix);
-        entry.mesh.matrixWorldNeedsUpdate = true;
-      }
-
-      const mat = entry.material;
-      mat.color.set(item.color);
-      if (item.selected) {
-        mat.color.lerp(SELECTION_TINT, 0.35);
-        mat.emissive.copy(SELECTION_TINT);
-        mat.emissiveIntensity = item.primary ? 0.28 : 0.16;
+        entry = createLayer1ObjectEntry(item, cache);
+        group.add(entry.object);
+        entries.set(item.id, entry);
       } else {
-        mat.emissive.setHex(0x000000);
-        mat.emissiveIntensity = 0;
+        entry.update(item);
       }
-      mat.opacity = item.opacity;
-      mat.transparent = item.opacity < 1;
-      mat.needsUpdate = true;
+
+      entry.object.visible = item.visible;
+      if (!(isDragging && item.id === dragObjectId)) {
+        entry.object.matrix.copy(item.worldMatrix);
+        entry.object.matrixWorldNeedsUpdate = true;
+      }
     }
 
     const primaryItem = primaryId !== null
@@ -255,7 +266,14 @@ export const DocumentSceneLayer: Component = () => {
     group.updateWorldMatrix(true, true);
     three.camera.updateMatrixWorld();
     raycaster.setFromCamera(ndc, three.camera);
-    const hits = raycaster.intersectObjects(group.children, false);
+    const hits = raycaster.intersectObjects(group.children, true).filter((hit) => {
+      let cur: THREE.Object3D | null = hit.object;
+      while (cur && cur !== group) {
+        if (!cur.visible) return false;
+        cur = cur.parent;
+      }
+      return true;
+    });
     const additive = event.ctrlKey || event.metaKey || event.shiftKey;
 
     if (hits.length > 0) {
@@ -305,7 +323,7 @@ export const DocumentSceneLayer: Component = () => {
     domElement.removeEventListener("pointerdown", handlePointerDown);
     domElement.removeEventListener("pointerup", handlePointerUp);
     clearMeshes();
-    sharedBoxGeometry.dispose();
+    blobCache()?.clear();
     three.scene.remove(group);
   });
 

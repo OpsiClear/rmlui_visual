@@ -133,6 +133,12 @@ export interface StatusBarSnapshotMessage {
   items: unknown[];
 }
 
+export interface StreamFrameMessage {
+  type: "StreamFrameMessage";
+  sequence: number;
+  overrides: Record<string, Record<string, DocumentValueJson>>;
+}
+
 export type Layer1InboundMessage =
   | WorkbenchConfigMessage
   | ThemeTokensMessage
@@ -144,7 +150,8 @@ export type Layer1InboundMessage =
   | SelectionSnapshotMessage
   | TimelineStateMessage
   | EvaluatedValuesMessage
-  | StatusBarSnapshotMessage;
+  | StatusBarSnapshotMessage
+  | StreamFrameMessage;
 
 export interface WorkbenchActionInvokeMessage {
   type: "WorkbenchActionInvokeMessage";
@@ -211,6 +218,14 @@ export interface WorkbenchTimelineCommandMessage {
   frames?: number;
 }
 
+export interface WorkbenchStreamOverrideMessage {
+  type: "WorkbenchStreamOverrideMessage";
+  object: string;
+  property?: string;
+  value?: DocumentValueJson | null;
+  clear?: boolean;
+}
+
 export type Layer1OutboundMessage =
   | WorkbenchActionInvokeMessage
   | WorkbenchOperatorInvokeMessage
@@ -219,7 +234,8 @@ export type Layer1OutboundMessage =
   | WorkbenchPropertyChangeMessage
   | WorkbenchCollectionInteractionMessage
   | WorkbenchSelectionUpdateMessage
-  | WorkbenchTimelineCommandMessage;
+  | WorkbenchTimelineCommandMessage
+  | WorkbenchStreamOverrideMessage;
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null &&
@@ -360,6 +376,14 @@ export function isLayer1Message(msg: unknown): msg is Layer1InboundMessage {
         );
     case "StatusBarSnapshotMessage":
       return Array.isArray(msg.items);
+    case "StreamFrameMessage":
+      return typeof msg.sequence === "number" &&
+        Number.isInteger(msg.sequence) &&
+        msg.sequence >= 0 &&
+        record(msg.overrides) &&
+        Object.values(msg.overrides).every((props) =>
+          record(props) && Object.values(props).every(documentValue)
+        );
     default:
       return false;
   }

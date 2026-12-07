@@ -3,6 +3,11 @@
 /build-notes/
 /build-dawn/
 /build-headless/
+/build-python/
+/.venv-py/
+**/__pycache__/
+*.pyc
+*.pyd
 /web/node_modules/
 /web/build/
 /web/.deno/

@@ -1,0 +1,1142 @@
+{
+  "version": 1,
+  "operators": [
+    "scene.add_object",
+    "scene.set_property",
+    "scene.set_visible"
+  ],
+  "propertyGroups": {
+    "spatial_base": [
+      {
+        "name": "name",
+        "type": "string",
+        "required": false,
+        "description": "Display name."
+      },
+      {
+        "name": "transform",
+        "type": "transform",
+        "required": false,
+        "default": {
+          "translation": [0.0, 0.0, 0.0],
+          "rotation": [0.0, 0.0, 0.0],
+          "scale": [1.0, 1.0, 1.0]
+        },
+        "description": "Local transform relative to parent."
+      },
+      {
+        "name": "visible",
+        "type": "bool",
+        "required": false,
+        "default": true,
+        "description": "Whether the object is visible."
+      }
+    ],
+    "spatial_color": [
+      {
+        "name": "color",
+        "type": "color",
+        "required": false,
+        "default": [0.78, 0.78, 0.78, 1.0],
+        "description": "Base RGBA color."
+      }
+    ],
+    "material": [
+      {
+        "name": "wireframe",
+        "type": "bool",
+        "required": false,
+        "default": false,
+        "description": "Render wireframe triangles."
+      },
+      {
+        "name": "flat_shading",
+        "type": "bool",
+        "required": false,
+        "default": false,
+        "description": "Use flat face shading."
+      },
+      {
+        "name": "opacity",
+        "type": "real",
+        "required": false,
+        "default": 1.0,
+        "description": "Material opacity."
+      },
+      {
+        "name": "cast_shadow",
+        "type": "bool",
+        "required": false,
+        "default": true,
+        "description": "Cast shadows onto other geometry."
+      },
+      {
+        "name": "receive_shadow",
+        "type": "bool",
+        "required": false,
+        "default": true,
+        "description": "Receive shadows from lights."
+      }
+    ],
+    "gui_base": [
+      {
+        "name": "label",
+        "type": "string",
+        "required": false,
+        "default": "",
+        "description": "Control label."
+      },
+      {
+        "name": "hint",
+        "type": "string",
+        "required": false,
+        "default": "",
+        "description": "Optional tooltip text."
+      },
+      {
+        "name": "order",
+        "type": "real",
+        "required": false,
+        "default": 0.0,
+        "description": "Display sort order."
+      },
+      {
+        "name": "visible",
+        "type": "bool",
+        "required": false,
+        "default": true,
+        "description": "Control visibility."
+      },
+      {
+        "name": "disabled",
+        "type": "bool",
+        "required": false,
+        "default": false,
+        "description": "Whether user edits are disabled."
+      }
+    ]
+  },
+  "types": [
+    {
+      "id": "cube",
+      "label": "Cube",
+      "category": "primitive",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base", "spatial_color"],
+      "properties": []
+    },
+    {
+      "id": "box",
+      "label": "Box",
+      "category": "primitive",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base", "spatial_color", "material"],
+      "properties": [
+        {
+          "name": "dimensions",
+          "type": "vec3",
+          "required": false,
+          "default": [1.0, 1.0, 1.0],
+          "description": "Box X/Y/Z extents."
+        }
+      ]
+    },
+    {
+      "id": "icosphere",
+      "label": "Icosphere",
+      "category": "primitive",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base", "spatial_color", "material"],
+      "properties": [
+        {
+          "name": "radius",
+          "type": "real",
+          "required": false,
+          "default": 0.5,
+          "description": "Sphere radius."
+        },
+        {
+          "name": "subdivisions",
+          "type": "int",
+          "required": false,
+          "default": 2,
+          "description": "Icosphere subdivisions."
+        }
+      ]
+    },
+    {
+      "id": "cylinder",
+      "label": "Cylinder",
+      "category": "primitive",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base", "spatial_color", "material"],
+      "properties": [
+        {
+          "name": "radius",
+          "type": "real",
+          "required": false,
+          "default": 0.5,
+          "description": "Cylinder radius."
+        },
+        {
+          "name": "height",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Cylinder height."
+        },
+        {
+          "name": "radial_segments",
+          "type": "int",
+          "required": false,
+          "default": 24,
+          "description": "Number of radial segments."
+        }
+      ]
+    },
+    {
+      "id": "mesh",
+      "label": "Mesh",
+      "category": "geometry",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base", "spatial_color", "material"],
+      "properties": [
+        {
+          "name": "vertices",
+          "type": "blob",
+          "required": true,
+          "description": "Float32 Nx3 vertex positions."
+        },
+        {
+          "name": "faces",
+          "type": "blob",
+          "required": true,
+          "description": "UInt32 Mx3 triangle indices."
+        },
+        {
+          "name": "normals",
+          "type": "blob",
+          "required": false,
+          "description": "Optional Float32 Nx3 normals."
+        },
+        {
+          "name": "uvs",
+          "type": "blob",
+          "required": false,
+          "description": "Optional Float32 Nx2 UV coordinates."
+        },
+        {
+          "name": "colors",
+          "type": "blob",
+          "required": false,
+          "description": "Optional vertex colors."
+        }
+      ]
+    },
+    {
+      "id": "glb",
+      "label": "GLB Asset",
+      "category": "geometry",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base"],
+      "properties": [
+        {
+          "name": "data",
+          "type": "blob",
+          "required": true,
+          "description": "Raw GLB binary payload."
+        },
+        {
+          "name": "scale",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Uniform import scale."
+        }
+      ]
+    },
+    {
+      "id": "point_cloud",
+      "label": "Point Cloud",
+      "category": "geometry",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base", "spatial_color"],
+      "properties": [
+        {
+          "name": "points",
+          "type": "blob",
+          "required": true,
+          "description": "Float32 Nx3 point positions."
+        },
+        {
+          "name": "colors",
+          "type": "blob",
+          "required": false,
+          "description": "UInt8 or Float32 per-point RGB."
+        },
+        {
+          "name": "point_size",
+          "type": "real",
+          "required": false,
+          "default": 0.05,
+          "description": "World point size."
+        },
+        {
+          "name": "point_shape",
+          "type": "string",
+          "required": false,
+          "default": "square",
+          "description": "square, diamond, or circle."
+        }
+      ]
+    },
+    {
+      "id": "gaussian_splats",
+      "label": "Gaussian Splats",
+      "category": "geometry",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base"],
+      "properties": [
+        {
+          "name": "centers",
+          "type": "blob",
+          "required": true,
+          "description": "Float32 Nx3 splat centers."
+        },
+        {
+          "name": "rgbs",
+          "type": "blob",
+          "required": true,
+          "description": "Float32 Nx3 splat colors."
+        },
+        {
+          "name": "opacities",
+          "type": "blob",
+          "required": true,
+          "description": "Float32 Nx1 splat opacities."
+        },
+        {
+          "name": "covariances",
+          "type": "blob",
+          "required": true,
+          "description": "Float32 Nx6/Nx3x3 covariances."
+        }
+      ]
+    },
+    {
+      "id": "line_segments",
+      "label": "Line Segments",
+      "category": "geometry",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base", "spatial_color"],
+      "properties": [
+        {
+          "name": "points",
+          "type": "blob",
+          "required": true,
+          "description": "Float32 Nx2x3 segment endpoints."
+        },
+        {
+          "name": "colors",
+          "type": "blob",
+          "required": false,
+          "description": "Optional per-vertex colors."
+        },
+        {
+          "name": "line_width",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Stroke width in pixels."
+        }
+      ]
+    },
+    {
+      "id": "spline_catmull_rom",
+      "label": "Catmull-Rom Spline",
+      "category": "geometry",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base", "spatial_color"],
+      "properties": [
+        {
+          "name": "points",
+          "type": "blob",
+          "required": true,
+          "description": "Float32 Nx3 control points."
+        },
+        {
+          "name": "curve_type",
+          "type": "string",
+          "required": false,
+          "default": "centripetal",
+          "description": "centripetal, chordal, or catmullrom."
+        },
+        {
+          "name": "tension",
+          "type": "real",
+          "required": false,
+          "default": 0.5,
+          "description": "Spline tension."
+        },
+        {
+          "name": "closed",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Whether the spline forms a loop."
+        },
+        {
+          "name": "line_width",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Stroke width in pixels."
+        },
+        {
+          "name": "segments",
+          "type": "int",
+          "required": false,
+          "default": 64,
+          "description": "Tessellated segment count."
+        }
+      ]
+    },
+    {
+      "id": "spline_cubic_bezier",
+      "label": "Cubic Bezier Spline",
+      "category": "geometry",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base", "spatial_color"],
+      "properties": [
+        {
+          "name": "points",
+          "type": "blob",
+          "required": true,
+          "description": "Float32 Nx3 spline anchor points."
+        },
+        {
+          "name": "control_points",
+          "type": "blob",
+          "required": true,
+          "description": "Float32 Mx3 Bezier tangent control points."
+        },
+        {
+          "name": "line_width",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Stroke width in pixels."
+        },
+        {
+          "name": "segments",
+          "type": "int",
+          "required": false,
+          "default": 64,
+          "description": "Tessellated segment count."
+        }
+      ]
+    },
+    {
+      "id": "group",
+      "label": "Group",
+      "category": "helper",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base"],
+      "properties": []
+    },
+    {
+      "id": "frame",
+      "label": "Coordinate Frame",
+      "category": "helper",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base"],
+      "properties": [
+        {
+          "name": "show_axes",
+          "type": "bool",
+          "required": false,
+          "default": true,
+          "description": "Display XYZ axes."
+        },
+        {
+          "name": "axes_length",
+          "type": "real",
+          "required": false,
+          "default": 0.5,
+          "description": "Length of coordinate axes."
+        },
+        {
+          "name": "axes_radius",
+          "type": "real",
+          "required": false,
+          "default": 0.025,
+          "description": "Radius of coordinate axes."
+        },
+        {
+          "name": "origin_radius",
+          "type": "real",
+          "required": false,
+          "default": 0.05,
+          "description": "Origin sphere radius."
+        },
+        {
+          "name": "origin_color",
+          "type": "color",
+          "required": false,
+          "default": [0.93, 0.87, 0.0, 1.0],
+          "description": "Origin sphere color."
+        }
+      ]
+    },
+    {
+      "id": "grid",
+      "label": "Grid",
+      "category": "helper",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base"],
+      "properties": [
+        {
+          "name": "width",
+          "type": "real",
+          "required": false,
+          "default": 10.0,
+          "description": "Grid width."
+        },
+        {
+          "name": "height",
+          "type": "real",
+          "required": false,
+          "default": 10.0,
+          "description": "Grid height."
+        },
+        {
+          "name": "plane",
+          "type": "string",
+          "required": false,
+          "default": "xy",
+          "description": "Plane orientation: xy, xz, yz."
+        },
+        {
+          "name": "cell_color",
+          "type": "color",
+          "required": false,
+          "default": [0.78, 0.78, 0.78, 1.0],
+          "description": "Minor cell line color."
+        },
+        {
+          "name": "cell_thickness",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Minor line thickness."
+        },
+        {
+          "name": "cell_size",
+          "type": "real",
+          "required": false,
+          "default": 0.5,
+          "description": "Minor cell size."
+        },
+        {
+          "name": "section_color",
+          "type": "color",
+          "required": false,
+          "default": [0.55, 0.55, 0.55, 1.0],
+          "description": "Major section line color."
+        },
+        {
+          "name": "section_thickness",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Major line thickness."
+        },
+        {
+          "name": "section_size",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Major section size."
+        }
+      ]
+    },
+    {
+      "id": "image",
+      "label": "Image",
+      "category": "helper",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base"],
+      "properties": [
+        {
+          "name": "data",
+          "type": "blob",
+          "required": true,
+          "description": "Encoded image bytes."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "required": false,
+          "default": "png",
+          "description": "png or jpeg."
+        },
+        {
+          "name": "render_width",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Quad width in world units."
+        },
+        {
+          "name": "render_height",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Quad height in world units."
+        }
+      ]
+    },
+    {
+      "id": "label",
+      "label": "Label",
+      "category": "helper",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base"],
+      "properties": [
+        {
+          "name": "text",
+          "type": "string",
+          "required": true,
+          "description": "Displayed annotation text."
+        },
+        {
+          "name": "font_size_mode",
+          "type": "string",
+          "required": false,
+          "default": "screen",
+          "description": "screen or scene."
+        },
+        {
+          "name": "font_size_scene",
+          "type": "real",
+          "required": false,
+          "default": 0.25,
+          "description": "World text height."
+        },
+        {
+          "name": "font_size_screen",
+          "type": "real",
+          "required": false,
+          "default": 14.0,
+          "description": "Screen font size."
+        },
+        {
+          "name": "depth_test",
+          "type": "bool",
+          "required": false,
+          "default": true,
+          "description": "Depth-test label against scene geometry."
+        },
+        {
+          "name": "anchor",
+          "type": "string",
+          "required": false,
+          "default": "center",
+          "description": "Text anchor placement."
+        }
+      ]
+    },
+    {
+      "id": "camera_frustum",
+      "label": "Camera Frustum",
+      "category": "camera",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base", "spatial_color"],
+      "properties": [
+        {
+          "name": "fov",
+          "type": "real",
+          "required": false,
+          "default": 1.04719755,
+          "description": "Vertical field of view in radians."
+        },
+        {
+          "name": "aspect",
+          "type": "real",
+          "required": false,
+          "default": 1.77777778,
+          "description": "Aspect ratio width / height."
+        },
+        {
+          "name": "scale",
+          "type": "real",
+          "required": false,
+          "default": 0.3,
+          "description": "Frustum display scale."
+        },
+        {
+          "name": "line_width",
+          "type": "real",
+          "required": false,
+          "default": 2.0,
+          "description": "Frustum wire thickness."
+        },
+        {
+          "name": "image",
+          "type": "blob",
+          "required": false,
+          "description": "Optional frustum preview image."
+        },
+        {
+          "name": "look_at",
+          "type": "ref",
+          "required": false,
+          "description": "Optional target object reference."
+        }
+      ]
+    },
+    {
+      "id": "light_directional",
+      "label": "Directional Light",
+      "category": "light",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base", "spatial_color"],
+      "properties": [
+        {
+          "name": "intensity",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Light intensity."
+        },
+        {
+          "name": "cast_shadow",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Cast light shadows."
+        }
+      ]
+    },
+    {
+      "id": "light_ambient",
+      "label": "Ambient Light",
+      "category": "light",
+      "outliner": true,
+      "spatial": true,
+      "groups": [],
+      "properties": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": false,
+          "description": "Display name."
+        },
+        {
+          "name": "visible",
+          "type": "bool",
+          "required": false,
+          "default": true,
+          "description": "Visibility."
+        },
+        {
+          "name": "color",
+          "type": "color",
+          "required": false,
+          "default": [1.0, 1.0, 1.0, 1.0],
+          "description": "Light color."
+        },
+        {
+          "name": "intensity",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Light intensity."
+        }
+      ]
+    },
+    {
+      "id": "light_hemisphere",
+      "label": "Hemisphere Light",
+      "category": "light",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base"],
+      "properties": [
+        {
+          "name": "sky_color",
+          "type": "color",
+          "required": false,
+          "default": [1.0, 1.0, 1.0, 1.0],
+          "description": "Upper hemisphere color."
+        },
+        {
+          "name": "ground_color",
+          "type": "color",
+          "required": false,
+          "default": [0.3, 0.3, 0.3, 1.0],
+          "description": "Lower hemisphere color."
+        },
+        {
+          "name": "intensity",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Light intensity."
+        }
+      ]
+    },
+    {
+      "id": "light_point",
+      "label": "Point Light",
+      "category": "light",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base", "spatial_color"],
+      "properties": [
+        {
+          "name": "intensity",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Light intensity."
+        },
+        {
+          "name": "distance",
+          "type": "real",
+          "required": false,
+          "default": 0.0,
+          "description": "Maximum attenuation range."
+        },
+        {
+          "name": "decay",
+          "type": "real",
+          "required": false,
+          "default": 2.0,
+          "description": "Physical attenuation exponent."
+        }
+      ]
+    },
+    {
+      "id": "light_spot",
+      "label": "Spot Light",
+      "category": "light",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base", "spatial_color"],
+      "properties": [
+        {
+          "name": "intensity",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Light intensity."
+        },
+        {
+          "name": "distance",
+          "type": "real",
+          "required": false,
+          "default": 0.0,
+          "description": "Maximum range."
+        },
+        {
+          "name": "angle",
+          "type": "real",
+          "required": false,
+          "default": 1.04719755,
+          "description": "Spot cone half-angle in radians."
+        },
+        {
+          "name": "penumbra",
+          "type": "real",
+          "required": false,
+          "default": 0.0,
+          "description": "Soft cone falloff."
+        },
+        {
+          "name": "decay",
+          "type": "real",
+          "required": false,
+          "default": 2.0,
+          "description": "Distance decay."
+        }
+      ]
+    },
+    {
+      "id": "gui_folder",
+      "label": "GUI Folder",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "Folder"
+      },
+      "properties": [
+        {
+          "name": "expand_by_default",
+          "type": "bool",
+          "required": false,
+          "default": true,
+          "description": "Expanded initially."
+        }
+      ]
+    },
+    {
+      "id": "gui_button",
+      "label": "GUI Button",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "Button"
+      },
+      "properties": []
+    },
+    {
+      "id": "gui_checkbox",
+      "label": "GUI Checkbox",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "Checkbox"
+      },
+      "properties": [
+        {
+          "name": "value",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Boolean control state."
+        }
+      ]
+    },
+    {
+      "id": "gui_number",
+      "label": "GUI Number",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "Number"
+      },
+      "properties": [
+        {
+          "name": "value",
+          "type": "real",
+          "required": false,
+          "default": 0.0,
+          "description": "Numeric value."
+        },
+        {
+          "name": "min",
+          "type": "real",
+          "required": false,
+          "description": "Optional minimum value."
+        },
+        {
+          "name": "max",
+          "type": "real",
+          "required": false,
+          "description": "Optional maximum value."
+        },
+        {
+          "name": "step",
+          "type": "real",
+          "required": false,
+          "default": 0.1,
+          "description": "Increment step size."
+        }
+      ]
+    },
+    {
+      "id": "gui_slider",
+      "label": "GUI Slider",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "Slider"
+      },
+      "properties": [
+        {
+          "name": "value",
+          "type": "real",
+          "required": false,
+          "default": 0.5,
+          "description": "Slider value."
+        },
+        {
+          "name": "min",
+          "type": "real",
+          "required": false,
+          "default": 0.0,
+          "description": "Minimum value."
+        },
+        {
+          "name": "max",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Maximum value."
+        },
+        {
+          "name": "step",
+          "type": "real",
+          "required": false,
+          "default": 0.01,
+          "description": "Slider step size."
+        }
+      ]
+    },
+    {
+      "id": "gui_vector3",
+      "label": "GUI Vector3",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "Vector3"
+      },
+      "properties": [
+        {
+          "name": "value",
+          "type": "vec3",
+          "required": false,
+          "default": [0.0, 0.0, 0.0],
+          "description": "3-component vector value."
+        },
+        {
+          "name": "min",
+          "type": "vec3",
+          "required": false,
+          "description": "Optional component minimums."
+        },
+        {
+          "name": "max",
+          "type": "vec3",
+          "required": false,
+          "description": "Optional component maximums."
+        },
+        {
+          "name": "step",
+          "type": "real",
+          "required": false,
+          "default": 0.1,
+          "description": "Component step size."
+        }
+      ]
+    },
+    {
+      "id": "gui_text",
+      "label": "GUI Text",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "Text"
+      },
+      "properties": [
+        {
+          "name": "value",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Text string value."
+        }
+      ]
+    },
+    {
+      "id": "gui_dropdown",
+      "label": "GUI Dropdown",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "Dropdown"
+      },
+      "properties": [
+        {
+          "name": "value",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Selected option."
+        },
+        {
+          "name": "options",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Newline-separated options."
+        }
+      ]
+    },
+    {
+      "id": "gui_color",
+      "label": "GUI Color",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "Color"
+      },
+      "properties": [
+        {
+          "name": "value",
+          "type": "color",
+          "required": false,
+          "default": [0.78, 0.78, 0.78, 1.0],
+          "description": "RGBA color value."
+        }
+      ]
+    },
+    {
+      "id": "gui_markdown",
+      "label": "GUI Markdown",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "Markdown"
+      },
+      "properties": [
+        {
+          "name": "content",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Markdown content."
+        }
+      ]
+    }
+  ]
+}

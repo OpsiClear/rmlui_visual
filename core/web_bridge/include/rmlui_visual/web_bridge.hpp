@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rmlui_visual/document.hpp>
 #include <rmlui_visual/ui_config.hpp>
 
 #include <cstddef>
@@ -95,6 +96,8 @@ struct WebBridgeHost {
     // Called from the server I/O thread for non-upgrade HTTP requests. Returning std::nullopt falls through to
     // /ui-config.json and static files.
     std::function<std::optional<WebHttpResponse>(const WebHttpRequest&)> on_http_request;
+    std::function<void(std::string_view object, std::string_view property, std::optional<DocumentValue> value)>
+        on_stream_override;
 };
 
 // The referenced host objects must outlive the bridge. Call lifecycle, poll and publish methods, and edit the
@@ -123,6 +126,7 @@ public:
     void publish_timeline(const WebTimelineState& timeline);
     void publish_status_bar(const std::vector<UiStatusBarItemConfig>& items);
     void publish_evaluated();
+    void publish_stream_frame(std::uint64_t sequence, const std::map<std::string, Properties, std::less<>>& overrides);
     void broadcast_viser_message_msgpack(std::string_view message_type,
         const std::vector<std::uint8_t>& msgpack_object_bytes);
 

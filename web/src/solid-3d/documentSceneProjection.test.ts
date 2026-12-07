@@ -8,6 +8,7 @@ import {
   decomposeLocalTransform,
   localTransformMatrix,
   parseDocumentColor,
+  projectDocumentGuiFields,
   projectDocumentScene,
 } from "./documentSceneProjection.ts";
 
@@ -209,5 +210,133 @@ Deno.test("buildLayer1TransformInvoke chooses object.set_transform when stored a
       time: { $type: "time", flicks: 58_800_000 },
       gesture: { $type: "int", value: 8 },
     },
+  });
+});
+
+Deno.test("projectDocumentScene resolves streamValues, hierarchical visibility, and spatial canonical types", () => {
+  const projected = projectDocumentScene({
+    roots: ["group", "hidden-group", "slider-1"],
+    objects: {
+      group: {
+        id: "group",
+        type: "group",
+        parent: "",
+        children: ["cloud-1"],
+        properties: { visible: true },
+      },
+      "cloud-1": {
+        id: "cloud-1",
+        type: "point_cloud",
+        parent: "group",
+        children: [],
+        properties: { name: "Cloud", visible: true },
+      },
+      "hidden-group": {
+        id: "hidden-group",
+        type: "group",
+        parent: "",
+        children: ["box-1"],
+        properties: { visible: false },
+      },
+      "box-1": {
+        id: "box-1",
+        type: "box",
+        parent: "hidden-group",
+        children: [],
+        properties: { visible: true },
+      },
+      "slider-1": {
+        id: "slider-1",
+        type: "gui_slider",
+        parent: "",
+        children: [],
+        properties: { label: "Gain", value: 0.2 },
+      },
+    },
+    evaluatedValues: {},
+    streamValues: {
+      "cloud-1": {
+        transform: {
+          $type: "transform",
+          translation: [7, 8, 9],
+          rotation: [0, 0, 0],
+          scale: [1, 1, 1],
+        },
+      },
+    },
+    selectedIds: new Set(),
+    primaryId: null,
+  });
+
+  assertEquals(projected.map((item) => item.id), ["cloud-1", "box-1"]);
+  assertEquals(projected[0].visible, true);
+  assertEquals(projected[1].visible, false);
+  const pos = new THREE.Vector3().setFromMatrixPosition(projected[0].worldMatrix);
+  assertAlmostEquals(pos.x, 7, 1e-6);
+  assertAlmostEquals(pos.y, 8, 1e-6);
+  assertAlmostEquals(pos.z, 9, 1e-6);
+});
+
+Deno.test("projectDocumentGuiFields projects visible typed GUI controls sorted by order", () => {
+  const fields = projectDocumentGuiFields(
+    {
+      folder: {
+        id: "folder",
+        type: "gui_folder",
+        parent: "",
+        children: ["slider", "check"],
+        properties: { label: "Panel", visible: true },
+      },
+      slider: {
+        id: "slider",
+        type: "gui_slider",
+        parent: "folder",
+        children: [],
+        properties: { label: "Exposure", order: 2, value: 0.5, min: 0, max: 4 },
+      },
+      check: {
+        id: "check",
+        type: "gui_checkbox",
+        parent: "folder",
+        children: [],
+        properties: { label: "Active", order: 1, value: true },
+      },
+      "hidden-folder": {
+        id: "hidden-folder",
+        type: "gui_folder",
+        parent: "",
+        children: ["text"],
+        properties: { visible: false },
+      },
+      text: {
+        id: "text",
+        type: "gui_text",
+        parent: "hidden-folder",
+        children: [],
+        properties: { label: "Hidden", value: "skip" },
+      },
+    },
+    {},
+    {
+      slider: { value: 2.5 },
+    },
+  );
+
+  assertEquals(fields.map((f) => f.id), ["check", "slider"]);
+  assertEquals(fields[0], {
+    id: "check",
+    label: "Active",
+    kind: "Boolean",
+    value: true,
+    draft: "true",
+  });
+  assertEquals(fields[1], {
+    id: "slider",
+    label: "Exposure",
+    kind: "Real",
+    value: 2.5,
+    draft: "2.5",
+    min: 0,
+    max: 4,
   });
 });

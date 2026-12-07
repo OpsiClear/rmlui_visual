@@ -11,6 +11,7 @@ option(RMLUI_VISUAL_BUILD_TESTS "Build and register the workbench tests" ${PROJE
 option(RMLUI_VISUAL_BUILD_DAWN "Build the Dawn device and renderer from VispyNativeSDK" OFF)
 option(RMLUI_VISUAL_BUILD_MODULES "Build the module contract and the linked modules" OFF)
 option(RMLUI_VISUAL_BUILD_STUDIO "Build the studio reference app" OFF)
+option(RMLUI_VISUAL_BUILD_PYTHON "Build the optional nanobind Python bindings" OFF)
 set(rmlui_visual_bundled_glfw OFF)
 set(rmlui_visual_bundled_freetype OFF)
 set(rmlui_visual_bundled_rmlui OFF)
@@ -134,6 +135,10 @@ if(RMLUI_VISUAL_BUILD_WEB_BRIDGE)
 endif()
 
 add_subdirectory(core/session)
+
+if(RMLUI_VISUAL_BUILD_PYTHON)
+  add_subdirectory(bindings/python)
+endif()
 
 if(RMLUI_VISUAL_BUILD_WEB_BRIDGE AND RMLUI_VISUAL_BUILD_EXAMPLE)
   add_executable(rmlui_visual_web_bridge_headless examples/web_bridge_headless.cpp)

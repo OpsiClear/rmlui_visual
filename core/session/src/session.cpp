@@ -234,6 +234,7 @@ Session::Session(SessionOptions options)
             outliner_tree_ = CollectionTree(outliner_view);
             outliner_anchor_.clear();
             outliner_selection_.clear();
+            clear_all_stream_overrides();
         }
         if (outliner_shows_rows(change)) {
             outliner_types_revision_ = types_.revision();
@@ -241,7 +242,14 @@ Session::Session(SessionOptions options)
             outliner_snapshot_.reset();
         }
         if (!document_.contains(outliner_anchor_)) outliner_anchor_.clear();
-        if (document_removes_objects(change)) outliner_selection_.prune(document_, change);
+        if (document_removes_objects(change)) {
+            outliner_selection_.prune(document_, change);
+            bool erased = false;
+            for (const auto& entry : change.changes) {
+                if (!document_.contains(entry.id) && stream_overrides_.erase(entry.id) > 0) erased = true;
+            }
+            if (erased) ++stream_revision_;
+        }
     });
 }
 
@@ -363,7 +371,56 @@ bool Session::save_project_as(const std::filesystem::path& path, std::string* er
 void Session::new_project() {
     document_.replace(Document());
     project_path_.reset();
+    clear_all_stream_overrides();
     undo_.mark_saved(undo_.state());
+}
+
+void Session::set_stream_override(std::string_view object, std::string_view property, DocumentValue value) {
+    if (object.empty() || property.empty() || !document_.contains(object)) return;
+    auto obj_it = stream_overrides_.find(object);
+    if (obj_it == stream_overrides_.end()) {
+        obj_it = stream_overrides_.emplace(std::string(object), Properties{}).first;
+    }
+    auto prop_it = obj_it->second.find(property);
+    if (prop_it == obj_it->second.end()) {
+        obj_it->second.emplace(std::string(property), std::move(value));
+    } else {
+        prop_it->second = std::move(value);
+    }
+    ++stream_revision_;
+}
+
+bool Session::clear_stream_override(std::string_view object, std::string_view property) {
+    const auto obj_it = stream_overrides_.find(object);
+    if (obj_it == stream_overrides_.end()) return false;
+    const auto prop_it = obj_it->second.find(property);
+    if (prop_it == obj_it->second.end()) return false;
+    obj_it->second.erase(prop_it);
+    if (obj_it->second.empty()) stream_overrides_.erase(obj_it);
+    ++stream_revision_;
+    return true;
+}
+
+void Session::clear_stream_overrides(std::string_view object) {
+    const auto obj_it = stream_overrides_.find(object);
+    if (obj_it == stream_overrides_.end()) return;
+    stream_overrides_.erase(obj_it);
+    ++stream_revision_;
+}
+
+void Session::clear_all_stream_overrides() {
+    if (stream_overrides_.empty()) return;
+    stream_overrides_.clear();
+    ++stream_revision_;
+}
+
+const DocumentValue* Session::effective_property(std::string_view object, std::string_view property) const {
+    if (const auto obj_it = stream_overrides_.find(object); obj_it != stream_overrides_.end()) {
+        if (const auto prop_it = obj_it->second.find(property); prop_it != obj_it->second.end()) {
+            return &prop_it->second;
+        }
+    }
+    return evaluated_.get(object, property);
 }
 
 std::string Session::scene_schema_json() const {
@@ -493,6 +550,16 @@ bool Session::start_web(WebBridgeOptions options, std::string* error) {
         }
         return std::nullopt;
     };
+    host.on_stream_override = [this](std::string_view object, std::string_view property,
+            std::optional<DocumentValue> value) {
+        if (!value) {
+            if (object.empty()) clear_all_stream_overrides();
+            else if (property.empty()) clear_stream_overrides(object);
+            else clear_stream_override(object, property);
+            return;
+        }
+        set_stream_override(object, property, std::move(*value));
+    };
 
     bridge_ = std::make_unique<WebBridge>(std::move(options), std::move(host));
     if (!bridge_->start(error)) {
@@ -512,6 +579,7 @@ void Session::stop_web() {
     timeline_synced_ = false;
     status_synced_ = false;
     evaluated_revision_ = 0;
+    synced_stream_revision_ = 0;
 }
 
 bool Session::web_running() const { return bridge_ && bridge_->running(); }
@@ -541,6 +609,11 @@ void Session::sync_web() {
     if (const auto rev = evaluated_.revision(); rev != evaluated_revision_) {
         bridge_->publish_evaluated();
         evaluated_revision_ = rev;
+    }
+
+    if (stream_revision_ != synced_stream_revision_) {
+        bridge_->publish_stream_frame(stream_revision_, stream_overrides_);
+        synced_stream_revision_ = stream_revision_;
     }
 
     const auto sel_rev = selection_.revision();

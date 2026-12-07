@@ -11,6 +11,7 @@ import type {
   DocumentValueJson,
   EvaluatedValuesMessage,
   SelectionSnapshotMessage,
+  StreamFrameMessage,
   TimelineStateMessage,
 } from "./layer1Messages.ts";
 
@@ -111,6 +112,10 @@ export function createDocumentStore(
   const [evaluatedValues, setEvaluatedValues] = createSignal<
     Record<string, Record<string, DocumentValueJson>>
   >({});
+  const [streamSequence, setStreamSequence] = createSignal(0);
+  const [streamValues, setStreamValues] = createSignal<
+    Record<string, Record<string, DocumentValueJson>>
+  >({});
   const [timelineState, setTimelineState] = createSignal<
     TimelineStateMessage | null
   >(null);
@@ -192,10 +197,24 @@ export function createDocumentStore(
     setTimelineState(msg);
   }
 
+  function applyStreamFrame(msg: StreamFrameMessage) {
+    batch(() => {
+      setStreamSequence(msg.sequence);
+      setStreamValues(msg.overrides);
+    });
+  }
+
   function evaluatedProperty(
     objectId: string,
     property: string,
   ): DocumentValueJson | undefined {
+    const streamed = streamValues();
+    if (
+      Object.hasOwn(streamed, objectId) &&
+      Object.hasOwn(streamed[objectId], property)
+    ) {
+      return streamed[objectId][property];
+    }
     const overrides = evaluatedValues();
     if (
       Object.hasOwn(overrides, objectId) &&
@@ -214,20 +233,40 @@ export function createDocumentStore(
   }
 
   function applySnapshot(msg: DocumentSnapshotMessage) {
-    replace(msg.revision, msg.roots, msg.objects);
+    batch(() => {
+      setStreamSequence(0);
+      setStreamValues({});
+      replace(msg.revision, msg.roots, msg.objects);
+    });
   }
 
   function applyPatch(msg: DocumentPatchMessage) {
     if (msg.replaced) {
-      replace(msg.revision, msg.roots, msg.objects);
+      batch(() => {
+        setStreamSequence(0);
+        setStreamValues({});
+        replace(msg.revision, msg.roots, msg.objects);
+      });
       return;
     }
     const next = Object.assign(
       Object.create(null) as DocumentObjects,
       objects(),
     );
+    const removedIds: string[] = [];
     for (const change of msg.changes) {
-      if (change.removed) delete next[change.id];
+      if (change.removed) {
+        delete next[change.id];
+        removedIds.push(change.id);
+      }
+    }
+    if (removedIds.length > 0) {
+      const currentStream = streamValues();
+      if (removedIds.some((id) => Object.hasOwn(currentStream, id))) {
+        const nextStream = { ...currentStream };
+        for (const id of removedIds) delete nextStream[id];
+        setStreamValues(nextStream);
+      }
     }
     Object.assign(next, msg.objects);
     if (msg.propertyPatches) {
@@ -296,6 +335,8 @@ export function createDocumentStore(
     evaluatedRevision,
     evaluatedTimeFlicks,
     evaluatedValues,
+    streamSequence,
+    streamValues,
     evaluatedProperty,
     timelineState,
     preorder,
@@ -303,6 +344,7 @@ export function createDocumentStore(
     applyPatch,
     applySelection,
     applyEvaluated,
+    applyStreamFrame,
     applyTimelineState,
     reset: () => {
       batch(() => {
@@ -311,6 +353,8 @@ export function createDocumentStore(
         setEvaluatedRevision(0);
         setEvaluatedTimeFlicks(0);
         setEvaluatedValues({});
+        setStreamSequence(0);
+        setStreamValues({});
         setTimelineState(null);
         replace(0, [], {});
       });

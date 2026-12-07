@@ -1,8 +1,13 @@
 import * as THREE from "three";
+import {
+  GUI_CONTROL_TYPES,
+  SPATIAL_SCENE_TYPES,
+} from "../workbench/protocol/generated/sceneTypes.ts";
 import type {
   DocumentObjectJson,
   DocumentValueJson,
 } from "../workbench/protocol/layer1Messages.ts";
+import type { PropertyField } from "../workbench/types.ts";
 
 export interface ProjectedDocumentObject {
   id: string;
@@ -12,8 +17,10 @@ export interface ProjectedDocumentObject {
   parentWorldMatrix: THREE.Matrix4 | null;
   color: string;
   opacity: number;
+  visible: boolean;
   selected: boolean;
   primary: boolean;
+  properties: Record<string, DocumentValueJson>;
 }
 
 export interface DocumentTransformValue {
@@ -26,6 +33,7 @@ export interface DocumentSceneProjectionInput {
   roots: readonly string[];
   objects: Record<string, DocumentObjectJson>;
   evaluatedValues: Record<string, Record<string, DocumentValueJson>>;
+  streamValues?: Record<string, Record<string, DocumentValueJson>>;
   selectedIds: ReadonlySet<string>;
   primaryId: string | null;
 }
@@ -38,7 +46,6 @@ const NON_SPATIAL_TYPES = new Set([
   "key",
 ]);
 
-const RENDERABLE_TYPES = new Set(["cube", "mesh"]);
 const DEFAULT_COLOR = "#c7c7c7";
 
 export function parseDocumentColor(
@@ -98,6 +105,13 @@ export function projectDocumentScene(
     obj: DocumentObjectJson,
     property: string,
   ): DocumentValueJson | undefined {
+    const streamed = input.streamValues &&
+        Object.hasOwn(input.streamValues, obj.id)
+      ? input.streamValues[obj.id]
+      : undefined;
+    if (streamed && Object.hasOwn(streamed, property)) {
+      return streamed[property];
+    }
     const evaluated = Object.hasOwn(input.evaluatedValues, obj.id)
       ? input.evaluatedValues[obj.id]
       : undefined;
@@ -109,16 +123,41 @@ export function projectDocumentScene(
       : undefined;
   }
 
-  function visit(id: string, parentWorld: THREE.Matrix4 | null) {
+  function resolveAllProperties(
+    obj: DocumentObjectJson,
+  ): Record<string, DocumentValueJson> {
+    const evaluated = Object.hasOwn(input.evaluatedValues, obj.id)
+      ? input.evaluatedValues[obj.id]
+      : undefined;
+    const streamed = input.streamValues &&
+        Object.hasOwn(input.streamValues, obj.id)
+      ? input.streamValues[obj.id]
+      : undefined;
+    return {
+      ...obj.properties,
+      ...(evaluated ?? {}),
+      ...(streamed ?? {}),
+    };
+  }
+
+  function visit(
+    id: string,
+    parentWorld: THREE.Matrix4 | null,
+    parentVisible: boolean,
+  ) {
     if (seen.has(id) || !Object.hasOwn(input.objects, id)) return;
     seen.add(id);
     const obj = input.objects[id];
-    if (NON_SPATIAL_TYPES.has(obj.type)) return;
+    if (NON_SPATIAL_TYPES.has(obj.type) || GUI_CONTROL_TYPES.has(obj.type)) {
+      return;
+    }
 
+    const visibleVal = resolveProperty(obj, "visible");
+    const visible = parentVisible && visibleVal !== false;
     const local = localTransformMatrix(resolveProperty(obj, "transform"));
     const worldMatrix = parentWorld ? parentWorld.clone().multiply(local) : local;
 
-    if (RENDERABLE_TYPES.has(obj.type)) {
+    if (SPATIAL_SCENE_TYPES.has(obj.type) && obj.type !== "group") {
       const nameVal = resolveProperty(obj, "name");
       const { color, opacity } = parseDocumentColor(
         resolveProperty(obj, "color"),
@@ -131,21 +170,193 @@ export function projectDocumentScene(
         parentWorldMatrix: parentWorld ? parentWorld.clone() : null,
         color,
         opacity,
+        visible,
         selected: input.selectedIds.has(obj.id),
         primary: input.primaryId === obj.id,
+        properties: resolveAllProperties(obj),
       });
     }
 
     for (const childId of obj.children) {
-      visit(childId, worldMatrix);
+      visit(childId, worldMatrix, visible);
     }
   }
 
   for (const rootId of input.roots) {
-    visit(rootId, null);
+    visit(rootId, null, true);
   }
 
   return result;
+}
+
+function guiResolvedProps(
+  obj: DocumentObjectJson,
+  evaluatedValues: Record<string, Record<string, DocumentValueJson>>,
+  streamValues?: Record<string, Record<string, DocumentValueJson>>,
+): Record<string, DocumentValueJson> {
+  return {
+    ...obj.properties,
+    ...(Object.hasOwn(evaluatedValues, obj.id) ? evaluatedValues[obj.id] : {}),
+    ...(streamValues && Object.hasOwn(streamValues, obj.id)
+      ? streamValues[obj.id]
+      : {}),
+  };
+}
+
+function readRealValue(val: DocumentValueJson | undefined): number | undefined {
+  if (typeof val === "number" && Number.isFinite(val)) return val;
+  if (
+    val && typeof val === "object" && !Array.isArray(val) &&
+    val.$type === "int" && Number.isFinite(val.value)
+  ) {
+    return val.value;
+  }
+  return undefined;
+}
+
+function readVec3Value(
+  val: DocumentValueJson | undefined,
+): [number, number, number] {
+  if (Array.isArray(val) && val.length >= 3) {
+    return [Number(val[0]) || 0, Number(val[1]) || 0, Number(val[2]) || 0];
+  }
+  if (
+    val && typeof val === "object" && !Array.isArray(val) &&
+    val.$type === "vec3"
+  ) {
+    return val.value;
+  }
+  return [0, 0, 0];
+}
+
+export function projectDocumentGuiFields(
+  objects: Record<string, DocumentObjectJson>,
+  evaluatedValues: Record<string, Record<string, DocumentValueJson>> = {},
+  streamValues?: Record<string, Record<string, DocumentValueJson>>,
+): PropertyField[] {
+  const guiObjects = Object.values(objects).filter((obj) =>
+    GUI_CONTROL_TYPES.has(obj.type)
+  );
+  const resolvedMap = new Map<string, Record<string, DocumentValueJson>>();
+  for (const obj of guiObjects) {
+    resolvedMap.set(
+      obj.id,
+      guiResolvedProps(obj, evaluatedValues, streamValues),
+    );
+  }
+
+  const isVisible = (obj: DocumentObjectJson): boolean => {
+    const visited = new Set<string>();
+    let cur: DocumentObjectJson | undefined = obj;
+    while (cur) {
+      if (visited.has(cur.id)) break;
+      visited.add(cur.id);
+      const props = resolvedMap.get(cur.id);
+      if (props && props.visible === false) return false;
+      cur = cur.parent && Object.hasOwn(objects, cur.parent)
+        ? objects[cur.parent]
+        : undefined;
+    }
+    return true;
+  };
+
+  const items = guiObjects
+    .filter((obj) => obj.type !== "gui_folder" && isVisible(obj))
+    .sort((a, b) => {
+      const oa = readRealValue(resolvedMap.get(a.id)?.order) ?? 0;
+      const ob = readRealValue(resolvedMap.get(b.id)?.order) ?? 0;
+      return oa !== ob ? oa - ob : a.id.localeCompare(b.id);
+    });
+
+  return items.map((obj): PropertyField => {
+    const props = resolvedMap.get(obj.id) ?? obj.properties;
+    const label = typeof props.label === "string" && props.label
+      ? props.label
+      : obj.id;
+    const enabled = props.disabled === true ? false : undefined;
+    const placeholder = typeof props.hint === "string" && props.hint
+      ? props.hint
+      : undefined;
+    const base = {
+      id: obj.id,
+      label,
+      ...(enabled === undefined ? {} : { enabled }),
+      ...(placeholder === undefined ? {} : { placeholder }),
+    };
+
+    switch (obj.type) {
+      case "gui_checkbox": {
+        const checked = props.value === true;
+        return {
+          ...base,
+          kind: "Boolean",
+          value: checked,
+          draft: String(checked),
+        };
+      }
+      case "gui_button":
+        return { ...base, kind: "Boolean", value: false, draft: "false" };
+      case "gui_number":
+      case "gui_slider": {
+        const num = readRealValue(props.value) ?? 0;
+        const min = readRealValue(props.min);
+        const max = readRealValue(props.max);
+        return {
+          ...base,
+          kind: "Real",
+          value: num,
+          draft: String(num),
+          ...(min === undefined ? {} : { min }),
+          ...(max === undefined ? {} : { max }),
+        };
+      }
+      case "gui_vector3": {
+        const vec = readVec3Value(props.value);
+        const axes = ["X", "Y", "Z"];
+        return {
+          ...base,
+          kind: "Vector",
+          value: vec,
+          draft: "",
+          components: vec.map((n, index) => ({
+            suffix: axes[index].toLowerCase(),
+            label: axes[index],
+            draft: String(n),
+          })),
+        };
+      }
+      case "gui_dropdown": {
+        const val = typeof props.value === "string" ? props.value : "";
+        const rawOptions = typeof props.options === "string"
+          ? props.options
+          : "";
+        const choices = rawOptions
+          .split(/\r?\n/)
+          .filter((line) => line.length > 0)
+          .map((line) => ({ value: line, label: line }));
+        return {
+          ...base,
+          kind: "Choice",
+          value: val,
+          draft: val,
+          choices,
+        };
+      }
+      case "gui_color": {
+        const { color } = parseDocumentColor(props.value);
+        return { ...base, kind: "Color", value: color, draft: color };
+      }
+      case "gui_markdown": {
+        const text = typeof props.content === "string" ? props.content : "";
+        return { ...base, kind: "Text", value: text, draft: text, enabled: false };
+      }
+      case "gui_text":
+      default: {
+        const text = typeof props.value === "string" ? props.value : "";
+        return { ...base, kind: "Text", value: text, draft: text };
+      }
+    }
+  });
 }
 
 const finiteOr = (value: number, fallback: number) =>

@@ -197,6 +197,9 @@ export function handleLayer1Message(
         case "TimelineStateMessage":
           documentStore.applyTimelineState(msg);
           break;
+        case "StreamFrameMessage":
+          documentStore.applyStreamFrame(msg);
+          break;
         case "StatusBarSnapshotMessage": {
           const { items, diagnostics, error } = parseUiStatusBarItems(
             msg.items,
@@ -346,6 +349,24 @@ export function createLayer1Sender(sendMessage: (msg: unknown) => void) {
           ? {}
           : { timeFlicks: options.timeFlicks }),
         ...(options?.frames === undefined ? {} : { frames: options.frames }),
+      }),
+    sendStreamOverride: (
+      object: string,
+      property: string,
+      value: DocumentValueJson,
+    ) =>
+      send({
+        type: "WorkbenchStreamOverrideMessage",
+        object,
+        property,
+        value,
+      }),
+    clearStreamOverride: (object: string, property?: string) =>
+      send({
+        type: "WorkbenchStreamOverrideMessage",
+        object,
+        ...(property === undefined ? {} : { property }),
+        clear: true,
       }),
   };
 }

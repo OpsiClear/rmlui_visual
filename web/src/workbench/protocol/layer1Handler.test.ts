@@ -701,3 +701,63 @@ Deno.test(
     );
   }),
 );
+
+Deno.test(
+  "Layer 1 routes StreamFrameMessage to documentStore without churning PropertyPanel and sends stream overrides",
+  testBridge((bridge) => {
+    bridge.setConnected(true);
+    bridge.handle({
+      type: "WorkbenchConfigMessage",
+      config: {
+        schemaVersion: 1,
+        views: {
+          "inspector.properties": { kind: "propertyPanel", fields: [] },
+        },
+      },
+    });
+    bridge.handle({
+      type: "DocumentSnapshotMessage",
+      revision: 1,
+      roots: ["cube-1"],
+      objects: {
+        "cube-1": {
+          id: "cube-1",
+          type: "cube",
+          parent: "",
+          children: [],
+          properties: { name: "Cube", opacity: 1.0 },
+        },
+      },
+    });
+    const initialFields = bridge.workbenchStore.propertyPanels()["inspector.properties"];
+    bridge.handle({
+      type: "StreamFrameMessage",
+      sequence: 5,
+      overrides: { "cube-1": { opacity: 0.25 } },
+    });
+    assertEquals(bridge.documentStore.streamSequence(), 5);
+    assertEquals(bridge.documentStore.evaluatedProperty("cube-1", "opacity"), 0.25);
+    assertEquals(
+      bridge.workbenchStore.propertyPanels()["inspector.properties"],
+      initialFields,
+    );
+
+    bridge.outgoing.length = 0;
+    bridge.sender.sendStreamOverride("cube-1", "opacity", 0.5);
+    bridge.sender.clearStreamOverride("cube-1", "opacity");
+    assertEquals(bridge.outgoing, [
+      {
+        type: "WorkbenchStreamOverrideMessage",
+        object: "cube-1",
+        property: "opacity",
+        value: 0.5,
+      },
+      {
+        type: "WorkbenchStreamOverrideMessage",
+        object: "cube-1",
+        property: "opacity",
+        clear: true,
+      },
+    ]);
+  }),
+);

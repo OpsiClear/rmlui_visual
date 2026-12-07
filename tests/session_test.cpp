@@ -214,6 +214,44 @@ void canonical_types_and_binary_project() {
     std::filesystem::remove(temp, ignored);
 }
 
+void stream_overrides_bypass_undo_and_prune() {
+    Session session;
+    const auto add = session.operators().run(scene_add_object_operator, {
+        {"type", std::string(box_object_type)},
+        {"name", std::string("Rig")},
+    });
+    check(add && add.created.size() == 1, "added rig box");
+    const std::string rig = add.created.front();
+
+    session.undo().mark_saved(session.undo().state());
+    const auto saved_state = session.undo().state();
+    const auto doc_rev = session.document().revision();
+
+    Transform live;
+    live.translation = {4.0, 5.0, 6.0};
+    session.set_stream_override(rig, object_transform_property, live);
+    check(session.stream_revision() == 1, "stream revision incremented");
+    check(session.document().revision() == doc_rev, "stream override did not bump document revision");
+    check(session.undo().state() == saved_state && !session.undo().modified(),
+        "stream override left undo stack and dirty state untouched");
+
+    const auto* effective = std::get_if<Transform>(session.effective_property(rig, object_transform_property));
+    check(effective && near(effective->translation.x, 4.0) && near(effective->translation.z, 6.0),
+        "effective_property reads streamed transform");
+
+    const auto* stored = std::get_if<Transform>(session.evaluated().get(rig, object_transform_property));
+    check(stored && near(stored->translation.x, 0.0), "evaluated view remains untouched");
+
+    check(session.clear_stream_override(rig, object_transform_property), "clear_stream_override returned true");
+    check(session.stream_overrides().empty(), "stream_overrides cleared");
+    const auto* restored = std::get_if<Transform>(session.effective_property(rig, object_transform_property));
+    check(restored && near(restored->translation.x, 0.0), "effective_property fell back to evaluated transform");
+
+    session.set_stream_override(rig, object_transform_property, live);
+    check(session.operators().run(delete_object_operator, {{"object", rig}}).done, "remove rigged object");
+    check(session.stream_overrides().empty(), "removing object pruned its stream overrides");
+}
+
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
 void web_bridge_lifecycle() {
     Session session;
@@ -240,6 +278,7 @@ int main() {
         scene_and_undo();
         inspector_timeline_and_project();
         canonical_types_and_binary_project();
+        stream_overrides_bypass_undo_and_prune();
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
         web_bridge_lifecycle();
 #endif

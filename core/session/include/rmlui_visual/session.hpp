@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -67,6 +68,8 @@ class Session {
     std::uint64_t outliner_types_revision_ = 0;
     std::vector<std::string> canonical_types_;
     std::vector<std::string> canonical_operators_;
+    std::map<std::string, Properties, std::less<>> stream_overrides_;
+    std::uint64_t stream_revision_ = 0;
     std::optional<std::filesystem::path> project_path_;
 
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
@@ -75,6 +78,7 @@ class Session {
     bool selection_synced_ = false;
     std::uint64_t selection_revision_ = 0;
     std::uint64_t evaluated_revision_ = 0;
+    std::uint64_t synced_stream_revision_ = 0;
     bool properties_synced_ = false;
     std::uint64_t property_selection_revision_ = 0;
     std::uint64_t property_evaluated_revision_ = 0;
@@ -147,6 +151,15 @@ public:
     bool save_project(std::string* error = nullptr);
     bool save_project_as(const std::filesystem::path& path, std::string* error = nullptr);
     void new_project();
+
+    // Ephemeral non-undoable, non-persisted overrides for high-frequency streaming updates.
+    void set_stream_override(std::string_view object, std::string_view property, DocumentValue value);
+    bool clear_stream_override(std::string_view object, std::string_view property);
+    void clear_stream_overrides(std::string_view object);
+    void clear_all_stream_overrides();
+    std::uint64_t stream_revision() const { return stream_revision_; }
+    const std::map<std::string, Properties, std::less<>>& stream_overrides() const { return stream_overrides_; }
+    const DocumentValue* effective_property(std::string_view object, std::string_view property) const;
 
     std::string scene_schema_json() const;
 

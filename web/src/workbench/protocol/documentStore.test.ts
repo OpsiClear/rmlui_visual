@@ -439,3 +439,76 @@ Deno.test(
     });
   }),
 );
+
+Deno.test(
+  "document store resolves streamValues over evaluatedValues and clears on removal or snapshot",
+  documentTest((store) => {
+    store.applySnapshot({
+      type: "DocumentSnapshotMessage",
+      revision: 1,
+      roots: ["cube-1"],
+      objects: {
+        "cube-1": node("cube-1", "", [], {
+          transform: {
+            $type: "transform",
+            translation: [0, 0, 0],
+            rotation: [0, 0, 0],
+            scale: [1, 1, 1],
+          },
+        }),
+      },
+    });
+    store.applyEvaluated({
+      type: "EvaluatedValuesMessage",
+      revision: 1,
+      timeFlicks: 0,
+      values: {
+        "cube-1": {
+          transform: {
+            $type: "transform",
+            translation: [1, 0, 0],
+            rotation: [0, 0, 0],
+            scale: [1, 1, 1],
+          },
+        },
+      },
+    });
+    store.applyStreamFrame({
+      type: "StreamFrameMessage",
+      sequence: 42,
+      overrides: {
+        "cube-1": {
+          transform: {
+            $type: "transform",
+            translation: [9, 8, 7],
+            rotation: [0, 0, 0],
+            scale: [1, 1, 1],
+          },
+        },
+      },
+    });
+    assertEquals(store.streamSequence(), 42);
+    assertEquals(store.evaluatedProperty("cube-1", "transform"), {
+      $type: "transform",
+      translation: [9, 8, 7],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+    });
+
+    store.applyPatch({
+      type: "DocumentPatchMessage",
+      revision: 2,
+      replaced: false,
+      roots: [],
+      changes: [{
+        id: "cube-1",
+        created: false,
+        removed: true,
+        moved: false,
+        properties: [],
+      }],
+      objects: {},
+    });
+    assertEquals(store.streamValues(), {});
+  }),
+);
