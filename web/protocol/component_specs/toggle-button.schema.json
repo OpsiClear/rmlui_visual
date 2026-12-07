@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://viser.studio/schemas/toggle-button",
+  "title": "ToggleButtonSpec",
+  "description": "Toggle button component specification",
+  "allOf": [
+    { "$ref": "_base.schema.json" }
+  ],
+  "properties": {
+    "type": { "const": "GuiToggleButtonMessage" },
+    "label": {
+      "type": "string",
+      "description": "Button label"
+    },
+    "value": {
+      "type": "boolean",
+      "description": "Whether button is toggled on"
+    },
+    "color": {
+      "$ref": "_base.schema.json#/definitions/rgbColor",
+      "description": "Optional button color"
+    },
+    "icon": {
+      "type": ["string", "null"],
+      "description": "Lucide icon name",
+      "default": null
+    },
+    "hint": {
+      "$ref": "_base.schema.json#/definitions/hint"
+    }
+  },
+  "required": ["id", "label", "value"]
+}

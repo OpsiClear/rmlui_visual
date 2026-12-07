@@ -1,0 +1,285 @@
+import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import {
+  batch,
+  createEffect,
+  createRoot,
+  createSignal,
+} from "npm:solid-js@^1.9.10/dist/solid.js";
+import { createDocumentStore } from "./documentStore.ts";
+import type {
+  DocumentObjectJson,
+  DocumentSnapshotMessage,
+} from "./layer1Messages.ts";
+
+const node = (
+  id: string,
+  parent = "",
+  children: string[] = [],
+  properties: DocumentObjectJson["properties"] = {},
+): DocumentObjectJson => ({ id, type: "node", parent, children, properties });
+
+const snapshot: DocumentSnapshotMessage = {
+  type: "DocumentSnapshotMessage",
+  revision: 7,
+  roots: ["world", "loose"],
+  objects: {
+    loose: node("loose"),
+    world: node("world", "", ["leaf", "branch"], { name: "World" }),
+    leaf: node("leaf", "world"),
+    branch: node("branch", "world", ["nested"]),
+    nested: node("nested", "branch"),
+  },
+};
+
+function documentTest(
+  run: (store: ReturnType<typeof createDocumentStore>) => void,
+) {
+  return () =>
+    createRoot((dispose: () => void) => {
+      try {
+        run(createDocumentStore({ batch, createSignal }));
+      } finally {
+        dispose();
+      }
+    });
+}
+
+Deno.test(
+  "document store starts empty, respects hierarchy order, projects tree, and resets",
+  documentTest((store) => {
+    assertEquals([
+      store.revision(),
+      store.roots(),
+      store.objects(),
+      store.selectedObjectId(),
+    ], [0, [], {}, null]);
+    assertEquals(store.toCollectionSnapshot(), {
+      id: "document",
+      label: "Document",
+      tree: true,
+      state: "Empty",
+      rows: [],
+    });
+    store.applySnapshot(snapshot);
+    assertEquals(store.preorder(), [
+      "world",
+      "leaf",
+      "branch",
+      "nested",
+      "loose",
+    ]);
+    assertEquals(store.selectedObjectId(), "world");
+    assertEquals(store.toCollectionSnapshot("scene.tree", "Scene"), {
+      id: "scene.tree",
+      label: "Scene",
+      tree: true,
+      state: "Ready",
+      rows: [
+        {
+          id: "world",
+          title: "World",
+          detail: "node",
+          depth: 0,
+          expanded: true,
+        },
+        {
+          id: "leaf",
+          title: "leaf",
+          detail: "node",
+          parent: "world",
+          depth: 1,
+        },
+        {
+          id: "branch",
+          title: "branch",
+          detail: "node",
+          parent: "world",
+          depth: 1,
+          expanded: true,
+        },
+        {
+          id: "nested",
+          title: "nested",
+          detail: "node",
+          parent: "branch",
+          depth: 2,
+        },
+        { id: "loose", title: "loose", detail: "node", depth: 0 },
+      ],
+    });
+    store.setSelectedObjectId("nested");
+    store.applySnapshot({ ...snapshot, revision: 8 });
+    assertEquals(store.selectedObjectId(), "nested");
+    store.setSelectedObjectId(null);
+    store.applySnapshot(snapshot);
+    assertEquals(store.selectedObjectId(), "world");
+    store.reset();
+    assertEquals([
+      store.revision(),
+      store.roots(),
+      store.objects(),
+      store.selectedObjectId(),
+      store.preorder(),
+    ], [0, [], {}, null, []]);
+  }),
+);
+
+Deno.test(
+  "document patches delete removed IDs and include affected parents and moved objects",
+  documentTest((store) => {
+    store.applySnapshot(snapshot);
+    store.setSelectedObjectId("leaf");
+    store.applyPatch({
+      type: "DocumentPatchMessage",
+      revision: 8,
+      replaced: false,
+      roots: ["loose", "world"],
+      changes: [
+        {
+          id: "leaf",
+          removed: true,
+          created: false,
+          moved: false,
+          properties: [],
+        },
+        {
+          id: "nested",
+          removed: false,
+          created: false,
+          moved: true,
+          properties: ["name"],
+        },
+        {
+          id: "new",
+          removed: false,
+          created: true,
+          moved: false,
+          properties: [],
+        },
+      ],
+      objects: {
+        world: node("world", "", ["branch"]),
+        branch: node("branch", "world"),
+        loose: node("loose", "", ["nested", "new"]),
+        nested: node("nested", "loose", [], { name: "Moved" }),
+        new: node("new", "loose"),
+      },
+    });
+    assertEquals(store.revision(), 8);
+    assertEquals(store.selectedObjectId(), "loose");
+    assertEquals(store.preorder(), [
+      "loose",
+      "nested",
+      "new",
+      "world",
+      "branch",
+    ]);
+    assertEquals(Object.hasOwn(store.objects(), "leaf"), false);
+    assertEquals(store.toPropertyFields("nested")[0].value, "Moved");
+    assertEquals(snapshot.objects.world.children, ["leaf", "branch"]);
+    store.applyPatch({
+      type: "DocumentPatchMessage",
+      revision: 9,
+      replaced: true,
+      roots: [],
+      changes: [],
+      objects: { orphan: node("orphan") },
+    });
+    assertEquals(store.objects(), { orphan: node("orphan") });
+    assertEquals(store.selectedObjectId(), "orphan");
+    assertEquals(store.preorder(), []);
+  }),
+);
+
+Deno.test(
+  "document inspector projects every wire value and handles missing selection",
+  documentTest((store) => {
+    store.applySnapshot({
+      ...snapshot,
+      roots: ["props"],
+      objects: {
+        props: node("props", "", [], {
+          name: "Camera",
+          enabled: false,
+          lens: 35,
+          count: { $type: "int", value: 2 },
+          array: [1, 2, 3],
+          position: { $type: "vec3", value: [3, 4, 5] },
+          transform: {
+            $type: "transform",
+            translation: [1, 2, 3],
+            rotation: [4, 5, 6],
+            scale: [7, 8, 9],
+          },
+          color: { $type: "color", value: "#AABBCCDD" },
+          target: { $type: "ref", id: "other" },
+          start: { $type: "time", flicks: 705600000 },
+        }),
+      },
+    });
+    const fields = store.toPropertyFields();
+    assertEquals(fields.map(({ id, kind, value }) => [id, kind, value]), [
+      ["name", "Text", "Camera"],
+      ["enabled", "Boolean", false],
+      ["lens", "Real", 35],
+      ["count", "Integer", 2],
+      ["array", "Vector", [1, 2, 3]],
+      ["position", "Vector", [3, 4, 5]],
+      ["transform", "Vector", [1, 2, 3, 4, 5, 6, 7, 8, 9]],
+      ["color", "Color", "#AABBCCDD"],
+      ["target", "Text", "other"],
+      ["start", "Time", 705600000],
+    ]);
+    assertEquals(fields[6].components?.[3], {
+      suffix: "rotation x",
+      label: "Rotation X",
+      draft: "4",
+    });
+    assertEquals(fields[1].draft, "false");
+    assertEquals(store.toPropertyFields(null), []);
+    assertEquals(store.toPropertyFields("missing"), []);
+  }),
+);
+
+Deno.test(
+  "document hierarchy skips missing nodes and visits duplicate or cyclic nodes once",
+  documentTest((store) => {
+    store.applySnapshot({
+      ...snapshot,
+      roots: ["missing", "world", "world"],
+      objects: {
+        world: node("world", "", ["child", "missing"]),
+        child: node("child", "world", ["world"]),
+      },
+    });
+    assertEquals(store.preorder(), ["world", "child"]);
+    assertEquals(store.selectedObjectId(), "world");
+  }),
+);
+
+Deno.test("document subscribers observe a complete update", () => {
+  const observed: unknown[] = [];
+  const { dispose, store } = createRoot((dispose: () => void) => {
+    const store = createDocumentStore({ batch, createSignal });
+    createEffect(() => {
+      observed.push([
+        store.revision(),
+        store.selectedObjectId(),
+        store.preorder(),
+      ]);
+    });
+    return { dispose, store };
+  });
+  try {
+    store.applySnapshot(snapshot);
+    assertEquals(observed, [[0, null, []], [7, "world", [
+      "world",
+      "leaf",
+      "branch",
+      "nested",
+      "loose",
+    ]]]);
+  } finally {
+    dispose();
+  }
+});

@@ -1,0 +1,120 @@
+:root:is(.contrast, .hc-black, .hc-light)
+  :is(
+    .workbench-quick-pick,
+    .workbench-toast,
+    .workbench-menu,
+    .workbench-tooltip
+  ) {
+  box-shadow: none;
+  filter: none;
+}
+:root:is(.contrast, .hc-black, .hc-light)
+  :is(
+    .workbench-quick-pick,
+    .workbench-toast,
+    .workbench-menu,
+    .workbench-tooltip,
+    .workbench-titlebar,
+    .workbench-sidebar-header,
+    .workbench-panel-header,
+    .workbench-section-header,
+    .workbench-editor-tabs,
+    .workbench-status-bar,
+    .workbench-panel-area
+  ) {
+  outline: var(--border-width) solid var(--vscode-contrastBorder);
+  outline-offset: calc(var(--border-width) * -1);
+}
+:root:is(.contrast, .hc-black, .hc-light)
+  :is(
+    .workbench-icon-button,
+    .workbench-menubar-trigger,
+    .workbench-command-center,
+    .workbench-activity-item,
+    .workbench-panel-tab,
+    .workbench-editor-tab,
+    .workbench-quick-pick-row,
+    .workbench-menu-item,
+    .workbench-list-row,
+    .workbench-section-header,
+    button.workbench-status-item,
+    .workbench-toast-action,
+    .workbench-breadcrumbs button
+  ):hover:where(:not(:disabled, [aria-disabled="true"])) {
+  outline: var(--border-width) dashed var(--vscode-contrastActiveBorder);
+  outline-offset: calc(var(--border-width) * -1);
+}
+:root:is(.contrast, .hc-black, .hc-light)
+  :is(
+    .workbench-icon-button,
+    .workbench-menubar-trigger,
+    .workbench-command-center,
+    .workbench-activity-item,
+    .workbench-panel-tab,
+    .workbench-editor-tab,
+    .workbench-quick-pick-row,
+    .workbench-menu-item,
+    .workbench-list-row,
+    .workbench-section-header,
+    button.workbench-status-item,
+    .workbench-toast-action,
+    .workbench-breadcrumbs button
+  ):is(.active, .selected, .open, [aria-checked="true"], :focus-visible) {
+  outline: var(--border-width) solid var(--vscode-contrastActiveBorder);
+  outline-offset: calc(var(--border-width) * -1);
+}
+:root:is(.contrast, .hc-black, .hc-light)
+  :is(
+    .workbench-icon-button,
+    .workbench-activity-item,
+    .workbench-menu-item,
+    .workbench-panel-tab,
+    .workbench-editor-tab button,
+    .workbench-section-header,
+    .workbench-menubar-trigger,
+    .workbench-command-center,
+    .workbench-breadcrumbs button
+  ):focus-visible {
+  outline: var(--border-indicator) solid var(--vscode-contrastActiveBorder);
+  outline-offset: calc(var(--border-indicator) * -1);
+}
+:root:is(.contrast, .hc-black, .hc-light)
+  :is(
+    .workbench-icon-button,
+    .workbench-activity-item,
+    .workbench-menu-item
+  ):disabled {
+  opacity: 1;
+  color: var(--vscode-disabledForeground);
+  background-color: transparent;
+}
+:root:is(.contrast, .hc-black, .hc-light)
+  .workbench-activity-item:focus-visible
+  .workbench-activity-indicator {
+  opacity: 1;
+  background-color: var(--vscode-contrastActiveBorder);
+}
+:root:is(.contrast, .hc-black, .hc-light)
+  .workbench-activity-item.active:focus-visible
+  .workbench-activity-indicator {
+  background-color: var(--vscode-activityBar-activeFocusBorder);
+}
+:root.hc-light
+  .workbench-activity-item.active:not(:focus-visible)
+  .workbench-activity-indicator {
+  display: none;
+}
+:root:is(.contrast, .hc-black, .hc-light) .workbench-activity-badge {
+  border-color: var(--vscode-contrastBorder);
+}
+:root:is(.contrast, .hc-black, .hc-light) .workbench-quick-pick-match {
+  text-decoration: underline;
+}
+:root:is(.contrast, .hc-black, .hc-light)
+  .workbench-quick-pick-input::selection {
+  color: var(--vscode-quickInput-background);
+  background-color: var(--vscode-contrastActiveBorder);
+}
+:root:is(.contrast, .hc-black, .hc-light) button.workbench-status-item:active {
+  background-color: var(--vscode-statusBarItem-hoverBackground);
+}

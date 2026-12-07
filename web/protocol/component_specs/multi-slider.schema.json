@@ -1,0 +1,67 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://viser.studio/schemas/multi-slider",
+  "title": "MultiSliderSpec",
+  "description": "Multi-handle slider component specification",
+  "allOf": [
+    { "$ref": "_base.schema.json" }
+  ],
+  "properties": {
+    "type": { "const": "GuiMultiSliderMessage" },
+    "label": {
+      "type": "string",
+      "description": "Slider label"
+    },
+    "value": {
+      "type": "array",
+      "description": "Current values for each handle",
+      "items": { "type": "number" }
+    },
+    "min": {
+      "type": "number",
+      "description": "Minimum value"
+    },
+    "max": {
+      "type": "number",
+      "description": "Maximum value"
+    },
+    "step": {
+      "type": ["number", "null"],
+      "description": "Step increment",
+      "default": null
+    },
+    "precision": {
+      "type": "integer",
+      "description": "Decimal precision",
+      "minimum": 0,
+      "default": 2
+    },
+    "fixed_endpoints": {
+      "type": "boolean",
+      "description": "Whether first/last handles are fixed",
+      "default": false
+    },
+    "min_range": {
+      "type": ["number", "null"],
+      "description": "Minimum range between handles",
+      "default": null
+    },
+    "marks": {
+      "type": ["array", "null"],
+      "description": "Optional tick marks",
+      "items": {
+        "type": "object",
+        "properties": {
+          "value": { "type": "number" },
+          "label": { "type": "string" }
+        },
+        "required": ["value"]
+      },
+      "default": null
+    },
+    "hint": {
+      "$ref": "_base.schema.json#/definitions/hint"
+    }
+  },
+  "required": ["id", "label", "value", "min", "max"]
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://viser.studio/schemas/dropdown",
+  "title": "DropdownSpec",
+  "description": "Dropdown/select component specification",
+  "allOf": [
+    { "$ref": "_base.schema.json" }
+  ],
+  "properties": {
+    "type": { "const": "GuiDropdownMessage" },
+    "label": {
+      "type": "string",
+      "description": "Dropdown label"
+    },
+    "value": {
+      "type": "string",
+      "description": "Currently selected option"
+    },
+    "options": {
+      "type": "array",
+      "description": "Available options",
+      "items": { "type": "string" },
+      "minItems": 1
+    },
+    "hint": {
+      "$ref": "_base.schema.json#/definitions/hint"
+    }
+  },
+  "required": ["id", "label", "value", "options"]
+}

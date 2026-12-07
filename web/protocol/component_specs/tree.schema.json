@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://viser.studio/schemas/tree",
+  "title": "TreeSpec",
+  "description": "Tree selection component specification",
+  "allOf": [
+    { "$ref": "_base.schema.json" }
+  ],
+  "definitions": {
+    "treeNode": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "children": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/treeNode" }
+        }
+      },
+      "required": ["id", "label"]
+    }
+  },
+  "properties": {
+    "type": { "const": "GuiTreeMessage" },
+    "label": {
+      "type": "string",
+      "description": "Tree component label"
+    },
+    "data": {
+      "type": "array",
+      "description": "Tree node data",
+      "items": { "$ref": "#/definitions/treeNode" }
+    },
+    "selected_values": {
+      "type": "array",
+      "description": "Currently selected node IDs",
+      "items": { "type": "string" }
+    },
+    "expanded_keys": {
+      "type": "array",
+      "description": "Currently expanded node IDs",
+      "items": { "type": "string" }
+    },
+    "multi_selectable": {
+      "type": "boolean",
+      "description": "Whether multiple selection is allowed",
+      "default": false
+    },
+    "clearable": {
+      "type": "boolean",
+      "description": "Whether selection can be cleared",
+      "default": true
+    },
+    "hint": {
+      "$ref": "_base.schema.json#/definitions/hint"
+    }
+  },
+  "required": ["id", "label", "data", "selected_values"]
+}

@@ -1,0 +1,58 @@
+@font-face {
+  font-family: "Material Symbols Outlined Subset";
+  src: url("/fonts/MaterialSymbolsOutlined-subset.woff2") format("woff2");
+  font-weight: 300;
+  font-style: normal;
+  font-display: block;
+}
+
+.workbench-icon {
+  font-family: "Material Symbols Outlined Subset";
+  font-style: normal;
+  font-weight: 300;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  user-select: none;
+  font-size: var(--size-icon-s);
+  width: var(--size-icon-s);
+  height: var(--size-icon-s);
+}
+
+.workbench-icon--sm {
+  font-size: var(--size-icon-s);
+  width: var(--size-icon-s);
+  height: var(--size-icon-s);
+}
+
+.workbench-icon--md {
+  font-size: var(--size-icon-m);
+  width: var(--size-icon-m);
+  height: var(--size-icon-m);
+}
+
+.workbench-icon--lg {
+  font-size: var(--size-icon-l);
+  width: var(--size-icon-l);
+  height: var(--size-icon-l);
+}
+
+.workbench-icon--search {
+  font-size: var(--size-icon-search);
+  width: var(--size-icon-search);
+  height: var(--size-icon-search);
+}
+
+.workbench-icon--toast {
+  font-size: var(--size-icon-toast);
+  width: var(--size-icon-toast);
+  height: var(--size-icon-toast);
+}
+
+.workbench-icon-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}

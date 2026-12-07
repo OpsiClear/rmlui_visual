@@ -12,6 +12,7 @@ set(allowed
   "workbench=model+extensions+workbench"
   "operators=model+operators"
   "jobs=jobs"
+  "web_bridge=model+extensions+operators+jobs+web_bridge"
   "project=model+operators+project"
   "animation=model+operators+animation"
   "gpu_dawn=model+extensions+workbench+gpu_dawn"
@@ -22,7 +23,7 @@ set(allowed
   "timeline=model+extensions+workbench+operators+module+scene+animation+canvas+timeline"
   "canvas=model+extensions+workbench+canvas")
 # Targets that must stay free of RmlUi and GLFW.
-set(headless_targets model extensions operators jobs project animation)
+set(headless_targets model extensions operators jobs project animation web_bridge)
 # The only targets that may include Dawn's webgpu/ and dawn/ headers.
 set(gpu_targets gpu_dawn viewport)
 
@@ -86,6 +87,7 @@ foreach(unit IN LISTS units)
   file(GLOB_RECURSE files "${base}/include/*" "${base}/src/*")
   foreach(file IN LISTS files)
     file(RELATIVE_PATH shown "${ROOT}" "${file}")
+    file(RELATIVE_PATH inside_unit "${base}" "${file}")
     file(STRINGS "${file}" lines)
     set(number 0)
     foreach(line IN LISTS lines)
@@ -96,8 +98,8 @@ foreach(unit IN LISTS units)
       set(open "${CMAKE_MATCH_1}")
       set(what "${CMAKE_MATCH_2}")
       set(bad "")
-      if(kind STREQUAL "target" AND target IN_LIST headless_targets
-          AND (what MATCHES "^(RmlUi|GLFW)/" OR what MATCHES "RmlUi_"))
+      if((inside_unit MATCHES "^include/" OR (kind STREQUAL "target" AND target IN_LIST headless_targets)) AND
+          (what MATCHES "^(RmlUi|GLFW)/" OR what MATCHES "RmlUi_"))
         set(bad "${what}")
       elseif(kind STREQUAL "target" AND NOT target IN_LIST gpu_targets AND what MATCHES "^(dawn|webgpu)/")
         set(bad "${what}")

@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://viser.studio/schemas/list",
+  "title": "ListSpec",
+  "description": "List selection component specification",
+  "allOf": [
+    { "$ref": "_base.schema.json" }
+  ],
+  "properties": {
+    "type": { "const": "GuiListMessage" },
+    "label": {
+      "type": "string",
+      "description": "List label"
+    },
+    "value": {
+      "type": "array",
+      "description": "Currently selected values",
+      "items": { "type": "string" }
+    },
+    "options": {
+      "type": "array",
+      "description": "Available options",
+      "items": { "type": "string" }
+    },
+    "multi_select": {
+      "type": "boolean",
+      "description": "Allow multiple selection",
+      "default": false
+    },
+    "orientation": {
+      "type": "string",
+      "enum": ["vertical", "horizontal"],
+      "description": "List layout orientation",
+      "default": "vertical"
+    },
+    "hint": {
+      "$ref": "_base.schema.json#/definitions/hint"
+    }
+  },
+  "required": ["id", "label", "value", "options"]
+}

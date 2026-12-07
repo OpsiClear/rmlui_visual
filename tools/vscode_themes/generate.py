@@ -4,7 +4,8 @@
 # ///
 """Generate rmlui_visual's VS Code color registry and built-in color themes.
 
-Usage: uv run tools/vscode_themes/generate.py <vscode-checkout> <output-directory>
+Usage: uv run tools/vscode_themes/generate.py <vscode-checkout> <output-directory> [--web-output <dir>] [--check]
+   or: uv run tools/vscode_themes/generate.py --from-cpp <cpp-dir> --web-output <dir> [--check]
 
 The checkout holds VS Code at tag 1.148.0. A shallow, sparse clone of src/vs and extensions/theme-defaults is enough.
 The run writes vscode_color_registry.cpp and vscode_builtin_themes.cpp into the output directory. It reads the
@@ -1386,6 +1387,201 @@ const ColorTheme& builtin_color_theme(BuiltinTheme theme) {{
 # ---- The checkout
 
 
+class CppReader:
+    """Read only the expression grammar emitted above; never execute C++ input."""
+
+    def __init__(self, source: str):
+        self.tokens = Lexer(source, "generated C++").tokens()
+        self.index = 0
+
+    def take(self, expected=None):
+        token = self.tokens[self.index]
+        if expected is not None and token.value != expected:
+            raise GenerateError(f"Expected {expected!r}, got {token.value!r} in generated C++")
+        self.index += 1
+        return token
+
+    def value(self):
+        token = self.take()
+        if token.kind in ("number", "string"):
+            return token.value
+        if token.value == "-":
+            return -self.take().value
+        if token.value == "{":
+            values = []
+            while self.tokens[self.index].value != "}":
+                values.append(self.value())
+                if self.tokens[self.index].value != "}":
+                    self.take(",")
+            self.take("}")
+            return tuple(values)
+        name = token.value
+        self.take("(")
+        args = []
+        while self.tokens[self.index].value != ")":
+            args.append(self.value())
+            if self.tokens[self.index].value != ")":
+                self.take(",")
+        self.take(")")
+        arities = {"no_color": (0,), "hex": (1,), "rgba": (4,), "reference": (1,),
+                   "darken": (2,), "lighten": (2,), "transparent": (2,), "opacity": (2,),
+                   "opaque": (2,), "one_of": (1,), "less_prominent": (4,),
+                   "if_defined_then_else": (3,), "mix": (2, 3), "same": (1,)}
+        if name not in arities or len(args) not in arities[name]:
+            raise GenerateError(f"Unsupported C++ construct: {name} with {len(args)} arguments")
+        if name == "no_color":
+            return NONE
+        if name == "hex":
+            result = parse_hex(args[0])
+            if result is None:
+                raise GenerateError(f"Invalid C++ hex color: {args[0]}")
+            return result
+        if name == "rgba":
+            return make_rgba(*args)
+        if name == "same":
+            return (args[0],) * 4
+        if name == "mix" and len(args) == 2:
+            args.append(None)  # color_theme.hpp defaults to 0.5
+        return (name, *args)
+
+
+def load_cpp(root: Path) -> tuple[dict[str, tuple], list[Theme]]:
+    source = (root / REGISTRY_FILE).read_text(encoding="utf-8")
+    registry = {}
+    for match in re.finditer(r'\bregistry\.add\(\s*("(?:[^"\\]|\\.)*")\s*,', source):
+        color_id = json.loads(match[1])
+        reader = CppReader(source[match.end():])
+        defaults = reader.value()
+        reader.take(")")
+        reader.take(";")
+        if defaults == ():
+            defaults = (NONE,) * 4
+        if len(defaults) != 4 or color_id in registry:
+            raise GenerateError(f"Invalid or duplicate C++ registry entry: {color_id}")
+        registry[color_id] = defaults
+    if not registry:
+        raise GenerateError(f"{root / REGISTRY_FILE}: no registry entries")
+    source = (root / THEMES_FILE).read_text(encoding="utf-8")
+    themes = []
+    for value, function, _ in BUILTIN_THEMES:
+        match = re.search(r'ColorTheme\s+' + function + r'\(\)\s*\{\s*return make_theme\(\s*'
+                          r'("[^"\n]*"),\s*ColorThemeType::(\w+),\s*', source)
+        if not match:
+            raise GenerateError(f"Missing C++ theme function: {function}")
+        reader = CppReader(source[match.end():])
+        colors = {color_id: parse_hex(color) for color_id, color in reader.value()}
+        reader.take(")")
+        reader.take(";")
+        themes.append(Theme(value, function, json.loads(match[1]), match[2], colors))
+    return registry, themes
+
+
+WEB_TYPES = {"Dark": "dark", "Light": "light", "HighContrastDark": "hc", "HighContrastLight": "hcLight"}
+WEB_THEMES = (("dark2026", "dark-2026"), ("light2026", "light-2026"),
+              ("highContrastDark", "hc-black"), ("highContrastLight", "hc-light"))
+
+
+def web_expr(value: tuple) -> dict:
+    kind = value[0]
+    result = {"kind": kind}
+    if kind == "literal":
+        result["color"] = dict(zip(("r", "g", "b", "a"), value[1:]))
+    elif kind == "reference":
+        result["id"] = value[1]
+    elif kind in ("darken", "lighten", "transparent", "opacity"):
+        result.update(value=web_expr(value[1]), factor=value[2])
+    elif kind in ("opaque", "mix", "less_prominent"):
+        result.update(value=web_expr(value[1]), background=web_expr(value[2]))
+        if kind == "mix":
+            result["factor"] = 0.5 if value[3] is None else value[3]
+        elif kind == "less_prominent":
+            result.update(factor=value[3], transparency=value[4])
+    elif kind == "one_of":
+        result["values"] = [web_expr(item) for item in value[1]]
+    elif kind == "if_defined_then_else":
+        result.update(id=value[1], then=web_expr(value[2]), otherwise=web_expr(value[3]))
+    elif kind != "none":
+        raise GenerateError(f"Unknown web expression: {kind}")
+    return result
+
+
+def ts_data(value, indent=0) -> str:
+    """A deliberately expanded TS literal, stable under deno fmt (80 columns)."""
+    if isinstance(value, (dict, list, tuple)) and value:
+        mapping = isinstance(value, dict)
+        lines = []
+        items = value.items() if mapping else enumerate(value)
+        for key, item in items:
+            prefix = (json.dumps(key) + ": ") if mapping else ""
+            lines.append(" " * (indent + 2) + prefix + ts_data(item, indent + 2) + ",")
+        return ("{" if mapping else "[") + "\n" + "\n".join(lines) + "\n" + " " * indent + ("}" if mapping else "]")
+    return json.dumps(value, ensure_ascii=True)
+
+
+def web_sources(registry: dict[str, tuple], themes: list[Theme]) -> dict[str, str]:
+    header = (f"// Generated by tools/vscode_themes/generate.py from VS Code {TAG}.\n"
+              f"// Commit: {COMMIT}. Do not edit.\n"
+              "// VS Code color data: MIT license, third_party/vscode/LICENSE.txt.\n\n")
+    types = """export type ColorValueExpr =
+  | { kind: "none" }
+  | { kind: "literal"; color: { r: number; g: number; b: number; a: number } }
+  | { kind: "reference"; id: string }
+  | {
+    kind: "darken" | "lighten" | "transparent" | "opacity";
+    value: ColorValueExpr;
+    factor: number;
+  }
+  | { kind: "opaque"; value: ColorValueExpr; background: ColorValueExpr }
+  | { kind: "one_of"; values: readonly ColorValueExpr[] }
+  | {
+    kind: "less_prominent";
+    value: ColorValueExpr;
+    background: ColorValueExpr;
+    factor: number;
+    transparency: number;
+  }
+  | {
+    kind: "if_defined_then_else";
+    id: string;
+    then: ColorValueExpr;
+    otherwise: ColorValueExpr;
+  }
+  | {
+    kind: "mix";
+    value: ColorValueExpr;
+    background: ColorValueExpr;
+    factor: number;
+  };
+
+export interface ColorRegistryEntry {
+  id: string;
+  defaults: Record<"dark" | "light" | "hc" | "hcLight", ColorValueExpr>;
+}
+
+"""
+    entries = [{"id": key, "defaults": dict(zip(WEB_TYPES.values(), map(web_expr, registry[key])))}
+               for key in sorted(registry)]
+    registry_ts = header + types + "export const VSCODE_COLOR_REGISTRY: readonly ColorRegistryEntry[] = " + ts_data(entries) + ";\n\n"
+    registry_ts += ("export const VSCODE_COLOR_IDS: readonly string[] = VSCODE_COLOR_REGISTRY\n"
+                    "  .map((entry) => entry.id);\n")
+    data = {}
+    for theme, (key, theme_id) in zip(themes, WEB_THEMES):
+        data[key] = {"id": theme_id, "label": theme.label, "type": WEB_TYPES[theme.type],
+                     "colors": {key: hex_text(color) for key, color in sorted(theme.colors.items())}}
+    themes_ts = header + """export interface BuiltinColorThemeData {
+  id: string;
+  label: string;
+  type: "dark" | "light" | "hc" | "hcLight";
+  colors: Record<string, string>;
+}
+
+export const VSCODE_BUILTIN_THEMES: Record<
+  "dark2026" | "light2026" | "highContrastDark" | "highContrastLight",
+  BuiltinColorThemeData
+> = """ + ts_data(data) + ";\n"
+    return {"vscodeColorRegistry.generated.ts": registry_ts, "vscodeBuiltinThemes.generated.ts": themes_ts}
+
+
 def git_head(root: Path) -> str | None:
     """The commit of the checkout's HEAD, read from its Git metadata without running Git."""
     git = root / ".git"
@@ -1424,30 +1620,54 @@ def check_checkout(root: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate rmlui_visual's VS Code colors from a VS Code checkout.")
-    parser.add_argument("checkout", type=Path, help=f"a checkout of VS Code at tag {TAG}")
-    parser.add_argument("output", type=Path, help="the directory that receives the generated .cpp files")
+    parser.add_argument("checkout", nargs="?", type=Path, help=f"a checkout of VS Code at tag {TAG}")
+    parser.add_argument("output", nargs="?", type=Path, help="the directory that receives the generated .cpp files")
+    parser.add_argument("--from-cpp", type=Path, help="read the generated C++ sources instead of a checkout")
+    parser.add_argument("--web-output", type=Path, help="directory for generated TypeScript")
+    parser.add_argument("--check", action="store_true", help="check outputs without writing")
     args = parser.parse_args(argv)
     try:
-        root = args.checkout.resolve()
-        if not args.output.is_dir():
-            raise GenerateError(f"{args.output} is not a directory")
-        check_checkout(root)
         listed = read_ids(IDS)
-        program = Program(root)
-        translator = Translator(program)
-        registrations, unknown = discover(program, translator, root)
-        registry = collect(listed, registrations, translator, unknown)
-        themes = load_themes(root, translator)
-        outputs = {REGISTRY_FILE: registry_source(registry), THEMES_FILE: themes_source(themes)}
-    except GenerateError as error:
+        if args.from_cpp:
+            if args.checkout:
+                raise GenerateError("--from-cpp cannot be combined with a checkout")
+            registry, themes = load_cpp(args.from_cpp)
+        else:
+            if not args.checkout or (not args.output and not args.web_output):
+                raise GenerateError("provide checkout and output, or --from-cpp and --web-output")
+            root = args.checkout.resolve()
+            check_checkout(root)
+            program = Program(root)
+            translator = Translator(program)
+            registrations, unknown = discover(program, translator, root)
+            registry = collect(listed, registrations, translator, unknown)
+            themes = load_themes(root, translator)
+        outputs = {}
+        if args.output:
+            if not args.output.is_dir():
+                raise GenerateError(f"{args.output} is not a directory")
+            outputs.update({args.output / REGISTRY_FILE: registry_source(registry),
+                            args.output / THEMES_FILE: themes_source(themes)})
+        if args.web_output:
+            outputs.update({args.web_output / name: text for name, text in web_sources(registry, themes).items()})
+        if not outputs:
+            raise GenerateError("no output requested")
+    except (GenerateError, OSError) as error:
         print(f"generate.py: {error}", file=sys.stderr)
         return 1
-    for name, text in outputs.items():
-        (args.output / name).write_text(text, encoding="utf-8", newline="\n")
+    drifted = False
+    for path, text in outputs.items():
+        if args.check:
+            if not path.is_file() or path.read_bytes() != text.encode("utf-8"):
+                print(f"generate.py: drifted or missing: {path}", file=sys.stderr)
+                drifted = True
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="\n")
     print(f"{len(listed)} listed IDs, {len(registry)} registered with the IDs their defaults depend on")
     for theme in themes:
         print(f"{theme.label}: {len(theme.colors)} colors")
-    return 0
+    return 1 if drifted else 0
 
 
 if __name__ == "__main__":

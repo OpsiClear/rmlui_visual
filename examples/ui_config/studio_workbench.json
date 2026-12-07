@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "title": "Studio Workbench",
+  "mode": "hybrid",
+  "theme": {
+    "builtin": "Dark2026",
+    "colorCustomizations": {}
+  },
+  "workbench": {
+    "titleBar": {
+      "visible": true,
+      "appIcon": "$(view_in_ar)",
+      "title": "Studio Workbench",
+      "commandCenter": true,
+      "layoutControls": true,
+      "menus": [
+        { "id": "file", "title": "File", "surface": "menubar.file" },
+        { "id": "view", "title": "View", "surface": "menubar.view" }
+      ]
+    },
+    "activityBarPosition": "Side",
+    "sideBarPosition": "Left",
+    "panelPosition": "Bottom",
+    "panelAlignment": "FullWidth"
+  },
+  "contributions": {
+    "containers": [
+      { "id": "explorer", "defaultArea": "PrimarySideBar", "views": ["scene.tree"], "title": "Explorer", "activityIcon": "folder", "stacked": true },
+      { "id": "inspector", "defaultArea": "SecondarySideBar", "views": ["inspector.properties"], "title": "Inspector", "activityIcon": "tune", "stacked": true },
+      { "id": "output", "defaultArea": "Panel", "views": ["output.log"], "title": "Output", "activityIcon": "terminal", "stacked": false }
+    ],
+    "views": [
+      { "id": "scene.tree", "defaultArea": "PrimarySideBar", "title": "Scene", "container": "explorer" },
+      { "id": "inspector.properties", "defaultArea": "SecondarySideBar", "title": "Properties", "container": "inspector" },
+      { "id": "output.log", "defaultArea": "Panel", "title": "Log", "container": "output" },
+      { "id": "viewport.main", "defaultArea": "Editor", "title": "Viewport" }
+    ],
+    "actions": [
+      {
+        "id": "studio.newScene",
+        "title": "New Scene",
+        "category": "Studio",
+        "keywords": "create world",
+        "placements": [
+          { "surface": "menubar.file", "group": 0, "order": 0 },
+          { "surface": "palette" }
+        ]
+      },
+      {
+        "id": "studio.resetCamera",
+        "title": "Reset Camera",
+        "category": "Studio",
+        "shortcut": "R",
+        "placements": [{ "surface": "palette" }]
+      },
+      {
+        "id": "studio.showOutput",
+        "title": "Show Output",
+        "category": "Studio",
+        "placements": [{ "surface": "menubar.view", "group": 0, "order": 0 }]
+      }
+    ],
+    "statusBar": [
+      { "id": "studio.mode", "text": "$(layers) Studio", "alignment": "left", "priority": 10 },
+      { "id": "studio.selection", "text": "$(check) Ready", "alignment": "right", "tooltip": "Scene is ready" }
+    ]
+  },
+  "views": {
+    "scene.tree": {
+      "kind": "collection",
+      "title": "Scene",
+      "collection": {
+        "id": "scene.tree",
+        "label": "Scene",
+        "state": "Ready",
+        "tree": true,
+        "rows": [
+          { "id": "world", "title": "World", "depth": 0, "expanded": true },
+          { "id": "camera", "title": "Camera", "parent": "world", "depth": 1, "detail": "Perspective" },
+          { "id": "mesh-0", "title": "Cube", "parent": "world", "depth": 1, "color": "#4fc1ff", "detail": "Mesh", "badge": "12 tris" }
+        ]
+      }
+    },
+    "inspector.properties": {
+      "kind": "propertyPanel",
+      "title": "Properties",
+      "fields": [
+        { "id": "name", "label": "Name", "kind": "Text", "draft": "Cube", "value": "Cube" },
+        { "id": "visible", "label": "Visible", "kind": "Boolean", "draft": "true", "value": true },
+        {
+          "id": "position",
+          "label": "Position",
+          "kind": "Vector",
+          "draft": "",
+          "value": [0, 0, 0],
+          "components": [
+            { "suffix": "x", "label": "X", "draft": "0" },
+            { "suffix": "y", "label": "Y", "draft": "0" },
+            { "suffix": "z", "label": "Z", "draft": "0" }
+          ]
+        },
+        { "id": "color", "label": "Color", "kind": "Color", "draft": "#4fc1ff", "value": "#4fc1ff" },
+        {
+          "id": "shading",
+          "label": "Shading",
+          "kind": "Choice",
+          "draft": "solid",
+          "value": "solid",
+          "choices": [{ "value": "solid", "label": "Solid" }, { "value": "wireframe", "label": "Wireframe" }]
+        },
+        { "id": "opacity", "label": "Opacity", "kind": "Real", "draft": "1", "value": 1, "min": 0, "max": 1 }
+      ]
+    },
+    "output.log": {
+      "kind": "log",
+      "title": "Output",
+      "lines": ["Studio initialized.", "Default scene loaded."]
+    },
+    "viewport.main": {
+      "kind": "viewport3d",
+      "title": "Viewport"
+    }
+  }
+}

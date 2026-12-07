@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://viser.studio/schemas/html",
+  "title": "HtmlSpec",
+  "description": "HTML display component specification",
+  "allOf": [
+    { "$ref": "_base.schema.json" }
+  ],
+  "properties": {
+    "type": { "const": "GuiHtmlMessage" },
+    "content": {
+      "type": "string",
+      "description": "HTML content to render"
+    }
+  },
+  "required": ["id", "content"]
+}

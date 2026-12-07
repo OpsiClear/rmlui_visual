@@ -3074,6 +3074,65 @@ builds the other targets (`operators`, `module`, `scene`, `inspector` and
   `ViewportModule` takes back the drag's edits. A host that drives a
   `ViewportView` itself sets that callback to revert what the drag changed.
 
+## Web frontend and bridge
+
+The [SolidJS frontend](web/) supports four deployment modes.
+
+1. **Default Native.** `RMLUI_VISUAL_BUILD_WEB_BRIDGE=OFF` is the CMake
+   default. The native workbench has no dependency on the web frontend, Deno,
+   Python, or bridge networking.
+2. **Standalone Web.** Serve the static `web/build/` directory over HTTP and
+   open it with `?standalone=1` or `?mode=standalone` for the bundled default
+   configuration, or `?config=<url>` for a custom configuration.
+3. **Headless Backend + Web.** Configure with
+   `-DRMLUI_VISUAL_BUILD_WORKBENCH=OFF -DRMLUI_VISUAL_BUILD_WEB_BRIDGE=ON` and
+   build the `rmlui_visual_web_bridge_headless` target with examples enabled
+   (`-DRMLUI_VISUAL_BUILD_EXAMPLE=ON`). Run the executable from the repository
+   root, then open `http://127.0.0.1:8080/`.
+
+   ```sh
+   rmlui_visual_web_bridge_headless --host 127.0.0.1 --port 8080 --static-dir web/build --config examples/ui_config/studio_workbench.json
+   ```
+
+   The headless executable also accepts `--print-port` to report the bound port
+   and `--max-seconds <seconds>` to limit the run time.
+4. **Hybrid Native + Browser Mirror.** Configure with
+   `-DRMLUI_VISUAL_BUILD_WORKBENCH=ON -DRMLUI_VISUAL_BUILD_WEB_BRIDGE=ON` and
+   build the `rmlui_visual_example` target with examples enabled. Run
+   `rmlui_visual_example <font> --web-bridge <port> --web-static web/build` and
+   open the bridge URL in a browser to mirror the live native workbench state.
+
+The native [`ui_config.hpp`](core/extensions/include/rmlui_visual/ui_config.hpp)
+API and `web/` share a JSON configuration with `"schemaVersion": 1`. See the
+[UI configuration schema](web/src/config/uiConfigSchema.ts) and the
+[Studio Workbench fixture](examples/ui_config/studio_workbench.json).
+
+Single-source generators share metrics and shadows, VS Code colors and
+built-in themes, and Material Symbols across the native and web frontends.
+Check the generated outputs from the repository root.
+
+```sh
+uv run tools/design_tokens/generate.py --check
+uv run tools/vscode_themes/generate.py --from-cpp core/model/src --web-output web/src/theme/generated --check
+uv run tools/material_symbols/subset.py --web-only --check
+```
+
+Run the web checks and build from `web/`.
+
+```sh
+deno task check:tokens
+deno task typecheck
+deno task lint
+deno task test
+deno task build
+```
+
+With the headless target built, run the cross-language bridge test from `web/`.
+
+```sh
+deno run --allow-net --allow-run --allow-read scripts/verifyWebBridgeE2E.ts <path-to-rmlui_visual_web_bridge_headless>
+```
+
 ## Source and licenses
 
 The workbench is AGPL-3.0-only and includes presentation code extracted from an earlier desktop application. CMake pins the RmlUi (MIT), GLFW (zlib/libpng) and FreeType (FTL)
@@ -3091,3 +3150,7 @@ The Notes Draft Index module is AGPL-3.0-only. The SDK includes its matching
 uses the provider ABI and the platform C runtime.
 For an installed host dependency, supply `RMLUI_VISUAL_GLFW_SOURCE_DIR` or
 `RMLUI_VISUAL_FREETYPE_SOURCE_DIR` if CMake cannot locate its matching notices.
+
+The web frontend incorporates code from `OpsiClear/viser` (AGPL-3.0-only) and
+preserves the upstream Apache-2.0 notice in
+[`third_party/viser/LICENSE_VISER`](third_party/viser/LICENSE_VISER).
