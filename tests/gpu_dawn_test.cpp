@@ -305,6 +305,38 @@ int main(int argc, char** argv) {
             render.ReleaseGeometry(quad);
             check_no_device_errors();
         }},
+        {"clip_intersection_preserves_geometric_coverage", [] {
+            DawnBackend backend(gpu());
+            auto& render = backend.render_interface();
+            const auto full = compile(backend, rect(0, 0, 64, 32, red));
+            const auto left = compile(backend, rect(0, 0, 32, 32, red));
+            auto overlap = rect(0, 0, 64, 32, red);
+            const auto indices = overlap.indices;
+            overlap.indices.insert(overlap.indices.end(), indices.begin(), indices.end());
+            const auto twice = compile(backend, overlap);
+            bool overlapping_ok = false, repeated_ok = false;
+            for (bool repeated : {false, true}) {
+                draw(backend, 64, 32, black, [&] {
+                    render.EnableClipMask(true);
+                    render.RenderToClipMask(Rml::ClipMaskOperation::Set, repeated ? full : left, {});
+                    if (repeated) {
+                        for (int i = 0; i < 254; ++i)
+                            render.RenderToClipMask(Rml::ClipMaskOperation::Intersect, full, {});
+                    }
+                    render.RenderToClipMask(Rml::ClipMaskOperation::Intersect, repeated ? left : twice, {});
+                    render.RenderGeometry(full, {}, 0);
+                });
+                const bool correct = near(at(16, 8), 255, 0, 0, 255) && near(at(48, 8), 0, 0, 0, 255);
+                if (repeated) repeated_ok = correct;
+                else overlapping_ok = correct;
+            }
+            render.ReleaseGeometry(full);
+            render.ReleaseGeometry(left);
+            render.ReleaseGeometry(twice);
+            check_no_device_errors();
+            check(overlapping_ok, "Overlapping primitives changed clip intersection coverage");
+            check(repeated_ok, "Repeated intersections saturated the clip mask");
+        }},
         {"offscreen_frame_clears", [] {
             check(gpu().begin_frame(64, 32, {0.2f, 0.4f, 0.6f, 1}) && gpu().frame().width == 64, "No offscreen frame");
             gpu().end_frame();
