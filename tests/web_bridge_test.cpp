@@ -132,11 +132,14 @@ public:
         return take(buffer_.size() - offset_);
     }
 
-    void upgrade(std::string_view path) {
-        send_text("GET " + std::string(path) + " HTTP/1.1\r\nHost: localhost\r\n"
+    void upgrade(std::string_view path, std::string_view extra_headers = {}) {
+        std::string request = "GET " + std::string(path) + " HTTP/1.1\r\nHost: localhost\r\n"
             "Connection: keep-alive, Upgrade\r\nUpgrade: WebSocket\r\nSec-WebSocket-Version: 13\r\n"
             "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
-            "Sec-WebSocket-Protocol: viser-v1.0.0, alternative\r\n\r\n");
+            "Sec-WebSocket-Protocol: viser-v1.0.0, alternative\r\n";
+        request += extra_headers;
+        request += "\r\n";
+        send_text(request);
         const auto response = headers();
         check(response.find("HTTP/1.1 101 Switching Protocols\r\n") == 0, "HTTP upgrade failed: " + response);
         check(response.find("\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n") != std::string::npos,
@@ -178,10 +181,14 @@ public:
         return {header[0] & 0xf, Bytes(payload.begin(), payload.end())};
     }
 
-    Json batch(bool replay = false) {
+    Json raw_batch() {
         const auto frame = read_frame();
         check(frame.opcode == 2, "expected binary frame");
-        const auto data = Json::from_msgpack(frame.payload);
+        return Json::from_msgpack(frame.payload);
+    }
+
+    Json batch(bool replay = false) {
+        const auto data = raw_batch();
         check(data.at("messages").is_array() && data.at("timestampSec").is_number_float(), "invalid batch");
         check(replay ? data.at("replayBroadcast") == true : !data.contains("replayBroadcast"), "invalid replay flag");
         const auto generation = data.at("broadcastGeneration").get<std::uint64_t>();
@@ -402,7 +409,13 @@ void test(const std::filesystem::path& config_path) {
 
     document.apply(Change().set("world", "label", std::string("native")));
     patch = patch_both();
-    check(patch.at("objects").at("world").at("properties").at("label") == "native", "native patch");
+    check(!patch.at("objects").contains("world") &&
+        patch.at("propertyPatches").at("world").at("label") == "native", "native property patch");
+
+    document.apply(Change().unset("world", "label"));
+    patch = patch_both();
+    check(!patch.at("objects").contains("world") &&
+        patch.at("propertyPatches").at("world").at("label").is_null(), "unset property patch");
 
     auto updated_layout = layout;
     updated_layout.set_sidebar_position(SideBarPosition::Right);
@@ -437,7 +450,8 @@ void test(const std::filesystem::path& config_path) {
     check(pong.opcode == 10 && pong.payload == Bytes({1, 2, 3}), "interleaved ping/pong");
     a.send_frame(0, Bytes(middle, encoded.end()));
     patch = patch_both();
-    check(patch.at("objects").at("world").at("properties") == params, "fragmented typed parameters");
+    check(!patch.at("objects").contains("world") &&
+        patch.at("propertyPatches").at("world") == params, "fragmented typed parameters propertyPatches");
 
     a.send_message({{"type", "WorkbenchPropertyChangeMessage"}, {"viewId", "inspector"}, {"fieldId", "amount"},
         {"value", 7}, {"draft", "007"}});
@@ -506,12 +520,200 @@ void test(const std::filesystem::path& config_path) {
         "restarted status bar replay");
 }
 
+std::string decode_chunked_body(std::string_view raw) {
+    std::string out;
+    std::size_t pos = 0;
+    while (pos < raw.size()) {
+        const auto crlf = raw.find("\r\n", pos);
+        check(crlf != std::string_view::npos, "invalid chunk header");
+        std::size_t len = 0;
+        for (const char c : raw.substr(pos, crlf - pos)) {
+            len <<= 4;
+            if (c >= '0' && c <= '9') len |= static_cast<std::size_t>(c - '0');
+            else if (c >= 'a' && c <= 'f') len |= static_cast<std::size_t>(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') len |= static_cast<std::size_t>(c - 'A' + 10);
+            else check(false, "invalid chunk hex size");
+        }
+        pos = crlf + 2;
+        if (len == 0) break;
+        check(pos + len + 2 <= raw.size(), "truncated chunk payload");
+        out.append(raw.substr(pos, len));
+        pos += len + 2;
+    }
+    return out;
+}
+
+void test_http_and_resume(const std::filesystem::path& config_path) {
+    Document document;
+    document.apply(Change().create("world", "scene"));
+    UndoStack undo(document);
+    ActionRegistry actions;
+    OperatorRegistry operators(document, undo, actions);
+
+    WebBridgeOptions options;
+    options.host = "127.0.0.1";
+    options.port = 0;
+    options.auth_token = "top-secret-token";
+    auto loaded = load_ui_config_file(config_path);
+    check(static_cast<bool>(loaded), "ui config fixture");
+    options.ui_config = std::move(loaded.config);
+
+    WebBridgeHost host;
+    host.document = &document;
+    host.undo = &undo;
+    host.operators = &operators;
+    host.actions = &actions;
+    host.on_http_request = [](const WebHttpRequest& req) -> std::optional<WebHttpResponse> {
+        if (req.method == "POST" && req.path == "/api/echo") {
+            WebHttpResponse res;
+            res.content_type = "application/octet-stream";
+            res.body = req.body;
+            return res;
+        }
+        if (req.method == "GET" && req.path == "/api/stream") {
+            auto count = std::make_shared<int>(0);
+            WebHttpResponse res;
+            res.content_type = "text/plain";
+            res.stream_next = [count]() -> Bytes {
+                if (*count == 0) {
+                    ++(*count);
+                    const std::string part = "hello-";
+                    return Bytes(part.begin(), part.end());
+                }
+                if (*count == 1) {
+                    ++(*count);
+                    const std::string part = "stream";
+                    return Bytes(part.begin(), part.end());
+                }
+                return {};
+            };
+            return res;
+        }
+        return std::nullopt;
+    };
+
+    WebBridge bridge(std::move(options), std::move(host));
+    check(bridge.start(), "start secured bridge");
+
+    // CORS preflight OPTIONS
+    {
+        Client client(bridge);
+        client.send_text("OPTIONS /api/echo HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        const auto h = client.headers();
+        check(h.find("HTTP/1.1 204 No Content\r\n") == 0 &&
+            h.find("Access-Control-Allow-Methods: GET, HEAD, POST, OPTIONS") != std::string::npos,
+            "CORS OPTIONS preflight");
+    }
+
+    // HEAD /ui-config.json
+    {
+        Client client(bridge);
+        client.send_text("HEAD /ui-config.json HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        const auto h = client.headers();
+        const auto body = client.body_until_close();
+        check(h.find("HTTP/1.1 200 OK\r\n") == 0 && h.find("Content-Length:") != std::string::npos && body.empty(),
+            "HEAD ui-config.json returns headers without body");
+    }
+
+    // Unauthorized POST fails with 401
+    {
+        Client client(bridge);
+        client.send_text("POST /api/echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\nping");
+        const auto h = client.headers();
+        check(h.find("HTTP/1.1 401 Unauthorized\r\n") == 0, "unauthenticated POST denied");
+    }
+
+    // Authorized POST round-trip
+    {
+        Client client(bridge);
+        client.send_text("POST /api/echo HTTP/1.1\r\nHost: localhost\r\n"
+            "Authorization: Bearer top-secret-token\r\nContent-Length: 7\r\n\r\npayload");
+        const auto h = client.headers();
+        const auto body = client.body_until_close();
+        check(h.find("HTTP/1.1 200 OK\r\n") == 0 && body == "payload", "POST body round-trip");
+    }
+
+    // Streaming chunked HTTP response via ?token=
+    {
+        Client client(bridge);
+        client.send_text("GET /api/stream?token=top-secret-token HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        const auto h = client.headers();
+        const auto body = client.body_until_close();
+        check(h.find("Transfer-Encoding: chunked") != std::string::npos &&
+            decode_chunked_body(body) == "hello-stream", "chunked HTTP response stream");
+    }
+
+    // Unauthorized WebSocket fails with 401
+    {
+        Client client(bridge);
+        client.send_text("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\n"
+            "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n");
+        const auto h = client.headers();
+        check(h.find("HTTP/1.1 401 Unauthorized\r\n") == 0, "unauthenticated WS denied");
+    }
+
+    // Authorized WebSocket + resume_broadcast_generation
+    Client initial(bridge);
+    initial.upgrade("/?token=top-secret-token");
+    const auto first_batch = initial.raw_batch();
+    const auto gen1 = first_batch.at("broadcastGeneration").get<std::uint64_t>();
+    check(first_batch.at("replayBroadcast") == true && gen1 == 1, "initial generation");
+
+    // Exact up-to-date resume
+    {
+        Client resumed(bridge);
+        resumed.upgrade("/?token=top-secret-token&resume_broadcast_generation=1");
+        const auto batch = resumed.raw_batch();
+        check(batch.at("replayBroadcast") == false && batch.at("broadcastGeneration") == 1 &&
+            batch.at("messages").empty(), "exact up-to-date resume");
+    }
+
+    // Apply two changes -> generations 2 and 3, then resume from generation 1
+    document.apply(Change().set("world", "a", std::int64_t{1}));
+    bridge.poll();
+    document.apply(Change().set("world", "b", std::int64_t{2}));
+    bridge.poll();
+
+    {
+        Client resumed(bridge);
+        resumed.upgrade("/?token=top-secret-token&resume_broadcast_generation=1");
+        const auto ack = resumed.raw_batch();
+        check(ack.at("replayBroadcast") == false && ack.at("broadcastGeneration") == 1 && ack.at("messages").empty(),
+            "delta resume handshake");
+        const auto miss2 = resumed.raw_batch();
+        const auto miss3 = resumed.raw_batch();
+        check(!miss2.contains("replayBroadcast") && miss2.at("broadcastGeneration") == 2 &&
+            miss2.at("messages").at(0).at("propertyPatches").at("world").at("a").at("value") == 1,
+            "replayed missed generation 2");
+        check(!miss3.contains("replayBroadcast") && miss3.at("broadcastGeneration") == 3 &&
+            miss3.at("messages").at(0).at("propertyPatches").at("world").at("b").at("value") == 2,
+            "replayed missed generation 3");
+    }
+
+    // Overflow ring buffer (>256 broadcasts) -> stale generation falls back to full replay
+    for (int i = 0; i < 270; ++i) {
+        document.apply(Change().set("world", "counter", std::int64_t{i}));
+        bridge.poll();
+    }
+    {
+        Client fallback(bridge);
+        fallback.upgrade("/?token=top-secret-token&resume_broadcast_generation=1");
+        const auto batch = fallback.raw_batch();
+        check(batch.at("replayBroadcast") == true && batch.at("broadcastGeneration").get<std::uint64_t>() > 270 &&
+            message(batch.at("messages"), "DocumentSnapshotMessage").at("objects").at("world").at("properties")
+                .at("counter").at("value") == 269,
+            "stale generation fell back to full snapshot replay");
+    }
+}
+
 }
 
 int main(int argc, char** argv) {
     try {
         check(argc == 2, "expected path to the UI config fixture");
-        test(std::filesystem::u8path(argv[1]));
+        const auto config_path = std::filesystem::u8path(argv[1]);
+        test(config_path);
+        test_http_and_resume(config_path);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

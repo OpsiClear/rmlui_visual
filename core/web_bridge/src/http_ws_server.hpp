@@ -1,5 +1,7 @@
 #pragma once
 
+#include <rmlui_visual/web_bridge.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -16,6 +18,7 @@ struct WsEvent {
     Kind kind;
     std::uint64_t client_id;
     std::vector<std::uint8_t> payload;
+    std::string query;
 };
 
 class HttpWsServer {
@@ -26,6 +29,8 @@ public:
         std::filesystem::path static_dir;
         std::optional<std::string> ui_config_json;
         std::function<void()> on_wake;
+        std::string auth_token;
+        std::function<std::optional<WebHttpResponse>(const WebHttpRequest&)> on_http_request;
     };
 
     explicit HttpWsServer(Config config);
@@ -45,4 +50,4 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-}
+} // namespace rmlui_visual::web_bridge_detail

@@ -2,6 +2,7 @@
 
 #include <rmlui_visual/actions.hpp>
 #include <rmlui_visual/document.hpp>
+#include <rmlui_visual/translate.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -255,5 +256,14 @@ public:
     OperatorGroup(const OperatorGroup&) = delete;
     OperatorGroup& operator=(const OperatorGroup&) = delete;
 };
+
+// Runs run and returns its result. An exception from it, as from an operator or a document listener, becomes a refusal
+// whose reason is the exception's message as a sentence, or "The command failed." without one, and whose error is
+// the message for the host's log. When the document changed before the exception, the reason adds that the change
+// was made, and that the undo history was cleared when the registry's UndoStack was cleared meanwhile, as after a
+// listener throws. A group that ends while the exception unwinds keeps its step. Built-in texts go through translate
+// when it is set.
+OperatorResult run_guarded(const OperatorRegistry& operators, const std::function<OperatorResult()>& run,
+    const Translate* translate = nullptr);
 
 }

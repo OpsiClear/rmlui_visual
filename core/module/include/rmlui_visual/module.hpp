@@ -17,14 +17,14 @@
 #include <string>
 #include <string_view>
 
+#include <rmlui_visual/translate.hpp>
+
 namespace Rml { class Element; }
 
 namespace rmlui_visual {
 
 class DawnBackend;
 class GpuDevice;
-
-using Translate = std::function<std::string(std::string_view)>;
 
 // What the host lends its modules. Everything referenced outlives every attached module.
 struct ModuleContext {

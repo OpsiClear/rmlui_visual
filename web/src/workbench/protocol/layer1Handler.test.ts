@@ -646,3 +646,58 @@ Deno.test(
     assertEquals(bridge.workbenchStore.statusBarItems(), []);
   }),
 );
+
+Deno.test(
+  "Layer 1 validates propertyPatches and rejects invalid patch entries",
+  testBridge((bridge) => {
+    bridge.handle({
+      type: "DocumentSnapshotMessage",
+      revision: 1,
+      roots: ["cube-1"],
+      objects: {
+        "cube-1": {
+          id: "cube-1",
+          type: "cube",
+          parent: "",
+          children: [],
+          properties: { name: "Cube", visible: true },
+        },
+      },
+    });
+    bridge.handle({
+      type: "DocumentPatchMessage",
+      revision: 2,
+      replaced: false,
+      roots: ["cube-1"],
+      changes: [{
+        id: "cube-1",
+        created: false,
+        removed: false,
+        moved: false,
+        properties: ["name", "visible"],
+      }],
+      objects: {},
+      propertyPatches: {
+        "cube-1": {
+          name: "Renamed",
+          visible: null,
+        },
+      },
+    });
+    assertEquals(bridge.documentStore.objects()["cube-1"]?.properties, {
+      name: "Renamed",
+    });
+    assertEquals(
+      isLayer1Message({
+        type: "DocumentPatchMessage",
+        revision: 3,
+        replaced: false,
+        roots: [],
+        changes: [],
+        objects: {},
+        propertyPatches: { "cube-1": { broken: { bad: true } } },
+      }),
+      false,
+    );
+  }),
+);

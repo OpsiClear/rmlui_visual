@@ -1,6 +1,6 @@
 #include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/document.hpp>
-#include <rmlui_visual/property_panel.hpp>
+#include <rmlui_visual/property_field.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -22,14 +22,6 @@ OperatorResult refused(std::string reason) {
     return result;
 }
 
-// Exception messages are fragments, while a refusal's reason is a full sentence. An empty message gives the
-// fallback.
-std::string sentence(std::string text, std::string fallback) {
-    if (text.empty()) return fallback;
-    if (text.back() != '.' && text.back() != '!' && text.back() != '?') text += '.';
-    return text;
-}
-
 std::optional<PropertyValue> validated(PropertyKind kind, std::string_view query) {
     PropertyField field;
     field.kind = kind;
@@ -37,37 +29,6 @@ std::optional<PropertyValue> validated(PropertyKind kind, std::string_view query
     return std::move(validation.value);
 }
 
-}
-
-OperatorResult run_guarded(const OperatorRegistry& operators, const std::function<OperatorResult()>& run,
-        const Translate* translate) {
-    const auto text = [&](std::string_view english) {
-        return translate && *translate ? (*translate)(english) : std::string(english);
-    };
-    const auto& document = operators.document();
-    const auto& undo = operators.undo();
-    const auto revision = document.revision();
-    const auto clears = undo.clear_count();
-    std::string error, reason;
-    try {
-        return run();
-    } catch (const std::exception& caught) {
-        error = caught.what();
-        reason = sentence(error, text("The command failed."));
-        if (error.empty()) error = "An exception without a message";
-    } catch (...) {
-        error = "An exception that is not a std::exception";
-        reason = text("The command failed.");
-    }
-    // A change that stays in the document is reported, and so is the clear of the steps that a listener's throw
-    // causes. A group that ends while the exception unwinds keeps its step.
-    if (document.revision() != revision) {
-        reason += " " + (undo.clear_count() != clears ? text("The change was made, and the undo history was cleared.") :
-            text("The change was made."));
-    }
-    auto result = refused(std::move(reason));
-    result.error = std::move(error);
-    return result;
 }
 
 ParameterPrompt::ParameterPrompt(OperatorRegistry& operators, const Translate* translate)

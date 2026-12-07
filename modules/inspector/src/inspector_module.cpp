@@ -41,30 +41,6 @@ std::uint64_t types_revision(const ModuleContext& context) { return context.type
 
 }
 
-void select_outliner_row(Selection& selection, std::string& anchor, const CollectionSnapshot& outliner,
-        const CollectionInteraction& interaction) {
-    const auto& rows = outliner.rows;
-    const auto shows = [&](std::string_view id) {
-        return std::find_if(rows.begin(), rows.end(), [&](const CollectionRow& row) { return row.id == id; });
-    };
-    const auto& row = interaction.row;
-    const auto to = shows(row);
-    if (to == rows.end()) return;
-    const auto from = shows(anchor);
-    if (!interaction.shift || interaction.ctrl || from == rows.end()) {
-        anchor = row;
-        return interaction.ctrl ? selection.toggle(row) : selection.select(row);
-    }
-    const auto first = from - rows.begin(), last = to - rows.begin();
-    std::vector<std::string> range;
-    range.reserve(static_cast<std::size_t>(first <= last ? last - first : first - last) + 1);
-    for (auto at = first;; at += first <= last ? 1 : -1) {
-        range.push_back(rows[static_cast<std::size_t>(at)].id);
-        if (at == last) break;
-    }
-    selection.replace(std::move(range), row);
-}
-
 InspectorModule::InspectorModule() = default;
 InspectorModule::~InspectorModule() = default;
 

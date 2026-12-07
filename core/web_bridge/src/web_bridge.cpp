@@ -7,8 +7,10 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <set>
@@ -23,6 +25,9 @@ using Json = nlohmann::json;
 using Bytes = std::vector<std::uint8_t>;
 using web_bridge_detail::HttpWsServer;
 using web_bridge_detail::WsEvent;
+
+constexpr std::size_t max_history_entries = 256;
+constexpr std::size_t max_history_bytes = 32 * 1024 * 1024;
 
 // Limit nesting before the MessagePack reader recursively builds the DOM.
 struct MessageDepth : nlohmann::json_sax<Json> {
@@ -46,6 +51,25 @@ Json decode(const Bytes& bytes) {
     MessageDepth depth;
     if (!Json::sax_parse(bytes, &depth, Json::input_format_t::msgpack)) return Json();
     return Json::from_msgpack(bytes, true, false);
+}
+
+std::optional<std::uint64_t> parse_resume_generation(std::string_view query) {
+    while (!query.empty()) {
+        const auto amp = query.find('&');
+        const auto part = query.substr(0, amp);
+        const auto eq = part.find('=');
+        if (eq != std::string_view::npos && part.substr(0, eq) == "resume_broadcast_generation") {
+            const auto val = part.substr(eq + 1);
+            if (val.empty()) return {};
+            std::uint64_t generation = 0;
+            const auto parsed = std::from_chars(val.data(), val.data() + val.size(), generation);
+            if (parsed.ec != std::errc() || parsed.ptr != val.data() + val.size() || generation == 0) return {};
+            return generation;
+        }
+        if (amp == std::string_view::npos) break;
+        query.remove_prefix(amp + 1);
+    }
+    return {};
 }
 
 Json vec3_json(const Vec3& value) {
@@ -214,10 +238,15 @@ Json evaluated_json(const Document& document, const EvaluatedView& view) {
         {"values", std::move(values)}};
 }
 
-}
+} // namespace
 
 class WebBridge::Impl {
 public:
+    struct HistoryEntry {
+        std::uint64_t generation = 0;
+        Bytes payload;
+    };
+
     Impl(WebBridgeOptions options, WebBridgeHost host, std::optional<std::string> config_text)
         : host(std::move(host)),
           config_message(config_text ? Json{{"type", "WorkbenchConfigMessage"}, {"config", Json::parse(*config_text)}} :
@@ -230,17 +259,20 @@ public:
               return customization;
           }())),
           server({std::move(options.host), options.port, std::move(options.static_dir), std::move(config_text),
-              this->host.on_wake}) {}
+              this->host.on_wake, std::move(options.auth_token), this->host.on_http_request}) {}
 
     WebBridgeHost host;
     const Json config_message;
     const ColorTheme default_theme;
     Json theme;
     HttpWsServer server;
-    std::uint64_t generation = 0;
+    std::uint64_t generation = 1;
+    bool ever_replayed = false;
     std::size_t subscription = 0;
-    // Only clients that have queued their initial replay can receive incremental broadcasts.
+    // Only clients that have queued their initial replay or resume can receive incremental broadcasts.
     std::vector<std::uint64_t> ready;
+    std::deque<HistoryEntry> history;
+    std::size_t history_bytes = 0;
     std::map<std::string, Json, std::less<>> collections, panels;
     Json selection_state, timeline_state, status_bar_state;
     std::map<std::string, std::string, std::less<>> parents;
@@ -253,8 +285,11 @@ public:
     void reset_parents();
     void flush_patches();
     void replay(std::uint64_t client);
+    void connect_client(std::uint64_t client, std::string_view query);
     void dispatch(const WsEvent& event);
-    Bytes pack(Json messages, bool replay = false);
+    Bytes pack(Json messages, std::uint64_t batch_generation, std::optional<bool> replay = std::nullopt);
+    void record_history(std::uint64_t batch_generation, const Bytes& bytes);
+    void broadcast(Json messages);
     void publish(Json message);
     void layout_changed();
 };
@@ -282,6 +317,10 @@ void WebBridge::Impl::stop() {
     }
     server.stop();
     ready.clear();
+    history.clear();
+    history_bytes = 0;
+    ever_replayed = false;
+    generation = 1;
     patches.clear();
     parents.clear();
 }
@@ -293,11 +332,13 @@ void WebBridge::Impl::reset_parents() {
 
 void WebBridge::Impl::record_patch(const DocumentChange& report) {
     const auto& document = *host.document;
+    const bool track = !ready.empty() || ever_replayed;
     auto changes = Json::array();
     auto objects = Json::object();
+    auto property_patches = Json::object();
     if (report.replaced) {
         reset_parents();
-        if (!ready.empty()) objects = objects_json(document);
+        if (track) objects = objects_json(document);
     } else {
         std::set<std::string> touched;
         for (const auto& change : report.changes) {
@@ -305,52 +346,96 @@ void WebBridge::Impl::record_patch(const DocumentChange& report) {
             const bool exists = document.contains(id);
             const auto previous = parents.find(id);
             if (change.created || change.removed || change.moved) {
-                // DocumentChange omits parents whose only edit was a change to their children.
-                if (previous != parents.end() && !previous->second.empty()) touched.insert(previous->second);
+                if (previous != parents.end()) {
+                    if (track && document.contains(previous->second)) touched.insert(previous->second);
+                    parents.erase(previous);
+                }
                 if (exists) {
-                    const std::string parent(document.parent(id));
-                    if (!parent.empty()) touched.insert(parent);
-                    parents.insert_or_assign(id, parent);
-                } else if (previous != parents.end()) {
+                    const auto next = document.parent(id);
+                    if (track && document.contains(next)) touched.emplace(next);
+                    parents.emplace(id, next);
+                }
+            } else if (!exists && previous != parents.end()) {
+                if (document.contains(previous->second)) {
+                    if (track) touched.insert(previous->second);
+                    parents.erase(previous);
+                } else {
                     parents.erase(previous);
                 }
             }
-            if (!ready.empty()) {
-                touched.insert(id);
+            if (track) {
                 changes.push_back({{"id", id}, {"created", change.created && exists}, {"removed", !exists},
                     {"moved", change.moved}, {"properties", change.properties}});
+                if (!change.created && !change.removed && !change.moved && exists && !change.properties.empty()) {
+                    auto& patch_props = property_patches[id];
+                    if (!patch_props.is_object()) patch_props = Json::object();
+                    for (const auto& prop : change.properties) {
+                        if (const auto* val = document.get(id, prop)) patch_props[prop] = value_json(*val);
+                        else patch_props[prop] = nullptr;
+                    }
+                } else {
+                    touched.insert(id);
+                }
             }
         }
-        if (!ready.empty()) {
-            for (const auto& id : touched)
+        if (track) {
+            for (const auto& id : touched) {
+                property_patches.erase(id);
                 if (document.contains(id)) objects[id] = object_json(document, id);
+            }
         }
     }
-    if (!ready.empty()) {
-        patches.push_back({{"type", "DocumentPatchMessage"}, {"revision", report.revision}, {"replaced", report.replaced},
-            {"roots", document.roots()}, {"changes", std::move(changes)}, {"objects", std::move(objects)}});
+    if (track) {
+        Json msg = {{"type", "DocumentPatchMessage"}, {"revision", report.revision}, {"replaced", report.replaced},
+            {"roots", document.roots()}, {"changes", std::move(changes)}, {"objects", std::move(objects)}};
+        if (!property_patches.empty()) msg["propertyPatches"] = std::move(property_patches);
+        patches.push_back(std::move(msg));
     }
 }
 
-Bytes WebBridge::Impl::pack(Json messages, bool replay) {
+Bytes WebBridge::Impl::pack(Json messages, std::uint64_t batch_generation, std::optional<bool> replay) {
     const auto seconds = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
-    Json batch = {{"messages", std::move(messages)}, {"timestampSec", seconds}, {"broadcastGeneration", ++generation}};
-    if (replay) batch["replayBroadcast"] = true;
+    Json batch = {{"messages", std::move(messages)}, {"timestampSec", seconds},
+        {"broadcastGeneration", batch_generation}};
+    if (replay) batch["replayBroadcast"] = *replay;
     return Json::to_msgpack(batch);
+}
+
+void WebBridge::Impl::record_history(std::uint64_t batch_generation, const Bytes& bytes) {
+    if (bytes.size() > max_history_bytes) {
+        history.clear();
+        history_bytes = 0;
+        return;
+    }
+    while (!history.empty() &&
+            (history.size() >= max_history_entries || history_bytes + bytes.size() > max_history_bytes)) {
+        history_bytes -= history.front().payload.size();
+        history.pop_front();
+    }
+    history_bytes += bytes.size();
+    history.push_back({batch_generation, bytes});
+}
+
+void WebBridge::Impl::broadcast(Json messages) {
+    if (!ever_replayed && ready.empty()) return;
+    const auto next_gen = ++generation;
+    auto bytes = pack(std::move(messages), next_gen);
+    record_history(next_gen, bytes);
+    if (!ready.empty()) server.broadcast_binary_to(ready, bytes);
 }
 
 void WebBridge::Impl::flush_patches() {
     if (patches.empty()) return;
-    if (!ready.empty()) server.broadcast_binary_to(ready, pack(std::move(patches)));
+    if (ever_replayed || !ready.empty()) broadcast(std::move(patches));
     patches.clear();
 }
 
 void WebBridge::Impl::publish(Json message) {
     flush_patches();
-    if (ready.empty()) return;
+    if (!ever_replayed && ready.empty()) return;
     auto messages = Json::array();
     messages.push_back(std::move(message));
-    server.broadcast_binary_to(ready, pack(std::move(messages)));
+    broadcast(std::move(messages));
 }
 
 void WebBridge::Impl::replay(std::uint64_t client) {
@@ -365,8 +450,29 @@ void WebBridge::Impl::replay(std::uint64_t client) {
     if (!timeline_state.is_null()) messages.push_back(timeline_state);
     if (!status_bar_state.is_null()) messages.push_back(status_bar_state);
     if (host.document && host.evaluated) messages.push_back(evaluated_json(*host.document, *host.evaluated));
-    server.send_binary(client, pack(std::move(messages), true));
+    server.send_binary(client, pack(std::move(messages), generation, true));
+    ever_replayed = true;
     ready.push_back(client);
+}
+
+void WebBridge::Impl::connect_client(std::uint64_t client, std::string_view query) {
+    if (ever_replayed) {
+        if (const auto resume = parse_resume_generation(query)) {
+            const bool up_to_date = *resume == generation;
+            const bool covered = *resume < generation && !history.empty() &&
+                history.front().generation <= *resume + 1;
+            if (up_to_date || covered) {
+                server.send_binary(client, pack(Json::array(), *resume, false));
+                if (covered) {
+                    for (const auto& entry : history)
+                        if (entry.generation > *resume) server.send_binary(client, entry.payload);
+                }
+                ready.push_back(client);
+                return;
+            }
+        }
+    }
+    replay(client);
 }
 
 void WebBridge::Impl::layout_changed() {
@@ -431,7 +537,7 @@ void WebBridge::Impl::poll() {
     flush_patches();
     for (const auto& event : server.drain_events()) {
         if (event.kind == WsEvent::Connected) {
-            replay(event.client_id);
+            connect_client(event.client_id, event.query);
         } else if (event.kind == WsEvent::Disconnected) {
             ready.erase(std::remove(ready.begin(), ready.end(), event.client_id), ready.end());
         } else {
@@ -517,4 +623,4 @@ void WebBridge::broadcast_viser_message_msgpack(std::string_view message_type, c
     impl_->publish(std::move(message));
 }
 
-}
+} // namespace rmlui_visual

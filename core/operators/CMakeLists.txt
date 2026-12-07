@@ -1,7 +1,10 @@
 add_library(rmlui_visual_operators STATIC
   src/document.cpp
   src/evaluated_view.cpp
+  src/object_types.cpp
   src/operators.cpp
+  src/refusal_queue.cpp
+  src/selection.cpp
   src/undo.cpp)
 add_library(rmlui_visual::operators ALIAS rmlui_visual_operators)
 set_target_properties(rmlui_visual_operators PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME operators)

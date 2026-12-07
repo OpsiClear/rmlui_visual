@@ -396,3 +396,46 @@ Deno.test(
     assertEquals(store.timelineState(), null);
   }),
 );
+
+Deno.test(
+  "document store applies propertyPatches incrementally without clobbering untouched properties",
+  documentTest((store) => {
+    store.applySnapshot({
+      type: "DocumentSnapshotMessage",
+      revision: 1,
+      roots: ["cube-1"],
+      objects: {
+        "cube-1": node("cube-1", "", [], {
+          name: "Cube 1",
+          tag: "hero",
+          count: { $type: "int", value: 3 },
+        }),
+      },
+    });
+    store.applyPatch({
+      type: "DocumentPatchMessage",
+      revision: 2,
+      replaced: false,
+      roots: ["cube-1"],
+      changes: [{
+        id: "cube-1",
+        created: false,
+        removed: false,
+        moved: false,
+        properties: ["name", "tag"],
+      }],
+      objects: {},
+      propertyPatches: {
+        "cube-1": {
+          name: "Updated Cube",
+          tag: null,
+        },
+      },
+    });
+    assertEquals(store.revision(), 2);
+    assertEquals(store.objects()["cube-1"]?.properties, {
+      name: "Updated Cube",
+      count: { $type: "int", value: 3 },
+    });
+  }),
+);

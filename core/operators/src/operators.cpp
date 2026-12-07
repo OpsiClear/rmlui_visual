@@ -63,6 +63,12 @@ ActionStatus guarded_poll(const OperatorRegistry::Poll& poll, const Document& do
     return status;
 }
 
+std::string guard_sentence(std::string text, std::string fallback) {
+    if (text.empty()) return fallback;
+    if (text.back() != '.' && text.back() != '!' && text.back() != '?') text += '.';
+    return text;
+}
+
 OperatorResult refused(std::string reason) {
     OperatorResult result;
     result.reason = std::move(reason);
@@ -289,6 +295,38 @@ OperatorGroup::~OperatorGroup() {
         operators_.end_group();
     } catch (const std::logic_error&) {
     }
+}
+
+OperatorResult run_guarded(const OperatorRegistry& operators, const std::function<OperatorResult()>& run,
+        const Translate* translate) {
+    const auto text = [&](std::string_view english) {
+        return translate && *translate ? (*translate)(english) : std::string(english);
+    };
+    const auto& document = operators.document();
+    const auto& undo = operators.undo();
+    const auto revision = document.revision();
+    const auto clears = undo.clear_count();
+    std::string error, reason;
+    try {
+        return run();
+    } catch (const std::exception& caught) {
+        error = caught.what();
+        reason = guard_sentence(error, text("The command failed."));
+        if (error.empty()) error = "An exception without a message";
+    } catch (...) {
+        error = "An exception that is not a std::exception";
+        reason = text("The command failed.");
+    }
+    // A change that stays in the document is reported, and so is the clear of the steps that a listener's throw
+    // causes. A group that ends while the exception unwinds keeps its step.
+    if (document.revision() != revision) {
+        reason += " " + (undo.clear_count() != clears ? text("The change was made, and the undo history was cleared.") :
+            text("The change was made."));
+    }
+    OperatorResult result;
+    result.reason = std::move(reason);
+    result.error = std::move(error);
+    return result;
 }
 
 }

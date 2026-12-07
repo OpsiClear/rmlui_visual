@@ -221,6 +221,20 @@ export function createDocumentStore(
       if (change.removed) delete next[change.id];
     }
     Object.assign(next, msg.objects);
+    if (msg.propertyPatches) {
+      for (const [id, patch] of Object.entries(msg.propertyPatches)) {
+        const existing = next[id];
+        if (!existing) continue;
+        const properties: Record<string, DocumentValueJson> = {
+          ...existing.properties,
+        };
+        for (const [prop, val] of Object.entries(patch)) {
+          if (val === null) delete properties[prop];
+          else properties[prop] = val;
+        }
+        next[id] = { ...existing, properties };
+      }
+    }
     replace(msg.revision, msg.roots, next);
   }
 

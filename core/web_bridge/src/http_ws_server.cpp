@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <deque>
 #include <fstream>
@@ -70,8 +71,8 @@ bool nonblocking(Socket socket) {
 }
 bool try_again() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
 int wait_sockets(std::vector<PollFd>& sockets) { return poll(sockets.data(), sockets.size(), 10); }
-#ifdef MSG_NOSIGNAL
-constexpr int send_flags = MSG_NOSIGNAL;
+#ifdef MSG_NOSIGPIPE
+constexpr int send_flags = MSG_NOSIGPIPE;
 #else
 constexpr int send_flags = 0;
 #endif
@@ -82,7 +83,9 @@ using Packet = std::shared_ptr<const Bytes>;
 using Clock = std::chrono::steady_clock;
 constexpr std::size_t max_message = 16 * 1024 * 1024;
 constexpr std::size_t max_headers = 16 * 1024;
+constexpr std::size_t max_http_body = 64 * 1024 * 1024;
 constexpr std::size_t max_pending_bytes = 64 * 1024 * 1024;
+constexpr std::size_t max_read_per_turn = 256 * 1024;
 constexpr std::size_t max_connections = 128;
 
 std::string lower(std::string_view value) {
@@ -139,6 +142,77 @@ std::optional<std::string> decode_path(std::string_view path) {
     return decoded;
 }
 
+std::optional<std::string> decode_percent(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '%') {
+            if (i + 2 >= text.size()) return {};
+            const int high = hex_digit(text[i + 1]), low = hex_digit(text[i + 2]);
+            if (high < 0 || low < 0) return {};
+            out += static_cast<char>((high << 4) | low);
+            i += 2;
+        } else {
+            out += text[i];
+        }
+    }
+    return out;
+}
+
+std::optional<std::string> query_param(std::string_view query, std::string_view key) {
+    while (!query.empty()) {
+        const auto amp = query.find('&');
+        const auto part = query.substr(0, amp);
+        const auto eq = part.find('=');
+        const auto name = eq == std::string_view::npos ? part : part.substr(0, eq);
+        if (name == key) {
+            const auto raw = eq == std::string_view::npos ? std::string_view() : part.substr(eq + 1);
+            return decode_percent(raw);
+        }
+        if (amp == std::string_view::npos) break;
+        query.remove_prefix(amp + 1);
+    }
+    return {};
+}
+
+bool constant_time_equal(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return false;
+    unsigned char diff = 0;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        diff |= static_cast<unsigned char>(a[i]) ^ static_cast<unsigned char>(b[i]);
+    return diff == 0;
+}
+
+bool authorize(const HttpWsServer::Config& config, const std::map<std::string, std::string, std::less<>>& headers,
+        std::string_view query) {
+    if (config.auth_token.empty()) return true;
+    const auto auth = headers.find("authorization");
+    if (auth != headers.end()) {
+        const std::string_view value = trim(auth->second);
+        constexpr std::string_view bearer = "bearer ";
+        if (value.size() > bearer.size() && lower(value.substr(0, bearer.size())) == bearer) {
+            if (constant_time_equal(trim(value.substr(bearer.size())), config.auth_token)) return true;
+        }
+    }
+    if (const auto token = query_param(query, "token")) {
+        if (constant_time_equal(*token, config.auth_token)) return true;
+    }
+    return false;
+}
+
+std::optional<std::size_t> parse_content_length(std::string_view value) {
+    const auto trimmed = trim(value);
+    if (trimmed.empty()) return {};
+    std::size_t result = 0;
+    const auto parsed = std::from_chars(trimmed.data(), trimmed.data() + trimmed.size(), result);
+    if (parsed.ec != std::errc() || parsed.ptr != trimmed.data() + trimmed.size()) return {};
+    return result;
+}
+
+bool has_crlf(std::string_view value) {
+    return value.find('\r') != std::string_view::npos || value.find('\n') != std::string_view::npos;
+}
+
 const char* mime_type(const std::filesystem::path& path) {
     static const std::map<std::string_view, const char*> types{
         {".html", "text/html; charset=utf-8"}, {".js", "text/javascript"}, {".mjs", "text/javascript"},
@@ -190,13 +264,14 @@ struct Client {
     std::size_t offset = 0, queued = 0;
     std::ifstream file;
     std::uintmax_t file_remaining = 0;
+    std::function<std::vector<std::uint8_t>()> stream_next;
     bool upgraded = false, closing = false, dead = false, read_closed = false;
     Clock::time_point deadline = Clock::now() + std::chrono::seconds(15);
 
     Client(Socket socket, std::uint64_t id) : socket(socket), id(id) {}
     ~Client() { close_socket(socket); }
 
-    bool has_output() const { return !output.empty() || file_remaining != 0; }
+    bool has_output() const { return !output.empty() || file_remaining != 0 || static_cast<bool>(stream_next); }
     void enqueue(Packet packet) {
         if (packet->size() > max_pending_bytes - queued) {
             dead = true;
@@ -210,14 +285,49 @@ struct Client {
         deadline = Clock::now() + std::chrono::seconds(15);
     }
     void respond(std::string_view status, const char* content_type = "text/plain", std::string_view body = {},
-        std::string_view extra_headers = {}) {
-        const auto length = file_remaining ? file_remaining : body.size();
+            std::string_view extra_headers = {}, std::optional<std::uintmax_t> explicit_length = std::nullopt) {
+        const auto length = explicit_length ? *explicit_length : (file_remaining ? file_remaining : body.size());
         std::string response = "HTTP/1.1 " + std::string(status) + "\r\nConnection: close\r\nContent-Type: " +
             content_type + "\r\nContent-Length: " + std::to_string(length) + "\r\n";
         response += extra_headers;
         response += "\r\n";
         response += body;
         enqueue(std::make_shared<Bytes>(response.begin(), response.end()));
+        finish();
+    }
+    void respond_no_body(std::string_view status, std::string_view extra_headers = {}) {
+        std::string response = "HTTP/1.1 " + std::string(status) + "\r\nConnection: close\r\n";
+        response += extra_headers;
+        response += "\r\n";
+        enqueue(std::make_shared<Bytes>(response.begin(), response.end()));
+        finish();
+    }
+    void respond_custom(const WebHttpResponse& res, bool head_only) {
+        const std::string status_line = std::to_string(res.status) + " " +
+            (res.status_text.empty() ? std::string("OK") : res.status_text);
+        std::string head = "HTTP/1.1 " + status_line + "\r\nConnection: close\r\n";
+        if (!res.content_type.empty() && !has_crlf(res.content_type))
+            head += "Content-Type: " + res.content_type + "\r\n";
+        bool has_cors = false;
+        for (const auto& [name, val] : res.headers) {
+            if (has_crlf(name) || has_crlf(val)) continue;
+            if (lower(name) == "access-control-allow-origin") has_cors = true;
+            head += name + ": " + val + "\r\n";
+        }
+        if (!has_cors) head += "Access-Control-Allow-Origin: *\r\n";
+
+        if (res.stream_next && !head_only) {
+            head += "Transfer-Encoding: chunked\r\n\r\n";
+            enqueue(std::make_shared<Bytes>(head.begin(), head.end()));
+            stream_next = res.stream_next;
+            deadline = Clock::now() + std::chrono::seconds(15);
+            return;
+        }
+        if (!res.stream_next) head += "Content-Length: " + std::to_string(res.body.size()) + "\r\n";
+        head += "\r\n";
+        auto packet = std::make_shared<Bytes>(head.begin(), head.end());
+        if (!head_only && !res.body.empty()) packet->insert(packet->end(), res.body.begin(), res.body.end());
+        enqueue(std::move(packet));
         finish();
     }
     void close_frame(std::uint16_t code) {
@@ -232,39 +342,63 @@ bool valid_ws_key(std::string_view key) {
         key.substr(0, 22).find_first_not_of(alphabet) == std::string_view::npos;
 }
 
-void serve_static(Client& client, const std::filesystem::path& root, std::string_view path) {
+std::optional<std::filesystem::path> resolve_static_file(const std::filesystem::path& root, std::string_view path,
+        bool& forbidden) {
+    forbidden = false;
     std::filesystem::path relative;
     while (!path.empty()) {
         const auto slash = path.find('/');
         const auto segment = path.substr(0, slash);
-        if (segment == "..") return client.respond("403 Forbidden");
+        if (segment == "..") {
+            forbidden = true;
+            return {};
+        }
 #ifdef _WIN32
         // Win32 may strip trailing dots and spaces when opening path components.
-        if (!segment.empty() && segment != "." && (segment.back() == '.' || segment.back() == ' '))
-            return client.respond("403 Forbidden");
+        if (!segment.empty() && segment != "." && (segment.back() == '.' || segment.back() == ' ')) {
+            forbidden = true;
+            return {};
+        }
 #endif
         if (!segment.empty()) relative /= std::filesystem::u8path(segment);
         if (slash == std::string_view::npos) break;
         path.remove_prefix(slash + 1);
     }
-    if (root.empty()) return client.respond("404 Not Found");
+    if (root.empty()) return {};
     if (relative.empty()) relative = "index.html";
 
     std::error_code error;
     const auto file = std::filesystem::weakly_canonical(root / relative, error);
-    if (error) return client.respond("404 Not Found");
+    if (error) return {};
     const auto prefix = std::mismatch(root.begin(), root.end(), file.begin(), file.end());
-    if (prefix.first != root.end()) return client.respond("403 Forbidden");
-    if (!std::filesystem::is_regular_file(file, error)) return client.respond("404 Not Found");
-    const auto size = std::filesystem::file_size(file, error);
-    if (error) return client.respond("404 Not Found");
-    client.file.open(file, std::ios::binary);
-    if (!client.file) return client.respond("404 Not Found");
-    client.file_remaining = size;
-    client.respond("200 OK", mime_type(file));
+    if (prefix.first != root.end()) {
+        forbidden = true;
+        return {};
+    }
+    if (!std::filesystem::is_regular_file(file, error)) return {};
+    return file;
 }
 
+void serve_static(Client& client, const std::filesystem::path& root, std::string_view path, bool head_only) {
+    bool forbidden = false;
+    const auto file = resolve_static_file(root, path, forbidden);
+    if (forbidden) return client.respond("403 Forbidden");
+    if (!file) return client.respond("404 Not Found");
+
+    std::error_code error;
+    const auto size = std::filesystem::file_size(*file, error);
+    if (error) return client.respond("404 Not Found");
+    client.file.open(*file, std::ios::binary);
+    if (!client.file) return client.respond("404 Not Found");
+    if (head_only) {
+        client.file.close();
+        return client.respond("200 OK", mime_type(*file), {}, {}, size);
+    }
+    client.file_remaining = size;
+    client.respond("200 OK", mime_type(*file));
 }
+
+} // namespace
 
 class HttpWsServer::Impl {
 public:
@@ -301,7 +435,7 @@ public:
     void write(Client& client);
     void handle_http(Client& client);
     void handle_frames(Client& client);
-    bool emit(WsEvent::Kind kind, std::uint64_t id, Bytes payload = {});
+    bool emit(WsEvent::Kind kind, std::uint64_t id, Bytes payload = {}, std::string query = {});
     void deliver_outgoing();
     void enqueue(std::vector<std::uint64_t> targets, const Bytes& payload);
 };
@@ -388,14 +522,14 @@ void HttpWsServer::Impl::stop() {
     event_bytes = 0;
 }
 
-bool HttpWsServer::Impl::emit(WsEvent::Kind kind, std::uint64_t id, Bytes payload) {
+bool HttpWsServer::Impl::emit(WsEvent::Kind kind, std::uint64_t id, Bytes payload, std::string query) {
     {
         std::lock_guard<std::mutex> lock(mutex);
         if (kind == WsEvent::BinaryMessage &&
             (events.size() >= 4096 || payload.size() > max_pending_bytes - event_bytes)) return false;
         if (kind == WsEvent::Connected && events.size() >= 4096) return false;
         event_bytes += payload.size();
-        events.push_back({kind, id, std::move(payload)});
+        events.push_back({kind, id, std::move(payload), std::move(query)});
     }
     if (config.on_wake) config.on_wake();
     return true;
@@ -416,22 +550,31 @@ void HttpWsServer::Impl::accept_clients() {
 void HttpWsServer::Impl::handle_http(Client& client) {
     const std::string_view data(reinterpret_cast<const char*>(client.input.data()), client.input.size());
     const auto end = data.find("\r\n\r\n");
-    if (end == std::string_view::npos || end >= max_headers) {
+    if (end == std::string_view::npos) {
         if (data.size() >= max_headers) client.respond("431 Request Header Fields Too Large");
         return;
     }
+    if (end >= max_headers) return client.respond("431 Request Header Fields Too Large");
+
     const auto line_end = data.find("\r\n");
     const auto request = data.substr(0, line_end);
     const auto first = request.find(' ');
     const auto second = first == std::string_view::npos ? first : request.find(' ', first + 1);
     if (second == std::string_view::npos || request.substr(second + 1) != "HTTP/1.1")
         return client.respond("400 Bad Request");
-    if (request.substr(0, first) != "GET") return client.respond("405 Method Not Allowed");
+    const auto method = request.substr(0, first);
+    if (method != "GET" && method != "HEAD" && method != "POST" && method != "OPTIONS") {
+        return client.respond("405 Method Not Allowed", "text/plain", {},
+            "Allow: GET, HEAD, POST, OPTIONS\r\n");
+    }
     const auto target = request.substr(first + 1, second - first - 1);
-    const auto path = decode_path(target.substr(0, target.find('?')));
+    const auto qmark = target.find('?');
+    const auto raw_path = target.substr(0, qmark);
+    const auto query = qmark == std::string_view::npos ? std::string_view() : target.substr(qmark + 1);
+    const auto path = decode_path(raw_path);
     if (!path) return client.respond("403 Forbidden");
 
-    std::map<std::string, std::string> headers;
+    std::map<std::string, std::string, std::less<>> headers;
     for (auto pos = line_end + 2; pos < end;) {
         const auto next = data.find("\r\n", pos);
         const auto line = data.substr(pos, next - pos);
@@ -443,7 +586,30 @@ void HttpWsServer::Impl::handle_http(Client& client) {
         header += trim(line.substr(colon + 1));
         pos = next + 2;
     }
-    if ((*path == "/" || *path == "/ws") && has_token(headers["upgrade"], "websocket")) {
+
+    if (headers.count("transfer-encoding")) return client.respond("501 Not Implemented");
+
+    std::size_t content_length = 0;
+    if (const auto len_header = headers.find("content-length"); len_header != headers.end()) {
+        const auto parsed = parse_content_length(len_header->second);
+        if (!parsed) return client.respond("400 Bad Request");
+        if (*parsed > max_http_body) return client.respond("413 Payload Too Large");
+        content_length = *parsed;
+        if (client.input.size() < end + 4 + content_length) return;
+    }
+
+    if (method == "OPTIONS") {
+        return client.respond_no_body("204 No Content",
+            "Access-Control-Allow-Origin: *\r\n"
+            "Access-Control-Allow-Methods: GET, HEAD, POST, OPTIONS\r\n"
+            "Access-Control-Allow-Headers: Content-Type, Authorization\r\n"
+            "Access-Control-Max-Age: 86400\r\n");
+    }
+
+    if (method == "GET" && (*path == "/" || *path == "/ws") && has_token(headers["upgrade"], "websocket")) {
+        if (!authorize(config, headers, query)) {
+            return client.respond("401 Unauthorized", "text/plain", {}, "WWW-Authenticate: Bearer\r\n");
+        }
         const auto& key = headers["sec-websocket-key"];
         if (headers["sec-websocket-version"] != "13")
             return client.respond("426 Upgrade Required", "text/plain", {}, "Sec-WebSocket-Version: 13\r\n");
@@ -458,21 +624,58 @@ void HttpWsServer::Impl::handle_http(Client& client) {
         if (!protocol.empty()) response += "Sec-WebSocket-Protocol: " + std::string(protocol) + "\r\n";
         response += "\r\n";
 
-        if (!emit(WsEvent::Connected, client.id)) return client.respond("503 Service Unavailable");
+        if (!emit(WsEvent::Connected, client.id, {}, std::string(query)))
+            return client.respond("503 Service Unavailable");
         client.enqueue(std::make_shared<Bytes>(response.begin(), response.end()));
         client.upgraded = true;
         ++count;
-        client.input.erase(client.input.begin(), client.input.begin() + end + 4);
+        client.input.erase(client.input.begin(), client.input.begin() + end + 4 + content_length);
         return;
     }
+
+    const bool head_only = method == "HEAD";
+    if (config.on_http_request) {
+        bool forbidden = false;
+        const bool is_builtin_read = (method == "GET" || head_only) &&
+            (*path == "/ui-config.json" || resolve_static_file(static_root, *path, forbidden).has_value());
+        if (!is_builtin_read && !authorize(config, headers, query)) {
+            return client.respond("401 Unauthorized", "text/plain", {}, "WWW-Authenticate: Bearer\r\n");
+        }
+        WebHttpRequest req;
+        req.method = std::string(method);
+        req.path = *path;
+        req.query = std::string(query);
+        req.headers = std::move(headers);
+        if (content_length > 0) {
+            const auto begin_it = client.input.begin() + static_cast<std::ptrdiff_t>(end + 4);
+            req.body.assign(begin_it, begin_it + static_cast<std::ptrdiff_t>(content_length));
+        }
+        if (const auto custom = config.on_http_request(req)) {
+            if (!authorize(config, req.headers, query)) {
+                return client.respond("401 Unauthorized", "text/plain", {}, "WWW-Authenticate: Bearer\r\n");
+            }
+            client.respond_custom(*custom, head_only);
+            return;
+        }
+    }
+
+    if (method == "POST") {
+        if (!authorize(config, headers, query))
+            return client.respond("401 Unauthorized", "text/plain", {}, "WWW-Authenticate: Bearer\r\n");
+        return client.respond("405 Method Not Allowed", "text/plain", {}, "Allow: GET, HEAD, POST, OPTIONS\r\n");
+    }
+
     if (*path == "/ui-config.json") {
         constexpr auto config_headers = "Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\n";
         constexpr auto content_type = "application/json; charset=utf-8";
         const auto& json = config.ui_config_json;
-        if (json) return client.respond("200 OK", content_type, *json, config_headers);
-        return client.respond("404 Not Found", content_type, {}, config_headers);
+        if (json) {
+            return client.respond("200 OK", content_type, head_only ? std::string_view() : std::string_view(*json),
+                config_headers, json->size());
+        }
+        return client.respond("404 Not Found", content_type, {}, config_headers, 0);
     }
-    serve_static(client, static_root, *path);
+    serve_static(client, static_root, *path, head_only);
 }
 
 void HttpWsServer::Impl::handle_frames(Client& client) {
@@ -542,14 +745,22 @@ void HttpWsServer::Impl::handle_frames(Client& client) {
 
 void HttpWsServer::Impl::read(Client& client) {
     std::array<std::uint8_t, 16384> buffer;
-    const auto size = recv(client.socket, reinterpret_cast<char*>(buffer.data()), static_cast<int>(buffer.size()), 0);
-    if (size == 0) {
-        client.read_closed = true;
-        if (!client.closing) client.dead = true;
-    } else if (size < 0) {
-        client.dead = !try_again();
-    } else {
+    std::size_t total_read = 0;
+    while (total_read < max_read_per_turn && !client.dead && !client.closing) {
+        const auto size = recv(client.socket, reinterpret_cast<char*>(buffer.data()),
+            static_cast<int>(buffer.size()), 0);
+        if (size == 0) {
+            client.read_closed = true;
+            if (!client.closing) client.dead = true;
+            break;
+        }
+        if (size < 0) {
+            if (!try_again()) client.dead = true;
+            break;
+        }
+        total_read += static_cast<std::size_t>(size);
         client.input.insert(client.input.end(), buffer.begin(), buffer.begin() + size);
+        client.deadline = Clock::now() + std::chrono::seconds(15);
         try {
             if (!client.upgraded) handle_http(client);
             if (client.upgraded && !client.closing) handle_frames(client);
@@ -571,6 +782,28 @@ void HttpWsServer::Impl::write(Client& client) {
         }
         client.file_remaining -= count;
         client.enqueue(std::move(bytes));
+    } else if (client.output.empty() && client.stream_next) {
+        auto bytes = client.stream_next();
+        if (bytes.empty()) {
+            client.stream_next = {};
+            constexpr std::string_view done = "0\r\n\r\n";
+            client.enqueue(std::make_shared<Bytes>(done.begin(), done.end()));
+            client.finish();
+        } else {
+            char size_buf[32];
+            const auto conv = std::to_chars(size_buf, size_buf + sizeof(size_buf), bytes.size(), 16);
+            const std::size_t hex_len = static_cast<std::size_t>(conv.ptr - size_buf);
+            auto packet = std::make_shared<Bytes>();
+            packet->reserve(hex_len + 2 + bytes.size() + 2);
+            packet->insert(packet->end(), size_buf, size_buf + hex_len);
+            packet->push_back('\r');
+            packet->push_back('\n');
+            packet->insert(packet->end(), bytes.begin(), bytes.end());
+            packet->push_back('\r');
+            packet->push_back('\n');
+            client.enqueue(std::move(packet));
+            client.deadline = Clock::now() + std::chrono::seconds(15);
+        }
     }
     if (client.output.empty()) return;
     const auto& packet = *client.output.front();
@@ -677,4 +910,4 @@ void HttpWsServer::broadcast_binary_to(const std::vector<std::uint64_t>& clients
     impl_->enqueue(clients, payload);
 }
 
-}
+} // namespace rmlui_visual::web_bridge_detail

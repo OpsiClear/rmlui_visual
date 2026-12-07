@@ -59,14 +59,6 @@ std::string name_of(const Document& document, const std::string& id) {
     return name && !name->empty() ? *name : id;
 }
 
-struct PropertyLabel {
-    const char* property;
-    const char* label;
-};
-
-constexpr PropertyLabel property_labels[] = {{object_transform_property, "Transform"},
-    {object_color_property, "Color"}};
-
 std::string translated(const Translate* translate, std::string_view english) {
     return translate && *translate ? (*translate)(english) : std::string(english);
 }
@@ -264,14 +256,6 @@ std::vector<std::string> TimelineScene::selected_items(const Selection& selectio
                 [&](const std::string& object) { return selection.contains(object); }))
             out.push_back(item);
     return out;
-}
-
-std::string timeline_property_label(std::string_view property, const Translate* translate) {
-    for (const auto& known : property_labels)
-        if (property == known.property) return translated(translate, known.label);
-    std::string text(property);
-    if (!text.empty() && text[0] >= 'a' && text[0] <= 'z') text[0] = static_cast<char>(text[0] - 'a' + 'A');
-    return text;
 }
 
 TimelineRows timeline_rows(const Document& document, std::string_view sequence,

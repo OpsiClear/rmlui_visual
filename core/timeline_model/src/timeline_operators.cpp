@@ -1,8 +1,7 @@
+#include <rmlui_visual/timeline_model.hpp>
 #include <rmlui_visual/animation.hpp>
 #include <rmlui_visual/animation_edits.hpp>
-#include <rmlui_visual/scene.hpp>
-#include <rmlui_visual/timeline.hpp>
-#include <rmlui_visual/timeline_scene.hpp>
+#include <rmlui_visual/scene_model.hpp>
 
 #include "timeline_operators.hpp"
 
@@ -523,10 +522,11 @@ std::optional<AnimationEdit> split_clips(const Document& document, const std::ve
 
 }
 
-std::vector<std::string> add_timeline_operators(ModuleContext& context, std::shared_ptr<const AnimationIndex> index,
-        const Selection& selection, std::function<void(Time)> before_commit) {
-    const Text text = [&context](std::string_view english) {
-        return context.translate && *context.translate ? (*context.translate)(english) : std::string(english);
+std::vector<std::string> add_timeline_operators(TimelineOperatorContext context,
+        std::shared_ptr<const AnimationIndex> index, const Selection& selection,
+        std::function<void(Time)> before_commit) {
+    const Text text = [translate = context.translate](std::string_view english) {
+        return translate && *translate ? (*translate)(english) : std::string(english);
     };
     auto& operators = context.operators;
     const auto category = text("Animation");
@@ -538,6 +538,8 @@ std::vector<std::string> add_timeline_operators(ModuleContext& context, std::sha
             std::move(poll), std::move(merge_key));
         added.push_back(std::move(id));
     };
+    auto& object_selection = context.object_selection;
+    auto* types = context.types;
     try {
         add({key_property_operator, text("Key Property"), category},
             "Keys a property of objects at a time in the current sequence, creating the sequence, track, clip and "
@@ -548,12 +550,14 @@ std::vector<std::string> add_timeline_operators(ModuleContext& context, std::sha
                 parameter("component", "The component to key, such as translation.x; when omitted, the operator keys "
                     "every component of the property.", ParameterType::String),
                 parameter("time", "The sequence time of the key.", ParameterType::Time, true)},
-            [&context, index](const Document& document, const OperatorParams& params, const ActionContext&) {
-                auto edit = key_edit(document, *index, params, context.selection, context.types);
+            [&object_selection, types, index](const Document& document, const OperatorParams& params,
+                    const ActionContext&) {
+                auto edit = key_edit(document, *index, params, object_selection, types);
                 return edit && edit->refusal.empty() ? std::move(edit->change) : Change();
             },
-            [&context, index, text](const Document& document, const OperatorParams& params, const ActionContext&) {
-                return status_of(key_edit(document, *index, params, context.selection, context.types), text);
+            [&object_selection, types, index, text](const Document& document, const OperatorParams& params,
+                    const ActionContext&) {
+                return status_of(key_edit(document, *index, params, object_selection, types), text);
             });
         const auto commit = [index, before_commit](std::string_view property) {
             return [index, property, before_commit](const Document& document, const OperatorParams& params,
@@ -780,6 +784,23 @@ std::string key_caption(const Document& document, std::string_view key, const Tr
         if (part == name) label = text(channel_label);
     if (label.empty() && !part.empty()) label = axis(part);
     return label.empty() ? caption : caption + " · " + label;
+}
+
+std::string timeline_property_label(std::string_view property, const Translate* translate) {
+    struct PropertyLabel {
+        const char* property;
+        const char* label;
+    };
+    constexpr PropertyLabel property_labels[] = {{object_transform_property, "Transform"},
+        {object_color_property, "Color"}};
+    const auto text = [translate](std::string_view english) {
+        return translate && *translate ? (*translate)(english) : std::string(english);
+    };
+    for (const auto& known : property_labels)
+        if (property == known.property) return text(known.label);
+    std::string out(property);
+    if (!out.empty() && out[0] >= 'a' && out[0] <= 'z') out[0] = static_cast<char>(out[0] - 'a' + 'A');
+    return out;
 }
 
 OperatorResult commit_key_field(OperatorRegistry& operators, const Document& document, std::string_view key,

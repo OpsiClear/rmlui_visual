@@ -51,6 +51,23 @@ add_executable(color_theme_test color_theme_test.cpp)
 target_link_libraries(color_theme_test PRIVATE rmlui_visual::model)
 add_test(NAME color_theme COMMAND color_theme_test "${PROJECT_SOURCE_DIR}/tools/vscode_themes/color_ids.txt")
 
+add_executable(animation_test animation_test.cpp)
+target_link_libraries(animation_test PRIVATE rmlui_visual::animation)
+add_test(NAME animation COMMAND animation_test)
+set_tests_properties(animation PROPERTIES RUN_SERIAL TRUE)
+
+if(TARGET rmlui_visual::project)
+  add_executable(project_test project_test.cpp)
+  target_link_libraries(project_test PRIVATE rmlui_visual::project)
+  add_test(NAME project COMMAND project_test "${CMAKE_CURRENT_SOURCE_DIR}/project_fixtures")
+endif()
+
+if(TARGET rmlui_visual::session)
+  add_executable(session_test session_test.cpp)
+  target_link_libraries(session_test PRIVATE rmlui_visual::session)
+  add_test(NAME session COMMAND session_test)
+endif()
+
 if(RMLUI_VISUAL_BUILD_MODULES)
   add_executable(module_test module_test.cpp)
   target_link_libraries(module_test PRIVATE rmlui_visual::module rmlui_visual::scene)
@@ -77,15 +94,6 @@ if(RMLUI_VISUAL_BUILD_MODULES)
   target_link_libraries(scale_test PRIVATE rmlui_visual::inspector)
   add_test(NAME scale COMMAND scale_test)
   set_tests_properties(scale PROPERTIES RUN_SERIAL TRUE)
-
-  add_executable(project_test project_test.cpp)
-  target_link_libraries(project_test PRIVATE rmlui_visual::project)
-  add_test(NAME project COMMAND project_test "${CMAKE_CURRENT_SOURCE_DIR}/project_fixtures")
-
-  add_executable(animation_test animation_test.cpp)
-  target_link_libraries(animation_test PRIVATE rmlui_visual::animation)
-  add_test(NAME animation COMMAND animation_test)
-  set_tests_properties(animation PROPERTIES RUN_SERIAL TRUE)
 
   add_executable(timeline_test timeline_test.cpp)
   # The view's cases draw in a hidden OpenGL window through canvas_harness.hpp, and with Dawn again on DawnBackend.

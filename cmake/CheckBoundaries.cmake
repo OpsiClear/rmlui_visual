@@ -15,15 +15,19 @@ set(allowed
   "web_bridge=model+extensions+operators+jobs+web_bridge"
   "project=model+operators+project"
   "animation=model+operators+animation"
+  "scene_model=model+operators+scene_model"
+  "inspector_model=model+operators+scene_model+inspector_model"
+  "timeline_model=model+operators+scene_model+animation+timeline_model"
+  "session=model+extensions+operators+jobs+project+animation+scene_model+inspector_model+timeline_model+web_bridge+session"
   "gpu_dawn=model+extensions+workbench+gpu_dawn"
   "module=model+extensions+workbench+operators+module"
-  "scene=model+extensions+workbench+operators+module+scene"
-  "inspector=model+extensions+workbench+operators+module+scene+inspector"
-  "viewport=model+extensions+workbench+operators+module+scene+gpu_dawn+viewport"
-  "timeline=model+extensions+workbench+operators+module+scene+animation+canvas+timeline"
+  "scene=model+extensions+workbench+operators+module+scene_model+scene"
+  "inspector=model+extensions+workbench+operators+module+scene+scene_model+inspector_model+inspector"
+  "viewport=model+extensions+workbench+operators+module+scene+scene_model+gpu_dawn+viewport"
+  "timeline=model+extensions+workbench+operators+module+scene+scene_model+animation+timeline_model+canvas+timeline"
   "canvas=model+extensions+workbench+canvas")
 # Targets that must stay free of RmlUi and GLFW.
-set(headless_targets model extensions operators jobs project animation web_bridge)
+set(headless_targets model extensions operators jobs project animation scene_model inspector_model timeline_model session web_bridge)
 # The only targets that may include Dawn's webgpu/ and dawn/ headers.
 set(gpu_targets gpu_dawn viewport)
 

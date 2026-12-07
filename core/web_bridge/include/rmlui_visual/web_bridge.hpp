@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -42,11 +43,32 @@ struct WebTimelineCommand {
     std::optional<std::int64_t> frames;
 };
 
+struct WebHttpRequest {
+    std::string method;
+    std::string path;
+    std::string query;
+    std::map<std::string, std::string, std::less<>> headers;
+    std::vector<std::uint8_t> body;
+};
+
+struct WebHttpResponse {
+    int status = 200;
+    std::string status_text = "OK";
+    std::string content_type = "application/octet-stream";
+    std::map<std::string, std::string, std::less<>> headers;
+    std::vector<std::uint8_t> body;
+    // When non-empty, streams response bytes in HTTP chunked transfer encoding until returning an empty chunk.
+    std::function<std::vector<std::uint8_t>()> stream_next;
+};
+
 struct WebBridgeOptions {
     std::string host = "127.0.0.1";
     std::uint16_t port = 8080;
     std::filesystem::path static_dir;
     std::optional<UiConfig> ui_config;
+    // When non-empty, requires Authorization: Bearer <token> or ?token=<token> on WebSocket upgrades and custom HTTP
+    // routes.
+    std::string auth_token;
 };
 
 struct WebBridgeHost {
@@ -70,10 +92,14 @@ struct WebBridgeHost {
     std::function<void()> on_wake;
     std::function<void(const WebSelectionState&)> on_selection_change;
     std::function<void(const WebTimelineCommand&)> on_timeline_command;
+    // Called from the server I/O thread for non-upgrade HTTP requests. Returning std::nullopt falls through to
+    // /ui-config.json and static files.
+    std::function<std::optional<WebHttpResponse>(const WebHttpRequest&)> on_http_request;
 };
 
 // The referenced host objects must outlive the bridge. Call lifecycle, poll and publish methods, and edit the
-// observed document, on the host's owner thread. This server uses plaintext HTTP and trusts connected clients.
+// observed document, on the host's owner thread. This server uses plaintext HTTP and trusts connected clients unless
+// auth_token is set.
 class WebBridge {
 public:
     WebBridge(WebBridgeOptions options, WebBridgeHost host);
@@ -105,4 +131,4 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-}
+} // namespace rmlui_visual

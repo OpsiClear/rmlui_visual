@@ -55,6 +55,10 @@ endif()
 add_subdirectory(core/model)
 add_subdirectory(core/operators)
 add_subdirectory(core/jobs)
+add_subdirectory(core/animation)
+add_subdirectory(core/scene_model)
+add_subdirectory(core/inspector_model)
+add_subdirectory(core/timeline_model)
 
 if(RMLUI_VISUAL_NOTICE_DIRECTORY)
   install(FILES third_party/utf8proc/LICENSE.md DESTINATION "${RMLUI_VISUAL_NOTICE_DIRECTORY}/utf8proc")
@@ -123,14 +127,18 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
 endif()
 
 add_subdirectory(core/extensions)
+add_subdirectory(core/project)
 
 if(RMLUI_VISUAL_BUILD_WEB_BRIDGE)
   add_subdirectory(core/web_bridge)
-  if(RMLUI_VISUAL_BUILD_EXAMPLE)
-    add_executable(rmlui_visual_web_bridge_headless examples/web_bridge_headless.cpp)
-    target_link_libraries(rmlui_visual_web_bridge_headless PRIVATE rmlui_visual::web_bridge
-      rmlui_visual::operators rmlui_visual::extensions rmlui_visual::model)
-  endif()
+endif()
+
+add_subdirectory(core/session)
+
+if(RMLUI_VISUAL_BUILD_WEB_BRIDGE AND RMLUI_VISUAL_BUILD_EXAMPLE)
+  add_executable(rmlui_visual_web_bridge_headless examples/web_bridge_headless.cpp)
+  target_link_libraries(rmlui_visual_web_bridge_headless PRIVATE rmlui_visual::session rmlui_visual::web_bridge
+    rmlui_visual::operators rmlui_visual::extensions rmlui_visual::model)
 endif()
 
 if(NOT RMLUI_VISUAL_BUILD_WORKBENCH)
@@ -249,8 +257,6 @@ if(RMLUI_VISUAL_BUILD_DAWN)
   add_subdirectory(core/gpu_dawn)
 endif()
 if(RMLUI_VISUAL_BUILD_MODULES)
-  add_subdirectory(core/project)
-  add_subdirectory(core/animation)
   add_subdirectory(core/module)
   add_subdirectory(modules/scene)
   add_subdirectory(modules/inspector)

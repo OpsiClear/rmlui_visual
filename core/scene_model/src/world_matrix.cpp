@@ -1,4 +1,4 @@
-#include <rmlui_visual/scene.hpp>
+#include <rmlui_visual/scene_model.hpp>
 
 #include <cmath>
 #include <string>
@@ -19,7 +19,7 @@ Matrix4 local_matrix(const EvaluatedView& view, std::string_view object) {
     return transform_matrix(transform ? *transform : Transform{});
 }
 
-}
+} // namespace
 
 Matrix4 transform_matrix(const Transform& transform) {
     const auto& degrees = transform.rotation_degrees;
@@ -105,4 +105,4 @@ Matrix4 WorldMatrices::parent_world(std::string_view object) const {
     return parent.empty() ? identity_matrix : world(parent);
 }
 
-}
+} // namespace rmlui_visual

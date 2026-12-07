@@ -23,6 +23,7 @@ add_library(rmlui_visual_model STATIC
   src/editor_tabs.cpp
   src/grid.cpp
   src/icon_names.cpp
+  src/property_field.cpp
   src/quick_pick.cpp
   src/search_text.cpp
   src/settings.cpp

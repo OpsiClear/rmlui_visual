@@ -64,6 +64,7 @@ export interface DocumentPatchMessage {
   roots: string[];
   changes: DocumentChangeEntryJson[];
   objects: Record<string, DocumentObjectJson>;
+  propertyPatches?: Record<string, Record<string, DocumentValueJson | null>>;
 }
 
 export interface CollectionSnapshotMessage {
@@ -274,7 +275,16 @@ export function isLayer1Message(msg: unknown): msg is Layer1InboundMessage {
           typeof change.removed === "boolean" &&
           typeof change.moved === "boolean" &&
           strings(change.properties)
-        ) && documentState(msg);
+        ) &&
+        (msg.propertyPatches === undefined ||
+          (record(msg.propertyPatches) &&
+            Object.values(msg.propertyPatches).every((props) =>
+              record(props) &&
+              Object.values(props).every((val) =>
+                val === null || documentValue(val)
+              )
+            ))) &&
+        documentState(msg);
     case "CollectionSnapshotMessage":
       return string(msg.viewId) && Object.hasOwn(msg, "snapshot");
     case "PropertyPanelMessage":

@@ -12,8 +12,7 @@
 #include <unistd.h>
 #endif
 
-#include <rmlui_visual/operators.hpp>
-#include <rmlui_visual/web_bridge.hpp>
+#include <rmlui_visual/session.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -81,7 +80,11 @@ std::string string_param(const OperatorParams& params, const char* key, std::str
     return std::get<std::string>(found->second);
 }
 
-void register_operators(OperatorRegistry& operators, UndoStack& undo, ActionRegistry& actions) {
+void register_operators(Session& session) {
+    auto& operators = session.operators();
+    auto& undo = session.undo();
+    auto& actions = session.actions();
+
     operators.add({"doc.createObject", "Create Object", "Document"},
         [](const Document& document, const OperatorParams& params, const ActionContext&) {
             auto id = string_param(params, "id");
@@ -111,11 +114,11 @@ void register_operators(OperatorRegistry& operators, UndoStack& undo, ActionRegi
     const auto add_history = [&](ActionDefinition action, auto available, auto execute, std::string reason) {
         actions.remove(action.id);
         operators.add(OperatorDefinition{std::move(action), {}},
-            [&, execute](const Document&, const OperatorParams&, const ActionContext&) {
+            [&undo, execute](const Document&, const OperatorParams&, const ActionContext&) {
                 (undo.*execute)();
                 return Change();
             },
-            [&, available, reason = std::move(reason)](const Document&, const OperatorParams&, const ActionContext&) {
+            [&undo, available, reason = std::move(reason)](const Document&, const OperatorParams&, const ActionContext&) {
                 ActionStatus status;
                 status.enabled = (undo.*available)();
                 if (!status.enabled) status.disabled_reason = reason;
@@ -154,42 +157,32 @@ int run(int argc, char** argv) {
         }
     }
 
-    auto layout = options.ui_config ? build_view_layout(*options.ui_config) : ViewLayout({});
-    Document document;
-    document.apply(Change().create("world", "scene")
+    Session session;
+    if (options.ui_config) session.layout() = build_view_layout(*options.ui_config);
+    session.document().apply(Change().create("world", "scene")
         .create_child("world", "camera", "camera")
         .create_child("world", "mesh-0", "mesh"));
-    UndoStack undo(document);
-    ActionRegistry actions;
-    OperatorRegistry operators(document, undo, actions);
-    register_operators(operators, undo, actions);
+    register_operators(session);
 
-    WebBridgeHost host;
-    host.document = &document;
-    host.undo = &undo;
-    host.operators = &operators;
-    host.actions = &actions;
-    host.layout = &layout;
-    WebBridge bridge(std::move(options), std::move(host));
     std::signal(SIGINT, interrupt);
     std::signal(SIGTERM, interrupt);
 
     std::string error;
-    if (!bridge.start(&error)) throw std::runtime_error(error);
+    if (!session.start_web(std::move(options), &error)) throw std::runtime_error(error);
     if (print_port) {
-        std::printf("WEB_BRIDGE_PORT=%u\n", static_cast<unsigned>(bridge.port()));
+        std::printf("WEB_BRIDGE_PORT=%u\n", static_cast<unsigned>(session.web_port()));
         std::fflush(stdout);
     }
     const auto started = Clock::now();
-    while (bridge.running() && !interrupted && (!max_seconds || Clock::now() - started < *max_seconds) &&
+    while (session.web_running() && !interrupted && (!max_seconds || Clock::now() - started < *max_seconds) &&
         !stdin_closed()) {
-        bridge.poll();
+        session.tick();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    return bridge.running() ? 0 : 1;
+    return session.web_running() ? 0 : 1;
 }
 
-}
+} // namespace
 
 int main(int argc, char** argv) {
     try {
