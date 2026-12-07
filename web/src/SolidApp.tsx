@@ -41,6 +41,7 @@ import {
 } from "./config/index.ts";
 import { createWorkbenchViewRenderer } from "./workbench/views/renderWorkbenchView.tsx";
 import {
+  bindLayer1Shortcuts,
   bindLayer1Workbench,
   createLayer1TimelineController,
   createLayer1ViewInteractions,
@@ -331,6 +332,14 @@ const ViewerContents: Component<{
     viewer.websocketConnected,
     viewer.documentStore,
   ));
+  onCleanup(bindLayer1Shortcuts({
+    workbenchStore: workbench,
+    documentStore: viewer.documentStore,
+    layer1State: viewer.layer1State,
+    layer1Sender: viewer.layer1Sender,
+    connected: viewer.websocketConnected,
+    setGizmoMode: viewer.setLayer1GizmoMode,
+  }));
   if (standalone && props.config) {
     const { diagnostics } = applyUiConfigToRuntime({
       config: props.config,

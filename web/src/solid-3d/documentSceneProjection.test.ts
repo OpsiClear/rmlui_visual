@@ -4,6 +4,8 @@ import {
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import * as THREE from "three";
 import {
+  buildLayer1TransformInvoke,
+  decomposeLocalTransform,
   localTransformMatrix,
   parseDocumentColor,
   projectDocumentScene,
@@ -111,4 +113,101 @@ Deno.test("projectDocumentScene skips animation nodes, composes hierarchy, and p
   assertAlmostEquals(worldPos.x, 15, 1e-6);
   assertAlmostEquals(worldPos.y, 2, 1e-6);
   assertAlmostEquals(worldPos.z, 0, 1e-6);
+  assertEquals(item.parentWorldMatrix !== null, true);
+});
+
+Deno.test("decomposeLocalTransform recovers local TRS under a parent transform and clamps scale", () => {
+  const parentWorld = localTransformMatrix({
+    $type: "transform",
+    translation: [10, 0, 0],
+    rotation: [0, 0, 0],
+    scale: [2, 2, 2],
+  });
+  const local = localTransformMatrix({
+    $type: "transform",
+    translation: [2, 3, -1],
+    rotation: [15, -30, 45],
+    scale: [1, 2, 0.5],
+  });
+  const world = parentWorld.clone().multiply(local);
+  const decomposed = decomposeLocalTransform(world, parentWorld);
+  assertAlmostEquals(decomposed.translation[0], 2, 1e-5);
+  assertAlmostEquals(decomposed.translation[1], 3, 1e-5);
+  assertAlmostEquals(decomposed.translation[2], -1, 1e-5);
+  assertAlmostEquals(decomposed.rotation[0], 15, 1e-4);
+  assertAlmostEquals(decomposed.rotation[1], -30, 1e-4);
+  assertAlmostEquals(decomposed.rotation[2], 45, 1e-4);
+  assertAlmostEquals(decomposed.scale[0], 1, 1e-5);
+  assertAlmostEquals(decomposed.scale[1], 2, 1e-5);
+  assertAlmostEquals(decomposed.scale[2], 0.5, 1e-5);
+
+  const extreme = localTransformMatrix({
+    $type: "transform",
+    translation: [0, 0, 0],
+    rotation: [0, 0, 0],
+    scale: [1, 0.0001, 5000],
+  });
+  const clamped = decomposeLocalTransform(extreme, null);
+  assertAlmostEquals(clamped.scale[0], 1, 1e-5);
+  assertAlmostEquals(clamped.scale[1], 0.001, 1e-6);
+  assertAlmostEquals(clamped.scale[2], 1000, 1e-5);
+});
+
+Deno.test("buildLayer1TransformInvoke chooses object.set_transform when stored and animation.set_transform when driven", () => {
+  const transform = {
+    translation: [1, 2, 3] as [number, number, number],
+    rotation: [0, 0, 0] as [number, number, number],
+    scale: [1, 1, 1] as [number, number, number],
+  };
+  const storedCmd = buildLayer1TransformInvoke({
+    objectId: "cube-1",
+    transform,
+    gesture: 7,
+    evaluatedValues: {},
+    timeFlicks: 29_400_000,
+  });
+  assertEquals(storedCmd, {
+    id: "object.set_transform",
+    params: {
+      object: "cube-1",
+      transform: {
+        $type: "transform",
+        translation: [1, 2, 3],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+      },
+      gesture: { $type: "int", value: 7 },
+    },
+  });
+
+  const drivenCmd = buildLayer1TransformInvoke({
+    objectId: "cube-1",
+    transform,
+    gesture: 8,
+    evaluatedValues: {
+      "cube-1": {
+        transform: {
+          $type: "transform",
+          translation: [0, 0, 0],
+          rotation: [0, 0, 0],
+          scale: [1, 1, 1],
+        },
+      },
+    },
+    timeFlicks: 58_800_000,
+  });
+  assertEquals(drivenCmd, {
+    id: "animation.set_transform",
+    params: {
+      object: "cube-1",
+      transform: {
+        $type: "transform",
+        translation: [1, 2, 3],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+      },
+      time: { $type: "time", flicks: 58_800_000 },
+      gesture: { $type: "int", value: 8 },
+    },
+  });
 });

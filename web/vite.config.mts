@@ -141,6 +141,8 @@ export default defineConfig({
           "ui": ["@kobalte/core"],
           // Plotting and visualization libraries
           "plotting": ["uplot"],
+          // Icon packs
+          "icons": ["lucide"],
           // Core framework and utilities
           "vendor": ["solid-js"],
         },

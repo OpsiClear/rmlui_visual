@@ -340,6 +340,13 @@ void add_studio_actions(Studio& studio) {
             status.disabled_reason = text("The timeline is not available.");
             return status;
         });
+    actions.add({dismiss_alert_action, "Dismiss Alert", text("View"), "", "", {}},
+        [&studio] { studio.alert.clear(); },
+        [&studio] {
+            ActionStatus status;
+            status.enabled = !studio.alert.empty();
+            return status;
+        });
 }
 
 // A label's text whose own $( shows as text instead of an icon.

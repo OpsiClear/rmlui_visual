@@ -208,6 +208,7 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
           "PropertyPanelMessage",
           "SelectionSnapshotMessage",
           "TimelineStateMessage",
+          "StatusBarSnapshotMessage",
           "EvaluatedValuesMessage",
         ]
       ) {
@@ -216,6 +217,12 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
           `Initial Studio replay is missing ${requiredType}`,
         );
       }
+      assert(
+        workbenchStore.statusBarItems().some((item) =>
+          item.id === "studio.last_operator" && item.text === "No changes"
+        ),
+        "Initial status bar did not report No changes",
+      );
       assert(
         state.hasConfig && workbenchStore.titleBar().title === expectedTitle,
         "Studio replay did not apply WorkbenchConfigMessage",
@@ -233,11 +240,16 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
       const prevRev = documentStore.revision();
       sender.invokeAction("object.add");
       await waitUntil(
-        "cube creation in Studio",
+        "cube creation and status bar update in Studio",
         () =>
           documentStore.revision() > prevRev &&
           Object.values(documentStore.objects()).some((obj) =>
             obj.type === "cube"
+          ) &&
+          workbenchStore.statusBarItems().some((item) =>
+            item.id === "studio.last_operator" &&
+            item.text.includes("Add Cube") &&
+            item.command === "edit.undo"
           ),
       );
       const cubeId = Object.values(documentStore.objects()).find((obj) =>
@@ -262,6 +274,35 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
         initialScene.length === 1 && initialScene[0].id === cubeId &&
           initialScene[0].selected,
         "Expected 1 selected projected cube after object.add and outliner select",
+      );
+
+      // Edit transform directly via object.set_transform (gizmo operator path with gesture merge).
+      sender.invokeOperator("object.set_transform", {
+        object: cubeId,
+        transform: {
+          $type: "transform",
+          translation: [2, 1, 0],
+          rotation: [0, 0, 0],
+          scale: [1, 1, 1],
+        },
+        gesture: { $type: "int", value: 1 },
+      });
+      await waitUntil(
+        "gizmo stored object.set_transform update to x=2",
+        () => {
+          const items = projectDocumentScene({
+            roots: documentStore.roots(),
+            objects: documentStore.objects(),
+            evaluatedValues: documentStore.evaluatedValues(),
+            selectedIds: new Set(documentStore.selectedObjectIds()),
+            primaryId: cubeId,
+          });
+          if (items.length !== 1) return false;
+          const pos = new THREE.Vector3().setFromMatrixPosition(
+            items[0].worldMatrix,
+          );
+          return Math.abs(pos.x - 2) < 1e-4 && Math.abs(pos.y - 1) < 1e-4;
+        },
       );
 
       // Edit X location via Studio inspector.properties and verify scene projection moves to x = 4.
@@ -362,6 +403,52 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
             items[0].worldMatrix,
           );
           return pos.x > 4.5 && pos.x < 13.5;
+        },
+      );
+
+      // Verify channel lane controller populates bindings, supports key.set_value & key.set_interpolation,
+      // and animation.set_transform updates animated objects with gesture.
+      const channelSections = activeTimeline.bindingRowSections?.() ?? [];
+      assert(
+        channelSections.length > 0 &&
+          channelSections[0].items.length >= 1,
+        "Layer 1 timeline controller did not expose channel binding rows",
+      );
+      const xRow = channelSections[0].items.find((row) =>
+        row.label === "Location X"
+      );
+      assert(xRow !== undefined, "Missing Location X channel binding row");
+      activeTimeline.selectBindingOption?.(xRow.id);
+
+      sender.timelineCommand("seek", { timeFlicks: tl0.startFlicks });
+      await waitUntil(
+        "seek back to start frame",
+        () => documentStore.timelineState()?.timeFlicks === tl0.startFlicks,
+      );
+      assert(
+        activeTimeline.canSetKeyframeValue?.() === true,
+        "Expected keyframe value to be editable at keyframe",
+      );
+      activeTimeline.setKeyframeInterpolation?.("step");
+      activeTimeline.setKeyframeValue?.(8);
+      await waitUntil(
+        "constant interpolation and updated key value=8 at start frame",
+        () => {
+          if (documentStore.evaluatedTimeFlicks() !== tl0.startFlicks) {
+            return false;
+          }
+          const items = projectDocumentScene({
+            roots: documentStore.roots(),
+            objects: documentStore.objects(),
+            evaluatedValues: documentStore.evaluatedValues(),
+            selectedIds: new Set(documentStore.selectedObjectIds()),
+            primaryId: cubeId,
+          });
+          if (items.length !== 1) return false;
+          const pos = new THREE.Vector3().setFromMatrixPosition(
+            items[0].worldMatrix,
+          );
+          return Math.abs(pos.x - 8) < 1e-4;
         },
       );
 

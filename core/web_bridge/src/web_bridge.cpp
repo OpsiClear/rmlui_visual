@@ -192,6 +192,13 @@ Json timeline_json(const WebTimelineState& timeline) {
         {"keyTimesFlicks", timeline.key_times_flicks}};
 }
 
+Json status_bar_json(const std::vector<UiStatusBarItemConfig>& items) {
+    UiConfig config;
+    config.status_bar = items;
+    return {{"type", "StatusBarSnapshotMessage"},
+        {"items", Json::parse(serialize_ui_config_json(config)).at("contributions").at("statusBar")}};
+}
+
 Json evaluated_json(const Document& document, const EvaluatedView& view) {
     auto values = Json::object();
     for (const auto& id : document.preorder()) {
@@ -235,7 +242,7 @@ public:
     // Only clients that have queued their initial replay can receive incremental broadcasts.
     std::vector<std::uint64_t> ready;
     std::map<std::string, Json, std::less<>> collections, panels;
-    Json selection_state, timeline_state;
+    Json selection_state, timeline_state, status_bar_state;
     std::map<std::string, std::string, std::less<>> parents;
     std::vector<Json> patches;
 
@@ -356,6 +363,7 @@ void WebBridge::Impl::replay(std::uint64_t client) {
     for (const auto& item : panels) messages.push_back(item.second);
     if (!selection_state.is_null()) messages.push_back(selection_state);
     if (!timeline_state.is_null()) messages.push_back(timeline_state);
+    if (!status_bar_state.is_null()) messages.push_back(status_bar_state);
     if (host.document && host.evaluated) messages.push_back(evaluated_json(*host.document, *host.evaluated));
     server.send_binary(client, pack(std::move(messages), true));
     ready.push_back(client);
@@ -490,6 +498,11 @@ void WebBridge::publish_selection(const WebSelectionState& selection) {
 void WebBridge::publish_timeline(const WebTimelineState& timeline) {
     impl_->timeline_state = timeline_json(timeline);
     impl_->publish(impl_->timeline_state);
+}
+
+void WebBridge::publish_status_bar(const std::vector<UiStatusBarItemConfig>& items) {
+    impl_->status_bar_state = status_bar_json(items);
+    impl_->publish(impl_->status_bar_state);
 }
 
 void WebBridge::publish_evaluated() {

@@ -1,6 +1,9 @@
 import { batch, createSignal } from "solid-js";
 import { applyUiConfigToRuntime } from "../../config/uiConfigLoader.ts";
-import { parseUiConfig } from "../../config/uiConfigSchema.ts";
+import {
+  parseUiConfig,
+  parseUiStatusBarItems,
+} from "../../config/uiConfigSchema.ts";
 import type { ColorCustomizations } from "../../theme/colorResolver.ts";
 import type { ActionContext } from "../types.ts";
 import type { WorkbenchStore } from "../workbenchStore.ts";
@@ -46,6 +49,7 @@ export function createLayer1BridgeState() {
     hasDocument: false,
     hasConfig: false,
     hasTheme: false,
+    hasStatusBar: false,
     previousLayout: undefined as string | undefined,
     publishedCollections: new Set<string>(),
     publishedPanels: new Set<string>(),
@@ -193,6 +197,25 @@ export function handleLayer1Message(
         case "TimelineStateMessage":
           documentStore.applyTimelineState(msg);
           break;
+        case "StatusBarSnapshotMessage": {
+          const { items, diagnostics, error } = parseUiStatusBarItems(
+            msg.items,
+            "statusBar",
+          );
+          for (const diagnostic of diagnostics) onDiagnostic?.(diagnostic);
+          if (error) {
+            onDiagnostic?.(error);
+            break;
+          }
+          state.hasStatusBar = true;
+          workbenchStore.setStatusBarItems(
+            (items ?? []).map((item) => ({
+              ...item,
+              alignment: item.alignment ?? "left",
+            })),
+          );
+          break;
+        }
       }
     });
   if (
@@ -233,6 +256,9 @@ export function resetLayer1Session(deps: Layer1HandlerDeps): void {
             )
           );
         }
+        if (state.hasStatusBar) {
+          workbenchStore.setStatusBarItems([]);
+        }
       }
       if (state.previousLayout !== undefined) {
         workbenchStore.restoreLayout(state.previousLayout);
@@ -246,6 +272,7 @@ export function resetLayer1Session(deps: Layer1HandlerDeps): void {
       state.hasConfig = false;
       state.hasDocument = false;
       state.hasTheme = false;
+      state.hasStatusBar = false;
       state.previousLayout = undefined;
       deps.documentStore.reset();
     })

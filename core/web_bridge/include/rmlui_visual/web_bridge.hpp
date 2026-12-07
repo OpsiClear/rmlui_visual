@@ -95,6 +95,7 @@ public:
     void publish_document_snapshot();
     void publish_selection(const WebSelectionState& selection);
     void publish_timeline(const WebTimelineState& timeline);
+    void publish_status_bar(const std::vector<UiStatusBarItemConfig>& items);
     void publish_evaluated();
     void broadcast_viser_message_msgpack(std::string_view message_type,
         const std::vector<std::uint8_t>& msgpack_object_bytes);

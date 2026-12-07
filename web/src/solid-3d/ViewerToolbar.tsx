@@ -252,6 +252,38 @@ export const ViewerToolbar: Component = () => {
         onClick={() => viewport.resetCameraView?.()}
       />
 
+      <Show when={viewer.layer1SessionActive()}>
+        <div
+          style={{
+            height: "1px",
+            margin: "var(--viser-spacing-xxs, 2px) var(--viser-spacing-xs, 4px)",
+            "background-color":
+              "var(--vscode-editorWidget-border, rgba(255,255,255,0.1))",
+          }}
+        />
+        <ToolbarButton
+          icon="move"
+          tooltip="Move (W)"
+          active={() => viewer.layer1GizmoMode() === "translate"}
+          onClick={() => viewer.setLayer1GizmoMode("translate")}
+          toggle
+        />
+        <ToolbarButton
+          icon="rotate-cw"
+          tooltip="Rotate (E)"
+          active={() => viewer.layer1GizmoMode() === "rotate"}
+          onClick={() => viewer.setLayer1GizmoMode("rotate")}
+          toggle
+        />
+        <ToolbarButton
+          icon="maximize-2"
+          tooltip="Scale (R)"
+          active={() => viewer.layer1GizmoMode() === "scale"}
+          onClick={() => viewer.setLayer1GizmoMode("scale")}
+          toggle
+        />
+      </Show>
+
       {/* Separator */}
       <div
         style={{

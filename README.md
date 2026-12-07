@@ -3132,11 +3132,12 @@ deno task test
 deno task build
 ```
 
-With the headless or Studio target built, run the cross-language bridge tests from `web/`.
+With the headless or Studio target built, run the cross-language bridge and browser smoke tests from `web/`.
 
 ```sh
 deno run --allow-net --allow-run --allow-read scripts/verifyWebBridgeE2E.ts <path-to-rmlui_visual_web_bridge_headless>
 deno run --allow-net --allow-run --allow-read scripts/verifyStudioBridgeE2E.ts <path-to-rmlui_visual_studio>
+deno run --allow-net --allow-run --allow-read --allow-write --allow-env scripts/verifyStudioBrowserSmoke.ts <path-to-rmlui_visual_studio>
 ```
 
 ## Source and licenses

@@ -48,6 +48,10 @@ private:
     bool timeline_playing_ = false;
     bool timeline_loop_ = true;
     std::uint64_t timeline_doc_revision_ = 0;
+    bool status_synced_ = false;
+    std::size_t status_undo_state_ = 0;
+    std::string status_alert_;
+    int status_file_operation_ = 0;
 };
 
 }

@@ -461,6 +461,13 @@ void test(const std::filesystem::path& config_path) {
             "broadcast evaluated overrides");
     }
 
+    bridge.publish_status_bar({{"studio.status", "Ready", "Status tooltip", "action.layout", 50, false, false}});
+    for (auto* client : {&a, &b}) {
+        const auto status = message(client->batch(), "StatusBarSnapshotMessage");
+        check(status.at("items").size() == 1 && status.at("items").at(0).at("id") == "studio.status" &&
+            status.at("items").at(0).at("text") == "Ready", "broadcast status bar snapshot");
+    }
+
     const auto passthrough = Json::to_msgpack(Json{{"type", "CustomMessage"}, {"payload", Json::binary(Bytes(70000, 4))}});
     a.send_frame(2, passthrough);
     pump(bridge, [&] { return custom == passthrough; }, "custom message with 64-bit frame length");
@@ -492,8 +499,11 @@ void test(const std::filesystem::path& config_path) {
     check(bridge.start(), "restart");
     Client restarted(bridge);
     restarted.upgrade("/");
-    check(message(restarted.batch(true), "DocumentSnapshotMessage").at("objects").contains("replacement"),
+    const auto restarted_batch = restarted.batch(true);
+    check(message(restarted_batch, "DocumentSnapshotMessage").at("objects").contains("replacement"),
         "restarted snapshot");
+    check(message(restarted_batch, "StatusBarSnapshotMessage").at("items").at(0).at("id") == "studio.status",
+        "restarted status bar replay");
 }
 
 }

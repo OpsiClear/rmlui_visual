@@ -104,6 +104,11 @@ export interface EvaluatedValuesMessage {
   values: Record<string, Record<string, DocumentValueJson>>;
 }
 
+export interface StatusBarSnapshotMessage {
+  type: "StatusBarSnapshotMessage";
+  items: unknown[];
+}
+
 export type Layer1InboundMessage =
   | WorkbenchConfigMessage
   | ThemeTokensMessage
@@ -114,7 +119,8 @@ export type Layer1InboundMessage =
   | PropertyPanelMessage
   | SelectionSnapshotMessage
   | TimelineStateMessage
-  | EvaluatedValuesMessage;
+  | EvaluatedValuesMessage
+  | StatusBarSnapshotMessage;
 
 export interface WorkbenchActionInvokeMessage {
   type: "WorkbenchActionInvokeMessage";
@@ -295,6 +301,8 @@ export function isLayer1Message(msg: unknown): msg is Layer1InboundMessage {
         Object.values(msg.values).every((props) =>
           record(props) && Object.values(props).every(documentValue)
         );
+    case "StatusBarSnapshotMessage":
+      return Array.isArray(msg.items);
     default:
       return false;
   }

@@ -48,6 +48,7 @@ inline constexpr auto save_action = "studio.save";        // Ctrl+S, Save As wit
 inline constexpr auto save_as_action = "studio.save_as";  // Ctrl+Shift+S, prompts for a path
 // Reveals the timeline in the panel, expanding the panel, and focuses its rows.
 inline constexpr auto timeline_action = "studio.timeline";
+inline constexpr auto dismiss_alert_action = "studio.dismiss_alert";
 
 // The file job that runs. There is at most one at a time.
 enum class FileOperation { None, Save, Open };

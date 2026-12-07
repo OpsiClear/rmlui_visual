@@ -1,12 +1,36 @@
 /**
  * Resolves icon names (kebab-case) to SVG HTML strings.
  *
- * Tries Lucide first, then falls back to Tabler (via @iconify-json/tabler).
+ * Tries Lucide first, then lazily loads Tabler icons (@iconify-json/tabler)
+ * only when a non-Lucide icon name is requested.
  */
 import { icons as lucideIcons } from "lucide";
-import tablerIconSet from "@iconify-json/tabler/icons.json" with {
-  type: "json",
+import { createSignal } from "solid-js";
+
+type TablerIconSet = {
+  icons: Record<string, { body: string; width?: number; height?: number }>;
 };
+
+let cachedTablerSet: TablerIconSet | null = null;
+let tablerLoadPromise: Promise<void> | null = null;
+const [tablerRevision, setTablerRevision] = createSignal(0);
+
+function ensureTablerLoaded() {
+  if (cachedTablerSet || tablerLoadPromise) return;
+  tablerLoadPromise = import("@iconify-json/tabler/icons.json", {
+    with: { type: "json" },
+  })
+    .then((mod) => {
+      cachedTablerSet = mod.default as TablerIconSet;
+      for (const [key, value] of svgCache.entries()) {
+        if (value === null) svgCache.delete(key);
+      }
+      setTablerRevision((rev) => rev + 1);
+    })
+    .catch(() => {
+      // Leave fallback empty if optional chunk fails to load.
+    });
+}
 
 /** Convert kebab-case to PascalCase: "arrow-left" → "ArrowLeft" */
 function kebabToPascal(name: string): string {
@@ -45,11 +69,12 @@ function resolveLucide(name: string): string | null {
  * Try to resolve as a Tabler icon. Returns SVG string or null.
  */
 function resolveTabler(name: string): string | null {
-  const iconData = (
-    tablerIconSet as {
-      icons: Record<string, { body: string; width?: number; height?: number }>;
-    }
-  ).icons[name];
+  tablerRevision();
+  if (!cachedTablerSet) {
+    ensureTablerLoaded();
+    return null;
+  }
+  const iconData = cachedTablerSet.icons[name];
   if (!iconData) return null;
 
   const w = iconData.width ?? 24;
@@ -59,12 +84,29 @@ function resolveTabler(name: string): string | null {
 
 /**
  * Resolve a kebab-case icon name to an SVG HTML string.
- * Tries Lucide first, then Tabler. Returns null if not found in either.
+ * Tries Lucide synchronously first, then lazily loads Tabler.
  */
 export function iconNameToSvg(name: string): string | null {
-  if (svgCache.has(name)) return svgCache.get(name)!;
+  if (!name) return null;
+  const cached = svgCache.get(name);
+  if (cached !== undefined) {
+    if (cached === null && cachedTablerSet) {
+      svgCache.delete(name);
+    } else {
+      if (cached === null) tablerRevision();
+      return cached;
+    }
+  }
 
-  const svg = resolveLucide(name) ?? resolveTabler(name);
-  svgCache.set(name, svg);
-  return svg;
+  const lucideSvg = resolveLucide(name);
+  if (lucideSvg) {
+    svgCache.set(name, lucideSvg);
+    return lucideSvg;
+  }
+
+  const tablerSvg = resolveTabler(name);
+  if (tablerSvg || cachedTablerSet) {
+    svgCache.set(name, tablerSvg);
+  }
+  return tablerSvg;
 }

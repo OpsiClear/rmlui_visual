@@ -106,6 +106,8 @@ export interface ViewerContextValue {
   layer1State: Layer1BridgeState;
   layer1SessionActive: Accessor<boolean>;
   layer1Sender: Layer1Sender;
+  layer1GizmoMode: Accessor<"translate" | "rotate" | "scale">;
+  setLayer1GizmoMode: Setter<"translate" | "rotate" | "scale">;
   setLayer1Transport: (send: ((message: unknown) => void) | null) => void;
 
   // Module system
@@ -423,6 +425,9 @@ export function ViewerProvider(props: ViewerProviderProps) {
     setTimelineOverlayControllerSourceRaw(() => source);
   };
   const [timelinePanelOpen, setTimelinePanelOpen] = createSignal(true);
+  const [layer1GizmoMode, setLayer1GizmoMode] = createSignal<
+    "translate" | "rotate" | "scale"
+  >("translate");
   const workbenchStore = createWorkbenchStore();
   const documentStore = createDocumentStore();
   const layer1State = createLayer1BridgeState();
@@ -459,6 +464,8 @@ export function ViewerProvider(props: ViewerProviderProps) {
     layer1State,
     layer1SessionActive: layer1State.hasLayer1Session,
     layer1Sender,
+    layer1GizmoMode,
+    setLayer1GizmoMode,
     setLayer1Transport: (send) => {
       sendLayer1Message = send;
     },

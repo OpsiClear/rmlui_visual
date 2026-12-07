@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  generators:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Check single-source generators
+        run: |
+          uv run tools/design_tokens/generate.py --check
+          uv run tools/vscode_themes/generate.py --from-cpp core/model/src --web-output web/src/theme/generated --check
+          uv run tools/material_symbols/subset.py --web-only --check
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Verify web checks, tests, and bundle
+        run: |
+          deno check scripts/verifyStudioBridgeE2E.ts scripts/verifyStudioBrowserSmoke.ts
+          deno task check:tokens
+          deno task check:contracts
+          deno task typecheck
+          deno task lint
+          deno task test
+          deno task build
+
+  cpp-and-e2e:
+    needs: web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Install X11/GL build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
+      - name: Configure and build headless + WebBridge
+        run: |
+          cmake -S . -B build-ci -DCMAKE_BUILD_TYPE=Release -DRMLUI_VISUAL_BUILD_WORKBENCH=OFF -DRMLUI_VISUAL_BUILD_WEB_BRIDGE=ON -DRMLUI_VISUAL_BUILD_TESTS=ON -DRMLUI_VISUAL_BUILD_EXAMPLE=ON
+          cmake --build build-ci --parallel
+      - name: Run CTest
+        run: ctest --test-dir build-ci --output-on-failure
+      - name: Build web bundle for E2E
+        working-directory: web
+        run: deno task build
+      - name: Run headless WebBridge E2E
+        working-directory: web
+        run: deno run --allow-net --allow-run --allow-read scripts/verifyWebBridgeE2E.ts ../build-ci/rmlui_visual_web_bridge_headless

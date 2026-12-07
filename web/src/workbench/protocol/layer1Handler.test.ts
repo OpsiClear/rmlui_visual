@@ -598,3 +598,51 @@ Deno.test(
     ]);
   }),
 );
+
+Deno.test(
+  "Layer 1 mirrors StatusBarSnapshotMessage and clears it on reset",
+  testBridge((bridge) => {
+    bridge.setConnected(true);
+    bridge.handle({
+      type: "StatusBarSnapshotMessage",
+      items: [
+        {
+          id: "studio.last_operator",
+          text: "$(undo) Add Cube",
+          tooltip: "Undo",
+          command: "edit.undo",
+          priority: 100,
+        },
+        {
+          id: "studio.alert",
+          text: "$(warning) Bad input",
+          tooltip: "Dismiss",
+          command: "studio.dismiss_alert",
+          warning: true,
+          priority: 10,
+        },
+      ],
+    });
+    assertEquals(bridge.workbenchStore.statusBarItems(), [
+      {
+        id: "studio.last_operator",
+        text: "$(undo) Add Cube",
+        tooltip: "Undo",
+        command: "edit.undo",
+        priority: 100,
+        alignment: "left",
+      },
+      {
+        id: "studio.alert",
+        text: "$(warning) Bad input",
+        tooltip: "Dismiss",
+        command: "studio.dismiss_alert",
+        warning: true,
+        priority: 10,
+        alignment: "left",
+      },
+    ]);
+    bridge.reset();
+    assertEquals(bridge.workbenchStore.statusBarItems(), []);
+  }),
+);

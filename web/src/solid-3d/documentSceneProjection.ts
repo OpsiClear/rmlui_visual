@@ -9,10 +9,17 @@ export interface ProjectedDocumentObject {
   name: string;
   type: string;
   worldMatrix: THREE.Matrix4;
+  parentWorldMatrix: THREE.Matrix4 | null;
   color: string;
   opacity: number;
   selected: boolean;
   primary: boolean;
+}
+
+export interface DocumentTransformValue {
+  translation: [number, number, number];
+  rotation: [number, number, number];
+  scale: [number, number, number];
 }
 
 export interface DocumentSceneProjectionInput {
@@ -121,6 +128,7 @@ export function projectDocumentScene(
         name: typeof nameVal === "string" && nameVal ? nameVal : obj.id,
         type: obj.type,
         worldMatrix,
+        parentWorldMatrix: parentWorld ? parentWorld.clone() : null,
         color,
         opacity,
         selected: input.selectedIds.has(obj.id),
@@ -138,4 +146,74 @@ export function projectDocumentScene(
   }
 
   return result;
+}
+
+const finiteOr = (value: number, fallback: number) =>
+  Number.isFinite(value) ? value : fallback;
+
+const clampScale = (value: number) =>
+  Math.min(1000, Math.max(0.001, finiteOr(value, 1)));
+
+export function decomposeLocalTransform(
+  worldMatrix: THREE.Matrix4,
+  parentWorldMatrix: THREE.Matrix4 | null,
+): DocumentTransformValue {
+  const local =
+    parentWorldMatrix && Math.abs(parentWorldMatrix.determinant()) > 1e-12
+      ? parentWorldMatrix.clone().invert().multiply(worldMatrix)
+      : worldMatrix.clone();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  local.decompose(pos, quat, scale);
+  const euler = new THREE.Euler().setFromQuaternion(quat, "ZYX");
+  return {
+    translation: [finiteOr(pos.x, 0), finiteOr(pos.y, 0), finiteOr(pos.z, 0)],
+    rotation: [
+      finiteOr(THREE.MathUtils.radToDeg(euler.x), 0),
+      finiteOr(THREE.MathUtils.radToDeg(euler.y), 0),
+      finiteOr(THREE.MathUtils.radToDeg(euler.z), 0),
+    ],
+    scale: [clampScale(scale.x), clampScale(scale.y), clampScale(scale.z)],
+  };
+}
+
+export function buildLayer1TransformInvoke(params: {
+  objectId: string;
+  transform: DocumentTransformValue;
+  gesture: number;
+  evaluatedValues: Record<string, Record<string, DocumentValueJson>>;
+  timeFlicks: number;
+}): {
+  id: "object.set_transform" | "animation.set_transform";
+  params: Record<string, unknown>;
+} {
+  const transformValue = {
+    $type: "transform",
+    translation: params.transform.translation,
+    rotation: params.transform.rotation,
+    scale: params.transform.scale,
+  };
+  const driven =
+    Object.hasOwn(params.evaluatedValues, params.objectId) &&
+    Object.hasOwn(params.evaluatedValues[params.objectId], "transform");
+  if (driven) {
+    return {
+      id: "animation.set_transform",
+      params: {
+        object: params.objectId,
+        transform: transformValue,
+        time: { $type: "time", flicks: params.timeFlicks },
+        gesture: { $type: "int", value: params.gesture },
+      },
+    };
+  }
+  return {
+    id: "object.set_transform",
+    params: {
+      object: params.objectId,
+      transform: transformValue,
+      gesture: { $type: "int", value: params.gesture },
+    },
+  };
 }

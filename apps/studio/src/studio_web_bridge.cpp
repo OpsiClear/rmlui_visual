@@ -29,7 +29,7 @@
 namespace rmlui_visual {
 namespace {
 
-constexpr std::array<const char*, 23> exported_actions = {
+constexpr std::array<const char*, 24> exported_actions = {
     add_object_operator,
     delete_object_operator,
     rename_object_operator,
@@ -53,6 +53,7 @@ constexpr std::array<const char*, 23> exported_actions = {
     key_transform_action,
     key_color_action,
     new_action,
+    dismiss_alert_action,
 };
 
 UiConfig build_studio_ui_config(const Studio& studio) {
@@ -432,6 +433,44 @@ void StudioWebBridge::sync() {
         timeline_playing_ = tl.playing;
         timeline_loop_ = tl.loop;
         timeline_doc_revision_ = doc_rev;
+    }
+
+    const auto undo_state = studio_.undo.state();
+    const auto file_op = static_cast<int>(studio_.file_operation);
+    if (!status_synced_ || undo_state != status_undo_state_ || studio_.alert != status_alert_ ||
+            file_op != status_file_operation_) {
+        std::vector<UiStatusBarItemConfig> items;
+        UiStatusBarItemConfig last_op;
+        last_op.id = "studio.last_operator";
+        last_op.text = studio_.undo.can_undo() ? "$(undo) " + std::string(studio_.undo.undo_label()) : "No changes";
+        if (studio_.undo.can_undo()) {
+            last_op.tooltip = "Undo";
+            last_op.command = "edit.undo";
+        }
+        last_op.priority = 100;
+        items.push_back(std::move(last_op));
+        if (studio_.file_operation != FileOperation::None) {
+            UiStatusBarItemConfig job;
+            job.id = "studio.file_job";
+            job.text = studio_.file_operation == FileOperation::Save ? "Saving…" : "Opening…";
+            job.priority = 50;
+            items.push_back(std::move(job));
+        }
+        if (!studio_.alert.empty()) {
+            UiStatusBarItemConfig alert_item;
+            alert_item.id = "studio.alert";
+            alert_item.text = "$(warning) " + studio_.alert;
+            alert_item.tooltip = "Dismiss";
+            alert_item.command = dismiss_alert_action;
+            alert_item.warning = true;
+            alert_item.priority = 10;
+            items.push_back(std::move(alert_item));
+        }
+        bridge_->publish_status_bar(items);
+        status_synced_ = true;
+        status_undo_state_ = undo_state;
+        status_alert_ = studio_.alert;
+        status_file_operation_ = file_op;
     }
 }
 

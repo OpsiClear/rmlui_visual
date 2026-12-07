@@ -9,8 +9,12 @@ import {
   createLayer1BridgeState,
   createLayer1Sender,
 } from "./layer1Handler.ts";
-import type { Layer1OutboundMessage } from "./layer1Messages.ts";
+import type {
+  DocumentObjectJson,
+  Layer1OutboundMessage,
+} from "./layer1Messages.ts";
 import {
+  collectLayer1TimelineChannels,
   createLayer1TimelineController,
   FLICKS_PER_SECOND,
 } from "./layer1TimelineController.ts";
@@ -136,6 +140,216 @@ Deno.test("createLayer1TimelineController reflects Layer 1 timeline state and di
         { type: "WorkbenchTimelineCommandMessage", command: "previousKey" },
         { type: "WorkbenchTimelineCommandMessage", command: "nextKey" },
         { type: "WorkbenchTimelineCommandMessage", command: "keyTransform" },
+      ]);
+    } finally {
+      dispose();
+    }
+  });
+});
+
+Deno.test("createLayer1TimelineController projects channel lanes and edits keyframes and interpolation", () => {
+  createRoot((dispose: () => void) => {
+    try {
+      const documentStore = createDocumentStore({ batch, createSignal });
+      const layer1State = createLayer1BridgeState();
+      const outgoing: Layer1OutboundMessage[] = [];
+      const layer1Sender = createLayer1Sender((msg) =>
+        outgoing.push(msg as Layer1OutboundMessage)
+      );
+      const [connected] = createSignal(true);
+      layer1State.setLayer1Active(true);
+
+      const startFlicks = 29_400_000;
+      const frame2Flicks = 58_800_000;
+      const docObjects: Record<string, DocumentObjectJson> = {
+        "cube-1": {
+          id: "cube-1",
+          type: "cube",
+          parent: "",
+          children: [],
+          properties: { name: "Hero Cube" },
+        },
+        "seq-1": {
+          id: "seq-1",
+          type: "sequence",
+          parent: "",
+          children: ["track-1"],
+          properties: {},
+        },
+        "track-1": {
+          id: "track-1",
+          type: "track",
+          parent: "seq-1",
+          children: ["clip-1"],
+          properties: { kind: "animation", mute: false },
+        },
+        "clip-1": {
+          id: "clip-1",
+          type: "clip",
+          parent: "track-1",
+          children: ["ch-x", "ch-y"],
+          properties: {
+            start: { $type: "time", flicks: startFlicks },
+            duration: { $type: "time", flicks: FLICKS_PER_SECOND },
+            offset: { $type: "time", flicks: 0 },
+          },
+        },
+        "ch-x": {
+          id: "ch-x",
+          type: "channel",
+          parent: "clip-1",
+          children: ["k-1", "k-2"],
+          properties: {
+            target: { $type: "ref", id: "cube-1" },
+            property: "transform",
+            component: "translation.x",
+          },
+        },
+        "ch-y": {
+          id: "ch-y",
+          type: "channel",
+          parent: "clip-1",
+          children: ["k-3"],
+          properties: {
+            target: { $type: "ref", id: "cube-1" },
+            property: "transform",
+            component: "translation.y",
+          },
+        },
+        "k-1": {
+          id: "k-1",
+          type: "key",
+          parent: "ch-x",
+          children: [],
+          properties: {
+            time: { $type: "time", flicks: 0 },
+            value: 4,
+            interpolation: "linear",
+          },
+        },
+        "k-2": {
+          id: "k-2",
+          type: "key",
+          parent: "ch-x",
+          children: [],
+          properties: {
+            time: { $type: "time", flicks: frame2Flicks - startFlicks },
+            value: 14,
+            interpolation: "bezier",
+          },
+        },
+        "k-3": {
+          id: "k-3",
+          type: "key",
+          parent: "ch-y",
+          children: [],
+          properties: {
+            time: { $type: "time", flicks: 0 },
+            value: 2,
+            interpolation: "constant",
+          },
+        },
+      };
+
+      const channels = collectLayer1TimelineChannels(
+        docObjects,
+        "seq-1",
+        startFlicks,
+      );
+      assertEquals(channels.length, 2);
+      assertEquals(channels[0].label, "Location X");
+      assertEquals(channels[0].keys.map((k) => k.id), ["k-1", "k-2"]);
+      assertEquals(channels[0].keys[1].interpolation, "cubic");
+      assertEquals(channels[1].label, "Location Y");
+      assertEquals(channels[1].keys[0].interpolation, "step");
+
+      documentStore.applySnapshot({
+        type: "DocumentSnapshotMessage",
+        revision: 2,
+        roots: ["cube-1", "seq-1"],
+        objects: docObjects,
+      });
+      documentStore.applyTimelineState({
+        type: "TimelineStateMessage",
+        sequenceId: "seq-1",
+        timeFlicks: startFlicks,
+        startFlicks,
+        durationFlicks: FLICKS_PER_SECOND,
+        rateNumerator: 24,
+        rateDenominator: 1,
+        playing: false,
+        loop: true,
+        keyTimesFlicks: [startFlicks, frame2Flicks],
+      });
+
+      const controller = createLayer1TimelineController(
+        {
+          documentStore,
+          layer1State,
+          layer1Sender,
+          websocketConnected: connected,
+        },
+        { createSignal },
+      );
+
+      const active = controller()!;
+      assertEquals(active.activeBindingLabel?.(), "Hero Cube · Location X");
+      assertEquals(active.activeBindingValue?.(), 4);
+      assertEquals(active.activeKeyframeInterpolation?.(), "linear");
+      assertEquals(active.activeKeyframeInterpolationOptions?.(), [
+        "step",
+        "linear",
+        "cubic",
+      ]);
+
+      const sections = active.bindingRowSections?.() ?? [];
+      assertEquals(sections.length, 1);
+      assertEquals(sections[0].label, "Hero Cube");
+      assertEquals(sections[0].items.map((row) => row.id), ["ch-x", "ch-y"]);
+
+      active.selectBindingOption?.("ch-y");
+      assertEquals(active.activeBindingLabel?.(), "Hero Cube · Location Y");
+      assertEquals(active.activeBindingValue?.(), 2);
+      assertEquals(active.activeKeyframeInterpolation?.(), "step");
+
+      active.selectBindingOption?.("ch-x");
+      active.setKeyframeValue?.(9.5);
+      active.setKeyframeInterpolation?.("step");
+      active.addBindingKey?.("ch-y");
+      active.deleteBindingKey?.("ch-x");
+      active.jumpToNextBindingMarker?.("ch-x");
+
+      assertEquals(outgoing, [
+        {
+          type: "WorkbenchOperatorInvokeMessage",
+          id: "key.set_value",
+          params: { key: "k-1", value: 9.5 },
+        },
+        {
+          type: "WorkbenchOperatorInvokeMessage",
+          id: "key.set_interpolation",
+          params: { key: "k-1", interpolation: "constant" },
+        },
+        {
+          type: "WorkbenchOperatorInvokeMessage",
+          id: "animation.key_property",
+          params: {
+            object: "cube-1",
+            property: "transform",
+            component: "translation.y",
+            time: { $type: "time", flicks: startFlicks },
+          },
+        },
+        {
+          type: "WorkbenchOperatorInvokeMessage",
+          id: "timeline.delete",
+          params: { item: "k-1" },
+        },
+        {
+          type: "WorkbenchTimelineCommandMessage",
+          command: "seek",
+          timeFlicks: frame2Flicks,
+        },
       ]);
     } finally {
       dispose();
