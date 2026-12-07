@@ -389,12 +389,15 @@ void HttpWsServer::Impl::stop() {
 }
 
 bool HttpWsServer::Impl::emit(WsEvent::Kind kind, std::uint64_t id, Bytes payload) {
-    std::lock_guard<std::mutex> lock(mutex);
-    if (kind == WsEvent::BinaryMessage &&
-        (events.size() >= 4096 || payload.size() > max_pending_bytes - event_bytes)) return false;
-    if (kind == WsEvent::Connected && events.size() >= 4096) return false;
-    event_bytes += payload.size();
-    events.push_back({kind, id, std::move(payload)});
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (kind == WsEvent::BinaryMessage &&
+            (events.size() >= 4096 || payload.size() > max_pending_bytes - event_bytes)) return false;
+        if (kind == WsEvent::Connected && events.size() >= 4096) return false;
+        event_bytes += payload.size();
+        events.push_back({kind, id, std::move(payload)});
+    }
+    if (config.on_wake) config.on_wake();
     return true;
 }
 

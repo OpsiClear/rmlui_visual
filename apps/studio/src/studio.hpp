@@ -52,6 +52,12 @@ inline constexpr auto timeline_action = "studio.timeline";
 // The file job that runs. There is at most one at a time.
 enum class FileOperation { None, Save, Open };
 
+struct StudioWebBridgeOptions {
+    std::string host = "127.0.0.1";
+    std::uint16_t port = 8080;
+    std::filesystem::path static_dir;
+};
+
 struct StudioOptions {
     // Frames go to an offscreen texture instead of the window, as in the check.
     bool offscreen = false;
@@ -60,6 +66,7 @@ struct StudioOptions {
     std::function<void(std::string_view message)> log;
     // Seconds on a monotonic clock for the timeline's playback. Empty: std::chrono::steady_clock.
     std::function<double()> clock;
+    std::optional<StudioWebBridgeOptions> web_bridge;
 };
 
 // What the parts that a frame places before its dispatch show: the toolbar, the side bars, the status bar and the
@@ -108,6 +115,9 @@ struct LoopDecision {
 };
 
 struct Studio;
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+class StudioWebBridge;
+#endif
 
 // Listens for presses in the content document in the capture phase. A press cancels the focus restore that the
 // workbench taking keyboard input left pending, so the press decides the content's focus. The studio removes it before
@@ -231,12 +241,16 @@ struct Studio {
     StudioShown shown;
     // Whether the RmlUi update delay was NaN or negative when the last frame started.
     bool delay_was_invalid = false;
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+    std::unique_ptr<StudioWebBridge> web_bridge;
+#endif
 
     // Throws GpuUnavailable without a Vulkan adapter. The font's bytes outlive the studio.
     Studio(GLFWwindow* window, const std::vector<unsigned char>& font, StudioOptions options = {});
     ~Studio();
     Studio(const Studio&) = delete;
     Studio& operator=(const Studio&) = delete;
+    std::uint16_t web_bridge_port() const;
 
     // Draws one frame at a logical size and its framebuffer size. It first drains the jobs' ready completions. Returns
     // false, drawing nothing else, for an empty size or when the device has no frame to draw into.

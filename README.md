@@ -3098,9 +3098,14 @@ The [SolidJS frontend](web/) supports four deployment modes.
    and `--max-seconds <seconds>` to limit the run time.
 4. **Hybrid Native + Browser Mirror.** Configure with
    `-DRMLUI_VISUAL_BUILD_WORKBENCH=ON -DRMLUI_VISUAL_BUILD_WEB_BRIDGE=ON` and
-   build the `rmlui_visual_example` target with examples enabled. Run
-   `rmlui_visual_example <font> --web-bridge <port> --web-static web/build` and
-   open the bridge URL in a browser to mirror the live native workbench state.
+   build `rmlui_visual_example` or `rmlui_visual_studio` (when
+   `-DRMLUI_VISUAL_BUILD_STUDIO=ON`) with examples enabled. Run
+   `rmlui_visual_example <font> --web-bridge <port> --web-static web/build` or
+   `rmlui_visual_studio <font> --web-bridge <port> --web-static web/build` and
+   open the bridge URL in a browser to mirror and drive the live workbench,
+   3D scene, selection, inspector properties, and timeline transport.
+   `rmlui_visual_studio` also accepts `--web-host <address>`, `--print-port`,
+   `--offscreen`, and `--max-seconds <seconds>`.
 
 The native [`ui_config.hpp`](core/extensions/include/rmlui_visual/ui_config.hpp)
 API and `web/` share a JSON configuration with `"schemaVersion": 1`. See the
@@ -3127,10 +3132,11 @@ deno task test
 deno task build
 ```
 
-With the headless target built, run the cross-language bridge test from `web/`.
+With the headless or Studio target built, run the cross-language bridge tests from `web/`.
 
 ```sh
 deno run --allow-net --allow-run --allow-read scripts/verifyWebBridgeE2E.ts <path-to-rmlui_visual_web_bridge_headless>
+deno run --allow-net --allow-run --allow-read scripts/verifyStudioBridgeE2E.ts <path-to-rmlui_visual_studio>
 ```
 
 ## Source and licenses

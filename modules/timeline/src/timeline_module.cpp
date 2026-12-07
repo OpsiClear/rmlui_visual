@@ -631,6 +631,29 @@ const Selection& TimelineModule::selection() const { return impl_->selection; }
 
 const Transport& TimelineModule::transport() const { return impl_->transport; }
 
+bool TimelineModule::seek(Time time, bool snap) {
+    if (!impl_->context) return false;
+    const bool moved = impl_->transport.seek(time, snap);
+    impl_->show();
+    impl_->publish();
+    return moved;
+}
+
+bool TimelineModule::set_playing(bool playing) {
+    if (!impl_->context) return false;
+    if (playing) impl_->transport.play(impl_->now());
+    else impl_->transport.pause();
+    impl_->show();
+    impl_->publish();
+    return impl_->transport.playing() == playing;
+}
+
+void TimelineModule::set_loop(bool loop) {
+    if (!impl_->context) return;
+    impl_->transport.set_loop(loop);
+    impl_->publish();
+}
+
 std::optional<OperatorResult> TimelineModule::take_refusal() { return impl_->refusals.take(); }
 
 std::string TimelineModule::commit_draft() { return impl_->pane ? impl_->pane->commit_draft() : std::string(); }

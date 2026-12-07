@@ -9,6 +9,9 @@ import type {
   DocumentPatchMessage,
   DocumentSnapshotMessage,
   DocumentValueJson,
+  EvaluatedValuesMessage,
+  SelectionSnapshotMessage,
+  TimelineStateMessage,
 } from "./layer1Messages.ts";
 
 type DocumentObjects = Record<string, DocumentObjectJson>;
@@ -88,11 +91,49 @@ export function createDocumentStore(
   const [revision, setRevision] = createSignal(0);
   const [roots, setRoots] = createSignal<string[]>([]);
   const [objects, setObjects] = createSignal<DocumentObjects>({});
-  const [selectedObjectId, setSelectedObjectId] = createSignal<string | null>(
+  const [selectedObjectId, setSelectedObjectIdRaw] = createSignal<
+    string | null
+  >(
     null,
   );
+  const [selectedObjectIds, setSelectedObjectIds] = createSignal<string[]>([]);
+  const [evaluatedRevision, setEvaluatedRevision] = createSignal(0);
+  const [evaluatedTimeFlicks, setEvaluatedTimeFlicks] = createSignal(0);
+  const [evaluatedValues, setEvaluatedValues] = createSignal<
+    Record<string, Record<string, DocumentValueJson>>
+  >({});
+  const [timelineState, setTimelineState] = createSignal<
+    TimelineStateMessage | null
+  >(null);
+  let hasServerSelection = false;
   const positions = () => hierarchy(roots(), objects());
   const preorder = () => positions().map(({ id }) => id);
+
+  function setSelection(primary: string | null, ids?: readonly string[]) {
+    batch(() => {
+      const unique: string[] = [];
+      const seen = new Set<string>();
+      for (const id of ids ?? (primary !== null ? [primary] : [])) {
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          unique.push(id);
+        }
+      }
+      if (primary !== null && primary !== "" && !seen.has(primary)) {
+        unique.push(primary);
+      }
+      const nextPrimary = primary !== null && primary !== ""
+        ? primary
+        : unique.at(-1) ?? null;
+      setSelectedObjectIdRaw(nextPrimary);
+      setSelectedObjectIds(unique);
+    });
+  }
+
+  function setSelectedObjectId(id: string | null) {
+    hasServerSelection = false;
+    setSelection(id, id !== null ? [id] : []);
+  }
 
   function replace(
     nextRevision: number,
@@ -103,13 +144,64 @@ export function createDocumentStore(
       setRevision(nextRevision);
       setRoots(nextRoots);
       setObjects(nextObjects);
-      setSelectedObjectId((current) =>
-        current !== null && Object.hasOwn(nextObjects, current)
-          ? current
-          : nextRoots.find((id) => Object.hasOwn(nextObjects, id)) ??
-            Object.keys(nextObjects)[0] ?? null
+      const validIds = selectedObjectIds().filter((id) =>
+        Object.hasOwn(nextObjects, id)
       );
+      const current = selectedObjectId();
+      if (current !== null && Object.hasOwn(nextObjects, current)) {
+        setSelection(current, validIds.length ? validIds : [current]);
+      } else if (hasServerSelection) {
+        setSelection(validIds.at(-1) ?? null, validIds);
+      } else {
+        const fallback = nextRoots.find((id) =>
+          Object.hasOwn(nextObjects, id)
+        ) ?? Object.keys(nextObjects)[0] ?? null;
+        setSelection(fallback, fallback !== null ? [fallback] : []);
+      }
     });
+  }
+
+  function applySelection(msg: SelectionSnapshotMessage) {
+    hasServerSelection = true;
+    const current = objects();
+    const valid = msg.objects.filter((id) => Object.hasOwn(current, id));
+    const primary = msg.primary && Object.hasOwn(current, msg.primary)
+      ? msg.primary
+      : valid.at(-1) ?? null;
+    setSelection(primary, valid);
+  }
+
+  function applyEvaluated(msg: EvaluatedValuesMessage) {
+    batch(() => {
+      setEvaluatedRevision(msg.revision);
+      setEvaluatedTimeFlicks(msg.timeFlicks);
+      setEvaluatedValues(msg.values);
+    });
+  }
+
+  function applyTimelineState(msg: TimelineStateMessage) {
+    setTimelineState(msg);
+  }
+
+  function evaluatedProperty(
+    objectId: string,
+    property: string,
+  ): DocumentValueJson | undefined {
+    const overrides = evaluatedValues();
+    if (
+      Object.hasOwn(overrides, objectId) &&
+      Object.hasOwn(overrides[objectId], property)
+    ) {
+      return overrides[objectId][property];
+    }
+    const current = objects();
+    if (
+      Object.hasOwn(current, objectId) &&
+      Object.hasOwn(current[objectId].properties, property)
+    ) {
+      return current[objectId].properties[property];
+    }
+    return undefined;
   }
 
   function applySnapshot(msg: DocumentSnapshotMessage) {
@@ -166,7 +258,7 @@ export function createDocumentStore(
     const current = objects();
     if (objectId === null || !Object.hasOwn(current, objectId)) return [];
     return Object.entries(current[objectId].properties).map(([id, value]) =>
-      propertyField(id, value)
+      propertyField(id, evaluatedProperty(objectId, id) ?? value)
     );
   }
 
@@ -175,12 +267,30 @@ export function createDocumentStore(
     roots,
     objects,
     selectedObjectId,
+    selectedObjectIds,
     setSelectedObjectId,
+    setSelection,
+    evaluatedRevision,
+    evaluatedTimeFlicks,
+    evaluatedValues,
+    evaluatedProperty,
+    timelineState,
     preorder,
     applySnapshot,
     applyPatch,
+    applySelection,
+    applyEvaluated,
+    applyTimelineState,
     reset: () => {
-      replace(0, [], {});
+      batch(() => {
+        hasServerSelection = false;
+        setSelection(null, []);
+        setEvaluatedRevision(0);
+        setEvaluatedTimeFlicks(0);
+        setEvaluatedValues({});
+        setTimelineState(null);
+        replace(0, [], {});
+      });
     },
     toCollectionSnapshot,
     toPropertyFields,

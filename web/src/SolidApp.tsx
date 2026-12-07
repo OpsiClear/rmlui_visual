@@ -42,6 +42,7 @@ import {
 import { createWorkbenchViewRenderer } from "./workbench/views/renderWorkbenchView.tsx";
 import {
   bindLayer1Workbench,
+  createLayer1TimelineController,
   createLayer1ViewInteractions,
 } from "./workbench/protocol/index.ts";
 
@@ -502,8 +503,19 @@ const ViewerContents: Component<{
     setTimelineRecordArmed,
   });
 
+  const layer1TimelineController = createLayer1TimelineController({
+    documentStore: viewer.documentStore,
+    layer1State: viewer.layer1State,
+    layer1Sender: viewer.layer1Sender,
+    websocketConnected: viewer.websocketConnected,
+  });
+
+  const activeTimelineController = createMemo(() =>
+    layer1TimelineController() ?? liveTimelineController()
+  );
+
   if (viewer.messageSource === "websocket") {
-    viewer.setTimelineOverlayControllerSource(liveTimelineController);
+    viewer.setTimelineOverlayControllerSource(activeTimelineController);
     onCleanup(() => viewer.setTimelineOverlayControllerSource(null));
   }
 

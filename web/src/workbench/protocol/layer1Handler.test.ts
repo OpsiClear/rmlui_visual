@@ -467,3 +467,134 @@ Deno.test(
     assertEquals(bridge.outgoing, []);
   }),
 );
+
+Deno.test(
+  "Layer 1 handles Studio selection, evaluated values, timeline state, and outliner multi-select",
+  testBridge((bridge) => {
+    bridge.setConnected(true);
+    bridge.handle({
+      type: "WorkbenchConfigMessage",
+      config: {
+        schemaVersion: 1,
+        views: {
+          "inspector.outliner": { kind: "collection", collection: { id: "inspector.outliner", label: "Outliner", state: "Ready", tree: true, multiple: true, rows: [] } },
+          "inspector.properties": { kind: "propertyPanel", fields: [] },
+        },
+      },
+    });
+    bridge.handle({
+      type: "DocumentSnapshotMessage",
+      revision: 1,
+      roots: ["cube-1", "cube-2"],
+      objects: {
+        "cube-1": {
+          id: "cube-1",
+          type: "cube",
+          parent: "",
+          children: [],
+          properties: {
+            transform: {
+              $type: "transform",
+              translation: [1, 2, 3],
+              rotation: [0, 0, 0],
+              scale: [1, 1, 1],
+            },
+          },
+        },
+        "cube-2": {
+          id: "cube-2",
+          type: "cube",
+          parent: "",
+          children: [],
+          properties: {},
+        },
+      },
+    });
+    // Publish explicit inspector panel from Studio; subsequent SelectionSnapshot/Evaluated must not overwrite it.
+    bridge.handle({
+      type: "PropertyPanelMessage",
+      viewId: "inspector.properties",
+      fields: [{ id: "inspector-name", label: "Name", kind: "Text", draft: "Cube 1" }],
+    });
+    assertEquals(bridge.views.isExplicitPanel("inspector.properties"), true);
+
+    bridge.handle({
+      type: "SelectionSnapshotMessage",
+      primary: "cube-2",
+      objects: ["cube-1", "cube-2"],
+    });
+    assertEquals(bridge.documentStore.selectedObjectId(), "cube-2");
+    assertEquals(bridge.documentStore.selectedObjectIds(), ["cube-1", "cube-2"]);
+    assertEquals(
+      bridge.views.selectedRows("inspector.outliner"),
+      new Set(["cube-1", "cube-2"]),
+    );
+    assertEquals(
+      bridge.workbenchStore.propertyPanels()["inspector.properties"]?.[0]?.id,
+      "inspector-name",
+    );
+
+    bridge.handle({
+      type: "EvaluatedValuesMessage",
+      revision: 3,
+      timeFlicks: 29_400_000,
+      values: {
+        "cube-1": {
+          transform: {
+            $type: "transform",
+            translation: [5, 0, 0],
+            rotation: [0, 0, 0],
+            scale: [1, 1, 1],
+          },
+        },
+      },
+    });
+    assertEquals(bridge.documentStore.evaluatedRevision(), 3);
+    assertEquals(
+      bridge.workbenchStore.propertyPanels()["inspector.properties"]?.[0]?.id,
+      "inspector-name",
+    );
+
+    bridge.handle({
+      type: "TimelineStateMessage",
+      sequenceId: "seq-1",
+      timeFlicks: 0,
+      startFlicks: 0,
+      durationFlicks: 705_600_000,
+      rateNumerator: 24,
+      rateDenominator: 1,
+      playing: false,
+      loop: true,
+      keyTimesFlicks: [0],
+    });
+    assertEquals(bridge.documentStore.timelineState()?.sequenceId, "seq-1");
+
+    // Additive click on outliner sends ONLY WorkbenchSelectionUpdateMessage (never WorkbenchCollectionInteractionMessage).
+    bridge.outgoing.length = 0;
+    bridge.views.interact("inspector.outliner", "cube-2", false, true);
+    assertEquals(bridge.documentStore.selectedObjectIds(), ["cube-1"]);
+    assertEquals(bridge.documentStore.selectedObjectId(), "cube-1");
+    assertEquals(bridge.outgoing, [{
+      type: "WorkbenchSelectionUpdateMessage",
+      primary: "cube-1",
+      objects: ["cube-1"],
+    }]);
+
+    bridge.outgoing.length = 0;
+    bridge.views.keyProperty("inspector.properties", "inspector-location-x-key");
+    bridge.sender.timelineCommand("seek", { timeFlicks: 58_800_000 });
+    assertEquals(bridge.outgoing, [
+      {
+        type: "WorkbenchPropertyChangeMessage",
+        viewId: "inspector.properties",
+        fieldId: "inspector-location-x-key",
+        draft: "",
+      },
+      {
+        type: "WorkbenchTimelineCommandMessage",
+        command: "seek",
+        timeFlicks: 58_800_000,
+      },
+    ]);
+  }),
+);

@@ -3147,6 +3147,22 @@ void scene_ids_escape_document_ids() {
         "a clip ID with a slash is escaped");
 }
 
+void host_transport_methods_drive_timeline() {
+    Fixture f;
+    f.add_cube_keyed_at({0, 0}, {48, 4});
+    check(f.timeline.seek(frame(12), false) && f.timeline.transport().playhead() == frame(12) &&
+        f.view.time() == frame(12), "host seek");
+    f.timeline.set_loop(false);
+    check(!f.timeline.transport().loop() && f.context_keys.get(timeline_loop_key) == ContextValue(false),
+        "host set_loop");
+    check(f.timeline.set_playing(true) && f.timeline.transport().playing() &&
+        f.context_keys.get(timeline_playing_key) == ContextValue(true), "host play");
+    f.now += 2.0 / 24;
+    check(f.timeline.tick(f.context) && f.view.time() == frame(14), "playback after host play");
+    check(f.timeline.set_playing(false) && !f.timeline.transport().playing() &&
+        f.context_keys.get(timeline_playing_key) == ContextValue(false), "host pause");
+}
+
 void scene_text_goes_through_translate() {
     SceneDocument s;
     s.clip("track-1", "clip-1", frame(0), frame(240));
@@ -6347,6 +6363,7 @@ int main(int argc, char** argv) {
         {"scene_ids_escape_document_ids", scene_ids_escape_document_ids},
         {"clips_name_their_labels", clips_name_their_labels},
         {"scene_text_goes_through_translate", scene_text_goes_through_translate},
+        {"host_transport_methods_drive_timeline", host_transport_methods_drive_timeline},
     };
     for (auto& view_case : view_cases()) cases.push_back(std::move(view_case));
     return run_cases("timeline_test", cases);

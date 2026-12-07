@@ -14,12 +14,14 @@
 #include <unistd.h>
 #endif
 
+#include <rmlui_visual/evaluated_view.hpp>
 #include <rmlui_visual/operators.hpp>
 #include <rmlui_visual/web_bridge.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -293,6 +295,14 @@ void test(const std::filesystem::path& config_path) {
         });
     actions.add({"action.layout", "Move Sidebar", "Layout"}, [&] { layout.set_sidebar_position(SideBarPosition::Left); });
 
+    EvaluatedView evaluated(document);
+    double override_x = 12.5;
+    evaluated.add_provider({"test.driver", 100, [&](const Document& doc, Time time, OverrideSink& sink) {
+        if (!doc.contains("camera") || time.flicks == 0) return;
+        sink.set("camera", "offset", override_x + static_cast<double>(time.flicks));
+    }});
+    document.apply(Change().set("camera", "offset", 1.0));
+
     WebBridgeOptions options;
     options.port = 0;
     options.static_dir = files.root / "static";
@@ -303,6 +313,9 @@ void test(const std::filesystem::path& config_path) {
     host.actions = &actions;
     host.operators = &operators;
     host.layout = &layout;
+    host.evaluated = &evaluated;
+    std::atomic<int> wakes{0};
+    host.on_wake = [&] { ++wakes; };
     unsigned layout_changes = 0;
     host.on_layout_changed = [&] { ++layout_changes; };
     std::string property, interaction;
@@ -312,6 +325,10 @@ void test(const std::filesystem::path& config_path) {
     host.on_collection_interaction = [&](auto view, auto row, bool expand) {
         interaction = std::string(view) + '/' + std::string(row) + (expand ? "/expand" : "");
     };
+    WebSelectionState last_selection;
+    host.on_selection_change = [&](const WebSelectionState& next) { last_selection = next; };
+    WebTimelineCommand last_timeline_command;
+    host.on_timeline_command = [&](const WebTimelineCommand& command) { last_timeline_command = command; };
     Bytes custom;
     host.on_custom_message = [&](std::uint64_t, const Bytes& bytes) { custom = bytes; };
     const auto base_listeners = document.listener_count();
@@ -346,10 +363,13 @@ void test(const std::filesystem::path& config_path) {
     field.kind = UiPropertyKind::Integer;
     field.value_json = "7";
     bridge.publish_property_panel("inspector.properties", {field});
+    bridge.publish_selection({"camera", {"camera"}});
+    bridge.publish_timeline({"seq-1", 100, 0, 1000, 24, 1, false, true, {100, 500}});
 
     Client a(bridge);
     a.upgrade("/");
     const auto initial = a.batch(true);
+    check(wakes.load() > 0, "on_wake did not fire on client connect");
     check(message(initial, "WorkbenchConfigMessage").at("config") == Json::parse(config.second), "replayed config");
     check(message(initial, "ThemeTokensMessage").at("theme").at("type") == "dark", "replayed theme");
     check(message(initial, "LayoutSnapshotMessage").at("snapshot") == layout.serialize(), "replayed layout");
@@ -357,6 +377,11 @@ void test(const std::filesystem::path& config_path) {
         Json::array({"camera"}), "replayed document");
     check(message(initial, "CollectionSnapshotMessage").at("snapshot").at("id") == "scene.tree", "replayed collection");
     check(message(initial, "PropertyPanelMessage").at("fields").at(0).at("value") == 7, "replayed property panel");
+    check(message(initial, "SelectionSnapshotMessage").at("primary") == "camera" &&
+        message(initial, "SelectionSnapshotMessage").at("objects") == Json::array({"camera"}), "replayed selection");
+    check(message(initial, "TimelineStateMessage").at("sequenceId") == "seq-1" &&
+        message(initial, "TimelineStateMessage").at("keyTimesFlicks") == Json::array({100, 500}), "replayed timeline");
+    check(message(initial, "EvaluatedValuesMessage").at("values").empty(), "initial evaluated values should be empty");
 
     Client b(bridge);
     b.upgrade("/ws?resume_broadcast_generation=99");
@@ -418,6 +443,24 @@ void test(const std::filesystem::path& config_path) {
         {"value", 7}, {"draft", "007"}});
     a.send_message({{"type", "WorkbenchCollectionInteractionMessage"}, {"viewId", "scene"}, {"rowId", "mesh"},
         {"expandToggle", true}});
+    const int wakes_before = wakes.load();
+    a.send_message({{"type", "WorkbenchSelectionUpdateMessage"}, {"primary", "mesh"}, {"objects", {"camera", "mesh"}}});
+    pump(bridge, [&] { return last_selection.primary == "mesh"; }, "selection callback");
+    check(wakes.load() > wakes_before && last_selection.objects == std::vector<std::string>({"camera", "mesh"}),
+        "selection objects or wake");
+    a.send_message({{"type", "WorkbenchTimelineCommandMessage"}, {"command", "seek"}, {"timeFlicks", 250},
+        {"frames", -2}});
+    pump(bridge, [&] { return last_timeline_command.command == "seek"; }, "timeline command callback");
+    check(last_timeline_command.time_flicks == 250 && last_timeline_command.frames == -2, "timeline command payload");
+
+    evaluated.set_time(Time{5});
+    bridge.publish_evaluated();
+    for (auto* client : {&a, &b}) {
+        const auto ev = message(client->batch(), "EvaluatedValuesMessage");
+        check(ev.at("timeFlicks") == 5 && ev.at("values").at("camera").at("offset") == 17.5,
+            "broadcast evaluated overrides");
+    }
+
     const auto passthrough = Json::to_msgpack(Json{{"type", "CustomMessage"}, {"payload", Json::binary(Bytes(70000, 4))}});
     a.send_frame(2, passthrough);
     pump(bridge, [&] { return custom == passthrough; }, "custom message with 64-bit frame length");

@@ -15,8 +15,32 @@
 namespace rmlui_visual {
 
 class Document;
+class EvaluatedView;
 class UndoStack;
 class OperatorRegistry;
+
+struct WebSelectionState {
+    std::string primary;
+    std::vector<std::string> objects;
+};
+
+struct WebTimelineState {
+    std::string sequence_id;
+    std::int64_t time_flicks = 0;
+    std::int64_t start_flicks = 0;
+    std::int64_t duration_flicks = 0;
+    std::int64_t rate_numerator = 24;
+    std::int64_t rate_denominator = 1;
+    bool playing = false;
+    bool loop = true;
+    std::vector<std::int64_t> key_times_flicks;
+};
+
+struct WebTimelineCommand {
+    std::string command;
+    std::optional<std::int64_t> time_flicks;
+    std::optional<std::int64_t> frames;
+};
 
 struct WebBridgeOptions {
     std::string host = "127.0.0.1";
@@ -41,6 +65,11 @@ struct WebBridgeHost {
         on_collection_interaction;
     std::function<void()> on_layout_changed;
     std::function<void(std::uint64_t client_id, const std::vector<std::uint8_t>& msgpack_bytes)> on_custom_message;
+    const EvaluatedView* evaluated = nullptr;
+    // Called from the server I/O thread when a client connects, disconnects, or sends a message.
+    std::function<void()> on_wake;
+    std::function<void(const WebSelectionState&)> on_selection_change;
+    std::function<void(const WebTimelineCommand&)> on_timeline_command;
 };
 
 // The referenced host objects must outlive the bridge. Call lifecycle, poll and publish methods, and edit the
@@ -64,6 +93,9 @@ public:
     void publish_collection(const CollectionSnapshot& snapshot);
     void publish_property_panel(std::string_view view_id, const std::vector<UiPropertyFieldConfig>& fields);
     void publish_document_snapshot();
+    void publish_selection(const WebSelectionState& selection);
+    void publish_timeline(const WebTimelineState& timeline);
+    void publish_evaluated();
     void broadcast_viser_message_msgpack(std::string_view message_type,
         const std::vector<std::uint8_t>& msgpack_object_bytes);
 

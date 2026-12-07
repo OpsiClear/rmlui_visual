@@ -35,6 +35,7 @@ import {
 
 // 3D sub-components
 import { SceneTree } from "./SceneTree.tsx";
+import { DocumentSceneLayer } from "./DocumentSceneLayer.tsx";
 import { SynchronizedCameraControls } from "./CameraControls.tsx";
 import { OrbitOriginTool } from "./OrbitOriginTool.tsx";
 import { SparkSplatManager } from "./splatting/SparkSplatRenderer.tsx";
@@ -888,6 +889,7 @@ const ViewerCanvas: Component<{ children?: JSX.Element }> = (props) => {
           <SparkSplatManager />
           {props.children}
           <SceneTree />
+          <DocumentSceneLayer />
           <HoverDetectionLoop />
           <SceneGuiContainers mount={canvasContainerRef} />
           <EnvironmentMapSync />
@@ -1458,7 +1460,10 @@ export const Viewer3DViewport: Component<{ children?: JSX.Element }> = (
       >
         <Viewer2DCanvas />
         <ViewerCanvas>{props.children}</ViewerCanvas>
-        <Show when={viewer.messageSource !== "standalone"}>
+        <Show
+          when={viewer.messageSource !== "standalone" &&
+            !viewer.layer1SessionActive()}
+        >
           <EmptyStateHint />
         </Show>
         <Show when={timelineOverlayOpen()}>

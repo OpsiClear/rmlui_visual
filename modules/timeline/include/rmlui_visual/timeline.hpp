@@ -343,6 +343,9 @@ public:
     const Selection& selection() const;
     // The playhead and play state of the current sequence. Detach pauses it and forgets the range.
     const Transport& transport() const;
+    bool seek(Time time, bool snap = true);
+    bool set_playing(bool playing);
+    void set_loop(bool loop);
     // The next refused or failed run of the timeline's own input, once, oldest first.
     std::optional<OperatorResult> take_refusal();
     // Commits the key strip's pending draft now, as leaving its field would in the next tick: the focused field's edit,

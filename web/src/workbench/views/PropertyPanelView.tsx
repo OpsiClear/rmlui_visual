@@ -210,6 +210,14 @@ function FieldRow(props: PropertyPanelProps & { field: PropertyField }) {
                 change(value, draft);
               }}
             />
+            <Show when={field().kind === "Color"}>
+              <KeyButton
+                state={field().key}
+                label={field().label}
+                disabled={disabled()}
+                onClick={() => props.onKey?.(field().id)}
+              />
+            </Show>
           </Match>
         </Switch>
       </div>

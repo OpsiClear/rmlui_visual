@@ -3,7 +3,7 @@ import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import type { CollectionSnapshot } from "../types.ts";
 
 export type CollectionInteraction =
-  | { type: "select"; id: string }
+  | { type: "select"; id: string; additive?: boolean }
   | { type: "expand"; id: string; expanded: boolean }
   | { type: "action"; id: string };
 
@@ -11,6 +11,7 @@ export function CollectionView(props: {
   collection: CollectionSnapshot;
   standalone?: boolean;
   selectedRow?: string | null;
+  selectedRows?: ReadonlySet<string>;
   onInteract?: (interaction: CollectionInteraction) => void;
 }) {
   const [selection, setSelection] = createSignal<ReadonlySet<string>>(
@@ -18,7 +19,9 @@ export function CollectionView(props: {
   );
   const [focused, setFocused] = createSignal<string>();
   const selected = (id: string) =>
-    props.selectedRow === undefined
+    props.selectedRows !== undefined
+      ? props.selectedRows.has(id)
+      : props.selectedRow === undefined
       ? selection().has(id)
       : props.selectedRow === id;
   const [expansion, setExpansion] = createSignal<ReadonlyMap<string, boolean>>(
@@ -59,7 +62,11 @@ export function CollectionView(props: {
       if (!next.delete(id)) next.add(id);
       return next;
     });
-    props.onInteract?.({ type: "select", id });
+    props.onInteract?.({
+      type: "select",
+      id,
+      ...(additive ? { additive: true } : {}),
+    });
   }
 
   function disclose(id: string, next: boolean) {

@@ -2,6 +2,7 @@
 
 #include "http_ws_server.hpp"
 
+#include <rmlui_visual/evaluated_view.hpp>
 #include <rmlui_visual/operators.hpp>
 #include <nlohmann/json.hpp>
 
@@ -179,6 +180,33 @@ Json binding_json(UiViewBinding binding) {
     return Json::parse(serialize_ui_config_json(config)).at("views").at("view");
 }
 
+Json selection_json(const WebSelectionState& selection) {
+    return {{"type", "SelectionSnapshotMessage"}, {"primary", selection.primary}, {"objects", selection.objects}};
+}
+
+Json timeline_json(const WebTimelineState& timeline) {
+    return {{"type", "TimelineStateMessage"}, {"sequenceId", timeline.sequence_id},
+        {"timeFlicks", timeline.time_flicks}, {"startFlicks", timeline.start_flicks},
+        {"durationFlicks", timeline.duration_flicks}, {"rateNumerator", timeline.rate_numerator},
+        {"rateDenominator", timeline.rate_denominator}, {"playing", timeline.playing}, {"loop", timeline.loop},
+        {"keyTimesFlicks", timeline.key_times_flicks}};
+}
+
+Json evaluated_json(const Document& document, const EvaluatedView& view) {
+    auto values = Json::object();
+    for (const auto& id : document.preorder()) {
+        Json driven = Json::object();
+        for (const auto& [name, stored] : document.properties(id)) {
+            (void)stored;
+            if (!view.driver(id, name)) continue;
+            if (const auto* value = view.get(id, name)) driven[name] = value_json(*value);
+        }
+        if (!driven.empty()) values[id] = std::move(driven);
+    }
+    return {{"type", "EvaluatedValuesMessage"}, {"revision", view.revision()}, {"timeFlicks", view.time().flicks},
+        {"values", std::move(values)}};
+}
+
 }
 
 class WebBridge::Impl {
@@ -194,7 +222,8 @@ public:
               for (const auto& [id, color] : this->host.color_customizations) customization[id] = color;
               return customization;
           }())),
-          server({std::move(options.host), options.port, std::move(options.static_dir), std::move(config_text)}) {}
+          server({std::move(options.host), options.port, std::move(options.static_dir), std::move(config_text),
+              this->host.on_wake}) {}
 
     WebBridgeHost host;
     const Json config_message;
@@ -206,6 +235,7 @@ public:
     // Only clients that have queued their initial replay can receive incremental broadcasts.
     std::vector<std::uint64_t> ready;
     std::map<std::string, Json, std::less<>> collections, panels;
+    Json selection_state, timeline_state;
     std::map<std::string, std::string, std::less<>> parents;
     std::vector<Json> patches;
 
@@ -324,6 +354,9 @@ void WebBridge::Impl::replay(std::uint64_t client) {
     if (host.document) messages.push_back(document_snapshot(*host.document));
     for (const auto& item : collections) messages.push_back(item.second);
     for (const auto& item : panels) messages.push_back(item.second);
+    if (!selection_state.is_null()) messages.push_back(selection_state);
+    if (!timeline_state.is_null()) messages.push_back(timeline_state);
+    if (host.document && host.evaluated) messages.push_back(evaluated_json(*host.document, *host.evaluated));
     server.send_binary(client, pack(std::move(messages), true));
     ready.push_back(client);
 }
@@ -361,6 +394,26 @@ void WebBridge::Impl::dispatch(const WsEvent& event) {
         if (host.on_collection_interaction)
             host.on_collection_interaction(message.at("viewId").get<std::string>(), message.at("rowId").get<std::string>(),
                 message.value("expandToggle", false));
+    } else if (type == "WorkbenchSelectionUpdateMessage") {
+        if (host.on_selection_change) {
+            WebSelectionState selection;
+            selection.primary = message.value("primary", "");
+            if (const auto objects = message.find("objects"); objects != message.end()) {
+                if (!objects->is_array()) throw std::invalid_argument("Expected selection objects array");
+                for (const auto& item : *objects) selection.objects.push_back(item.get<std::string>());
+            }
+            host.on_selection_change(selection);
+        }
+    } else if (type == "WorkbenchTimelineCommandMessage") {
+        if (host.on_timeline_command) {
+            WebTimelineCommand command;
+            command.command = message.at("command").get<std::string>();
+            if (const auto flicks = message.find("timeFlicks"); flicks != message.end() && !flicks->is_null())
+                command.time_flicks = read_integer(*flicks);
+            if (const auto frames = message.find("frames"); frames != message.end() && !frames->is_null())
+                command.frames = read_integer(*frames);
+            host.on_timeline_command(command);
+        }
     } else if (host.on_custom_message) {
         host.on_custom_message(event.client_id, event.payload);
     }
@@ -427,6 +480,21 @@ void WebBridge::publish_property_panel(std::string_view view_id, const std::vect
 
 void WebBridge::publish_document_snapshot() {
     if (impl_->host.document) impl_->publish(document_snapshot(*impl_->host.document));
+}
+
+void WebBridge::publish_selection(const WebSelectionState& selection) {
+    impl_->selection_state = selection_json(selection);
+    impl_->publish(impl_->selection_state);
+}
+
+void WebBridge::publish_timeline(const WebTimelineState& timeline) {
+    impl_->timeline_state = timeline_json(timeline);
+    impl_->publish(impl_->timeline_state);
+}
+
+void WebBridge::publish_evaluated() {
+    if (impl_->host.document && impl_->host.evaluated)
+        impl_->publish(evaluated_json(*impl_->host.document, *impl_->host.evaluated));
 }
 
 void WebBridge::broadcast_viser_message_msgpack(std::string_view message_type, const Bytes& bytes) {

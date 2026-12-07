@@ -283,3 +283,116 @@ Deno.test("document subscribers observe a complete update", () => {
     dispose();
   }
 });
+
+Deno.test(
+  "document store tracks server multi-selection, evaluated overrides, timeline state, and reset",
+  documentTest((store) => {
+    store.applySnapshot(snapshot);
+    store.applySelection({
+      type: "SelectionSnapshotMessage",
+      primary: "branch",
+      objects: ["world", "branch", "missing"],
+    });
+    assertEquals(store.selectedObjectId(), "branch");
+    assertEquals(store.selectedObjectIds(), ["world", "branch"]);
+
+    // Server selection may be empty and stays empty across patches.
+    store.applySelection({
+      type: "SelectionSnapshotMessage",
+      primary: "",
+      objects: [],
+    });
+    assertEquals(store.selectedObjectId(), null);
+    assertEquals(store.selectedObjectIds(), []);
+
+    store.applyPatch({
+      type: "DocumentPatchMessage",
+      revision: 8,
+      replaced: false,
+      roots: ["world", "loose"],
+      changes: [],
+      objects: {},
+    });
+    assertEquals(store.selectedObjectId(), null);
+    assertEquals(store.selectedObjectIds(), []);
+
+    // Evaluated overrides take precedence in evaluatedProperty and toPropertyFields.
+    store.applyPatch({
+      type: "DocumentPatchMessage",
+      revision: 9,
+      replaced: false,
+      roots: ["world", "loose"],
+      changes: [{
+        id: "leaf",
+        created: false,
+        removed: false,
+        moved: false,
+        properties: ["transform", "tint"],
+      }],
+      objects: {
+        leaf: node("leaf", "world", [], {
+          transform: {
+            $type: "transform",
+            translation: [0, 0, 0],
+            rotation: [0, 0, 0],
+            scale: [1, 1, 1],
+          },
+          tint: { $type: "color", value: "#000000" },
+        }),
+      },
+    });
+    store.applySelection({
+      type: "SelectionSnapshotMessage",
+      primary: "leaf",
+      objects: ["leaf"],
+    });
+    store.applyEvaluated({
+      type: "EvaluatedValuesMessage",
+      revision: 4,
+      timeFlicks: 705_600_000,
+      values: {
+        leaf: {
+          transform: {
+            $type: "transform",
+            translation: [9, 8, 7],
+            rotation: [1, 2, 3],
+            scale: [2, 2, 2],
+          },
+          tint: { $type: "color", value: "#11223344" },
+        },
+      },
+    });
+    assertEquals(store.evaluatedRevision(), 4);
+    assertEquals(store.evaluatedTimeFlicks(), 705_600_000);
+    assertEquals(store.evaluatedProperty("leaf", "tint"), {
+      $type: "color",
+      value: "#11223344",
+    });
+    const fields = store.toPropertyFields("leaf");
+    const tint = fields.find((f) => f.id === "tint");
+    const transform = fields.find((f) => f.id === "transform");
+    assertEquals(tint?.draft, "#11223344");
+    assertEquals(transform?.value, [9, 8, 7, 1, 2, 3, 2, 2, 2]);
+
+    store.applyTimelineState({
+      type: "TimelineStateMessage",
+      sequenceId: "seq-1",
+      timeFlicks: 141_120_000,
+      startFlicks: 0,
+      durationFlicks: 705_600_000,
+      rateNumerator: 24,
+      rateDenominator: 1,
+      playing: true,
+      loop: false,
+      keyTimesFlicks: [0, 141_120_000],
+    });
+    assertEquals(store.timelineState()?.sequenceId, "seq-1");
+    assertEquals(store.timelineState()?.playing, true);
+
+    store.reset();
+    assertEquals(store.selectedObjectIds(), []);
+    assertEquals(store.evaluatedRevision(), 0);
+    assertEquals(store.evaluatedValues(), {});
+    assertEquals(store.timelineState(), null);
+  }),
+);

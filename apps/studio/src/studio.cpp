@@ -9,6 +9,9 @@
 #include <rmlui_visual/workbench_layout.hpp>
 
 #include "studio_stylesheet.hpp"
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+#include "studio_web_bridge.hpp"
+#endif
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
@@ -265,9 +268,15 @@ double update_delay(const Studio& studio) {
     return std::min(studio.workbench.next_update_delay(), content);
 }
 
-// The input router goes first, then the window callbacks, then the modules in reverse order of attachment, then the
-// content press listener and the content context.
+// The bridge stops first, then the input router, then the window callbacks, then the modules in reverse order of
+// attachment, then the content press listener and the content context.
 void shut_down(Studio& studio) {
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+    if (studio.web_bridge) {
+        studio.web_bridge->stop();
+        studio.web_bridge.reset();
+    }
+#endif
     studio.input.reset();
     remove_window_wakes(studio);
     studio.operators.set_prompt({});
@@ -1045,6 +1054,13 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
         routing.key = [this](int key, int action, int mods) { return shortcut(key, action, mods); };
         routing.layout = [this]() -> const ViewLayout* { return &layout; };
         input = std::make_unique<GlfwInput>(window, workbench, *content, std::move(routing));
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+        if (options.web_bridge) {
+            web_bridge = std::make_unique<StudioWebBridge>(*this, *options.web_bridge);
+            web_bridge->start();
+            web_bridge->sync();
+        }
+#endif
     } catch (...) {
         shut_down(*this);
         throw;
@@ -1053,10 +1069,21 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
 
 Studio::~Studio() { shut_down(*this); }
 
+std::uint16_t Studio::web_bridge_port() const {
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+    return web_bridge ? web_bridge->port() : 0;
+#else
+    return 0;
+#endif
+}
+
 bool Studio::draw_frame(int width, int height, int framebuffer_width, int framebuffer_height) {
     woken = false;
     follow_close(*this);
     jobs.drain();
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+    if (web_bridge) web_bridge->poll();
+#endif
     if (width <= 0 || height <= 0 || framebuffer_width <= 0 || framebuffer_height <= 0) return false;
     if (!gpu.begin_frame(framebuffer_width, framebuffer_height)) return false;
     delay_was_invalid = !(update_delay(*this) >= 0);
@@ -1158,6 +1185,9 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     workbench.select_collection_rows(selection.primary(),
         [this](std::string_view id) { return selection.contains(id); }, outliner_view);
     place_pick(*this);
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+    if (web_bridge) web_bridge->sync();
+#endif
 
     content->Update();
     // Update() finds the element under a still pointer with the layout from before it, so content that this frame's

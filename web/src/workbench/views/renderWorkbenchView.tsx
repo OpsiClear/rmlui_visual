@@ -41,7 +41,12 @@ export function createWorkbenchViewRenderer(
         scope: store.collections()[viewId]?.scope,
       });
     } else {
-      live?.interact(viewId, interaction.id, interaction.type === "expand");
+      live?.interact(
+        viewId,
+        interaction.id,
+        interaction.type === "expand",
+        interaction.type === "select" ? Boolean(interaction.additive) : false,
+      );
     }
     if (standalone && interaction.type === "expand") {
       store.setCollections((collections) => {
@@ -106,14 +111,28 @@ export function createWorkbenchViewRenderer(
         ),
       }));
       const field = fields()?.find((field) => field.id === fieldId);
-      live?.changeProperty(
-        id,
-        fieldId,
-        value === undefined ? undefined : field?.value,
-        draft,
-      );
+      const component = field?.components?.[index];
+      if (live?.isExplicitPanel(id) && component?.suffix) {
+        live.changeProperty(
+          id,
+          `${fieldId}-${component.suffix}`,
+          value,
+          draft,
+        );
+      } else {
+        live?.changeProperty(
+          id,
+          fieldId,
+          value === undefined ? undefined : field?.value,
+          draft,
+        );
+      }
     };
-    const changeKey = (fieldId: string, index?: number) =>
+    const changeKey = (fieldId: string, index?: number) => {
+      const field = fields()?.find((item) => item.id === fieldId);
+      const component = index === undefined
+        ? undefined
+        : field?.components?.[index];
       editField(
         id,
         fieldId,
@@ -127,6 +146,15 @@ export function createWorkbenchViewRenderer(
             ),
           },
       );
+      if (live?.enabled()) {
+        live.keyProperty(
+          id,
+          component?.suffix
+            ? `${fieldId}-${component.suffix}-key`
+            : `${fieldId}-key`,
+        );
+      }
+    };
     return (
       <Switch fallback={<span>{store.viewLayout().viewTitle(id)}</span>}>
         <Match when={collection()}>
@@ -135,6 +163,7 @@ export function createWorkbenchViewRenderer(
               collection={snapshot()}
               standalone={live?.localExpansion(id)}
               selectedRow={live?.selectedRow(id)}
+              selectedRows={live?.selectedRows(id)}
               onInteract={(interaction) => interact(id, interaction)}
             />
           )}

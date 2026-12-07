@@ -9,11 +9,13 @@ import type {
   DocumentValueJson,
   Layer1InboundMessage,
   Layer1OutboundMessage,
+  TimelineCommandName,
   WorkbenchUndoRedoMessage,
 } from "./layer1Messages.ts";
 
 // These IDs are the document view bindings in the shared Studio UI config.
 const documentTreeId = "scene.tree";
+const outlinerViewId = "inspector.outliner";
 const documentInspectorId = "inspector.properties";
 
 export type Layer1BridgeState = ReturnType<typeof createLayer1BridgeState>;
@@ -180,6 +182,17 @@ export function handleLayer1Message(
           }
           break;
         }
+        case "SelectionSnapshotMessage":
+          documentStore.applySelection(msg);
+          refreshInspector(deps);
+          break;
+        case "EvaluatedValuesMessage":
+          documentStore.applyEvaluated(msg);
+          refreshInspector(deps);
+          break;
+        case "TimelineStateMessage":
+          documentStore.applyTimelineState(msg);
+          break;
       }
     });
   if (
@@ -289,6 +302,24 @@ export function createLayer1Sender(sendMessage: (msg: unknown) => void) {
         rowId,
         ...(expandToggle === undefined ? {} : { expandToggle }),
       }),
+    updateSelection: (primary: string, objects: string[]) =>
+      send({
+        type: "WorkbenchSelectionUpdateMessage",
+        primary,
+        objects,
+      }),
+    timelineCommand: (
+      command: TimelineCommandName,
+      options?: { timeFlicks?: number; frames?: number },
+    ) =>
+      send({
+        type: "WorkbenchTimelineCommandMessage",
+        command,
+        ...(options?.timeFlicks === undefined
+          ? {}
+          : { timeFlicks: options.timeFlicks }),
+        ...(options?.frames === undefined ? {} : { frames: options.frames }),
+      }),
   };
 }
 
@@ -333,17 +364,36 @@ export function createLayer1ViewInteractions(
   const enabled = () => connected() && state.hasLayer1Session();
   const isDocumentTree = (viewId: string) =>
     viewId === documentTreeId && state.documentTree();
+  const isOutliner = (viewId: string) =>
+    viewId === outlinerViewId && state.hasDocument;
   const isDocumentInspector = (viewId: string) =>
     viewId === documentInspectorId && state.documentInspector();
 
   return {
     enabled,
     selectedRow: (viewId: string) =>
-      isDocumentTree(viewId) ? documentStore.selectedObjectId() : undefined,
-    localExpansion: isDocumentTree,
+      (isDocumentTree(viewId) || isOutliner(viewId))
+        ? documentStore.selectedObjectId()
+        : undefined,
+    selectedRows: (viewId: string): ReadonlySet<string> | undefined =>
+      (isDocumentTree(viewId) || isOutliner(viewId))
+        ? new Set(documentStore.selectedObjectIds())
+        : undefined,
+    localExpansion: (viewId: string) =>
+      isDocumentTree(viewId) || viewId === outlinerViewId,
+    isExplicitPanel: (viewId: string) => state.publishedPanels.has(viewId),
     timeUnit: (viewId: string) =>
       isDocumentInspector(viewId) ? "flicks" as const : undefined,
-    interact(viewId: string, rowId: string, expandToggle: boolean) {
+    keyProperty(viewId: string, controlId: string) {
+      if (!enabled()) return;
+      sender.changeProperty(viewId, controlId, undefined, "");
+    },
+    interact(
+      viewId: string,
+      rowId: string,
+      expandToggle: boolean,
+      additive = false,
+    ) {
       if (!enabled()) return;
       if (
         isDocumentTree(viewId) && !expandToggle &&
@@ -353,6 +403,28 @@ export function createLayer1ViewInteractions(
           documentStore.setSelectedObjectId(rowId);
           refreshInspector({ state, documentStore, workbenchStore });
         });
+      } else if (
+        isOutliner(viewId) && !expandToggle &&
+        Object.hasOwn(documentStore.objects(), rowId)
+      ) {
+        let nextIds: string[];
+        let nextPrimary: string | null;
+        if (additive) {
+          const current = documentStore.selectedObjectIds();
+          if (current.includes(rowId)) {
+            nextIds = current.filter((id) => id !== rowId);
+            nextPrimary = nextIds.at(-1) ?? null;
+          } else {
+            nextIds = [...current, rowId];
+            nextPrimary = rowId;
+          }
+        } else {
+          nextIds = [rowId];
+          nextPrimary = rowId;
+        }
+        documentStore.setSelection(nextPrimary, nextIds);
+        sender.updateSelection(nextPrimary ?? "", nextIds);
+        return;
       }
       sender.interactCollection(viewId, rowId, expandToggle || undefined);
     },

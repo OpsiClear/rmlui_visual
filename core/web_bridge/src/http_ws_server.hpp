@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -24,6 +25,7 @@ public:
         std::uint16_t port = 0;
         std::filesystem::path static_dir;
         std::optional<std::string> ui_config_json;
+        std::function<void()> on_wake;
     };
 
     explicit HttpWsServer(Config config);

@@ -78,6 +78,32 @@ export interface PropertyPanelMessage {
   fields: unknown[];
 }
 
+export interface SelectionSnapshotMessage {
+  type: "SelectionSnapshotMessage";
+  primary: string;
+  objects: string[];
+}
+
+export interface TimelineStateMessage {
+  type: "TimelineStateMessage";
+  sequenceId: string;
+  timeFlicks: number;
+  startFlicks: number;
+  durationFlicks: number;
+  rateNumerator: number;
+  rateDenominator: number;
+  playing: boolean;
+  loop: boolean;
+  keyTimesFlicks: number[];
+}
+
+export interface EvaluatedValuesMessage {
+  type: "EvaluatedValuesMessage";
+  revision: number;
+  timeFlicks: number;
+  values: Record<string, Record<string, DocumentValueJson>>;
+}
+
 export type Layer1InboundMessage =
   | WorkbenchConfigMessage
   | ThemeTokensMessage
@@ -85,7 +111,10 @@ export type Layer1InboundMessage =
   | DocumentSnapshotMessage
   | DocumentPatchMessage
   | CollectionSnapshotMessage
-  | PropertyPanelMessage;
+  | PropertyPanelMessage
+  | SelectionSnapshotMessage
+  | TimelineStateMessage
+  | EvaluatedValuesMessage;
 
 export interface WorkbenchActionInvokeMessage {
   type: "WorkbenchActionInvokeMessage";
@@ -125,13 +154,42 @@ export interface WorkbenchCollectionInteractionMessage {
   expandToggle?: boolean;
 }
 
+export interface WorkbenchSelectionUpdateMessage {
+  type: "WorkbenchSelectionUpdateMessage";
+  primary: string;
+  objects: string[];
+}
+
+export type TimelineCommandName =
+  | "play"
+  | "pause"
+  | "stop"
+  | "toggleLoop"
+  | "seek"
+  | "step"
+  | "first"
+  | "last"
+  | "nextKey"
+  | "previousKey"
+  | "keyTransform"
+  | "keyColor";
+
+export interface WorkbenchTimelineCommandMessage {
+  type: "WorkbenchTimelineCommandMessage";
+  command: TimelineCommandName;
+  timeFlicks?: number;
+  frames?: number;
+}
+
 export type Layer1OutboundMessage =
   | WorkbenchActionInvokeMessage
   | WorkbenchOperatorInvokeMessage
   | WorkbenchLayoutUpdateMessage
   | WorkbenchUndoRedoMessage
   | WorkbenchPropertyChangeMessage
-  | WorkbenchCollectionInteractionMessage;
+  | WorkbenchCollectionInteractionMessage
+  | WorkbenchSelectionUpdateMessage
+  | WorkbenchTimelineCommandMessage;
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null &&
@@ -215,6 +273,28 @@ export function isLayer1Message(msg: unknown): msg is Layer1InboundMessage {
       return string(msg.viewId) && Object.hasOwn(msg, "snapshot");
     case "PropertyPanelMessage":
       return string(msg.viewId) && Array.isArray(msg.fields);
+    case "SelectionSnapshotMessage":
+      return string(msg.primary) && strings(msg.objects);
+    case "TimelineStateMessage":
+      return string(msg.sequenceId) &&
+        Number.isInteger(msg.timeFlicks) &&
+        Number.isInteger(msg.startFlicks) &&
+        Number.isInteger(msg.durationFlicks) &&
+        Number.isInteger(msg.rateNumerator) &&
+        Number.isInteger(msg.rateDenominator) &&
+        typeof msg.playing === "boolean" &&
+        typeof msg.loop === "boolean" &&
+        Array.isArray(msg.keyTimesFlicks) &&
+        msg.keyTimesFlicks.every((item) => Number.isInteger(item));
+    case "EvaluatedValuesMessage":
+      return typeof msg.revision === "number" &&
+        Number.isInteger(msg.revision) &&
+        msg.revision >= 0 &&
+        Number.isInteger(msg.timeFlicks) &&
+        record(msg.values) &&
+        Object.values(msg.values).every((props) =>
+          record(props) && Object.values(props).every(documentValue)
+        );
     default:
       return false;
   }
