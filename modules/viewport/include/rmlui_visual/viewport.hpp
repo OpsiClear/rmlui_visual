@@ -89,7 +89,7 @@ struct ViewportPointer {
 // view takes when it is clicked or focus() gives it. An armed box disarms when the view loses focus.
 class ViewportView {
     struct Impl;
-    std::unique_ptr<Impl> impl_;
+    std::shared_ptr<Impl> impl_;
 
 public:
     // The world-space offset since the drag began, on the view plane through the camera's target, the drag's
@@ -187,6 +187,7 @@ class ViewportModule final : public Module {
         std::array<double, 9> to_parent{};
         std::string commit;
         bool driven = false;
+        bool retired = false;
         // For a driven transform, the pose and time this drag last sent: first the pose the view showed when the drag
         // began, at that time.
         Transform sent;

@@ -149,6 +149,7 @@ struct GpuDevice::Impl {
     wgpu::Adapter adapter;
     wgpu::Device device;
     wgpu::Queue queue;
+    std::uint32_t max_texture_dimension = 0;
     wgpu::Surface surface;
     wgpu::TextureFormat format = wgpu::TextureFormat::BGRA8Unorm;
     wgpu::PresentMode present_mode = wgpu::PresentMode::Fifo;
@@ -221,6 +222,10 @@ GpuDevice::GpuDevice(GpuDeviceOptions options) : impl_(std::make_unique<Impl>())
     if (options.window) impl.surface = create_surface(impl.instance, options.window);
     impl.adapter = request_adapter(impl.instance, impl.surface);
     impl.device = request_device(impl.instance, impl.adapter, impl.errors);
+    wgpu::Limits limits;
+    if (impl.device.GetLimits(&limits) != wgpu::Status::Success)
+        throw std::runtime_error("Dawn device limit query failed");
+    impl.max_texture_dimension = limits.maxTextureDimension2D;
     impl.queue = impl.device.GetQueue();
     if (impl.surface) {
         wgpu::SurfaceCapabilities capabilities;
@@ -243,7 +248,8 @@ bool GpuDevice::begin_frame(int width, int height, std::array<float, 4> clear) {
     impl.instance.ProcessEvents();
     impl.frame = {};
     impl.current = nullptr;
-    if (width <= 0 || height <= 0) return false;
+    if (width <= 0 || height <= 0 || static_cast<std::uint32_t>(width) > impl.max_texture_dimension ||
+            static_cast<std::uint32_t>(height) > impl.max_texture_dimension) return false;
     impl.current = impl.surface ? impl.acquire(width, height) : impl.offscreen_texture(width, height);
     if (!impl.current) return false;
     impl.submit_clear(impl.current, clear);
@@ -297,6 +303,22 @@ std::vector<std::uint8_t> GpuDevice::read_pixels(WGPUTexture texture, int x, int
     to.layout.rowsPerImage = static_cast<std::uint32_t>(height);
     const wgpu::Extent3D size{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 1};
     const auto encoder = impl.device.CreateCommandEncoder();
+    if (source.GetSampleCount() > 1) {
+        wgpu::TextureDescriptor resolved;
+        resolved.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc;
+        resolved.size = {source.GetWidth(), source.GetHeight(), 1};
+        resolved.format = format;
+        from.texture = impl.device.CreateTexture(&resolved);
+        wgpu::RenderPassColorAttachment color;
+        color.view = source.CreateView();
+        color.resolveTarget = from.texture.CreateView();
+        color.loadOp = wgpu::LoadOp::Load;
+        color.storeOp = wgpu::StoreOp::Store;
+        wgpu::RenderPassDescriptor pass;
+        pass.colorAttachmentCount = 1;
+        pass.colorAttachments = &color;
+        encoder.BeginRenderPass(&pass).End();
+    }
     encoder.CopyTextureToBuffer(&from, &to, &size);
     const auto commands = encoder.Finish();
     impl.queue.Submit(1, &commands);

@@ -50,9 +50,9 @@ struct BoundTexture {
 // The pipelines share the shader, vertex layout and blending, and differ in how they use the stencil.
 struct Pipelines {
     // Geometry with the clip mask disabled, and geometry where the stencil equals the reference value.
-    wgpu::RenderPipeline unclipped, clipped;
-    // Clip mask writes, which replace the stencil with the reference value or increment it, and write no color.
-    wgpu::RenderPipeline replace, increment;
+    wgpu::RenderPipeline unclipped, clipped[2];
+    // Clip writes replace all bits, clear one bit, or set the next bit where the previous one is set.
+    wgpu::RenderPipeline replace, clear[2], intersect[2];
 };
 
 // Premultiplied RGBA rows, top row first.
@@ -150,7 +150,8 @@ Pipelines create_pipelines(const wgpu::Device& device, wgpu::TextureFormat forma
 
     // Every pass has a stencil attachment for clip masks. Each pipeline tests it with compare and applies
     // operation where the test passes.
-    const auto create = [&](const char* label, wgpu::CompareFunction compare, wgpu::StencilOperation operation) {
+    const auto create = [&](const char* label, wgpu::CompareFunction compare, wgpu::StencilOperation operation,
+            std::uint32_t read_mask = 0xff, std::uint32_t write_mask = 0xff) {
         wgpu::ColorTargetState target;
         target.format = format;
         target.blend = &blend;
@@ -173,6 +174,8 @@ Pipelines create_pipelines(const wgpu::Device& device, wgpu::TextureFormat forma
         stencil.depthCompare = wgpu::CompareFunction::Always;
         stencil.stencilFront = face;
         stencil.stencilBack = face;
+        stencil.stencilReadMask = read_mask;
+        stencil.stencilWriteMask = write_mask;
 
         wgpu::RenderPipelineDescriptor descriptor;
         descriptor.label = label;
@@ -187,10 +190,19 @@ Pipelines create_pipelines(const wgpu::Device& device, wgpu::TextureFormat forma
         return device.CreateRenderPipeline(&descriptor);
     };
     using wgpu::CompareFunction, wgpu::StencilOperation;
-    return {create("DawnBackend geometry", CompareFunction::Always, StencilOperation::Keep),
-            create("DawnBackend clipped geometry", CompareFunction::Equal, StencilOperation::Keep),
-            create("DawnBackend clip mask replace", CompareFunction::Always, StencilOperation::Replace),
-            create("DawnBackend clip mask increment", CompareFunction::Always, StencilOperation::IncrementClamp)};
+    Pipelines pipelines;
+    pipelines.unclipped = create("DawnBackend geometry", CompareFunction::Always, StencilOperation::Keep);
+    pipelines.replace = create("DawnBackend clip mask replace", CompareFunction::Always, StencilOperation::Replace);
+    for (int index = 0; index < 2; ++index) {
+        const std::uint32_t bit = 1u << index, next = bit ^ 3u;
+        pipelines.clipped[index] = create("DawnBackend clipped geometry", CompareFunction::Equal,
+            StencilOperation::Keep, bit, 0);
+        pipelines.clear[index] = create("DawnBackend clip bit clear", CompareFunction::Always,
+            StencilOperation::Replace, 0xff, bit);
+        pipelines.intersect[index] = create("DawnBackend clip intersection", CompareFunction::Equal,
+            StencilOperation::Replace, bit, next);
+    }
+    return pipelines;
 }
 
 }
@@ -199,6 +211,7 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
     GpuDevice& gpu;
     wgpu::Device device;
     wgpu::Queue queue;
+    std::uint32_t max_texture_dimension = 0;
     // Group 0 holds a draw's uniforms and group 1 its texture, as in geometry_shader.
     wgpu::BindGroupLayout layouts[2];
     Pipelines pipelines;
@@ -239,6 +252,10 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
     int layers = 0;
 
     explicit Impl(GpuDevice& owner) : gpu(owner), device(owner.device()), queue(owner.queue()) {
+        wgpu::Limits limits;
+        if (device.GetLimits(&limits) != wgpu::Status::Success)
+            throw std::runtime_error("Dawn device limit query failed");
+        max_texture_dimension = limits.maxTextureDimension2D;
         wgpu::BindGroupLayoutEntry uniform_entry;
         uniform_entry.binding = 0;
         uniform_entry.visibility = wgpu::ShaderStage::Vertex;
@@ -373,7 +390,7 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
 
     // Binds the pipeline for geometry, which tests the stencil while the clip mask is enabled.
     void bind_geometry_pipeline() {
-        pass.SetPipeline(clip_mask_enabled ? pipelines.clipped : pipelines.unclipped);
+        pass.SetPipeline(clip_mask_enabled ? pipelines.clipped[stencil_reference == 2 ? 1 : 0] : pipelines.unclipped);
         pass.SetStencilReference(stencil_reference);
     }
 
@@ -478,7 +495,9 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
     }
 
     Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i size) override {
-        if (size.x <= 0 || size.y <= 0 || source.size() != static_cast<std::size_t>(size.x) * size.y * 4) return 0;
+        if (size.x <= 0 || size.y <= 0 || static_cast<std::uint32_t>(size.x) > max_texture_dimension ||
+                static_cast<std::uint32_t>(size.y) > max_texture_dimension ||
+                source.size() != static_cast<std::size_t>(size.x) * size.y * 4) return 0;
         textures.emplace(next_handle, BoundTexture{create_texture(source.data(), size), {}});
         return next_handle++;
     }
@@ -494,14 +513,21 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
 
     // Ports RenderInterface_GL3::RenderToClipMask. Set resets the stencil to 0 and marks its geometry 1, and
     // SetInverse resets it to 1 and marks its geometry 0, so that geometry then draws where the stencil is 1.
-    // Intersect increments the stencil under its geometry, and geometry then draws one value higher.
+    // Intersect alternates two bits: clear the next, then set it only where the previous mask covers the geometry.
     void RenderToClipMask(Rml::ClipMaskOperation operation, Rml::CompiledGeometryHandle handle,
             Rml::Vector2f translation) override {
         const bool intersect = operation == Rml::ClipMaskOperation::Intersect;
-        stencil_reference = intersect ? stencil_reference + 1 : 1;
-        if (!pass || !apply_scissor()) return;
+        const int previous = stencil_reference == 2 ? 1 : 0;
+        stencil_reference = intersect ? (1u << (1 - previous)) : 1;
+        if (!pass) return;
+        if (!apply_scissor()) return bind_geometry_pipeline();
         if (intersect) {
-            pass.SetPipeline(pipelines.increment);
+            pass.SetPipeline(pipelines.clear[1 - previous]);
+            pass.SetStencilReference(0);
+            draw(frame_quad, Rml::Matrix4f::Identity(), {}, white);
+            pass.SetPipeline(pipelines.intersect[previous]);
+            // The read mask tests only the previous bit, and Replace writes only the next bit.
+            pass.SetStencilReference((1u << previous) | stencil_reference);
         } else {
             // WebGPU cannot clear the stencil inside a pass, so a frame quad resets it inside the scissor.
             const std::uint32_t mark = operation == Rml::ClipMaskOperation::Set ? 1 : 0;

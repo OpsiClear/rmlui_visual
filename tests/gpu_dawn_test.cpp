@@ -253,6 +253,90 @@ int main(int argc, char** argv) {
         return 1;
     }
     return run_cases(__FILE__, {
+        {"read_pixels_resolves_multisampled_color", [] {
+            WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
+            descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+            descriptor.dimension = WGPUTextureDimension_2D;
+            descriptor.size = {4, 4, 1};
+            descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+            descriptor.sampleCount = 4;
+            const auto texture = wgpuDeviceCreateTexture(gpu().device(), &descriptor);
+            const auto view = wgpuTextureCreateView(texture, nullptr);
+            WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+            color.view = view;
+            color.loadOp = WGPULoadOp_Clear;
+            color.storeOp = WGPUStoreOp_Store;
+            color.clearValue = {1, 0, 0, 1};
+            WGPURenderPassDescriptor pass = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+            pass.colorAttachmentCount = 1;
+            pass.colorAttachments = &color;
+            const auto encoder = wgpuDeviceCreateCommandEncoder(gpu().device(), nullptr);
+            const auto clear = wgpuCommandEncoderBeginRenderPass(encoder, &pass);
+            wgpuRenderPassEncoderEnd(clear);
+            const auto commands = wgpuCommandEncoderFinish(encoder, nullptr);
+            wgpuQueueSubmit(gpu().queue(), 1, &commands);
+            const auto pixels = gpu().read_pixels(texture, 1, 2, 1, 1);
+            wgpuCommandBufferRelease(commands);
+            wgpuRenderPassEncoderRelease(clear);
+            wgpuCommandEncoderRelease(encoder);
+            wgpuTextureViewRelease(view);
+            wgpuTextureRelease(texture);
+            check(pixels == std::vector<std::uint8_t>{255, 0, 0, 255}, "Multisampled pixels were not resolved");
+            check_no_device_errors();
+        }},
+        {"oversized_textures_are_rejected_before_submission", [] {
+            WGPULimits limits = WGPU_LIMITS_INIT;
+            check(wgpuDeviceGetLimits(gpu().device(), &limits) == WGPUStatus_Success, "No device limits");
+            const int side = static_cast<int>(limits.maxTextureDimension2D) + 1;
+            const bool acquired = gpu().begin_frame(side, 1);
+            const bool empty = !gpu().frame().texture;
+            gpu().end_frame();
+            DawnBackend backend(gpu());
+            auto& render = backend.render_interface();
+            const std::vector<Rml::byte> pixels(static_cast<std::size_t>(side) * 4, 255);
+            const auto texture = render.GenerateTexture(pixels, {side, 1});
+            if (texture) render.ReleaseTexture(texture);
+            const auto errors = gpu().take_errors();
+            check(!acquired && empty && !texture, "An oversized texture was published as valid");
+            check(errors.empty(), "An oversized texture reached the device");
+            const auto quad = compile(backend, rect(0, 0, 16, 16, red));
+            draw(backend, 16, 16, black, [&] { render.RenderGeometry(quad, {}, 0); });
+            check(near(at(8, 8), 255, 0, 0, 255), "A valid frame did not recover after an oversized request");
+            render.ReleaseGeometry(quad);
+            check_no_device_errors();
+        }},
+        {"clip_intersection_preserves_geometric_coverage", [] {
+            DawnBackend backend(gpu());
+            auto& render = backend.render_interface();
+            const auto full = compile(backend, rect(0, 0, 64, 32, red));
+            const auto left = compile(backend, rect(0, 0, 32, 32, red));
+            auto overlap = rect(0, 0, 64, 32, red);
+            const auto indices = overlap.indices;
+            overlap.indices.insert(overlap.indices.end(), indices.begin(), indices.end());
+            const auto twice = compile(backend, overlap);
+            bool overlapping_ok = false, repeated_ok = false;
+            for (bool repeated : {false, true}) {
+                draw(backend, 64, 32, black, [&] {
+                    render.EnableClipMask(true);
+                    render.RenderToClipMask(Rml::ClipMaskOperation::Set, repeated ? full : left, {});
+                    if (repeated) {
+                        for (int i = 0; i < 254; ++i)
+                            render.RenderToClipMask(Rml::ClipMaskOperation::Intersect, full, {});
+                    }
+                    render.RenderToClipMask(Rml::ClipMaskOperation::Intersect, repeated ? left : twice, {});
+                    render.RenderGeometry(full, {}, 0);
+                });
+                const bool correct = near(at(16, 8), 255, 0, 0, 255) && near(at(48, 8), 0, 0, 0, 255);
+                if (repeated) repeated_ok = correct;
+                else overlapping_ok = correct;
+            }
+            render.ReleaseGeometry(full);
+            render.ReleaseGeometry(left);
+            render.ReleaseGeometry(twice);
+            check_no_device_errors();
+            check(overlapping_ok, "Overlapping primitives changed clip intersection coverage");
+            check(repeated_ok, "Repeated intersections saturated the clip mask");
+        }},
         {"offscreen_frame_clears", [] {
             check(gpu().begin_frame(64, 32, {0.2f, 0.4f, 0.6f, 1}) && gpu().frame().width == 64, "No offscreen frame");
             gpu().end_frame();

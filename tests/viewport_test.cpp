@@ -475,6 +475,130 @@ int main() {
         return 1;
     }
     return run_cases("viewport_test.cpp", {
+        {"object_drag_can_close_its_view", [] {
+            HostContent content;
+            CountingRenderer renderer;
+            auto view = std::make_unique<ViewportView>(gpu(), content.backend, renderer);
+            view->mount(*content.host, "temporary");
+            view->place({0, 0, target_width, target_height}, 1);
+            content.context->Update();
+            int calls = 0;
+            auto lifetime = std::make_shared<int>(0);
+            const std::weak_ptr<int> alive = lifetime;
+            view->on_object_drag([&, lifetime](const Vec3&, std::int64_t, bool) {
+                ++calls;
+                view.reset();
+                check(!alive.expired(), "The active drag callback was destroyed before it returned");
+            });
+            lifetime.reset();
+            auto* surface = view->element();
+            Rml::Dictionary parameters;
+            parameters["ctrl_key"] = 1;
+            parameters["mouse_x"] = 40;
+            parameters["mouse_y"] = 40;
+            dispatch(*surface, "dragstart", parameters);
+            parameters["mouse_x"] = 60;
+            dispatch(*surface, "drag", parameters);
+            check(!view && calls == 1, "Closing the view did not stop the drag notification");
+            content.context->Update();
+            check_no_device_errors();
+        }},
+        {"drag_does_not_move_a_recreated_id", [] {
+            Fixture f;
+            check(bool(f.operators.run(add_object_operator)), "cube-2 was not added");
+            f.selection.replace({"cube-1", "cube-2"});
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            auto& element = *view.element();
+            Rml::Dictionary parameters;
+            parameters["ctrl_key"] = 1;
+            parameters["mouse_x"] = 60;
+            parameters["mouse_y"] = 60;
+            dispatch(element, "dragstart", parameters);
+            parameters["mouse_x"] = 70;
+            dispatch(element, "drag", parameters);
+            const auto survivor = f.transform("cube-2");
+            Transform replacement;
+            replacement.translation.x = 50;
+            f.operators.add(ActionDefinition{"test.replace_cube", "Replace Cube", "Test"},
+                [&](const Document&, const OperatorParams&, const ActionContext&) {
+                return Change().remove("cube-1").create("cube-1", "cube",
+                    {{object_transform_property, replacement}});
+            });
+            check(bool(f.operators.run("test.replace_cube")), "The cube was not replaced");
+            parameters["mouse_x"] = 90;
+            dispatch(element, "drag", parameters);
+            dispatch(element, "dragend", parameters);
+            check(f.transform("cube-1") == replacement, "The drag moved a replacement object");
+            check(f.transform("cube-2") != survivor, "The surviving object left the drag");
+            viewport.detach(f.context);
+            check_no_device_errors();
+        }},
+        {"editable_child_moves_when_selected_parent_is_read_only", [] {
+            Fixture f;
+            check(bool(f.operators.run(add_object_operator)), "cube-2 was not added");
+            check(bool(f.operators.run(set_parent_operator,
+                {{"object", std::string("cube-2")}, {"parent", std::string("cube-1")}})), "The child was not parented");
+            check(f.move("cube-2", {}), "The child was not centered");
+            f.undo.clear();
+            double x = 0;
+            f.view.add_provider(drive_x("cube-1", &x));
+            f.context.evaluated = &f.view;
+            f.selection.replace({"cube-2", "cube-1"});
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            view.camera() = face_on();
+            const Position from{80, 60}, to{110, 60};
+            drag(*view.element(), from, to, "ctrl_key");
+            check(f.transform("cube-1") == Transform{}, "The read-only parent moved");
+            const auto moved = project(view.camera(), f.transform("cube-2").translation);
+            check(std::abs(moved[0] - to[0]) <= 1 && std::abs(moved[1] - to[1]) <= 1,
+                "The editable child did not follow the pointer");
+            check(viewport.take_refusal() && !viewport.take_refusal(), "The parent was not refused once");
+            check(f.undo.undo() && !f.undo.can_undo() && f.transform("cube-2") == Transform{},
+                "Undo did not restore the child in one step");
+            viewport.detach(f.context);
+            check_no_device_errors();
+        }},
+        {"drag_materializes_a_missing_transform", [] {
+            Fixture f;
+            f.document.apply(Change().unset("cube-1", object_transform_property));
+            f.undo.clear();
+            f.selection.select("cube-1");
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            Rml::Dictionary parameters;
+            parameters["ctrl_key"] = 1;
+            parameters["mouse_x"] = 80;
+            parameters["mouse_y"] = 60;
+            dispatch(*view.element(), "dragstart", parameters);
+            bool changed = false, identity_created = false;
+            const auto token = f.document.subscribe([&](const DocumentChange&) {
+                changed = true;
+                identity_created = identity_created || f.transform("cube-1") == Transform{};
+            });
+            parameters["mouse_x"] = 110;
+            dispatch(*view.element(), "drag", parameters);
+            dispatch(*view.element(), "dragend", parameters);
+            f.document.unsubscribe(token);
+            check(changed && f.document.get("cube-1", object_transform_property),
+                "Movement did not create the missing transform");
+            check(!identity_created, "Engagement materialized the identity transform");
+            check(f.transform("cube-1").translation != Vec3{}, "Movement created an identity transform");
+            check(f.undo.undo() && !f.undo.can_undo() && !f.document.get("cube-1", object_transform_property),
+                "Undo did not restore the absent transform");
+            viewport.detach(f.context);
+            check_no_device_errors();
+        }},
         {"camera_centers_its_target", [] {
             ViewportCamera camera;
             camera.yaw_degrees = 0;

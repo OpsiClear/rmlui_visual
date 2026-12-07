@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -51,6 +52,10 @@ void ViewportModule::attach(ModuleContext& context) {
     // event moves an object of the new document that reuses an ID.
     subscription_ = context.document.subscribe([this](const DocumentChange& change) {
         for (const auto& entry : views_) entry.view->invalidate();
+        for (const auto& object : change.changes)
+            if (object.removed)
+                for (auto& start : starts_)
+                    if (start.object == object.id) start.retired = true;
         if (!change.replaced) return;
         end_drag();
         for (const auto& entry : views_) entry.view->end_object_drag();
@@ -274,24 +279,24 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
         const double depth = back.x * (eye.x - at[12]) + back.y * (eye.y - at[13]) + back.z * (eye.z - at[14]);
         depth_scale_ = std::max(depth, viewport_near_plane) / camera.distance;
         // The drag starts from the reference, so it moves nothing without one. Transforms are relative to the parent,
-        // so an object whose spatial ancestor is selected moves with it and is not moved again; a selected
-        // non-spatial ancestor carries nothing. A walk up from each object finds a selected ancestor at a cost of the
-        // selection times the depth.
+        // so an object whose editable ancestor moves with it is not moved again. A walk up from each object finds
+        // a moving ancestor at a cost of the selection times the depth.
+        std::unordered_set<std::string> moving;
         const auto carried = [&](const std::string& object) {
             if (!document.contains(object)) return false;
             for (auto at = document.parent(object); !at.empty(); at = document.parent(at))
-                if (selection.contains(at) && spatial(at)) return true;
+                if (moving.count(std::string(at))) return true;
             return false;
         };
         bool left_out = false;
         if (!reference.empty()) {
             for (const auto& object : selection.objects()) {
-                if (!spatial(object) || carried(object)) continue;
+                if (!spatial(object)) continue;
                 const auto* value = shown.get(object, object_transform_property);
                 const auto* transform = value ? std::get_if<Transform>(value) : nullptr;
                 const auto to_parent = inverse_linear(parent_world_matrix(shown, object));
-                if (!transform || !to_parent) continue;
-                DragStart start{object, *transform, *to_parent, set_transform_operator};
+                if ((value && !transform) || !to_parent) continue;
+                DragStart start{object, transform ? *transform : Transform{}, *to_parent, set_transform_operator};
                 if (const auto* driver = shown.driver(object, object_transform_property)) {
                     // A provider's commit_operator may throw, and the drag runs inside RmlUi's event dispatch.
                     auto asked = run_guarded(operators, [&] {
@@ -316,6 +321,9 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
                 starts_.push_back(std::move(start));
             }
         }
+        for (const auto& start : starts_) moving.insert(start.object);
+        starts_.erase(std::remove_if(starts_.begin(), starts_.end(),
+            [&](const DragStart& start) { return carried(start.object); }), starts_.end());
         if (left_out) {
             OperatorResult refused;
             refused.reason = text("The property is animated. Edit its keys instead.");
@@ -350,7 +358,7 @@ void ViewportModule::move_objects(ViewportView& view, const Vec3& offset, bool f
     const auto now = shown.time();
     // An object that disappears leaves the drag, so a new object that reuses its ID stays put.
     starts_.erase(std::remove_if(starts_.begin(), starts_.end(),
-        [&](const DragStart& start) { return !document.contains(start.object); }), starts_.end());
+        [&](const DragStart& start) { return start.retired || !document.contains(start.object); }), starts_.end());
     struct Run {
         std::string id;
         OperatorParams params;
@@ -388,7 +396,7 @@ void ViewportModule::move_objects(ViewportView& view, const Vec3& offset, bool f
         } else {
             const auto* current = shown.get(start.object, object_transform_property);
             const auto* stored = current ? std::get_if<Transform>(current) : nullptr;
-            if (stored && *stored == moved) continue;
+            if ((stored && *stored == moved) || (!current && moved == Transform{})) continue;
         }
         Run run{start.commit, {{"object", start.object}, {"transform", moved}}, index, moved};
         if (start.driven) {
@@ -417,6 +425,7 @@ void ViewportModule::move_objects(ViewportView& view, const Vec3& offset, bool f
                 "viewport.drag:" + std::to_string(gesture_));
             OperatorResult ran;
             for (const auto& run : runs) {
+                if (run.start >= starts_.size() || starts_[run.start].retired) continue;
                 ran = operators.run(run.id, run.params);
                 if (!ran) break;
             }
@@ -425,7 +434,7 @@ void ViewportModule::move_objects(ViewportView& view, const Vec3& offset, bool f
         if (!result) return refuse(std::move(result));
         // A listener may have ended the drag meanwhile.
         for (const auto& run : runs)
-            if (run.start < starts_.size()) {
+            if (run.start < starts_.size() && !starts_[run.start].retired) {
                 starts_[run.start].sent = run.moved;
                 starts_[run.start].sent_time = now;
             }
