@@ -45,6 +45,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <clocale>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -2011,7 +2012,8 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
 
 struct BackendCounts {
     int frames = 0, ended = 0, clears = 0, draws = 0, layers = 0, width = 0, height = 0;
-    bool destroyed = false;
+    bool destroyed = false, throw_clear = false;
+    int malformed_textures = 0, icon_textures = 0;
 };
 
 class RecordingBackend final : public RenderBackend {
@@ -2027,7 +2029,11 @@ class RecordingBackend final : public RenderBackend {
         void RenderGeometry(Rml::CompiledGeometryHandle, Rml::Vector2f, Rml::TextureHandle) override { ++counts.draws; }
         void ReleaseGeometry(Rml::CompiledGeometryHandle) override {}
         Rml::TextureHandle LoadTexture(Rml::Vector2i&, const Rml::String&) override { return 0; }
-        Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte>, Rml::Vector2i) override {
+        Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> pixels, Rml::Vector2i size) override {
+            if (size.x == 2 && size.y == 2) {
+                ++counts.icon_textures;
+                if (pixels.size() != 16) ++counts.malformed_textures;
+            }
             return ++next_texture;
         }
         void ReleaseTexture(Rml::TextureHandle) override {}
@@ -2055,7 +2061,10 @@ public:
         counts_->height = height;
     }
     void end_frame() override { ++counts_->ended; }
-    void clear() override { ++counts_->clears; }
+    void clear() override {
+        ++counts_->clears;
+        if (std::exchange(counts_->throw_clear, false)) throw std::runtime_error("Clear failed");
+    }
 };
 
 // "$(name)" in a glyph or label renders a Material Symbols icon; other text stays literal.
@@ -2637,6 +2646,10 @@ void verify_custom_title_bar(GLFWwindow* window, const std::vector<unsigned char
         check(hit_center(maximize) == HTMAXBUTTON, "The maximize button is not HTMAXBUTTON");
         check(hit_center(close) == HTCLIENT, "The close button is not client area");
         check(hit((35 * frame.scale + pill.x) / 2, 1) == HTTOP, "The bar's top edge does not resize");
+        glfwSetWindowAttrib(window, GLFW_RESIZABLE, GLFW_FALSE);
+        const auto fixed_hit = hit((35 * frame.scale + pill.x) / 2, 1);
+        glfwSetWindowAttrib(window, GLFW_RESIZABLE, GLFW_TRUE);
+        check(fixed_hit == HTCAPTION, "A fixed-size caption still reports a resize hit");
         const LONG left_edge = (custom.outer.left + custom.origin.x) / 2;
         const LONG middle = (custom.outer.top + custom.outer.bottom) / 2;
         check(SendMessageW(native, WM_NCHITTEST, 0, MAKELPARAM(left_edge, middle)) == HTLEFT,
@@ -3306,6 +3319,15 @@ void verify_menu_bar(GLFWwindow* window, const std::vector<unsigned char>& font)
 #endif
 
 void verify_custom_backend(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    for (bool custom : {false, true}) {
+        std::string error;
+        try {
+            if (custom) Workbench(nullptr, check_options(font),
+                std::make_unique<RecordingBackend>(std::make_shared<BackendCounts>()));
+            else Workbench(nullptr, check_options(font));
+        } catch (const std::invalid_argument& e) { error = e.what(); }
+        check(error == "A GLFW window is required", "A null window was not rejected before native setup");
+    }
     std::string rejected;
     try { Workbench(window, check_options(font), nullptr); }
     catch (const std::invalid_argument& error) { rejected = error.what(); }
@@ -3322,10 +3344,35 @@ void verify_custom_backend(GLFWwindow* window, const std::vector<unsigned char>&
         check(counts->draws > 0, "The workbench drew nothing through its backend");
         auto* content = Rml::CreateContext("backend-content", {900, 600});
         workbench.render(900, 600, *content);
+        counts->throw_clear = true;
+        bool failed = false;
+        try { workbench.render(900, 600, *content); }
+        catch (const std::runtime_error& error) { failed = std::string_view(error.what()) == "Clear failed"; }
+        check(failed && counts->frames == counts->ended, "A render exception left the backend frame open");
+        workbench.render(900, 600, *content);
+        check(counts->frames == counts->ended, "The render after a backend exception did not complete");
         Rml::RemoveContext("backend-content");
-        check(counts->clears == 1, "Rendering host content did not clear through the backend");
+        check(counts->clears == 3, "Rendering host content did not clear through the backend");
     }
     check(counts->destroyed, "The workbench did not destroy its backend");
+    for (const std::size_t bytes : {8u, 16u}) {
+        auto icons = std::make_shared<BackendCounts>();
+        auto options = check_options(font);
+        options.controls = {{"texture", Section::Toolbar}};
+        options.build_icon = [bytes](std::string_view, float, float, Color color) {
+            return IconMesh{{{0, 0, 0, 0, color}, {16, 0, 1, 0, color}, {0, 16, 0, 1, color}},
+                {0, 1, 2}, 2, 2, std::vector<unsigned char>(bytes, 255)};
+        };
+        Workbench workbench(window, std::move(options), std::make_unique<RecordingBackend>(icons));
+        workbench.update(Frame{900, 600}, {{"Texture"}});
+        workbench.place_toolbar(100, 100, 400);
+        bool rejected = false;
+        try { workbench.render(900, 600); }
+        catch (const std::runtime_error&) { rejected = true; }
+        check(icons->malformed_textures == 0 && rejected == (bytes == 8),
+            "A short icon texture reached the renderer instead of being rejected");
+        check(bytes == 8 || icons->icon_textures == 1, "A valid icon texture did not reach the renderer");
+    }
     check_no_messages();
     std::puts("Workbench rendered through a host backend");
 }
@@ -3333,6 +3380,214 @@ void verify_custom_backend(GLFWwindow* window, const std::vector<unsigned char>&
 // Popups cast VS Code's widget shadows on a backend with layers: --vscode-shadow-xl around the Quick Pick and
 // --vscode-shadow-lg around a menu, as drop-shadow filters. Each fades out within its blur and leaves the popup's own
 // pixels, bounds and hit-testing as they were. Only an open popup pushes a layer.
+void verify_host_owned_tabs(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    Workbench workbench(window, check_options(font));
+    workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
+    ViewLayout layout(std::vector<ViewContribution>{});
+    for (const std::string id : {"a", "b"}) {
+        layout.add_container(id, ViewArea::Panel, id);
+        layout.add_view({id + "-view", ViewArea::Panel, true, id}, id);
+    }
+    ViewHeader header(layout, ViewArea::Panel);
+    auto panel = header.present();
+    for (auto& item : panel) item.draggable = false;
+    auto editors = editor_tab_header({{"one", "One", true}, {"two", "Two"}}, "More", "Close", false);
+    for (auto& item : editors) item.draggable = false;
+    workbench.place_view_header(panel, 100, 100, 500, 100, "panel", true, ViewArea::Panel);
+    workbench.place_view_header(editors, 100, 300, 500, 100, "editors", true);
+    const auto drag = [&](std::string_view mount, ViewHeaderAction kind, const char* first, const char* second) {
+        const auto from = workbench.bounds(view_mount_control_id(mount, view_header_id(kind, first)));
+        const auto to = workbench.bounds(view_mount_control_id(mount, view_header_id(kind, second)));
+        check(from.width > 0 && to.width > 0, "The host-owned tabs are missing");
+        workbench.input({from.x + from.width / 2, from.y + from.height / 2, 0, true}, &layout);
+        workbench.input({to.x + to.width / 2, to.y + to.height / 2}, &layout);
+        const bool active = workbench.view_drag_active();
+        const auto marker = workbench.view_drop_indicator();
+        workbench.input({to.x + to.width / 2, to.y + to.height / 2, 0, false, true}, &layout);
+        check(!active && marker.width == 0 && !workbench.take_view_placement() &&
+            !workbench.take_container_placement() && workbench.take_editor_tab_gestures().empty(),
+            "A host-owned tab started a workbench drag");
+    };
+    drag("panel", ViewHeaderAction::Container, "a", "b");
+    drag("editors", ViewHeaderAction::View, "one", "two");
+    check_no_messages();
+}
+
+void verify_header_membership(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    Workbench workbench(window, check_options(font));
+    workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
+    ViewLayout layout(std::vector<ViewContribution>{});
+    for (const std::string id : {"a", "b"}) {
+        layout.add_container(id, ViewArea::Panel, id);
+        layout.add_view({id + "-view", ViewArea::Panel, true, id}, id);
+    }
+    layout.reveal("a-view");
+    ViewHeader header(layout, ViewArea::Panel);
+    const auto place = [&] {
+        workbench.place_view_header(header.present(), 100, 100, 500, 100, "members", true, ViewArea::Panel);
+    };
+    place();
+    layout.add_view({"b-second", ViewArea::Panel, true, "Second"}, "b");
+    place();
+    workbench.set_container_drop_zones({{ViewArea::SecondarySideBar, {700, 0, 100, 600}}});
+    workbench.set_view_drop_zones({{"a", {700, 0, 100, 600}}});
+    const auto from = workbench.bounds(view_mount_control_id("members", view_header_id(ViewHeaderAction::Container, "b")));
+    check(from.width > 0, "The inactive container tab is missing");
+    workbench.input({from.x + from.width / 2, from.y + from.height / 2, 0, true}, &layout);
+    workbench.input({750, 300}, &layout);
+    workbench.input({750, 300, 0, false, true}, &layout);
+    const auto placement = workbench.take_container_placement();
+    check(placement && placement->container == "b" && !workbench.take_view_placement(),
+        "A container membership change left its tab dragging one view");
+    check_no_messages();
+}
+
+void verify_menu_identity(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    Workbench workbench(window, check_options(font));
+    workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
+    TitleBarContent content;
+    content.menus = {{"file", "File", "menubar.file"}, {"edit", "Edit", "menubar.edit"},
+        {"view", "View", "menubar.view"}};
+    workbench.place_title_bar(content);
+    const auto open_file = [&] {
+        const auto box = workbench.bounds(menu_bar_title("file"));
+        check(workbench.open_menu_bar_menu({"file", "menubar.file", box, true}, {"Menu", "Empty"}),
+            "The File menu did not open");
+        workbench.place_view_menu({{"new", "New"}}, box, {0, 0, 900, 600});
+    };
+    open_file();
+    std::rotate(content.menus.begin(), content.menus.end() - 1, content.menus.end());
+    workbench.place_title_bar(content);
+    auto* doc = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
+    check(doc->GetElementById(menu_bar_title("file"))->IsClassSet("open") &&
+        !doc->GetElementById(menu_bar_title("view"))->IsClassSet("open"),
+        "Reordering menus lost the open File title");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Right}});
+    const auto next = workbench.take_menu_bar_request();
+    check(next && next->menu == "edit", "Right after menu reordering did not request Edit");
+    open_file();
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    workbench.take_quick_pick_result();
+    check(workbench.focused_control() == menu_bar_title("file"), "Escape after menu reordering focused another title");
+    open_file();
+    content.menus.erase(content.menus.begin() + 1);
+    workbench.place_title_bar(content);
+    check(!workbench.quick_pick_open(), "Removing the open menu left its popup open");
+    check_no_messages();
+}
+
+void verify_menu_collapse_focus(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    Workbench workbench(window, check_options(font));
+    const std::vector<ControlState> states(6);
+    Frame frame{900, 600};
+    workbench.update(frame, states);
+    workbench.place_toolbar(0, 100, 900);
+    TitleBarContent content;
+    content.menus = {{"file", "File", "menubar.file"}, {"edit", "Edit", "menubar.edit"}};
+    workbench.place_title_bar(content);
+    for (bool expand : {false, true}) {
+        check(workbench.focus_control("reset") && workbench.focus_menu_bar(), "Could not enter the menu bar from Reset");
+        frame.width = expand ? 900 : 120;
+        workbench.update(frame, states);
+        workbench.place_title_bar(content);
+        check(workbench.menu_bar_focused() && workbench.focused_control() ==
+            (expand ? menu_bar_title("file") : std::string(application_menu_id)),
+            "Resizing the menu bar did not transfer keyboard focus to its visible title");
+        Input escape;
+        escape.escape = true;
+        workbench.input(escape);
+        check(workbench.focused_control() == "reset", "Escape after menu collapse lost its return control");
+    }
+    check_no_messages();
+}
+
+void verify_clipped_activity(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto options = check_options(font);
+    options.controls = {{"first", Section::Activity, 0, "A"}, {"second", Section::Activity, 0, "B"},
+        {"third", Section::Activity, 0, "C"}, {"fourth", Section::Activity, 0, "D"}};
+    Workbench workbench(window, std::move(options));
+    workbench.update(Frame{900, 600}, std::vector<ControlState>(4));
+    workbench.place_rail(0, 0, 60);
+    check(workbench.bounds("third").height == 0, "The third activity is not clipped out of the rail");
+    check(!workbench.contains(20, 120), "A clipped activity captured host content");
+    check(workbench.contains(20, 20), "The visible activity lost its hit target");
+    check_no_messages();
+}
+
+void verify_empty_rail(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    Workbench workbench(window, check_options(font));
+    workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
+    workbench.place_rail(0, 35, 565);
+    const float side_width = workbench.rail_width();
+    workbench.set_activity_position(ActivityBarPosition::Top, SideBarPosition::Left);
+    workbench.place_rail({});
+    const auto rail = [] { return Rml::GetContext("rmlui-visual-workbench")->GetDocument(0)->GetElementById("activity"); };
+    check(!rail()->IsVisible(true) && workbench.rail_width() == 0, "An empty top activity allocation still draws a rail");
+    check(workbench.reload() && !rail()->IsVisible(true), "Reload revealed an empty rail");
+    workbench.set_activity_position(ActivityBarPosition::Side, SideBarPosition::Left);
+    check(rail()->IsVisible(true) && workbench.rail_width() == side_width, "Returning to Side lost the natural rail width");
+    workbench.place_rail(0, 35, 565);
+    check(rail()->IsVisible(true) && workbench.rail_width() == side_width, "The side rail did not return after placement");
+    const std::vector<ViewHeaderItem> items{{ViewHeaderAction::Title, "pane", "Panel", 0}};
+    const auto place_panel = [&] {
+        workbench.place_view_header(items, 100, 100, 400, 50, "reload-panel", false, ViewArea::Panel);
+    };
+    place_panel();
+    const auto panel = [] {
+        return Rml::GetContext("rmlui-visual-workbench")->GetDocument(0)->GetElementById("rmlui-view-header-reload-panel");
+    };
+    const auto background = panel()->GetComputedValues().background_color();
+    check(workbench.reload(), "The panel header reload failed");
+    place_panel();
+    check(panel()->IsClassSet("panel") && panel()->GetComputedValues().background_color() == background,
+        "Reload lost the panel header's surface styling");
+    check_no_messages();
+}
+
+void verify_sash_pointer(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    Workbench workbench(window, check_options(font));
+    workbench.update(Frame{900, 600}, std::vector<ControlState>(6));
+    workbench.place_sashes("edge", {{"edge", Orientation::Vertical, {298, 0, 4, 200}, {300, 0, 1, 200}}});
+    workbench.input({300, 50, 0, true});
+    check(workbench.sash_active(), "The edge sash did not start capture");
+    workbench.input({301, -1});
+    check(workbench.take_sash_deltas().empty(), "An outside pointer resized the sash");
+    workbench.input({302, 50});
+    const auto deltas = workbench.take_sash_deltas();
+    check(deltas.size() == 1 && deltas.front().delta == 2, "Re-entering did not use the last valid sash position");
+    workbench.input({302, -1, 0, false, true});
+    check(!workbench.sash_active() && workbench.take_sash_deltas().empty(),
+        "An outside release kept capture or resized the sash");
+    workbench.place_sashes("edge", {});
+    OverlayWidgetSpec notice;
+    notice.id = "above-sash";
+    notice.title = "Notice";
+    notice.message = "Close this notification";
+    workbench.place_overlay(notice, {0, 0, 900, 600});
+    const auto close = workbench.bounds(overlay_control_id(notice.id));
+    check(close.width > 0 && close.height > 0, "The notification close button is missing");
+    workbench.place_sashes("under-overlay", {{"under-overlay", Orientation::Vertical, close, close}});
+    const float x = close.x + close.width / 2, y = close.y + close.height / 2;
+    workbench.input({x, y, 0, true});
+    const bool captured = workbench.sash_active();
+    workbench.input({x, y, 0, false, true});
+    const auto event = workbench.take_overlay_event();
+    check(!captured && workbench.take_sash_deltas().empty() && event && event->dismissed && !workbench.take_overlay_event(),
+        "A sash captured the notification close button above it");
+    notice.anchor = OverlayAnchor::Explicit;
+    notice.explicit_rect = {100, 100, 280, 160};
+    workbench.place_overlay(notice, {0, 0, 900, 600});
+    notice.anchor = OverlayAnchor::BottomRight;
+    const auto anchored = workbench.place_overlay(notice, {0, 0, 900, 600});
+    const auto repeated = workbench.place_overlay(notice, {0, 0, 900, 600});
+    notice.id = "fresh-anchor";
+    const auto fresh = workbench.place_overlay(notice, {0, 0, 900, 600});
+    check(std::abs(anchored.y + anchored.height - 588) < .5f && anchored.y == repeated.y &&
+        anchored.y == fresh.y && anchored.height == fresh.height,
+        "An anchored overlay kept the size of its previous explicit allocation");
+    check_no_messages();
+}
+
 void verify_popup_shadows(GLFWwindow* window, const std::vector<unsigned char>& font) {
     const Frame frame{900, 600};
     const std::vector<ControlState> states(6);
@@ -3503,7 +3758,10 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
         ".activity { position: absolute; width: 48dp; }\n"
         ".toolbar { position: absolute; display: flex; }\n"
         ".toolbar-group { display: flex; }\n"
-        "button { display: block; box-sizing: border-box; width: var(--size-control); height: var(--size-control); }\n";
+        "button { display: block; box-sizing: border-box; width: var(--size-control); height: var(--size-control); }\n"
+        ".toolbar button { flex-shrink: 0; }\n"
+        ".vs-dark .toolbar button { width: 22dp; } .vs .toolbar button { width: 50dp; }\n"
+        ".toolbar button.overflowed { display: none; }\n";
     options.document = DocumentFiles{markup, stylesheet};
     const std::vector<ControlState> states(options.controls.size());
     Workbench workbench(window, std::move(options));
@@ -3524,10 +3782,50 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
     workbench.update(Frame{900, 600}, states);
     workbench.place_toolbar(240, 0, 660);
     auto* workspace = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
+    const auto detached = workspace->CreateElement("div");
+    for (auto* element : {detached.get(), static_cast<Rml::Element*>(workspace)}) {
+        bool rejected = false;
+        try { design_metric(*element, "--space-description"); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        check(rejected, "The dp metric accessor accepted an em token without the stylesheet");
+        check(design_metric(*element, "--size-tab-min") == 36, "The dp metric default differs from its stylesheet");
+    }
+    workspace->SetProperty("--size-tab-min", "36.5dp");
+    {
+        struct NumericLocale {
+            std::string previous = std::setlocale(LC_NUMERIC, nullptr);
+            ~NumericLocale() { std::setlocale(LC_NUMERIC, previous.c_str()); }
+        } locale;
+        check(std::setlocale(LC_NUMERIC, "de-DE") != nullptr, "The decimal-comma numeric locale is unavailable");
+        check(std::localeconv()->decimal_point[0] == ',', "The numeric locale did not select a decimal comma");
+        check(design_metric(*workspace, "--size-tab-min") == 36.5f,
+            "A fractional dp token depends on the host numeric locale");
+    }
     const auto* surface = workspace->GetProperty("--vscode-sideBar-background");
     check(workbench.bounds("reset").height == 40 && surface && surface->Get<Rml::String>() == "#0a0b0c" &&
         workbench.theme_color("sideBar.background") == parse_theme_color("#123456"),
         "A theme change let the theme sheet override the host stylesheet");
+    workspace->SetProperty("--size-control", "40dp");
+    Frame dense{900, 600};
+    dense.scale = 2;
+    workbench.update(dense, states);
+    workbench.place_toolbar(240, 0, 660);
+    check(design_metric(*workspace, "--size-control") == 40 && workbench.bounds("reset").height == 80 &&
+        !workspace->GetProperty("--size-control")->source,
+        "A density change erased the inline metric override");
+    workbench.set_color_theme(nullptr);
+    Frame fitted{900, 600};
+    workbench.update(fitted, states);
+    workbench.place_toolbar(100, 100, 100, "", "More");
+    check(workbench.toolbar_overflow().empty(), "The dark controls did not fit the compact toolbar");
+    fitted.light = true;
+    workbench.update(fitted, states);
+    workbench.place_toolbar(100, 100, 100, "", "More");
+    const auto overflow = workbench.toolbar_overflow();
+    workbench.place_toolbar(100, 100, 101, "", "More");
+    workbench.place_toolbar(100, 100, 100, "", "More");
+    check(!overflow.empty() && overflow == workbench.toolbar_overflow(),
+        "A theme switch did not refit the compact toolbar like a new placement");
     std::filesystem::remove_all(directory);
     check_no_messages();
     std::puts("Host stylesheet redefined a design token");
@@ -4760,6 +5058,13 @@ int main(int argc, char** argv) {
             verify_narrow_title_rows(window.get(), font);
             verify_contrast_outlines(window.get(), font);
             verify_custom_backend(window.get(), font);
+            verify_sash_pointer(window.get(), font);
+            verify_host_owned_tabs(window.get(), font);
+            verify_header_membership(window.get(), font);
+            verify_menu_identity(window.get(), font);
+            verify_menu_collapse_focus(window.get(), font);
+            verify_clipped_activity(window.get(), font);
+            verify_empty_rail(window.get(), font);
             verify_popup_shadows(window.get(), font);
             verify_lists_and_breadcrumbs(window.get(), font);
             verify_icons(window.get(), font);

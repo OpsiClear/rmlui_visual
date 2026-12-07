@@ -113,7 +113,7 @@ struct TitleBarFrame::Impl {
         auto current = geometry;
         current.width = static_cast<float>(client.right);
         current.height = static_cast<float>(client.bottom);
-        current.resize_border = frame_size(window);
+        current.resize_border = (GetWindowLongPtrW(window, GWL_STYLE) & WS_THICKFRAME) ? frame_size(window) : 0.f;
         current.maximized = IsZoomed(window) != FALSE;
         const float x = static_cast<float>(point.x), y = static_cast<float>(point.y);
         auto region = hit_test_title_bar(current, x, y);

@@ -43,6 +43,18 @@ constexpr float command_center_compact_dp = 272; // dp: narrower pills show the 
 
 std::atomic_bool runtime_in_use{false};
 
+template <typename Draw>
+void render_frame(RenderBackend& backend, int width, int height, Draw draw) {
+    backend.begin_frame(width, height);
+    try { draw(); }
+    catch (...) {
+        try { backend.end_frame(); }
+        catch (...) {}
+        throw;
+    }
+    backend.end_frame();
+}
+
 bool valid_id(std::string_view id) {
     return !id.empty() && id.find_first_not_of(
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == std::string_view::npos;
@@ -252,6 +264,15 @@ class IconElement final : public Rml::Element {
         geometry_ = {};
         texture_ = {};
         if (icon.vertices.empty() || icon.triangles.empty()) return;
+
+        if (!icon.premultiplied_rgba.empty()) {
+            const auto bytes = icon.premultiplied_rgba.size();
+            if (icon.texture_width <= 0 || icon.texture_height <= 0 ||
+                bytes % 4 != 0 || bytes / 4 % static_cast<std::size_t>(icon.texture_width) != 0 ||
+                bytes / 4 / static_cast<std::size_t>(icon.texture_width) !=
+                    static_cast<std::size_t>(icon.texture_height))
+                throw std::runtime_error("Invalid icon texture dimensions: " + name);
+        }
 
         Rml::Mesh mesh;
         mesh.vertices.reserve(icon.vertices.size());
@@ -492,6 +513,7 @@ struct HeaderMount {
         command_center = mount == command_center_mount;
         element->SetClass("command-center", command_center);
         element->SetClass("compact", compact);
+        element->SetClass("panel", panel);
         root = document.AppendChild(std::move(element));
         rebuild(mount, frame.blocked);
         position(frame.framebuffer_scale);
@@ -770,6 +792,7 @@ struct OverlayMount {
         root->RemoveProperty("top");
         root->RemoveProperty("width");
         root->RemoveProperty("height");
+        root->GetOwnerDocument()->UpdateDocument();
         const auto box = root->GetBox().GetSize(Rml::BoxArea::Border);
         const float w = box.x > 0 ? box.x / ratio : 280.f * scale;
         const float h = box.y > 0 ? box.y / ratio : 80.f * scale;
@@ -1130,6 +1153,7 @@ struct Workbench::Impl final : Rml::EventListener {
     struct MenuSession {
         std::size_t menu = 0;
         std::uint64_t session = 0;
+        std::string id, surface;
         bool escape = false;
         std::optional<std::pair<float, float>> pointer;
     };
@@ -1162,7 +1186,7 @@ struct Workbench::Impl final : Rml::EventListener {
     std::string error;
     unsigned generation = 0;
     bool claimed = false, initialized = false;
-    bool focused = false, keyboard_navigation = false, toolbar_visible = true;
+    bool focused = false, keyboard_navigation = false, toolbar_visible = true, rail_visible = true;
 
     Rect place_choices(const std::vector<CommandContribution>& items, const Rect& limits,
             std::optional<Rect> anchor = {}) {
@@ -1288,7 +1312,8 @@ struct Workbench::Impl final : Rml::EventListener {
         if (!document) return true;
         apply_theme_type(*document, theme_type);
         // The contrast classes can change borders, so placed regions measure again.
-        for (auto& [mount, header] : headers) header.placed_scale = 0;
+        toolbar_fit_dirty = true;
+        for (auto& [mount, header] : headers) header.placed_scale = header.measured_scale = 0;
         for (auto& [mount, bc] : breadcrumbs) bc.placed_scale = 0;
         for (auto& [id, ov] : overlays) ov.placed_scale = 0;
         for (auto& [mount, bar] : action_bars) bar.placed_scale = 0;
@@ -1299,6 +1324,11 @@ struct Workbench::Impl final : Rml::EventListener {
         : options(std::move(configuration)), window(window), system(window, options.log), accessibility(window),
           icon_instancer(options.build_icon, frame.icon_revision), states(options.controls.size()) {
         use_theme(frame);
+    }
+
+    static std::unique_ptr<Impl> create(GLFWwindow* window, Options options) {
+        if (!window) throw std::invalid_argument("A GLFW window is required");
+        return std::make_unique<Impl>(window, std::move(options));
     }
 
     ~Impl() {
@@ -1628,7 +1658,7 @@ struct Workbench::Impl final : Rml::EventListener {
         const auto at = headers.find(drag.container);
         return at != headers.end() && at->second.visible &&
             std::any_of(at->second.items.begin(), at->second.items.end(), [&](const auto& item) {
-                return item.enabled && item.editor_tab() == drag.view && item.pinned == drag.pinned;
+                return item.enabled && item.draggable && item.editor_tab() == drag.view && item.pinned == drag.pinned;
             });
     }
 
@@ -1900,17 +1930,15 @@ struct Workbench::Impl final : Rml::EventListener {
 };
 
 Workbench::Workbench(GLFWwindow* window, Options options)
-    : impl_(std::make_unique<Impl>(window, std::move(options))) {
+    : impl_(Impl::create(window, std::move(options))) {
     auto& p = *impl_;
     validate_options(p.options);
-    if (!window) throw std::invalid_argument("A GLFW window is required");
     start(nullptr);
 }
 
 Workbench::Workbench(GLFWwindow* window, Options options, std::unique_ptr<RenderBackend> backend)
-    : impl_(std::make_unique<Impl>(window, std::move(options))) {
+    : impl_(Impl::create(window, std::move(options))) {
     validate_options(impl_->options);
-    if (!window) throw std::invalid_argument("A GLFW window is required");
     if (!backend) throw std::invalid_argument("A render backend is required");
     start(std::move(backend));
 }
@@ -2053,6 +2081,7 @@ bool Workbench::reload() {
         rail->SetClass("right", p.activity_position == ActivityBarPosition::Side && p.sidebar_position == SideBarPosition::Right);
         rail->SetClass("hidden", p.activity_position == ActivityBarPosition::Hidden);
         place(rail, p.rail, p.frame.framebuffer_scale);
+        if (!p.rail_visible) rail->SetProperty("display", "none");
         place(toolbar, p.toolbar, p.frame.framebuffer_scale);
         if (!p.toolbar_visible) toolbar->SetProperty("display", "none");
         for (const char* event : {"click", "mousedown", "mouseover", "mouseout", "focus", "blur"})
@@ -2135,7 +2164,10 @@ void Workbench::update(const Frame& frame, const std::vector<ControlState>& stat
     if (p.frame.light != frame.light || p.frame.contrast != frame.contrast) p.use_theme(frame);
     if (p.frame.contrast != frame.contrast) apply_contrast(*p.document, frame.contrast);
     if (p.frame.scale != frame.scale || p.frame.framebuffer_scale != frame.framebuffer_scale ||
-        p.frame.blocked != frame.blocked) p.toolbar_fit_dirty = true;
+        p.frame.blocked != frame.blocked || p.frame.light != frame.light ||
+        p.frame.contrast != frame.contrast) p.toolbar_fit_dirty = true;
+    if (p.frame.light != frame.light || p.frame.contrast != frame.contrast)
+        for (auto& [mount, header] : p.headers) header.measured_scale = 0;
     if (p.frame.width != frame.width || p.frame.height != frame.height ||
         p.frame.scale != frame.scale || p.frame.framebuffer_scale != frame.framebuffer_scale ||
         p.frame.light != frame.light || p.frame.contrast != frame.contrast) {
@@ -2201,6 +2233,8 @@ void Workbench::set_activity_position(ActivityBarPosition position, SideBarPosit
     p.rail_element->SetClass("hidden", position == ActivityBarPosition::Hidden);
     p.rail_element->RemoveProperty("width");
     p.rail_element->RemoveProperty("height");
+    p.rail_element->RemoveProperty("display");
+    p.rail_visible = true;
     p.rail = {};
     p.rail_placed_scale = 0;
     p.context->Update();
@@ -2253,12 +2287,16 @@ void Workbench::place_rail(const Rect& bounds) {
     if (same_rect(p.rail, bounds) && p.rail_placed_scale == scale) return;
     p.rail = bounds;
     if (bounds.width <= 0.f && bounds.height <= 0.f) {
+        p.rail_visible = false;
+        p.rail_element->SetProperty("display", "none");
         p.rail_element->RemoveProperty("width");
         p.rail_element->RemoveProperty("height");
         p.rail_placed_scale = scale;
         p.context->Update();
         return;
     }
+    p.rail_visible = true;
+    p.rail_element->RemoveProperty("display");
     if (p.activity_position == ActivityBarPosition::Side) {
         place(p.rail_element, {bounds.x, bounds.y, 0.f, bounds.height}, scale);
         p.rail_element->RemoveProperty("width");
@@ -2406,6 +2444,16 @@ float Workbench::place_title_bar(const TitleBarContent& content,
         bar.menus = content.menus;
         bar.application_label = std::move(application_label);
         bar.rebuild_menus();
+        if (auto* session = p.active_menu()) {
+            const auto found = std::find_if(bar.menus.begin(), bar.menus.end(), [&](const auto& menu) {
+                return menu.id == session->id && menu.surface == session->surface;
+            });
+            if (!session->id.empty() && found == bar.menus.end()) close_quick_pick();
+            else {
+                session->menu = static_cast<std::size_t>(found - bar.menus.begin());
+                bar.set_open(session->menu);
+            }
+        }
         // Styled now, the new titles stack in document order under a pointer that rests on them.
         p.document->UpdateDocument();
     }
@@ -2451,9 +2499,10 @@ float Workbench::place_title_bar(const TitleBarContent& content,
         }
         const bool collapse = right - (titles.x + bar.expanded_width) < command_center_min_width * p.frame.scale;
         if (collapse != bar.collapsed) {
-            if (p.focused && belongs_to(p.context->GetFocusElement(), bar.menubar)) clear_focus();
+            const auto focused_menu = p.focused_menu();
             bar.show_collapsed(collapse);
             p.context->Update();
+            if (focused_menu) p.focus_button(bar.shown_title(*focused_menu < bar.menus.size() ? *focused_menu : 0));
         }
     }
     const auto app = p.element_bounds(bar.app_icon);
@@ -2510,7 +2559,7 @@ bool Workbench::open_menu_bar_menu(const MenuBarRequest& request, QuickPickPromp
     p.menu_handoff.reset();
     prompt.presentation = QuickPickPresentation::Menu;
     p.open_picker(prompt, request.keyboard);
-    p.menu_session = Impl::MenuSession{*index, p.picker_session};
+    p.menu_session = Impl::MenuSession{*index, p.picker_session, request.menu, request.surface};
     p.title_bar.set_open(index);
     return true;
 }
@@ -2565,7 +2614,7 @@ bool Workbench::contains(float x, float y) const {
     const auto& p = *impl_;
     const auto hit = [=](const Rect& box) { return point_in(box, x, y); };
     for (std::size_t i = 0; i < p.buttons.size(); ++i) {
-        if (hit(p.bounds(i))) return true;
+        if (p.visible(i) && hit(p.button_bounds(p.buttons[i]))) return true;
     }
     if (p.activity_supplied && hit(p.element_bounds(p.activity_element))) return true;
     if (hit(p.button_bounds(p.toolbar_title)) || hit(p.button_bounds(p.toolbar_more))) return true;
@@ -2624,7 +2673,7 @@ float Workbench::place_view_header(const std::vector<ViewHeaderItem>& all_items,
                 previous.draggable == next.draggable && previous.expanded == next.expanded &&
                 previous.editor == next.editor && previous.pinned == next.pinned &&
                 previous.dirty == next.dirty && previous.disabled_reason == next.disabled_reason &&
-                previous.first_section == next.first_section;
+                previous.first_section == next.first_section && previous.single_view() == next.single_view();
         });
     const float scale = p.frame.scale * p.frame.framebuffer_scale;
     const bool fit = !same_state || header.compact != compact || header.box.width != width ||
@@ -3288,9 +3337,7 @@ void Workbench::render_quick_pick(int width, int height) {
     if (!quick_pick_open()) return;
     auto& p = *impl_;
     p.quick_pick->update_context();
-    p.backend->begin_frame(width, height);
-    p.quick_pick->render();
-    p.backend->end_frame();
+    render_frame(*p.backend, width, height, [&] { p.quick_pick->render(); });
 }
 
 bool Workbench::keyboard_active() const {
@@ -3502,8 +3549,11 @@ void Workbench::input(const Input& input, const ViewLayout* views) {
     const auto ratio = p.frame.framebuffer_scale;
     const auto pointer = inside ? std::pair{input.x, input.y} : std::pair{-10000.f, -10000.f};
     const bool moved = pointer != std::exchange(p.sash_pointer, pointer);
+    const bool sash_pointer_visible = inside && (p.sash_controller.active() || !overlay_contains(input.x, input.y));
+    const float sash_x = sash_pointer_visible ? input.x : std::numeric_limits<float>::quiet_NaN();
+    const float sash_y = sash_pointer_visible ? input.y : std::numeric_limits<float>::quiet_NaN();
     const bool sash_consumed = p.sash_controller.handle_pointer(
-        pointer.first, pointer.second, input.down, input.up, input.cancel_view_drag, p.frame.blocked);
+        sash_x, sash_y, input.down, input.up, input.cancel_view_drag, p.frame.blocked);
     const bool sash_changed = p.sync_sash_classes();
     if (sash_consumed) {
         const bool clear_drag = p.view_drag || p.container_drag;
@@ -3524,7 +3574,7 @@ void Workbench::input(const Input& input, const ViewLayout* views) {
         p.container_drag.reset();
         if (hit) {
             const auto header = p.header_at(input.x, input.y);
-            if (header.item && !header.item->editor_tab().empty()) {
+            if (header.item && header.item->draggable && !header.item->editor_tab().empty()) {
                 p.view_drag = Impl::ViewDrag{std::string(header.item->editor_tab()), std::string(header.mount),
                     input.x, input.y, false, false, true, header.item->pinned};
             } else if (const auto single = header.item ? header.item->single_view() : std::string_view{};
@@ -3532,7 +3582,7 @@ void Workbench::input(const Input& input, const ViewLayout* views) {
                     views->container(single) == header.item->container_tab()) {
                 // A single-view container's tab stands for its view, so dragging it moves the view.
                 p.view_drag = Impl::ViewDrag{std::string(single), std::string(views->container(single)), input.x, input.y};
-            } else if (views && header.item && !header.item->container_tab().empty()) {
+            } else if (views && header.item && header.item->draggable && !header.item->container_tab().empty()) {
                 p.container_drag = Impl::ContainerDrag{std::string(header.item->container_tab()), input.x, input.y};
             } else if (views && header.item && header.item->draggable && views->visible(header.item->view_tab())) {
                 const auto view = header.item->view_tab();
@@ -3723,21 +3773,19 @@ void Workbench::render(int width, int height) {
     p.sync_list_focus();
     // A class or property set after the frame's last update, such as select_collection_rows() sets, is drawn now.
     p.context->Update();
-    p.backend->begin_frame(width, height);
-    p.context->Render();
-    p.backend->end_frame();
+    render_frame(*p.backend, width, height, [&] { p.context->Render(); });
 }
 
 void Workbench::render(int width, int height, Rml::Context& content) {
     auto& p = *impl_;
     p.sync_list_focus();
     p.context->Update();
-    p.backend->begin_frame(width, height);
-    p.backend->clear();
-    if (!p.frame.blocked) content.Render();
-    p.context->Render();
-    if (p.frame.blocked) content.Render();
-    p.backend->end_frame();
+    render_frame(*p.backend, width, height, [&] {
+        p.backend->clear();
+        if (!p.frame.blocked) content.Render();
+        p.context->Render();
+        if (p.frame.blocked) content.Render();
+    });
 }
 
 }

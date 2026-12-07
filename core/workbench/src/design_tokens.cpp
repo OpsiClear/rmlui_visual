@@ -2,8 +2,9 @@
 
 #include <RmlUi/Core/Element.h>
 
+#include <charconv>
 #include <cstddef>
-#include <cstdlib>
+#include <optional>
 #include <stdexcept>
 
 namespace rmlui_visual {
@@ -248,8 +249,11 @@ std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeTyp
 
 void refresh_design_metrics(Rml::Element& body) {
     for (const auto& token : metric_tokens) {
+        const auto* property = body.GetLocalProperty(token.name);
+        const auto original = property && !property->source ? std::optional<std::string>(property->ToString()) : std::nullopt;
         body.SetProperty(token.name, token.value);
-        body.RemoveProperty(token.name);
+        if (original) body.SetProperty(token.name, *original);
+        else body.RemoveProperty(token.name);
     }
 }
 
@@ -259,11 +263,13 @@ float design_metric(Rml::Element& element, std::string_view name) {
         if (name == candidate.name) token = &candidate;
     if (!token) throw std::invalid_argument("Unknown design token: " + std::string(name));
     const auto* property = element.GetProperty(std::string(name));
-    if (!property) return std::strtof(token->value, nullptr);
-    const auto text = property->ToString();
-    char* end = nullptr;
-    const float value = std::strtof(text.c_str(), &end);
-    if (end == text.c_str() || std::string_view(end) != "dp")
+    const auto text = property ? property->ToString() : std::string(token->value);
+    const auto* begin = text.data();
+    const auto* end = begin + text.size();
+    if (begin != end && *begin == '+') ++begin;
+    float value = 0;
+    const auto parsed = std::from_chars(begin, end, value);
+    if (parsed.ec != std::errc{} || std::string_view(parsed.ptr, end - parsed.ptr) != "dp")
         throw std::invalid_argument("Design token is not a dp length: " + std::string(name));
     return value;
 }
