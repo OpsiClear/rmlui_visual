@@ -87,7 +87,7 @@ const std::vector<ViewHeaderItem>& ViewHeader::present(const Translate& translat
     bool tabbed = false;
     if (named) {
         items_.emplace_back(ViewHeaderAction::Title, container, title(layout_.container_title(container)), 0);
-    } else if (icons || containers.size() > 1) {
+    } else if (icons || containers.size() > 1 || layout_.stacked(container)) {
         for (const auto group : containers) {
             const auto children = layout_.views(group);
             const bool available = std::any_of(children.begin(), children.end(), [&](auto id) { return layout_.open(id); });

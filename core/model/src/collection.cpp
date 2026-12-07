@@ -55,7 +55,7 @@ void CollectionTree::replace(std::vector<CollectionRow> rows) {
 }
 
 bool CollectionTree::toggle(std::string_view id) {
-    if (snapshot_ && snapshot_->filtering) return false;
+    if (filtering_) return false;
     const auto found = std::find_if(rows_.begin(), rows_.end(), [&](const auto& row) { return row.id == id; });
     if (found == rows_.end() || !branches_[static_cast<std::size_t>(found - rows_.begin())]) return false;
     const auto at = collapsed_.find(id);
@@ -111,6 +111,7 @@ std::shared_ptr<const CollectionSnapshot> CollectionTree::snapshot(std::string_v
     result->state = result->rows.empty() ? CollectionState::Empty : CollectionState::Ready;
     if (result->rows.empty()) result->message = root && result->filtering ? no_matches_ : empty_;
     snapshot_ = result;
+    filtering_ = result->filtering;
     return snapshot_;
 }
 

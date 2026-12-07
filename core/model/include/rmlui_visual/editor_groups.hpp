@@ -32,7 +32,7 @@ public:
     std::size_t focused() const { return focused_; }
     const Id& active() const { return groups_[focused_].selected; }
     bool visible(std::size_t index) const {
-        return index < groups_.size() && (index == focused_ || !group(index).tabs.empty());
+        return index < groups_.size() && grid_.contains(std::to_string(index));
     }
     bool pinned(const Id& id) const { return pinned_.count(id) != 0; }
     const std::set<Id>& pins() const { return pinned_; }
@@ -104,8 +104,9 @@ public:
             if (id == keep || pinned(id)) next.push_back(id);
         }
         if (next.size() == grp.tabs.size()) return false;
+        Id selected = keep;
         grp.tabs = std::move(next);
-        grp.selected = keep;
+        grp.selected = std::move(selected);
         return true;
     }
 
@@ -124,8 +125,9 @@ public:
             }
         }
         if (next.size() == grp.tabs.size()) return false;
+        Id selected = selected_kept ? grp.selected : from;
         grp.tabs = std::move(next);
-        if (!selected_kept) grp.selected = from;
+        grp.selected = std::move(selected);
         return true;
     }
 
@@ -189,6 +191,7 @@ public:
         if (source >= groups_.size() || !grid_.contains(std::to_string(source))) return source;
         if (move_tab_id != Id{} && (location(move_tab_id) != source || groups_[source].tabs.size() < 2))
             return source;
+        Id moving = move_tab_id;
         std::size_t target = groups_.size();
         for (std::size_t i = 0; i < groups_.size(); ++i) {
             if (i != source && groups_[i].tabs.empty() && !grid_.contains(std::to_string(i))) {
@@ -198,8 +201,7 @@ public:
         }
         if (target == groups_.size()) groups_.emplace_back();
         if (!grid_.split(std::to_string(source), dir, std::to_string(target))) return source;
-        if (move_tab_id != Id{}) {
-            Id moving = move_tab_id;
+        if (moving != Id{}) {
             erase(groups_[source], moving);
             groups_[target].tabs.push_back(moving);
             groups_[target].selected = std::move(moving);
@@ -236,8 +238,9 @@ public:
 
     bool split_with_tab(const Id& id, std::size_t target_group, SplitDirection dir) {
         const auto source = location(id);
-        if (!source || target_group >= groups_.size()) return false;
+        if (!source || target_group >= groups_.size() || !grid_.contains(std::to_string(target_group))) return false;
         if (*source == target_group && groups_[*source].tabs.size() < 2) return false;
+        Id moving = id;
         std::size_t created = groups_.size();
         for (std::size_t i = 0; i < groups_.size(); ++i) {
             if (i != target_group && i != *source && groups_[i].tabs.empty() && !grid_.contains(std::to_string(i))) {
@@ -247,7 +250,6 @@ public:
         }
         if (created == groups_.size()) groups_.emplace_back();
         if (!grid_.split(std::to_string(target_group), dir, std::to_string(created))) return false;
-        Id moving = id;
         erase(groups_[*source], moving);
         groups_[created].tabs.push_back(moving);
         groups_[created].selected = std::move(moving);
@@ -312,7 +314,7 @@ public:
         if (!std::includes(seen.begin(), seen.end(), pins.begin(), pins.end())) return false;
         for (const auto& leaf : next_grid.leaves()) {
             const auto idx = parse_group_index(leaf);
-            if (!idx || *idx >= groups.size()) return false;
+            if (!idx || *idx >= groups.size() || leaf != std::to_string(*idx)) return false;
         }
         while (groups.size() > count && groups.back().tabs.empty() &&
                !next_grid.contains(std::to_string(groups.size() - 1))) {

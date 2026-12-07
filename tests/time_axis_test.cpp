@@ -74,6 +74,22 @@ Seconds tick_run(double frames_per_dp) {
 
 int main() {
     return run_cases("time_axis_test", {
+        {"unchanged_zoom_scale_preserves_the_origin", [] {
+            TimeAxis axis{1, std::ldexp(1.0, 53), 0, 2};
+            const auto scale = axis.frames_per_dp;
+            axis.zoom_at(1, 1);
+            check(axis.first_frame == 1 && axis.frames_per_dp == scale, "unity zoom rounded the origin");
+        }},
+        {"finite_affine_results_survive_intermediate_overflow", [] {
+            TimeAxis axis{-1e308, 1e308, 0, 2};
+            check(axis.frame_at(0) == -1e308 && axis.frame_at(2) == 1e308, "finite endpoint overflowed");
+            check(axis.x(-1e308) == 0 && axis.x(1e308) == 2, "finite inverse mapping overflowed");
+            const auto ticks = axis.ticks(1, 1e308);
+            check(ticks.size() == 3 && ticks[0].index == -1 && ticks[1].index == 0 && ticks[2].index == 1,
+                "finite second ticks were dropped");
+            axis.scroll(2);
+            check(axis.first_frame == 1e308, "finite scroll overflowed");
+        }},
         {"x_and_frame_at_invert", [] {
             TimeAxis axis{10, 0.5, 100, 400};
             check(axis.x(10) == 100 && axis.x(12) == 104 && axis.frame_at(104) == 12, "mapping");

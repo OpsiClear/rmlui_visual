@@ -54,7 +54,9 @@ Settings::Settings(std::vector<SettingDefinition> definitions) : definitions_(st
     for (std::size_t i = 0; i < definitions_.size(); ++i) {
         const auto& item = definitions_[i];
         if (item.id.empty() || item.id.size() > 256 || item.title.empty() ||
-            !valid(item, item.initial) || !index_.emplace(item.id, i).second)
+            !valid(item, item.initial) || std::any_of(item.choices.begin(), item.choices.end(), [](const auto& choice) {
+                return choice.size() > 1024 || choice.find('\0') != std::string::npos;
+            }) || !index_.emplace(item.id, i).second)
             throw std::invalid_argument("Invalid setting definition: " + item.id);
     }
 }

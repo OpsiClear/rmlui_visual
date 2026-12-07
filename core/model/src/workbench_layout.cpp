@@ -122,8 +122,9 @@ WorkbenchLayout WorkbenchLayout::compose(Rect viewport, WorkbenchInsets insets, 
 }
 
 void WorkbenchLayout::place_sidebars(float primary_width, float secondary_width) {
-    const float left = std::min(nonnegative(primary_width), dock_area.width);
-    const float right = std::min(nonnegative(secondary_width), dock_area.width - left);
+    const bool swapped = sidebar_position == SideBarPosition::Right;
+    const float left = std::min(nonnegative(swapped ? secondary_width : primary_width), dock_area.width);
+    const float right = std::min(nonnegative(swapped ? primary_width : secondary_width), dock_area.width - left);
     const Rect left_rect{dock_area.x, work_area.y, left, work_area.height};
     editor = {dock_area.x + left, work_area.y, dock_area.width - left - right, work_area.height};
     const Rect right_rect{editor.x + editor.width, work_area.y, right, work_area.height};
@@ -140,7 +141,7 @@ void WorkbenchLayout::restore_sidebars(std::optional<float> primary_fraction, st
     const bool swapped = sidebar_position == SideBarPosition::Right;
     const float left = sidebar_width(swapped ? secondary_fraction : primary_fraction, work_area.width, dock_area.width);
     const float right = sidebar_width(swapped ? primary_fraction : secondary_fraction, work_area.width, dock_area.width - left);
-    place_sidebars(left, right);
+    place_sidebars(swapped ? right : left, swapped ? left : right);
 }
 
 Rect WorkbenchLayout::panel_space(PanelAlignment alignment) const {
@@ -240,21 +241,24 @@ bool WorkbenchLayout::apply_sash_delta(ViewLayout& views, std::string_view sash_
     if (!std::isfinite(delta) || work_area.width <= 0.f || work_area.height <= 0.f || scale <= 0.f) return false;
     if (sash_id == "sash.primary" && primary_sidebar.width > 0.f) {
         const float signed_delta = sidebar_position == SideBarPosition::Right ? -delta : delta;
+        const float available = dock_area.width - (sidebar_position == SideBarPosition::Right ? secondary_sidebar.width : 0.f);
         const float next = std::clamp(primary_sidebar.width + signed_delta,
-            dock_area.width * 0.1f, dock_area.width * 0.43f);
+            available * 0.1f, available * 0.43f);
         views.extent(ViewArea::PrimarySideBar).resize(next, work_area.width);
         return true;
     }
     if (sash_id == "sash.secondary" && secondary_sidebar.width > 0.f) {
         const float signed_delta = sidebar_position == SideBarPosition::Left ? -delta : delta;
+        const float available = dock_area.width - (sidebar_position == SideBarPosition::Left ? primary_sidebar.width : 0.f);
         const float next = std::clamp(secondary_sidebar.width + signed_delta,
-            dock_area.width * 0.1f, dock_area.width * 0.43f);
+            available * 0.1f, available * 0.43f);
         views.extent(ViewArea::SecondarySideBar).resize(next, work_area.width);
         return true;
     }
     if (sash_id == "sash.panel" && panel.width > 0.f && panel.height > 0.f && !views.extent(ViewArea::Panel).maximized) {
         if (panel_position == PanelPosition::Bottom) {
-            const float avail = panel_space(views.panel_alignment()).height;
+            const float avail = views.panel_alignment() == PanelAlignment::EditorWidth
+                ? editor.height + panel.height : panel_space(views.panel_alignment()).height;
             if (avail <= 0.f) return false;
             const float next = std::clamp(panel.height - delta, 60.f * scale, std::max(60.f * scale, avail - 62.f * scale));
             views.extent(ViewArea::Panel).resize(next, avail);

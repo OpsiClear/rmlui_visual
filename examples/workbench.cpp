@@ -5,6 +5,7 @@
 #include <rmlui_visual/canvas_navigation.hpp>
 #include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/color_theme_loader.hpp>
+#include <rmlui_visual/collection.hpp>
 #include <rmlui_visual/context_keys.hpp>
 #include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/editor_groups.hpp>
@@ -16,6 +17,7 @@
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/render_backend.hpp>
 #include <rmlui_visual/rml_panes.hpp>
+#include <rmlui_visual/settings.hpp>
 #include <rmlui_visual/split_view.hpp>
 #include <rmlui_visual/title_bar.hpp>
 #include <rmlui_visual/view_stack.hpp>
@@ -103,6 +105,215 @@ ViewLayout sample_views() {
 }
 
 void verify_models() {
+    {
+        ContextKeyService keys;
+        keys.set("n", 100.0);
+        for (const auto expression : {"n >= 1e+2", "n >= 1E+2", "n >= 1e2", "n >= 100", "n > 1e-2"}) {
+            const auto clause = WhenClause::parse(expression);
+            check(clause && clause->evaluate(keys), "when_clause_accepts_signed_exponents: valid exponent was refused");
+        }
+        check(!WhenClause::parse("n >= 1e+") && !WhenClause::parse("n >= 1e++2") && !WhenClause::parse("n >= 1e+ 2"),
+            "a malformed exponent was accepted");
+    }
+    {
+        for (const auto& invalid : {std::string(1025, 'x'), std::string("x\0y", 3)}) {
+            bool rejected = false;
+            try { Settings settings({{"choice", "Choice", {}, std::string("ok"), {"ok", invalid}}}); }
+            catch (const std::invalid_argument&) { rejected = true; }
+            check(rejected, "setting_rejects_unselectable_choices: an invalid choice was advertised");
+        }
+        const std::string limit(1024, 'x');
+        Settings valid({{"choice", "Choice", {}, std::string("ok"), {"ok", limit}}});
+        check(valid.set(SettingScope::User, "choice", limit), "a choice at the size limit was rejected");
+    }
+    {
+        CollectionTree tree("tree");
+        const std::vector<CollectionRow> rows{{"P", "Parent"}, {"C", "Needle", {}, "P"}};
+        tree.replace(rows);
+        const auto filtered = tree.snapshot("needle", "Tree", "Empty", "No matches");
+        check(filtered->filtering && filtered->rows.size() == 2, "filtered tree setup");
+        tree.replace(rows);
+        check(!tree.toggle("P"), "filtered_tree_refresh_preserves_disclosure_state: toggle changed filtered state");
+        const auto unfiltered = tree.snapshot("", "Tree", "Empty", "No matches");
+        check(unfiltered->rows.size() == 2 && unfiltered->rows.front().expanded == true,
+            "clearing the filter lost the expanded parent");
+        check(tree.toggle("P") && tree.snapshot("", "Tree", "Empty", "No matches")->rows.size() == 1,
+            "unfiltered disclosure no longer works");
+    }
+    {
+        for (const auto alignment : {PanelAlignment::FullWidth, PanelAlignment::EditorWidth}) {
+            ViewLayout legacy({});
+            legacy.add_container("Output", ViewArea::Panel);
+            legacy.add_view({"Log", ViewArea::Panel}, "Output");
+            legacy.set_panel_alignment(alignment);
+            const auto saved = legacy.serialize();
+            check(saved.find(alignment == PanelAlignment::FullWidth ? "rmlui-visual-layout/1" : "rmlui-visual-layout/2") == 0,
+                "legacy snapshot setup");
+            ViewLayout current({});
+            current.add_container("Output", ViewArea::Panel, {}, {}, true);
+            current.add_view({"Log", ViewArea::Panel}, "Output");
+            current.add_container("New", ViewArea::Panel, {}, {}, true);
+            current.add_view({"NewLog", ViewArea::Panel}, "New");
+            check(current.restore(saved) && !current.stacked("Output") && current.stacked("New"),
+                "legacy_layout_restores_named_containers_as_tabs: legacy container used new defaults");
+        }
+    }
+    {
+        ViewLayout views({});
+        views.add_container("Temporary", ViewArea::PrimarySideBar);
+        views.add_container("Permanent", ViewArea::PrimarySideBar);
+        views.add_view({"T1", ViewArea::PrimarySideBar}, "Temporary");
+        views.add_view({"T2", ViewArea::PrimarySideBar}, "Temporary");
+        views.add_view({"A", ViewArea::PrimarySideBar}, "Permanent");
+        check(views.remove_container("Temporary"), "sibling order setup");
+        views.add_view({"B", ViewArea::PrimarySideBar}, "Permanent");
+        views.reset();
+        check(views.views("Permanent") == std::vector<std::string_view>{"A", "B"},
+            "removing_another_container_preserves_default_sibling_order: reset reordered siblings");
+    }
+    {
+        for (const auto position : {SideBarPosition::Left, SideBarPosition::Right}) {
+            ViewLayout views({{"Primary", ViewArea::PrimarySideBar}, {"Secondary", ViewArea::SecondarySideBar}});
+            views.set_sidebar_position(position);
+            const bool primary_right = position == SideBarPosition::Right;
+            const auto left = primary_right ? ViewArea::SecondarySideBar : ViewArea::PrimarySideBar;
+            const auto right = primary_right ? ViewArea::PrimarySideBar : ViewArea::SecondarySideBar;
+            views.extent(left).fraction = .4f;
+            views.extent(right).fraction = 0;
+            const auto before = WorkbenchLayout::compose({0, 0, 1000, 800}, {}, views, 1);
+            check((primary_right ? before.primary_sidebar : before.secondary_sidebar).width == 60, "sidebar minimum setup");
+            check(before.apply_sash_delta(views, primary_right ? "sash.primary" : "sash.secondary", 0, 1), "sidebar drag refused");
+            const auto after = WorkbenchLayout::compose({0, 0, 1000, 800}, {}, views, 1);
+            check((primary_right ? after.primary_sidebar : after.secondary_sidebar).width == 60,
+                "sidebar_sash_preserves_composed_minimum: zero delta moved the sash");
+        }
+    }
+    {
+        QuickPick pick;
+        std::vector<CommandContribution> commands{{"needle", "Needle"}, {"spare", "Spare"}, {"match", "Needle"}};
+        pick.update("", commands);
+        check(pick.toggle(0, commands) && pick.toggle(1, commands), "borrowed query setup");
+        const std::string_view query = pick.checked().front();
+        commands.erase(commands.begin());
+        pick.update(query, commands);
+        check(pick.results() == std::vector<std::size_t>{1} && pick.selected() == 1,
+            "quick_pick_owns_query_before_pruning_checks: query changed while pruning");
+        check(pick.checked() == std::vector<std::string>{"spare"}, "checked IDs were not pruned");
+    }
+    {
+        QuickPick pick;
+        std::vector<CommandContribution> commands{{"A", "A"}, {"B", "B"}};
+        pick.update("", commands);
+        commands.pop_back();
+        pick.move(1, commands);
+        check(pick.selected() == 0, "quick_pick_navigation_survives_a_shrinking_snapshot: selected a removed row");
+        commands.clear();
+        pick.move(-1, commands);
+        check(!pick.selected(), "quick pick retained a selection after all rows disappeared");
+    }
+    {
+        for (const auto position : {SideBarPosition::Left, SideBarPosition::Right}) {
+            WorkbenchLayout layout({0, 0, 1000, 800});
+            layout.sidebar_position = position;
+            layout.place_sidebars(300, 100);
+            check(layout.primary_sidebar.width == 300 && layout.secondary_sidebar.width == 100,
+                "explicit_sidebar_widths_follow_sidebar_identity: widths were exchanged");
+            layout.restore_sidebars(.3f, .1f);
+            check(layout.primary_sidebar.width == 300 && layout.secondary_sidebar.width == 100,
+                "restored sidebar widths were exchanged");
+        }
+    }
+    {
+        Grid grid("A");
+        check(grid.split("A", SplitDirection::Right, "B", .7f), "constrained grid setup");
+        const auto leaves = grid.layout({0, 0, 116, 100}, 1);
+        check(leaves.size() == 2 && std::abs(leaves[0].bounds.width - 48) < .01f &&
+            std::abs(leaves[1].bounds.width - 62) < .01f,
+            "constrained_splits_fill_feasible_space: grid left unused space");
+        for (const bool reverse : {false, true}) {
+            std::vector<SplitPane> panes{{"A", 40, 40, 1}, {"B", 60, 100, 3}};
+            if (reverse) std::reverse(panes.begin(), panes.end());
+            SplitView split(Orientation::Horizontal, panes);
+            const auto layout = split.layout({0, 0, 116, 100}, 1);
+            check(layout.panes.size() == 2 && std::abs(layout.panes[reverse ? 1 : 0].second.width - 40) < .01f &&
+                std::abs(layout.panes[reverse ? 0 : 1].second.width - 70) < .01f,
+                "constrained_splits_fill_feasible_space: split exceeded a feasible bound");
+            panes = {{"A", 70, 100, 1}, {"B", 0, 20, 1}};
+            if (reverse) std::reverse(panes.begin(), panes.end());
+            SplitView opposed(Orientation::Horizontal, panes);
+            const auto bounded = opposed.layout({0, 0, 106, 100}, 1);
+            check(std::abs(bounded.panes[reverse ? 1 : 0].second.width - 80) < .01f &&
+                std::abs(bounded.panes[reverse ? 0 : 1].second.width - 20) < .01f,
+                "opposing minimum and maximum constraints were locked too early");
+        }
+        SplitView zero(Orientation::Horizontal, {{"A", 0, 0, 1}, {"B", 0, 0, 1}});
+        check(zero.layout({0, 0, 106, 100}, 1).panes.front().second.width == 0, "zero bounds became nonfinite");
+    }
+    {
+        ViewLayout views({{"Log", ViewArea::Panel}});
+        views.set_panel_alignment(PanelAlignment::EditorWidth);
+        for (const float delta : {0.f, -10.f}) {
+            views.extent(ViewArea::Panel).fraction = .25f;
+            const auto before = WorkbenchLayout::compose({0, 0, 1000, 800}, {}, views, 1);
+            check(before.panel.height == 200 && before.editor.height == 600, "panel drag setup");
+            check(before.apply_sash_delta(views, "sash.panel", delta, 1), "panel drag refused");
+            const auto after = WorkbenchLayout::compose({0, 0, 1000, 800}, {}, views, 1);
+            check(std::abs(after.panel.height - (200 - delta)) < .01f,
+                "editor_width_panel_drag_uses_original_height: panel jumped");
+        }
+    }
+    {
+        const auto session = [](bool tools) {
+            ViewLayout layout({});
+            layout.add_container("Home", ViewArea::PrimarySideBar);
+            layout.add_view({"V", ViewArea::PrimarySideBar}, "Home");
+            if (tools) {
+                layout.add_container("Tools", ViewArea::PrimarySideBar);
+                layout.add_view({"A", ViewArea::PrimarySideBar}, "Tools");
+                layout.add_view({"B", ViewArea::PrimarySideBar}, "Tools");
+            }
+            return layout;
+        };
+        auto first = session(true);
+        check(first.move_view("V", "Tools", 1), "portable placement setup");
+        auto absent = session(false);
+        check(absent.restore(first.serialize()) && absent.container("V") == "Home", "missing container fallback");
+        auto restored = session(true);
+        check(restored.restore(absent.serialize()) && restored.container("V") == "Tools" &&
+            restored.views("Tools") == std::vector<std::string_view>{"A", "V", "B"},
+            "known_view_returns_to_restored_container: saved placement was lost");
+        check(absent.move_view("V", "Home", 0), "explicit fallback placement");
+        check(restored.restore(absent.serialize()) && restored.container("V") == "Home",
+            "explicit placement did not clear the dormant destination");
+    }
+    {
+        for (const bool inherited : {false, true}) {
+            ContextKeyService ready, blocked;
+            ready.set("ready", true);
+            blocked.set("ready", false);
+            ContextKeyService child(&ready);
+            ActionRegistry actions;
+            actions.use_context_keys(inherited ? &child : &ready);
+            int called = 0;
+            ActionDefinition definition;
+            definition.id = "run";
+            definition.title = "Run";
+            definition.enablement = "ready";
+            actions.add(definition, [&] { ++called; });
+            const auto target = actions.capture_action("run");
+            check(actions.status("run").enabled && target, "context replacement setup");
+            ready = blocked;
+            check(!actions.invoke("run") && !actions.invoke(*target) && called == 0,
+                "replacing_context_invalidates_action_status: stale enablement");
+        }
+    }
+    {
+        SplitView split(Orientation::Horizontal, {{"A", 40.f, 400.f, 1.f}, {"B", 40.f, 400.f, 3.f}});
+        check(!split.reset_sash(std::string::npos), "split_rejects_missing_sash_index: reset accepted a missing sash");
+        check(!split.resize_sash(std::string::npos, 10, 400, 1), "split_rejects_missing_sash_index: resize accepted a missing sash");
+        check(split.pane("A")->weight == 1 && split.pane("B")->weight == 3,
+            "split_rejects_missing_sash_index: refusal changed weights");
+    }
     auto views = sample_views();
     views.reveal("find");
     views.reveal("inspect");
@@ -938,6 +1149,18 @@ bool has_container_tabs(const std::vector<ViewHeaderItem>& items) {
 // Every area has one title row, as VS Code's parts do. A primary side bar names its container beside a side activity
 // bar and shows its containers as icons otherwise; a panel shows text tabs; the view menu opens as a popup.
 void verify_title_row_model() {
+    {
+        for (const auto area : {ViewArea::Panel, ViewArea::SecondarySideBar}) {
+            ViewLayout layout({});
+            layout.add_container("Output", area, "Output", {}, true);
+            layout.add_view({"Log", area}, "Output");
+            ViewHeader header(layout, area);
+            const auto& items = header.present();
+            check(items.size() == 2 && items.front().container_tab() == "Output" && items.front().selected &&
+                items.front().title == "Output" && items.back().id == view_header_id(ViewHeaderAction::Menu, "Log"),
+                "sole_stacked_container_has_a_title: missing container tab");
+        }
+    }
     auto layout = title_row_views();
     ViewHeader primary(layout, ViewArea::PrimarySideBar);
     auto items = primary.present();

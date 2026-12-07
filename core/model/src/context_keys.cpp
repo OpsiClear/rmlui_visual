@@ -208,11 +208,18 @@ class Parser {
         }
         auto ident = read_ident();
         if (!ident) return std::nullopt;
+        if (pos_ < src_.size() && src_[pos_] == '+' && (ident->back() == 'e' || ident->back() == 'E') &&
+            ident->find_first_not_of("0123456789.eE-") == std::string::npos) {
+            const auto sign = pos_++;
+            while (pos_ < src_.size() && src_[pos_] >= '0' && src_[pos_] <= '9') ++pos_;
+            if (pos_ == sign + 1) return std::nullopt;
+            ident->append(src_.substr(sign, pos_ - sign));
+        }
         if (*ident == "true") return ContextValue{true};
         if (*ident == "false") return ContextValue{false};
         // Some C++17 standard libraries lack floating-point from_chars. Keep its decimal grammar.
         const std::string_view literal(*ident);
-        if (literal.find_first_not_of("0123456789.eE-") == std::string_view::npos) {
+        if (literal.find_first_not_of("0123456789.eE-+") == std::string_view::npos) {
             std::istringstream input(*ident);
             input.imbue(std::locale::classic());
             double number = 0.0;
@@ -223,6 +230,7 @@ class Parser {
                     return ContextValue{number};
             }
         }
+        if (literal.find('+') != std::string_view::npos) return std::nullopt;
         return ContextValue{std::move(*ident)};
     }
 

@@ -1,5 +1,7 @@
 #include <rmlui_visual/split_view.hpp>
 
+#include "constrained_sizes.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -37,61 +39,14 @@ std::vector<std::size_t> visible_indices(const std::vector<SplitPane>& panes) {
 
 std::vector<float> distribute_sizes(const std::vector<SplitPane>& panes, const std::vector<std::size_t>& visible,
         float available, float scale) {
-    std::vector<float> sizes(visible.size(), 0.f);
-    if (visible.empty() || available <= 0.f || !std::isfinite(available)) return sizes;
-
-    float total_weight = 0.f;
-    for (const auto idx : visible) total_weight += std::max(0.01f, panes[idx].weight);
-    if (total_weight <= 0.f) total_weight = static_cast<float>(visible.size());
-
-    std::vector<bool> locked(visible.size(), false);
-    float remaining = available;
-    float unlocked_weight = total_weight;
-
-    // Iterative water-filling against min/max constraints.
-    for (std::size_t pass = 0; pass < visible.size(); ++pass) {
-        bool clamped = false;
-        const float weight_denom = unlocked_weight > 0.f ? unlocked_weight : 1.f;
-        for (std::size_t i = 0; i < visible.size(); ++i) {
-            if (locked[i]) continue;
-            const auto& pane = panes[visible[i]];
-            const float w = std::max(0.01f, pane.weight);
-            const float min_px = std::max(0.f, pane.min_size * scale);
-            const float max_px = std::max(min_px, pane.max_size * scale);
-            const float share = remaining * (w / weight_denom);
-            if (share < min_px) {
-                sizes[i] = min_px;
-                locked[i] = true;
-                remaining = std::max(0.f, remaining - min_px);
-                unlocked_weight -= w;
-                clamped = true;
-            } else if (share > max_px) {
-                sizes[i] = max_px;
-                locked[i] = true;
-                remaining = std::max(0.f, remaining - max_px);
-                unlocked_weight -= w;
-                clamped = true;
-            }
-        }
-        if (!clamped) break;
+    std::vector<detail::SizeConstraint> constraints;
+    constraints.reserve(visible.size());
+    for (const auto index : visible) {
+        const auto& pane = panes[index];
+        const float minimum = std::max(0.f, pane.min_size * scale);
+        constraints.push_back({pane.weight, minimum, std::max(minimum, pane.max_size * scale)});
     }
-
-    const float weight_denom = unlocked_weight > 0.f ? unlocked_weight : 1.f;
-    for (std::size_t i = 0; i < visible.size(); ++i) {
-        if (!locked[i]) {
-            const float w = std::max(0.01f, panes[visible[i]].weight);
-            sizes[i] = remaining * (w / weight_denom);
-        }
-    }
-
-    // If total min sizes exceed available, scale down proportionally.
-    float sum = 0.f;
-    for (const float s : sizes) sum += s;
-    if (sum > 0.f && std::abs(sum - available) > 0.5f) {
-        const float factor = available / sum;
-        for (float& s : sizes) s *= factor;
-    }
-    return sizes;
+    return detail::constrained_sizes(constraints, available);
 }
 
 }
@@ -139,7 +94,7 @@ SplitLayout SplitView::layout(Rect bounds, float scale, std::string_view sash_pr
 bool SplitView::resize_sash(std::size_t visible_pair_index, float delta, float available, float scale) {
     if (!std::isfinite(delta) || !std::isfinite(available) || available <= 0.f || scale <= 0.f) return false;
     const auto visible = visible_indices(panes_);
-    if (visible_pair_index + 1 >= visible.size()) return false;
+    if (visible.size() < 2 || visible_pair_index >= visible.size() - 1) return false;
     const float gap = std::min(sash_size_ * scale, available / (2.f * static_cast<float>(visible.size())));
     const float usable = std::max(1.f, available - gap * static_cast<float>(visible.size() - 1));
     const auto sizes = distribute_sizes(panes_, visible, usable, scale);
@@ -162,7 +117,7 @@ bool SplitView::resize_sash(std::size_t visible_pair_index, float delta, float a
 
 bool SplitView::reset_sash(std::size_t visible_pair_index) {
     const auto visible = visible_indices(panes_);
-    if (visible_pair_index + 1 >= visible.size()) return false;
+    if (visible.size() < 2 || visible_pair_index >= visible.size() - 1) return false;
     auto& first = panes_[visible[visible_pair_index]];
     auto& second = panes_[visible[visible_pair_index + 1]];
     const float half = std::max(0.02f, first.weight + second.weight) * 0.5f;

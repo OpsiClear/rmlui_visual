@@ -30,19 +30,21 @@ double clamp(double value, double low, double high) {
 
 double to_int(double value) { return std::isnan(value) ? 0 : std::trunc(value); }
 
+double alpha(double value) { return std::isnan(value) ? 0 : round_float(clamp(value, 0, 1), 3); }
+
 struct Rgba {
     double r = 0, g = 0, b = 0, a = 1;
     Rgba() = default;
     Rgba(double r_, double g_, double b_, double a_ = 1)
         : r(to_int(clamp(r_, 0, 255))), g(to_int(clamp(g_, 0, 255))), b(to_int(clamp(b_, 0, 255))),
-          a(round_float(clamp(a_, 0, 1), 3)) {}
+          a(alpha(a_)) {}
 };
 
 struct Hsla {
     double h, s, l, a;
     Hsla(double h_, double s_, double l_, double a_)
         : h(to_int(clamp(h_, 0, 360))), s(round_float(clamp(s_, 0, 1), 3)), l(round_float(clamp(l_, 0, 1), 3)),
-          a(round_float(clamp(a_, 0, 1), 3)) {}
+          a(alpha(a_)) {}
 };
 
 Hsla hsla_from_rgba(const Rgba& rgba) {
@@ -166,7 +168,31 @@ ColorValue unary(ColorValue::Kind kind, ColorValue value, double factor) {
 
 const ColorValue& operand(const ColorValue& value, size_t index) { return value.node->values[index]; }
 
-int to_byte(double value) { return static_cast<int>(std::round(value)); }
+bool valid_color_value(const ColorValue& value) {
+    using Kind = ColorValue::Kind;
+    std::size_t count = 0;
+    switch (value.kind) {
+    case Kind::None:
+    case Kind::Literal:
+    case Kind::Reference: return true;
+    case Kind::Darken:
+    case Kind::Lighten:
+    case Kind::Transparent:
+    case Kind::Opacity: count = 1; break;
+    case Kind::Opaque:
+    case Kind::LessProminent:
+    case Kind::IfDefinedThenElse:
+    case Kind::Mix: count = 2; break;
+    case Kind::OneOf: break;
+    default: return false;
+    }
+    if (!value.node || (value.kind != Kind::OneOf && value.node->values.size() != count)) return false;
+    return std::all_of(value.node->values.begin(), value.node->values.end(), valid_color_value);
+}
+
+int to_byte(double value) {
+    return std::isnan(value) ? 0 : static_cast<int>(std::round(std::clamp(value, 0.0, 255.0)));
+}
 
 class Resolver {
     const ColorRegistry& registry_;
@@ -174,6 +200,8 @@ class Resolver {
     const ColorCustomizations& customizations_;
     std::map<std::string, std::optional<Color>, std::less<>> memo_;
     std::set<std::string, std::less<>> active_;
+    std::vector<std::string> path_;
+    std::set<std::string, std::less<>> cyclic_;
 
     bool defines(std::string_view id) const {
         if (auto found = customizations_.find(id); found != customizations_.end()) return found->second.has_value();
@@ -245,7 +273,12 @@ public:
             if (auto found = theme_.colors.find(id); found != theme_.colors.end()) return to_color(found->second);
         if (auto found = memo_.find(id); found != memo_.end()) return found->second;
         const auto* defaults = registry_.find(id);
-        if (!defaults || active_.count(id)) return std::nullopt;
+        if (!defaults) return std::nullopt;
+        if (active_.count(id)) {
+            const auto first = std::find(path_.begin(), path_.end(), id);
+            cyclic_.insert(first, path_.end());
+            return std::nullopt;
+        }
         const ColorValue* chosen = &defaults->dark;
         switch (theme_.type) {
         case ColorThemeType::Dark: break;
@@ -254,8 +287,11 @@ public:
         case ColorThemeType::HighContrastLight: chosen = &defaults->high_contrast_light; break;
         }
         active_.emplace(id);
+        path_.emplace_back(id);
         auto result = evaluate(*chosen);
+        path_.pop_back();
         active_.erase(std::string(id));
+        if (cyclic_.count(id)) result.reset();
         memo_[std::string(id)] = result;
         return result;
     }
@@ -290,7 +326,7 @@ std::string css_color(const ThemeColor& color) {
     static constexpr char digits[] = "0123456789abcdef";
     std::string text = "#";
     for (double channel : {color.r, color.g, color.b, color.a * 255}) {
-        int value = std::min(255, std::max(0, to_byte(channel)));
+        int value = to_byte(channel);
         text += digits[value >> 4];
         text += digits[value & 15];
     }
@@ -368,6 +404,9 @@ ColorValue mix(ColorValue color, ColorValue with, double ratio) {
 void ColorRegistry::add(std::string id, ColorDefaults defaults) {
     if (id.empty()) throw std::invalid_argument("Empty color ID");
     if (defaults_.count(id)) throw std::invalid_argument("Duplicate color ID: " + id);
+    if (!valid_color_value(defaults.dark) || !valid_color_value(defaults.light) ||
+        !valid_color_value(defaults.high_contrast_dark) || !valid_color_value(defaults.high_contrast_light))
+        throw std::invalid_argument("Invalid color default: " + id);
     order_.push_back(id);
     defaults_.emplace(std::move(id), std::move(defaults));
 }

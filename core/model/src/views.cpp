@@ -115,7 +115,10 @@ void ViewLayout::add_view(ViewContribution view, std::string_view container) {
     members.reserve(members.size() + 1);
     const auto index = views_.size();
     const auto open = view.open_by_default;
-    views_.push_back({std::move(view), *parent, *parent, index, open});
+    std::size_t position = 0;
+    for (const auto& sibling : views_)
+        if (sibling.default_container == *parent) position = std::max(position, sibling.default_position + 1);
+    views_.push_back({std::move(view), *parent, *parent, position, open});
     members.push_back(index);
 }
 
@@ -356,6 +359,12 @@ bool ViewLayout::move_view(std::string_view id, std::string_view container, std:
     if (view.container != *destination && source.preferred == index) source.preferred.reset();
     target.views.insert(target.views.begin() + std::min(position, target.views.size()), *index);
     view.container = *destination;
+    for (auto& missing : missing_containers_) {
+        auto& members = missing.members;
+        members.erase(std::remove_if(members.begin(), members.end(), [&](const auto& member) {
+            return member.second == id;
+        }), members.end());
+    }
     return true;
 }
 
@@ -658,6 +667,10 @@ std::string ViewLayout::serialize() const {
         bool stacked;
     };
     std::array<std::vector<SavedContainer>, area_count> groups;
+    std::set<std::string_view> dormant;
+    for (const auto& missing : missing_containers_)
+        if (!find_container(missing.id))
+            for (const auto& member : missing.members) dormant.insert(member.second);
     std::size_t group_count = containers_.size();
     for (std::size_t i = 0; i < regions_.size(); ++i) {
         const auto& region = regions_[i];
@@ -670,7 +683,8 @@ std::string ViewLayout::serialize() const {
             auto& group = area.emplace_back(SavedContainer{container.id,
                 container.preferred ? std::string_view(views_[*container.preferred].definition.id) : std::string_view{}, {}, container.stacked});
             group.members.reserve(container.views.size());
-            for (const auto member : container.views) group.members.push_back(views_[member].definition.id);
+            for (const auto member : container.views)
+                if (!dormant.count(views_[member].definition.id)) group.members.push_back(views_[member].definition.id);
         }
     }
     for (const auto& missing : missing_containers_) {
@@ -682,7 +696,7 @@ std::string ViewLayout::serialize() const {
             ++group_count;
         }
         for (const auto& [position, member] : missing.members) {
-            if (find(member)) continue;
+            if (index && find(member)) continue;
             group->members.insert(group->members.begin() + std::min(position, group->members.size()), member);
             if (group->preferred.empty() && missing.preferred == member) group->preferred = member;
         }
@@ -779,11 +793,11 @@ bool ViewLayout::restore(std::string_view serialized) {
             std::string member;
             if (!read_id(in, member) || member.empty() || !assigned_views.insert(member).second) return false;
             if (container && layout.move_view(member, id, position)) ++position;
-            else if (!layout.find(member)) missing.members.emplace_back(j, std::move(member));
+            else if (!container || !layout.find(member)) missing.members.emplace_back(j, std::move(member));
         }
         if (!container || !missing.members.empty()) layout.missing_containers_.push_back(std::move(missing));
         if (container) {
-            if (stacks) layout.containers_[*container].stacked = stacked;
+            layout.containers_[*container].stacked = stacked;
             const auto view = layout.find(preferred_id);
             if (view && layout.views_[*view].container == *container)
                 layout.containers_[*container].preferred = view;

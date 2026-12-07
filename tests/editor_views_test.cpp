@@ -1,5 +1,6 @@
 #include <rmlui_visual/actions.hpp>
 #include <rmlui_visual/context_keys.hpp>
+#include <rmlui_visual/editor_tabs.hpp>
 #include <rmlui_visual/views.hpp>
 #include <rmlui_visual/widget_manager.hpp>
 
@@ -7,11 +8,31 @@
 
 #include <algorithm>
 #include <optional>
+#include <set>
 #include <string>
 
 using namespace rmlui_visual;
 
 namespace {
+
+struct CheckedId {
+    static std::set<const CheckedId*> live;
+    std::string value;
+
+    static const std::string& read(const CheckedId& id) {
+        check(live.count(&id) != 0, "an ID was read after its owner was destroyed");
+        return id.value;
+    }
+    CheckedId(std::string value = {}) : value(std::move(value)) { live.insert(this); }
+    CheckedId(const CheckedId& other) : value(read(other)) { live.insert(this); }
+    ~CheckedId() { live.erase(this); }
+    CheckedId& operator=(const CheckedId& other) { value = read(other); return *this; }
+    bool operator==(const CheckedId& other) const { return read(*this) == read(other); }
+    bool operator!=(const CheckedId& other) const { return !(*this == other); }
+    bool operator<(const CheckedId& other) const { return read(*this) < read(other); }
+};
+
+std::set<const CheckedId*> CheckedId::live;
 
 struct Fixture {
     ViewLayout layout{{}};
@@ -37,6 +58,63 @@ bool holds(const EditorGroups<std::string>& editors, std::size_t group, const st
 
 int main() {
     return run_cases("editor_views_test.cpp", {
+        {"empty_split_can_receive_focus", [] {
+            EditorGroups<std::string> editors;
+            editors.open("A");
+            const auto created = editors.split_group(0, SplitDirection::Right);
+            check(created != 0 && editors.active_groups().size() == 2, "empty split setup");
+            const auto menu = editor_tab_menu(editors, std::string("A"));
+            check(std::any_of(menu.begin(), menu.end(), [](const auto& row) { return row.id == "focus"; }),
+                "the empty split has no focus action");
+            check(apply_editor_tab_action(editors, std::string("A"), 0, "focus"), "empty split refused focus");
+            check(editors.focused() == created && editors.open("B") && editors.location("B") == created,
+                "a new document did not open in the empty split");
+        }},
+        {"refused_split_preserves_group_count", [] {
+            EditorGroups<std::string> editors;
+            editors.open("A");
+            const auto grid = editors.grid().serialize();
+            const auto count = editors.group_count();
+            check(editors.is_canonical_two_column(), "canonical split setup");
+            check(!editors.split_with_tab("A", 1, SplitDirection::Right), "split into an unused slot succeeded");
+            check(editors.group_count() == count && editors.grid().serialize() == grid && editors.focused() == 0 &&
+                editors.group(0).tabs == std::vector<std::string>{"A"} && editors.group(1).tabs.empty() &&
+                editors.active() == "A" && editors.is_canonical_two_column(), "a refused split changed the editors");
+        }},
+        {"restore_rejects_aliases_of_group_ids", [] {
+            EditorGroups<std::string> editors;
+            editors.open("A");
+            const auto before = editors.grid().serialize();
+            Grid grid("0");
+            check(grid.split("0", SplitDirection::Right, "00"), "alias grid setup");
+            std::vector<EditorGroups<std::string>::Group> groups{{{"A"}, "A"}, {}};
+            check(!editors.restore_grid(groups, 0, {}, grid.serialize()), "aliased group IDs were accepted");
+            check(editors.grid().serialize() == before && editors.group_count() == 2 &&
+                editors.focused() == 0 && editors.active() == "A" && editors.group(0).tabs == std::vector<std::string>{"A"},
+                "a refused restore changed the editors");
+        }},
+        {"bulk_close_accepts_borrowed_ids", [] {
+            for (const bool others : {false, true}) {
+                EditorGroups<CheckedId> editors;
+                editors.open(CheckedId{"A"});
+                editors.open(CheckedId{"B"});
+                const auto& borrowed = editors.group(0).tabs.front();
+                check(others ? editors.close_others(borrowed) : editors.close_to_right(borrowed), "bulk close failed");
+                check(editors.active().value == "A" && editors.group(0).tabs.size() == 1, "wrong survivor");
+            }
+        }},
+        {"split_accepts_borrowed_ids", [] {
+            for (const bool with_tab : {false, true}) {
+                EditorGroups<CheckedId> editors;
+                editors.open(CheckedId{"A"});
+                editors.open(CheckedId{"B"});
+                editors.split_group(0, SplitDirection::Right);
+                const auto& borrowed = editors.active();
+                if (with_tab) check(editors.split_with_tab(borrowed, 0, SplitDirection::Down), "split failed");
+                else check(editors.split_group(0, SplitDirection::Down, borrowed) == 2, "split failed");
+                check(editors.active().value == "B" && editors.location(CheckedId{"B"}) == 2, "wrong moved tab");
+            }
+        }},
         {"editor_views_open_in_groups_not_in_the_layout", [] {
             Fixture f;
             ViewPaneDescriptor view;

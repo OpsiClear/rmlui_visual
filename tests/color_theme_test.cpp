@@ -3,6 +3,7 @@
 #include "check.hpp"
 
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -26,6 +27,53 @@ std::string resolved(const ResolvedColors& colors, const char* id) {
 int main(int argc, char** argv) {
     if (argc > 1) color_ids_path = argv[1];
     return run_cases("color_theme_test", {
+        {"nan_opacity_has_a_defined_byte_value", [] {
+            ColorRegistry registry;
+            const auto nan = std::numeric_limits<double>::quiet_NaN();
+            registry.add("a", same(opacity(literal(hex("#ffffff")), nan)));
+            const auto colors = resolve_colors(registry, {});
+            check(colors.at("a").a == 0, "NaN opacity escaped the RGBA constructor");
+            check(resolved(colors, "a") == "#ffffff00" && colors.at("a") == ThemeColor{255, 255, 255, 0},
+                "transparent white has inconsistent bytes");
+            check(css_color({nan, 1e300, -1e300, nan}) == "#00ff0000", "nonfinite channels have undefined bytes");
+        }},
+        {"registry_rejects_malformed_transforms", [] {
+            ColorValue missing;
+            missing.kind = ColorValue::Kind::Darken;
+            auto wrong_arity = darken(literal(hex("#ffffff")), .5);
+            wrong_arity.kind = ColorValue::Kind::Mix;
+            for (const auto& invalid : {missing, wrong_arity, one_of({missing})}) {
+                for (int slot = 0; slot < 4; ++slot) {
+                    ColorRegistry registry;
+                    ColorDefaults defaults;
+                    if (slot == 0) defaults.dark = invalid;
+                    else if (slot == 1) defaults.light = invalid;
+                    else if (slot == 2) defaults.high_contrast_dark = invalid;
+                    else defaults.high_contrast_light = invalid;
+                    bool rejected = false;
+                    try { registry.add("invalid", defaults); }
+                    catch (const std::invalid_argument&) { rejected = true; }
+                    check(rejected && registry.ids().empty() && !registry.find("invalid"),
+                        "a malformed transform was registered");
+                }
+            }
+        }},
+        {"transforms_cannot_resolve_a_reference_cycle", [] {
+            ColorRegistry registry;
+            const auto white = literal(hex("#ffffff"));
+            registry.add("a", same(mix(reference("a"), white, .5)));
+            registry.add("b", same(mix(reference("c"), white, .5)));
+            registry.add("c", same(reference("b")));
+            registry.add("choice", same(one_of({reference("choice"), white})));
+            registry.add("independent", same(mix(reference("missing"), white, .5)));
+            const auto colors = resolve_colors(registry, {});
+            check(!colors.count("a") && !colors.count("b") && !colors.count("c") && !colors.count("choice"),
+                "a transform supplied a color for a cyclic ID");
+            check(resolved(colors, "independent") == "#7f7f7f80", "an ordinary missing operand changed");
+            ColorTheme theme;
+            theme.colors["a"] = hex("#ffffff");
+            check(resolved(resolve_colors(registry, theme), "a") == "#ffffffff", "a theme could not break the cycle");
+        }},
         {"parses_vscode_hex_forms", [] {
             check(parse_theme_color("#abc") == ThemeColor{170, 187, 204, 1}, "#RGB");
             check(css_color(*parse_theme_color("#AABBCCDD")) == "#aabbccdd", "#RRGGBBAA round trip");
