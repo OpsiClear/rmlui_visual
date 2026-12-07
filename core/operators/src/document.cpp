@@ -1,10 +1,12 @@
 #include <rmlui_visual/document.hpp>
+#include <rmlui_visual/sha256.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <deque>
 #include <exception>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -75,6 +77,97 @@ struct SiblingRemovals {
 
 bool within_time_limit(Time time) {
     return time.flicks >= -time_limit && time.flicks <= time_limit;
+}
+
+std::string_view blob_dtype_name(BlobDType dtype) {
+    switch (dtype) {
+    case BlobDType::Bytes: return "bytes";
+    case BlobDType::Float32: return "float32";
+    case BlobDType::Float64: return "float64";
+    case BlobDType::Int8: return "int8";
+    case BlobDType::UInt8: return "uint8";
+    case BlobDType::Int16: return "int16";
+    case BlobDType::UInt16: return "uint16";
+    case BlobDType::Int32: return "int32";
+    case BlobDType::UInt32: return "uint32";
+    case BlobDType::Int64: return "int64";
+    case BlobDType::UInt64: return "uint64";
+    }
+    return "bytes";
+}
+
+std::optional<BlobDType> parse_blob_dtype(std::string_view name) {
+    if (name == "bytes") return BlobDType::Bytes;
+    if (name == "float32") return BlobDType::Float32;
+    if (name == "float64") return BlobDType::Float64;
+    if (name == "int8") return BlobDType::Int8;
+    if (name == "uint8") return BlobDType::UInt8;
+    if (name == "int16") return BlobDType::Int16;
+    if (name == "uint16") return BlobDType::UInt16;
+    if (name == "int32") return BlobDType::Int32;
+    if (name == "uint32") return BlobDType::UInt32;
+    if (name == "int64") return BlobDType::Int64;
+    if (name == "uint64") return BlobDType::UInt64;
+    return std::nullopt;
+}
+
+std::size_t blob_dtype_size(BlobDType dtype) {
+    switch (dtype) {
+    case BlobDType::Bytes:
+    case BlobDType::Int8:
+    case BlobDType::UInt8: return 1;
+    case BlobDType::Int16:
+    case BlobDType::UInt16: return 2;
+    case BlobDType::Float32:
+    case BlobDType::Int32:
+    case BlobDType::UInt32: return 4;
+    case BlobDType::Float64:
+    case BlobDType::Int64:
+    case BlobDType::UInt64: return 8;
+    }
+    return 1;
+}
+
+Blob Blob::from_bytes(std::vector<std::uint8_t> bytes, BlobDType dtype, std::vector<std::uint64_t> shape,
+        std::string mime) {
+    return from_shared(std::make_shared<std::vector<std::uint8_t>>(std::move(bytes)), dtype, std::move(shape),
+        std::move(mime));
+}
+
+Blob Blob::from_shared(std::shared_ptr<const std::vector<std::uint8_t>> bytes, BlobDType dtype,
+        std::vector<std::uint64_t> shape, std::string mime) {
+    if (!bytes) bytes = std::make_shared<std::vector<std::uint8_t>>();
+    const std::size_t element_size = blob_dtype_size(dtype);
+    const std::size_t total_bytes = bytes->size();
+    if (total_bytes % element_size != 0) throw std::invalid_argument("Blob byte size is not aligned to element dtype");
+    if (shape.empty()) {
+        shape.push_back(static_cast<std::uint64_t>(total_bytes / element_size));
+    } else {
+        std::uint64_t elements = 1;
+        for (const std::uint64_t dim : shape) {
+            if (dim > 0 && elements > std::numeric_limits<std::uint64_t>::max() / dim)
+                throw std::invalid_argument("Blob shape product overflows");
+            elements *= dim;
+        }
+        if (elements > std::numeric_limits<std::uint64_t>::max() / element_size ||
+                elements * element_size != static_cast<std::uint64_t>(total_bytes))
+            throw std::invalid_argument("Blob shape does not match byte size");
+    }
+    Blob blob;
+    blob.data = std::move(bytes);
+    blob.hash = sha256_hex(blob.data->data(), blob.data->size());
+    blob.dtype = dtype;
+    blob.shape = std::move(shape);
+    blob.mime = std::move(mime);
+    return blob;
+}
+
+bool Blob::operator==(const Blob& other) const {
+    if (dtype != other.dtype || shape != other.shape || mime != other.mime || byte_size() != other.byte_size())
+        return false;
+    if (!hash.empty() && !other.hash.empty()) return hash == other.hash;
+    if (empty()) return true;
+    return *data == *other.data;
 }
 
 bool Referrer::operator==(const Referrer& other) const {

@@ -309,9 +309,12 @@ struct Client {
         if (!res.content_type.empty() && !has_crlf(res.content_type))
             head += "Content-Type: " + res.content_type + "\r\n";
         bool has_cors = false;
+        bool has_content_length = false;
         for (const auto& [name, val] : res.headers) {
             if (has_crlf(name) || has_crlf(val)) continue;
-            if (lower(name) == "access-control-allow-origin") has_cors = true;
+            const auto key = lower(name);
+            if (key == "access-control-allow-origin") has_cors = true;
+            if (key == "content-length") has_content_length = true;
             head += name + ": " + val + "\r\n";
         }
         if (!has_cors) head += "Access-Control-Allow-Origin: *\r\n";
@@ -323,7 +326,8 @@ struct Client {
             deadline = Clock::now() + std::chrono::seconds(15);
             return;
         }
-        if (!res.stream_next) head += "Content-Length: " + std::to_string(res.body.size()) + "\r\n";
+        if (!res.stream_next && !has_content_length)
+            head += "Content-Length: " + std::to_string(res.body.size()) + "\r\n";
         head += "\r\n";
         auto packet = std::make_shared<Bytes>(head.begin(), head.end());
         if (!head_only && !res.body.empty()) packet->insert(packet->end(), res.body.begin(), res.body.end());

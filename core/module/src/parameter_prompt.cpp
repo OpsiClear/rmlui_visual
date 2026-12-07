@@ -128,6 +128,7 @@ std::optional<DocumentValue> ParameterPrompt::typed_value(ParameterType type, st
     case ParameterType::Transform:
     case ParameterType::Ref:
     case ParameterType::Time:
+    case ParameterType::Blob:
         break;
     }
     return {};

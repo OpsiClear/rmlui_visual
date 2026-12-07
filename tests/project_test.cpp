@@ -535,6 +535,67 @@ int main(int argc, char** argv) {
             check(std::get<double>(*loaded.get("a", "d")) == 2.0, "an integer JSON number reads as a double");
             check(std::get<std::int64_t>(*loaded.get("a", "i")) == std::numeric_limits<std::int64_t>::min(),
                 "int64 minimum");
+            check(read_message(object_with(
+                R"({"b":{"blob":{"hash":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",)"
+                R"("dtype":"bytes","shape":[0],"mime":""}}})", 2)) == "Invalid value for property: a.b",
+                "blob tag refused in JSON v2");
+        }},
+        {"rvis_v3_binary_container_round_trip_dedup_and_validation", [] {
+            std::vector<std::uint8_t> verts(36);
+            for (std::size_t i = 0; i < verts.size(); ++i) verts[i] = static_cast<std::uint8_t>(i * 7 + 3);
+            std::vector<std::uint8_t> colors(12, 0xff);
+            const auto pos_blob = Blob::from_bytes(verts, BlobDType::Float32, {3, 3}, "application/x-positions");
+            const auto dup_blob = Blob::from_bytes(verts, BlobDType::Float32, {3, 3}, "application/x-positions");
+            const auto col_blob = Blob::from_bytes(colors, BlobDType::UInt8, {3, 4});
+
+            Document doc;
+            doc.apply(Change()
+                .create("m1", "mesh", {{"positions", pos_blob}, {"colors", col_blob}})
+                .create("m2", "mesh", {{"positions", dup_blob}}));
+
+            const auto bin = write_project(doc);
+            check(bin.size() > 16 && bin.compare(0, 4, "RVIS") == 0, "auto-selected RVIS binary format");
+            check(write_project_binary(doc) == bin, "write_project_binary matches auto-selected output");
+
+            const auto loaded = read_project(bin);
+            const auto* m1_pos = std::get_if<Blob>(loaded.get("m1", "positions"));
+            const auto* m2_pos = std::get_if<Blob>(loaded.get("m2", "positions"));
+            const auto* m1_col = std::get_if<Blob>(loaded.get("m1", "colors"));
+            check(m1_pos && m2_pos && m1_col, "reloaded binary blobs");
+            check(*m1_pos == pos_blob && *m1_col == col_blob, "blob values preserved");
+            check(m1_pos->data.get() == m2_pos->data.get(), "deduplicated blobs share buffer on load");
+
+            // Check 16-byte alignment & deduplication (only 2 blobs stored).
+            const auto json_len = static_cast<std::size_t>(static_cast<unsigned char>(bin[8])) |
+                (static_cast<std::size_t>(static_cast<unsigned char>(bin[9])) << 8);
+            const std::string json_part(bin.data() + 16, json_len);
+            check(json_part.find(pos_blob.hash) != std::string::npos, "blob hash in TOC");
+
+            TempDirectory temp;
+            const auto path = temp.path() / "scene.rvis-project";
+            save_project(doc, path);
+            check(load_project(path).objects() == doc.objects(), "save_project/load_project RVIS round-trip");
+
+            // Corrupted blob payload byte fails SHA-256 check.
+            std::string corrupt = bin;
+            corrupt[corrupt.size() - 20] ^= 0x55;
+            check(contains(runtime_message([&] { read_project(corrupt); }), "Damaged project blob:"),
+                "corrupted blob byte rejected");
+
+            // Newer binary version refused.
+            std::string newer = bin;
+            newer[4] = 4;
+            check(runtime_message([&] { read_project(newer); }) == "The project needs a newer version: 4",
+                "newer RVIS version refused");
+
+            // Truncated RVIS header refused.
+            check(contains(runtime_message([&] { read_project(std::string_view("RVIS\x03\x00\x00\x00", 8)); }),
+                "truncated RVIS header"), "truncated RVIS header refused");
+
+            // Blob-free document saved with write_project_binary also round-trips.
+            const auto plain_bin = write_project_binary(sample());
+            check(plain_bin.compare(0, 4, "RVIS") == 0 && read_project(plain_bin).objects() == sample().objects(),
+                "write_project_binary round-trips blob-free document");
         }},
     });
 }

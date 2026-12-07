@@ -1,4 +1,5 @@
 #include <rmlui_visual/project.hpp>
+#include <rmlui_visual/sha256.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -11,11 +12,13 @@
 #include <initializer_list>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -196,7 +199,55 @@ bool finite(const DocumentValue& value) {
 
 OrderedJson vec3_json(const Vec3& v) { return OrderedJson::array({v.x, v.y, v.z}); }
 
-OrderedJson value_json(const DocumentValue& value) {
+using BlobMap = std::map<std::string, std::shared_ptr<const std::vector<std::uint8_t>>, std::less<>>;
+using BlobTable = std::unordered_map<std::string, std::shared_ptr<const std::vector<std::uint8_t>>>;
+
+bool document_has_blobs(const Document& document) {
+    for (const auto& id : document.preorder()) {
+        for (const auto& [name, value] : document.properties(id)) {
+            (void)name;
+            if (std::holds_alternative<Blob>(value)) return true;
+        }
+    }
+    return false;
+}
+
+Blob normalized_blob(const Blob& blob) {
+    if (!blob.hash.empty() && blob.data) return blob;
+    return Blob::from_shared(blob.data, blob.dtype, blob.shape, blob.mime);
+}
+
+bool valid_blob_hash(std::string_view hash) {
+    if (hash.size() != 64) return false;
+    for (const char c : hash) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
+std::size_t align16(std::size_t value) { return (value + 15u) & ~std::size_t(15); }
+
+void append_le32(std::string& out, std::uint32_t value) {
+    for (int shift = 0; shift < 32; shift += 8) out.push_back(static_cast<char>((value >> shift) & 0xffu));
+}
+
+void append_le64(std::string& out, std::uint64_t value) {
+    for (int shift = 0; shift < 64; shift += 8) out.push_back(static_cast<char>((value >> shift) & 0xffu));
+}
+
+std::uint32_t read_le32(const char* ptr) {
+    std::uint32_t value = 0;
+    for (int i = 0; i < 4; ++i) value |= static_cast<std::uint32_t>(static_cast<unsigned char>(ptr[i])) << (i * 8);
+    return value;
+}
+
+std::uint64_t read_le64(const char* ptr) {
+    std::uint64_t value = 0;
+    for (int i = 0; i < 8; ++i) value |= static_cast<std::uint64_t>(static_cast<unsigned char>(ptr[i])) << (i * 8);
+    return value;
+}
+
+OrderedJson value_json(const DocumentValue& value, BlobMap* blobs) {
     OrderedJson result = OrderedJson::object();
     std::visit([&](const auto& v) {
         using T = std::decay_t<decltype(v)>;
@@ -215,6 +266,17 @@ OrderedJson value_json(const DocumentValue& value) {
             result["ref"] = v.id;
         } else if constexpr (std::is_same_v<T, Time>) {
             result["time"] = v.flicks;
+        } else if constexpr (std::is_same_v<T, Blob>) {
+            const auto blob = normalized_blob(v);
+            if (blobs) blobs->emplace(blob.hash, blob.data);
+            OrderedJson entry = OrderedJson::object();
+            entry["hash"] = blob.hash;
+            entry["dtype"] = std::string(blob_dtype_name(blob.dtype));
+            OrderedJson shape = OrderedJson::array();
+            for (const std::uint64_t dim : blob.shape) shape.push_back(dim);
+            entry["shape"] = std::move(shape);
+            entry["mime"] = blob.mime;
+            result["blob"] = std::move(entry);
         } else {
             static_assert(std::is_same_v<T, DocumentColor>);
             result["color"] = OrderedJson::array({v.r, v.g, v.b, v.a});
@@ -224,7 +286,7 @@ OrderedJson value_json(const DocumentValue& value) {
 }
 
 // Recurses once per level, so the depth cap also bounds the stack, here and in the JSON library's dump().
-OrderedJson object_json(const Document& document, const std::string& id, std::size_t depth) {
+OrderedJson object_json(const Document& document, const std::string& id, std::size_t depth, BlobMap* blobs) {
     const auto not_utf8 = [](const std::string& what) {
         return std::runtime_error("Cannot save text that is not UTF-8: " + what);
     };
@@ -237,11 +299,14 @@ OrderedJson object_json(const Document& document, const std::string& id, std::si
         if (!finite(value)) throw std::runtime_error("Cannot save a non-finite number: " + id + "." + name);
         const auto* text = std::get_if<std::string>(&value);
         const auto* ref = std::get_if<Ref>(&value);
-        if ((text && !valid_utf8(*text)) || (ref && !valid_utf8(ref->id))) throw not_utf8(id + "." + name);
-        properties[name] = value_json(value);
+        const auto* blob = std::get_if<Blob>(&value);
+        if ((text && !valid_utf8(*text)) || (ref && !valid_utf8(ref->id)) || (blob && !valid_utf8(blob->mime)))
+            throw not_utf8(id + "." + name);
+        properties[name] = value_json(value, blobs);
     }
     OrderedJson children = OrderedJson::array();
-    for (const auto& child : document.children(id)) children.push_back(object_json(document, child, depth + 1));
+    for (const auto& child : document.children(id))
+        children.push_back(object_json(document, child, depth + 1, blobs));
     OrderedJson object = OrderedJson::object();
     object["id"] = id;
     object["type"] = std::string(document.type(id));
@@ -306,8 +371,10 @@ bool read_vec3(const Json& json, Vec3& out) {
         read_number(json[2], out.z);
 }
 
-// The file's own version, before any migration, decides which tags it may hold: ref and time came in version 2.
-DocumentValue read_value(const Json& value, const std::string& id, const std::string& name, std::size_t version) {
+// The file's own version, before any migration, decides which tags it may hold: ref and time came in version 2,
+// blob came in version 3 (RVIS binary container).
+DocumentValue read_value(const Json& value, const std::string& id, const std::string& name, std::size_t version,
+        const BlobTable* blobs) {
     const auto invalid = [&] { return std::runtime_error("Invalid value for property: " + id + "." + name); };
     if (!value.is_object() || value.size() != 1) throw invalid();
     const auto entry = value.begin();
@@ -333,6 +400,36 @@ DocumentValue read_value(const Json& value, const std::string& id, const std::st
     if (tag == "ref") {
         if (!content.is_string()) throw invalid();
         return Ref{content.get<std::string>()};
+    }
+    if (tag == "blob") {
+        if (version < 3 || !blobs || !content.is_object() || content.size() != 4) throw invalid();
+        const auto hash_it = content.find("hash");
+        const auto dtype_it = content.find("dtype");
+        const auto shape_it = content.find("shape");
+        const auto mime_it = content.find("mime");
+        if (hash_it == content.end() || !hash_it->is_string() ||
+                dtype_it == content.end() || !dtype_it->is_string() ||
+                shape_it == content.end() || !shape_it->is_array() ||
+                mime_it == content.end() || !mime_it->is_string())
+            throw invalid();
+        const auto& hash = hash_it->get_ref<const std::string&>();
+        const auto found = blobs->find(hash);
+        if (found == blobs->end()) throw invalid();
+        const auto dtype = parse_blob_dtype(dtype_it->get_ref<const std::string&>());
+        if (!dtype) throw invalid();
+        std::vector<std::uint64_t> shape;
+        shape.reserve(shape_it->size());
+        for (const auto& dim : *shape_it) {
+            if (!dim.is_number_unsigned()) throw invalid();
+            shape.push_back(dim.get<std::uint64_t>());
+        }
+        const auto& mime = mime_it->get_ref<const std::string&>();
+        if (!valid_utf8(mime)) throw invalid();
+        try {
+            return Blob::from_shared(found->second, *dtype, std::move(shape), mime);
+        } catch (const std::invalid_argument&) {
+            throw invalid();
+        }
     }
     if (tag == "double") {
         double number = 0;
@@ -377,24 +474,7 @@ void check_keys(const Json& object, std::initializer_list<const char*> known) {
     }
 }
 
-}
-
-std::string write_project(const Document& document) {
-    OrderedJson objects = OrderedJson::array();
-    for (const auto& id : document.roots()) objects.push_back(object_json(document, id, 1));
-    OrderedJson root = OrderedJson::object();
-    root["format"] = project_format;
-    root["version"] = project_version;
-    root["objects"] = std::move(objects);
-    return root.dump(2) + "\n";
-}
-
-Document read_project(std::string_view text) {
-    auto root = parse(text);
-    const auto original = file_version(root);
-    for (auto version = original; version < static_cast<std::size_t>(project_version); ++version)
-        migrations.at(version - 1)(root);
-    check_keys(root, {"format", "version", "objects"});
+Document read_objects_tree(const Json& root, std::size_t original_version, const BlobTable* blobs) {
     const auto objects = root.find("objects");
     if (objects == root.end() || !objects->is_array()) throw std::runtime_error("Not a project file");
 
@@ -432,7 +512,7 @@ Document read_project(std::string_view text) {
             throw std::runtime_error("Invalid project object: " + name);
         Properties values;
         for (const auto& entry : properties->items())
-            values.emplace(entry.key(), read_value(entry.value(), name, entry.key(), original));
+            values.emplace(entry.key(), read_value(entry.value(), name, entry.key(), original_version, blobs));
         change.create_child(parent, name, type->get<std::string>(), std::move(values));
         for (std::size_t index = 0; index < children->size(); ++index)
             pending.push_back({&(*children)[index], name, depth + 1, index});
@@ -445,6 +525,145 @@ Document read_project(std::string_view text) {
         throw std::runtime_error(error.what());
     }
     return document;
+}
+
+Document read_binary_project(std::string_view bytes) {
+    if (bytes.size() < 16) throw std::runtime_error("Damaged project file: truncated RVIS header");
+    const std::uint32_t bin_version = read_le32(bytes.data() + 4);
+    if (bin_version < static_cast<std::uint32_t>(project_binary_version))
+        throw std::runtime_error("Unsupported project version: " + std::to_string(bin_version));
+    if (bin_version > static_cast<std::uint32_t>(project_binary_version))
+        throw std::runtime_error("The project needs a newer version: " + std::to_string(bin_version));
+    const std::uint64_t json_length = read_le64(bytes.data() + 8);
+    if (json_length > static_cast<std::uint64_t>(bytes.size() - 16))
+        throw std::runtime_error("Damaged project file: truncated JSON section");
+
+    const auto root = parse(bytes.substr(16, static_cast<std::size_t>(json_length)));
+    const auto version = root.find("version");
+    if (version == root.end() || !version->is_number_unsigned() ||
+            version->get<std::uint64_t>() != static_cast<std::uint64_t>(project_binary_version)) {
+        throw std::runtime_error("Unsupported project version: " + (version == root.end() ? std::string("none") :
+            version->dump()));
+    }
+    check_keys(root, {"format", "version", "objects", "blobs"});
+
+    const auto blobs_json = root.find("blobs");
+    if (blobs_json == root.end() || !blobs_json->is_array())
+        throw std::runtime_error("Damaged project file: invalid blobs table");
+
+    const std::size_t min_offset = align16(std::size_t(16) + static_cast<std::size_t>(json_length));
+    BlobTable blob_table;
+    for (const auto& entry : *blobs_json) {
+        if (!entry.is_object()) throw std::runtime_error("Damaged project file: invalid blob entry");
+        check_keys(entry, {"hash", "offset", "size"});
+        const auto hash_it = entry.find("hash");
+        const auto offset_it = entry.find("offset");
+        const auto size_it = entry.find("size");
+        if (hash_it == entry.end() || !hash_it->is_string() ||
+                offset_it == entry.end() || !offset_it->is_number_unsigned() ||
+                size_it == entry.end() || !size_it->is_number_unsigned()) {
+            throw std::runtime_error("Damaged project file: invalid blob metadata");
+        }
+        const auto& hash = hash_it->get_ref<const std::string&>();
+        if (!valid_blob_hash(hash)) throw std::runtime_error("Damaged project file: invalid blob hash");
+        if (blob_table.count(hash)) throw std::runtime_error("Duplicate project blob: " + hash);
+
+        const std::uint64_t offset = offset_it->get<std::uint64_t>();
+        const std::uint64_t size = size_it->get<std::uint64_t>();
+        if ((offset % 16) != 0 || offset < min_offset ||
+                offset > static_cast<std::uint64_t>(bytes.size()) ||
+                size > static_cast<std::uint64_t>(bytes.size()) - offset) {
+            throw std::runtime_error("Damaged project file: invalid blob span for " + hash);
+        }
+        const auto* ptr = reinterpret_cast<const std::uint8_t*>(bytes.data() + static_cast<std::size_t>(offset));
+        const std::size_t len = static_cast<std::size_t>(size);
+        if (sha256_hex(ptr, len) != hash) throw std::runtime_error("Damaged project blob: " + hash);
+        blob_table.emplace(hash, std::make_shared<std::vector<std::uint8_t>>(ptr, ptr + len));
+    }
+
+    return read_objects_tree(root, static_cast<std::size_t>(project_binary_version), &blob_table);
+}
+
+}
+
+std::string write_project_binary(const Document& document) {
+    BlobMap blobs;
+    OrderedJson objects = OrderedJson::array();
+    for (const auto& id : document.roots()) objects.push_back(object_json(document, id, 1, &blobs));
+
+    std::vector<std::uint64_t> offsets(blobs.size(), 0);
+    std::string json_text;
+    std::size_t data_start = 0;
+    for (int pass = 0; pass < 4; ++pass) {
+        OrderedJson toc = OrderedJson::array();
+        std::size_t i = 0;
+        for (const auto& [hash, data] : blobs) {
+            OrderedJson entry = OrderedJson::object();
+            entry["hash"] = hash;
+            entry["offset"] = offsets[i++];
+            entry["size"] = static_cast<std::uint64_t>(data->size());
+            toc.push_back(std::move(entry));
+        }
+        OrderedJson root = OrderedJson::object();
+        root["format"] = project_format;
+        root["version"] = project_binary_version;
+        root["blobs"] = std::move(toc);
+        root["objects"] = objects;
+        json_text = root.dump() + "\n";
+
+        const std::size_t next_start = align16(std::size_t(16) + json_text.size());
+        std::vector<std::uint64_t> next_offsets;
+        next_offsets.reserve(blobs.size());
+        std::size_t cursor = next_start;
+        for (const auto& [hash, data] : blobs) {
+            (void)hash;
+            next_offsets.push_back(static_cast<std::uint64_t>(cursor));
+            cursor = align16(cursor + data->size());
+        }
+        if (next_start == data_start && next_offsets == offsets) break;
+        data_start = next_start;
+        offsets = std::move(next_offsets);
+        if (pass == 0 && blobs.empty()) break;
+    }
+
+    std::string out;
+    const std::size_t final_size = offsets.empty() ? data_start :
+        align16(static_cast<std::size_t>(offsets.back()) + std::prev(blobs.end())->second->size());
+    out.reserve(final_size);
+    out.append("RVIS", 4);
+    append_le32(out, static_cast<std::uint32_t>(project_binary_version));
+    append_le64(out, static_cast<std::uint64_t>(json_text.size()));
+    out.append(json_text);
+    while (out.size() < data_start) out.push_back('\0');
+    for (const auto& [hash, data] : blobs) {
+        (void)hash;
+        if (!data->empty())
+            out.append(reinterpret_cast<const char*>(data->data()), data->size());
+        const std::size_t padded = align16(out.size());
+        while (out.size() < padded) out.push_back('\0');
+    }
+    return out;
+}
+
+std::string write_project(const Document& document) {
+    if (document_has_blobs(document)) return write_project_binary(document);
+    OrderedJson objects = OrderedJson::array();
+    for (const auto& id : document.roots()) objects.push_back(object_json(document, id, 1, nullptr));
+    OrderedJson root = OrderedJson::object();
+    root["format"] = project_format;
+    root["version"] = project_version;
+    root["objects"] = std::move(objects);
+    return root.dump(2) + "\n";
+}
+
+Document read_project(std::string_view text) {
+    if (text.size() >= 4 && text.compare(0, 4, "RVIS") == 0) return read_binary_project(text);
+    auto root = parse(text);
+    const auto original = file_version(root);
+    for (auto version = original; version < static_cast<std::size_t>(project_version); ++version)
+        migrations.at(version - 1)(root);
+    check_keys(root, {"format", "version", "objects"});
+    return read_objects_tree(root, original, nullptr);
 }
 
 void save_project(const Document& document, const fs::path& path) {

@@ -4,6 +4,7 @@
 
 #include <rmlui_visual/evaluated_view.hpp>
 #include <rmlui_visual/operators.hpp>
+#include <rmlui_visual/sha256.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -13,9 +14,12 @@
 #include <deque>
 #include <functional>
 #include <limits>
+#include <list>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 
 namespace rmlui_visual {
@@ -28,6 +32,172 @@ using web_bridge_detail::WsEvent;
 
 constexpr std::size_t max_history_entries = 256;
 constexpr std::size_t max_history_bytes = 32 * 1024 * 1024;
+constexpr std::size_t max_uploaded_blobs = 128;
+constexpr std::size_t max_uploaded_blob_bytes = 256 * 1024 * 1024;
+constexpr std::size_t blob_stream_chunk_bytes = 64 * 1024;
+
+bool is_sha256_hex(std::string_view text) {
+    if (text.size() != 64) return false;
+    for (const char c : text) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
+class BlobStore {
+    struct DocBlobEntry {
+        std::weak_ptr<const Bytes> data;
+        std::string mime;
+    };
+    struct UploadedBlob {
+        std::shared_ptr<const Bytes> data;
+        std::list<std::string>::iterator order;
+    };
+
+    std::mutex mutex_;
+    std::unordered_map<std::string, DocBlobEntry> doc_;
+    std::unordered_map<std::string, UploadedBlob> uploaded_;
+    std::list<std::string> uploaded_lru_;
+    std::size_t uploaded_bytes_ = 0;
+
+public:
+    struct Lookup {
+        std::shared_ptr<const Bytes> data;
+        std::string mime;
+    };
+
+    void index_doc_blob(const Blob& blob) {
+        if (blob.hash.empty() || !blob.data) return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        doc_[blob.hash] = {blob.data, blob.mime};
+    }
+
+    void index_document(const Document& document) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto it = doc_.begin(); it != doc_.end();) {
+            if (it->second.data.expired()) it = doc_.erase(it);
+            else ++it;
+        }
+        for (const auto& id : document.preorder()) {
+            for (const auto& [name, val] : document.properties(id)) {
+                (void)name;
+                if (const auto* blob = std::get_if<Blob>(&val); blob && !blob->hash.empty() && blob->data) {
+                    doc_[blob->hash] = {blob->data, blob->mime};
+                }
+            }
+        }
+    }
+
+    std::optional<std::pair<std::string, std::size_t>> put_uploaded(Bytes bytes) {
+        if (bytes.size() > max_uploaded_blob_bytes) return std::nullopt;
+        const std::size_t byte_size = bytes.size();
+        const std::string hash = sha256_hex(bytes.data(), byte_size);
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (const auto existing = uploaded_.find(hash); existing != uploaded_.end()) {
+            uploaded_lru_.splice(uploaded_lru_.end(), uploaded_lru_, existing->second.order);
+            existing->second.order = std::prev(uploaded_lru_.end());
+            return std::pair{hash, byte_size};
+        }
+        while (!uploaded_lru_.empty() &&
+                (uploaded_.size() >= max_uploaded_blobs || uploaded_bytes_ + byte_size > max_uploaded_blob_bytes)) {
+            const std::string evict_hash = uploaded_lru_.front();
+            uploaded_lru_.pop_front();
+            if (const auto it = uploaded_.find(evict_hash); it != uploaded_.end()) {
+                uploaded_bytes_ -= it->second.data->size();
+                uploaded_.erase(it);
+            }
+        }
+        auto shared = std::make_shared<const Bytes>(std::move(bytes));
+        uploaded_lru_.push_back(hash);
+        uploaded_bytes_ += byte_size;
+        uploaded_.emplace(hash, UploadedBlob{std::move(shared), std::prev(uploaded_lru_.end())});
+        return std::pair{hash, byte_size};
+    }
+
+    std::optional<Lookup> find(std::string_view hash) {
+        if (!is_sha256_hex(hash)) return std::nullopt;
+        std::lock_guard<std::mutex> lock(mutex_);
+        const std::string key(hash);
+        if (const auto doc_it = doc_.find(key); doc_it != doc_.end()) {
+            if (auto ptr = doc_it->second.data.lock()) return Lookup{std::move(ptr), doc_it->second.mime};
+            doc_.erase(doc_it);
+        }
+        if (const auto up_it = uploaded_.find(key); up_it != uploaded_.end()) {
+            return Lookup{up_it->second.data, "application/octet-stream"};
+        }
+        return std::nullopt;
+    }
+
+    void clear() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        doc_.clear();
+        uploaded_.clear();
+        uploaded_lru_.clear();
+        uploaded_bytes_ = 0;
+    }
+};
+
+using HttpHandler = std::function<std::optional<WebHttpResponse>(const WebHttpRequest&)>;
+
+Bytes to_bytes(std::string_view text) {
+    return Bytes(text.begin(), text.end());
+}
+
+HttpHandler make_http_handler(std::shared_ptr<BlobStore> store, HttpHandler fallback) {
+    return [store = std::move(store), fallback = std::move(fallback)](const WebHttpRequest& req)
+            -> std::optional<WebHttpResponse> {
+        if (req.method == "POST" && req.path == "/blobs") {
+            const auto stored = store->put_uploaded(req.body);
+            if (!stored) {
+                WebHttpResponse res;
+                res.status = 413;
+                res.status_text = "Payload Too Large";
+                res.content_type = "text/plain";
+                res.body = to_bytes("Blob exceeds maximum upload size");
+                return res;
+            }
+            WebHttpResponse res;
+            res.status = 200;
+            res.content_type = "application/json; charset=utf-8";
+            res.headers["Cache-Control"] = "no-store";
+            res.body = to_bytes(Json{{"hash", stored->first}, {"byteSize", stored->second}}.dump());
+            return res;
+        }
+        if ((req.method == "GET" || req.method == "HEAD") && req.path.compare(0, 7, "/blobs/") == 0) {
+            const auto found = store->find(std::string_view(req.path).substr(7));
+            if (!found) {
+                WebHttpResponse res;
+                res.status = 404;
+                res.status_text = "Not Found";
+                res.content_type = "text/plain";
+                res.body = to_bytes("Not Found");
+                return res;
+            }
+            WebHttpResponse res;
+            res.status = 200;
+            res.content_type = !found->mime.empty() ? found->mime : "application/octet-stream";
+            res.headers["Cache-Control"] = "public, max-age=31536000, immutable";
+            res.headers["X-Content-Type-Options"] = "nosniff";
+            if (req.method == "HEAD") {
+                res.headers["Content-Length"] = std::to_string(found->data->size());
+            } else {
+                auto ptr = std::move(found->data);
+                auto offset = std::make_shared<std::size_t>(0);
+                res.stream_next = [ptr = std::move(ptr), offset = std::move(offset)]() -> Bytes {
+                    if (*offset >= ptr->size()) return {};
+                    const std::size_t n = std::min<std::size_t>(blob_stream_chunk_bytes, ptr->size() - *offset);
+                    Bytes chunk(ptr->begin() + static_cast<std::ptrdiff_t>(*offset),
+                        ptr->begin() + static_cast<std::ptrdiff_t>(*offset + n));
+                    *offset += n;
+                    return chunk;
+                };
+            }
+            return res;
+        }
+        if (fallback) return fallback(req);
+        return std::nullopt;
+    };
+}
 
 // Limit nesting before the MessagePack reader recursively builds the DOM.
 struct MessageDepth : nlohmann::json_sax<Json> {
@@ -76,8 +246,8 @@ Json vec3_json(const Vec3& value) {
     return Json::array({value.x, value.y, value.z});
 }
 
-Json value_json(const DocumentValue& value) {
-    return std::visit([](const auto& v) -> Json {
+Json value_json(const DocumentValue& value, BlobStore* store = nullptr) {
+    return std::visit([store](const auto& v) -> Json {
         using T = std::decay_t<decltype(v)>;
         if constexpr (std::is_same_v<T, std::int64_t>) return {{"$type", "int"}, {"value", v}};
         else if constexpr (std::is_same_v<T, Vec3>) return {{"$type", "vec3"}, {"value", vec3_json(v)}};
@@ -87,6 +257,18 @@ Json value_json(const DocumentValue& value) {
         else if constexpr (std::is_same_v<T, DocumentColor>) return {{"$type", "color"}, {"value", format_color(v)}};
         else if constexpr (std::is_same_v<T, Ref>) return {{"$type", "ref"}, {"id", v.id}};
         else if constexpr (std::is_same_v<T, Time>) return {{"$type", "time"}, {"flicks", v.flicks}};
+        else if constexpr (std::is_same_v<T, Blob>) {
+            if (store) store->index_doc_blob(v);
+            Json out = {
+                {"$type", "blob"},
+                {"hash", v.hash},
+                {"dtype", std::string(blob_dtype_name(v.dtype))},
+                {"shape", v.shape},
+                {"byteSize", v.byte_size()},
+            };
+            if (!v.mime.empty()) out["mime"] = v.mime;
+            return out;
+        }
         else return v;
     }, value);
 }
@@ -109,7 +291,7 @@ Vec3 read_vec3(const Json& value) {
     return {read_real(value[0]), read_real(value[1]), read_real(value[2])};
 }
 
-DocumentValue read_value(const Json& value, std::optional<ParameterType> expected) {
+DocumentValue read_value(const Json& value, std::optional<ParameterType> expected, BlobStore* store = nullptr) {
     if (value.is_boolean()) return value.get<bool>();
     if (value.is_number_integer() && expected != ParameterType::Real) return read_integer(value);
     if (value.is_number()) return read_real(value);
@@ -128,10 +310,37 @@ DocumentValue read_value(const Json& value, std::optional<ParameterType> expecte
     }
     if (type == "ref") return Ref{value.at("id").get<std::string>()};
     if (type == "time") return Time{read_integer(value.at("flicks"))};
+    if (type == "blob") {
+        const auto dtype = parse_blob_dtype(value.value("dtype", "bytes"));
+        if (!dtype) throw std::invalid_argument("Invalid blob dtype");
+        std::vector<std::uint64_t> shape;
+        if (const auto shape_it = value.find("shape"); shape_it != value.end()) {
+            if (!shape_it->is_array()) throw std::invalid_argument("Expected blob shape array");
+            for (const auto& dim : *shape_it) {
+                const auto signed_dim = read_integer(dim);
+                if (signed_dim < 0) throw std::invalid_argument("Negative blob shape dimension");
+                shape.push_back(static_cast<std::uint64_t>(signed_dim));
+            }
+        }
+        const auto mime = value.value("mime", std::string());
+        if (const auto data_it = value.find("data"); data_it != value.end() && !data_it->is_null()) {
+            if (!data_it->is_binary()) throw std::invalid_argument("Expected MessagePack binary blob data");
+            const auto& bin = data_it->get_binary();
+            Blob blob = Blob::from_bytes(Bytes(bin.begin(), bin.end()), *dtype, std::move(shape), mime);
+            if (store) store->index_doc_blob(blob);
+            return blob;
+        }
+        if (!store) throw std::invalid_argument("Missing blob store");
+        const auto hash = value.at("hash").get<std::string>();
+        const auto found = store->find(hash);
+        if (!found) throw std::invalid_argument("Unknown blob hash");
+        return Blob::from_shared(found->data, *dtype, std::move(shape), mime);
+    }
     throw std::invalid_argument("Invalid document value");
 }
 
-OperatorParams read_params(const Json& message, const std::optional<OperatorDescription>& description) {
+OperatorParams read_params(const Json& message, const std::optional<OperatorDescription>& description,
+        BlobStore* store = nullptr) {
     OperatorParams params;
     const auto values = message.find("params");
     if (values == message.end()) return params;
@@ -144,7 +353,7 @@ OperatorParams read_params(const Json& message, const std::optional<OperatorDesc
                 [&](const OperatorParameter& item) { return item.name == key; });
             if (param != parameters.end()) expected = param->type;
         }
-        params.emplace(key, read_value(value, expected));
+        params.emplace(key, read_value(value, expected, store));
     }
     return params;
 }
@@ -156,22 +365,22 @@ ActionContext read_context(const Json& message) {
         context->value("documentScope", ""), context->value("documentItem", "")};
 }
 
-Json object_json(const Document& document, const std::string& id) {
+Json object_json(const Document& document, const std::string& id, BlobStore* store = nullptr) {
     auto properties = Json::object();
-    for (const auto& [name, value] : document.properties(id)) properties[name] = value_json(value);
+    for (const auto& [name, value] : document.properties(id)) properties[name] = value_json(value, store);
     return {{"id", id}, {"type", document.type(id)}, {"parent", document.parent(id)},
         {"children", document.children(id)}, {"properties", std::move(properties)}};
 }
 
-Json objects_json(const Document& document) {
+Json objects_json(const Document& document, BlobStore* store = nullptr) {
     auto objects = Json::object();
-    for (const auto& id : document.preorder()) objects[id] = object_json(document, id);
+    for (const auto& id : document.preorder()) objects[id] = object_json(document, id, store);
     return objects;
 }
 
-Json document_snapshot(const Document& document) {
+Json document_snapshot(const Document& document, BlobStore* store = nullptr) {
     return {{"type", "DocumentSnapshotMessage"}, {"revision", document.revision()}, {"roots", document.roots()},
-        {"objects", objects_json(document)}};
+        {"objects", objects_json(document, store)}};
 }
 
 Json layout_snapshot(const ViewLayout& layout) {
@@ -223,14 +432,14 @@ Json status_bar_json(const std::vector<UiStatusBarItemConfig>& items) {
         {"items", Json::parse(serialize_ui_config_json(config)).at("contributions").at("statusBar")}};
 }
 
-Json evaluated_json(const Document& document, const EvaluatedView& view) {
+Json evaluated_json(const Document& document, const EvaluatedView& view, BlobStore* store = nullptr) {
     auto values = Json::object();
     for (const auto& id : document.preorder()) {
         Json driven = Json::object();
         for (const auto& [name, stored] : document.properties(id)) {
             (void)stored;
             if (!view.driver(id, name)) continue;
-            if (const auto* value = view.get(id, name)) driven[name] = value_json(*value);
+            if (const auto* value = view.get(id, name)) driven[name] = value_json(*value, store);
         }
         if (!driven.empty()) values[id] = std::move(driven);
     }
@@ -258,13 +467,16 @@ public:
               for (const auto& [id, color] : this->host.color_customizations) customization[id] = color;
               return customization;
           }())),
+          blobs(std::make_shared<BlobStore>()),
           server({std::move(options.host), options.port, std::move(options.static_dir), std::move(config_text),
-              this->host.on_wake, std::move(options.auth_token), this->host.on_http_request}) {}
+              this->host.on_wake, std::move(options.auth_token),
+              make_http_handler(blobs, this->host.on_http_request)}) {}
 
     WebBridgeHost host;
     const Json config_message;
     const ColorTheme default_theme;
     Json theme;
+    std::shared_ptr<BlobStore> blobs;
     HttpWsServer server;
     std::uint64_t generation = 1;
     bool ever_replayed = false;
@@ -323,11 +535,13 @@ void WebBridge::Impl::stop() {
     generation = 1;
     patches.clear();
     parents.clear();
+    blobs->clear();
 }
 
 void WebBridge::Impl::reset_parents() {
     parents.clear();
     for (const auto& id : host.document->preorder()) parents.emplace(id, host.document->parent(id));
+    blobs->index_document(*host.document);
 }
 
 void WebBridge::Impl::record_patch(const DocumentChange& report) {
@@ -338,7 +552,7 @@ void WebBridge::Impl::record_patch(const DocumentChange& report) {
     auto property_patches = Json::object();
     if (report.replaced) {
         reset_parents();
-        if (track) objects = objects_json(document);
+        if (track) objects = objects_json(document, blobs.get());
     } else {
         std::set<std::string> touched;
         for (const auto& change : report.changes) {
@@ -370,7 +584,7 @@ void WebBridge::Impl::record_patch(const DocumentChange& report) {
                     auto& patch_props = property_patches[id];
                     if (!patch_props.is_object()) patch_props = Json::object();
                     for (const auto& prop : change.properties) {
-                        if (const auto* val = document.get(id, prop)) patch_props[prop] = value_json(*val);
+                        if (const auto* val = document.get(id, prop)) patch_props[prop] = value_json(*val, blobs.get());
                         else patch_props[prop] = nullptr;
                     }
                 } else {
@@ -381,7 +595,7 @@ void WebBridge::Impl::record_patch(const DocumentChange& report) {
         if (track) {
             for (const auto& id : touched) {
                 property_patches.erase(id);
-                if (document.contains(id)) objects[id] = object_json(document, id);
+                if (document.contains(id)) objects[id] = object_json(document, id, blobs.get());
             }
         }
     }
@@ -443,13 +657,13 @@ void WebBridge::Impl::replay(std::uint64_t client) {
     if (!config_message.is_null()) messages.push_back(config_message);
     messages.push_back(theme);
     if (host.layout) messages.push_back(layout_snapshot(*host.layout));
-    if (host.document) messages.push_back(document_snapshot(*host.document));
+    if (host.document) messages.push_back(document_snapshot(*host.document, blobs.get()));
     for (const auto& item : collections) messages.push_back(item.second);
     for (const auto& item : panels) messages.push_back(item.second);
     if (!selection_state.is_null()) messages.push_back(selection_state);
     if (!timeline_state.is_null()) messages.push_back(timeline_state);
     if (!status_bar_state.is_null()) messages.push_back(status_bar_state);
-    if (host.document && host.evaluated) messages.push_back(evaluated_json(*host.document, *host.evaluated));
+    if (host.document && host.evaluated) messages.push_back(evaluated_json(*host.document, *host.evaluated, blobs.get()));
     server.send_binary(client, pack(std::move(messages), generation, true));
     ever_replayed = true;
     ready.push_back(client);
@@ -492,7 +706,8 @@ void WebBridge::Impl::dispatch(const WsEvent& event) {
     } else if (type == "WorkbenchOperatorInvokeMessage") {
         if (!host.operators) return;
         const auto id = message.at("id").get<std::string>();
-        host.operators->run(id, read_params(message, host.operators->describe(id)), read_context(message));
+        host.operators->run(id, read_params(message, host.operators->describe(id), blobs.get()),
+            read_context(message));
     } else if (type == "WorkbenchLayoutUpdateMessage") {
         if (host.layout && host.layout->restore(message.at("snapshot").get<std::string>())) layout_changed();
     } else if (type == "WorkbenchUndoRedoMessage") {
@@ -593,7 +808,7 @@ void WebBridge::publish_property_panel(std::string_view view_id, const std::vect
 }
 
 void WebBridge::publish_document_snapshot() {
-    if (impl_->host.document) impl_->publish(document_snapshot(*impl_->host.document));
+    if (impl_->host.document) impl_->publish(document_snapshot(*impl_->host.document, impl_->blobs.get()));
 }
 
 void WebBridge::publish_selection(const WebSelectionState& selection) {
@@ -613,7 +828,7 @@ void WebBridge::publish_status_bar(const std::vector<UiStatusBarItemConfig>& ite
 
 void WebBridge::publish_evaluated() {
     if (impl_->host.document && impl_->host.evaluated)
-        impl_->publish(evaluated_json(*impl_->host.document, *impl_->host.evaluated));
+        impl_->publish(evaluated_json(*impl_->host.document, *impl_->host.evaluated, impl_->blobs.get()));
 }
 
 void WebBridge::broadcast_viser_message_msgpack(std::string_view message_type, const Bytes& bytes) {

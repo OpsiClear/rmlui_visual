@@ -3,12 +3,16 @@
 #include <rmlui_visual/session.hpp>
 
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <variant>
+#include <vector>
 
 namespace {
 
@@ -113,6 +117,103 @@ void inspector_timeline_and_project() {
     std::filesystem::remove(temp, ignored);
 }
 
+void canonical_types_and_binary_project() {
+    Session session;
+    check(session.types().find(mesh_object_type) != nullptr, "mesh type registered");
+    check(session.types().find(point_cloud_object_type) != nullptr, "point_cloud type registered");
+    check(session.types().find(gaussian_splats_object_type) != nullptr, "gaussian_splats type registered");
+    check(session.types().find(frame_object_type) != nullptr, "frame type registered");
+    check(session.types().find(grid_object_type) != nullptr, "grid type registered");
+    check(session.types().find(light_directional_type) != nullptr, "light_directional type registered");
+    check(session.types().find(gui_slider_type) != nullptr, "gui_slider type registered");
+
+    const std::string schema = session.scene_schema_json();
+    check(schema.find("\"id\":\"mesh\"") != std::string::npos, "schema JSON includes mesh");
+    check(schema.find("\"id\":\"gaussian_splats\"") != std::string::npos, "schema JSON includes gaussian_splats");
+    check(schema.find("\"id\":\"gui_slider\"") != std::string::npos, "schema JSON includes gui_slider");
+    check(schema.find("\"scene.add_object\"") != std::string::npos, "schema JSON includes scene.add_object");
+
+    const std::vector<float> coords = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
+    std::vector<std::uint8_t> coord_bytes(coords.size() * sizeof(float));
+    std::memcpy(coord_bytes.data(), coords.data(), coord_bytes.size());
+    const Blob initial_points = Blob::from_bytes(std::move(coord_bytes), BlobDType::Float32, {2, 3},
+        "application/octet-stream");
+
+    const auto add_cloud = session.operators().run(scene_add_object_operator, {
+        {"type", std::string(point_cloud_object_type)},
+        {"name", std::string("Scan")},
+        {"points", initial_points},
+    });
+    check(add_cloud && add_cloud.created.size() == 1, "scene.add_object created point_cloud");
+    const std::string cloud_id = add_cloud.created.front();
+
+    check(session.operators().run(scene_set_property_operator, {
+        {"object", cloud_id},
+        {"property", std::string("point_size")},
+        {"value", std::int64_t{2}},
+    }).done, "scene.set_property coerced integer to Real for point_size");
+    const auto* ps = std::get_if<double>(session.document().get(cloud_id, "point_size"));
+    check(ps && near(*ps, 2.0), "coerced point_size stored as double 2.0");
+
+    const std::vector<float> coords2 = {6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f};
+    std::vector<std::uint8_t> coord_bytes2(coords2.size() * sizeof(float));
+    std::memcpy(coord_bytes2.data(), coords2.data(), coord_bytes2.size());
+    const Blob points = Blob::from_bytes(std::move(coord_bytes2), BlobDType::Float32, {2, 3},
+        "application/octet-stream");
+    check(session.operators().run(scene_set_property_operator, {
+        {"object", cloud_id},
+        {"property", std::string("points")},
+        {"value", points},
+    }).done, "scene.set_property updated points blob");
+
+    const auto add_folder = session.operators().run(scene_add_object_operator, {
+        {"type", std::string(gui_folder_type)},
+        {"label", std::string("Controls")},
+    });
+    check(add_folder && add_folder.created.size() == 1, "scene.add_object created gui_folder");
+    const std::string folder_id = add_folder.created.front();
+
+    const auto add_slider = session.operators().run(scene_add_object_operator, {
+        {"type", std::string(gui_slider_type)},
+        {"parent", folder_id},
+        {"label", std::string("Gain")},
+        {"value", std::int64_t{1}},
+    });
+    check(add_slider && add_slider.created.size() == 1, "gui_slider parented under gui_folder");
+
+    check(session.operators().run(scene_set_visible_operator, {
+        {"object", cloud_id},
+        {"visible", false},
+    }).done, "scene.set_visible updated visible property");
+
+    check(session.document().contains(cloud_id), "point_cloud object exists");
+    const auto* vis = std::get_if<bool>(session.document().get(cloud_id, object_visible_property));
+    check(vis && !*vis, "point_cloud hidden");
+
+    const auto temp = std::filesystem::temp_directory_path() /
+        ("rmlui_visual_session_v3_test" + std::string(project_extension));
+    std::string error;
+    check(session.save_project_as(temp, &error), error.c_str());
+
+    std::ifstream in(temp, std::ios::binary);
+    char magic[4] = {};
+    in.read(magic, 4);
+    in.close();
+    check(magic[0] == 'R' && magic[1] == 'V' && magic[2] == 'I' && magic[3] == 'S',
+        "session saved RVIS v3 binary container for document with Blob");
+
+    session.new_project();
+    check(session.document().roots().empty(), "new_project cleared document");
+    check(session.open_project(temp, &error), error.c_str());
+    check(session.document().contains(cloud_id), "open_project restored point_cloud");
+    const auto* reloaded_points = std::get_if<Blob>(session.document().get(cloud_id, "points"));
+    check(reloaded_points && *reloaded_points == points && *reloaded_points->data == *points.data,
+        "reloaded points blob matches SHA-256 and bytes");
+
+    std::error_code ignored;
+    std::filesystem::remove(temp, ignored);
+}
+
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
 void web_bridge_lifecycle() {
     Session session;
@@ -138,6 +239,7 @@ int main() {
     try {
         scene_and_undo();
         inspector_timeline_and_project();
+        canonical_types_and_binary_project();
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
         web_bridge_lifecycle();
 #endif

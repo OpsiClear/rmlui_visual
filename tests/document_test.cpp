@@ -1,5 +1,6 @@
 #include <rmlui_visual/document.hpp>
 #include <rmlui_visual/operators.hpp>
+#include <rmlui_visual/sha256.hpp>
 
 #include "check.hpp"
 #include "cost.hpp"
@@ -1535,6 +1536,43 @@ int main() {
                 });
             };
             check(linear_cost(chain(10000), chain(80000)), "remove_with_referrers is not linear");
+        }},
+        {"blob_sha256_shape_validation_and_zero_copy_sharing", [] {
+            check(sha256_hex("") ==
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "empty sha256 vector");
+            check(sha256_hex("abc") ==
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "abc sha256 vector");
+
+            std::vector<std::uint8_t> raw(24, 0x2a);
+            const auto blob = Blob::from_bytes(raw, BlobDType::Float32, {2, 3}, "application/x-positions");
+            check(blob.byte_size() == 24 && blob.dtype == BlobDType::Float32 &&
+                blob.shape == std::vector<std::uint64_t>({2, 3}) && blob.mime == "application/x-positions" &&
+                blob.hash == sha256_hex(raw.data(), raw.size()), "blob metadata");
+
+            const auto auto_shaped = Blob::from_bytes(std::vector<std::uint8_t>(16, 1), BlobDType::Float64);
+            check(auto_shaped.shape == std::vector<std::uint64_t>({2}), "inferred 1D element shape");
+
+            auto threw_invalid = [](auto fn) {
+                try { fn(); } catch (const std::invalid_argument&) { return true; }
+                return false;
+            };
+            check(threw_invalid([] { Blob::from_bytes({1, 2, 3}, BlobDType::Float32); }),
+                "unaligned byte count refused");
+            check(threw_invalid([] { Blob::from_bytes(std::vector<std::uint8_t>(16, 0), BlobDType::Float32, {2, 3}); }),
+                "mismatched shape refused");
+            check(threw_invalid([] {
+                Blob::from_bytes({}, BlobDType::Float32,
+                    {std::numeric_limits<std::uint64_t>::max(), 2});
+            }), "overflowing shape refused");
+
+            Document doc;
+            doc.apply(Change().create("mesh", "mesh", {{"positions", blob}}));
+            const auto* stored = std::get_if<Blob>(doc.get("mesh", "positions"));
+            check(stored && stored->data.get() == blob.data.get() && *stored == blob,
+                "document stores blob without copying underlying buffer");
+            Document copy(doc);
+            const auto* copied = std::get_if<Blob>(copy.get("mesh", "positions"));
+            check(copied && copied->data.get() == blob.data.get(), "document copy shares immutable blob buffer");
         }},
     });
 }

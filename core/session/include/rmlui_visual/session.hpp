@@ -12,6 +12,7 @@
 #include <rmlui_visual/operators.hpp>
 #include <rmlui_visual/property_field.hpp>
 #include <rmlui_visual/scene_model.hpp>
+#include <rmlui_visual/scene_types.hpp>
 #include <rmlui_visual/selection.hpp>
 #include <rmlui_visual/timeline_model.hpp>
 #include <rmlui_visual/translate.hpp>
@@ -64,6 +65,8 @@ class Session {
     Selection outliner_selection_;
     std::size_t outliner_subscription_ = 0;
     std::uint64_t outliner_types_revision_ = 0;
+    std::vector<std::string> canonical_types_;
+    std::vector<std::string> canonical_operators_;
     std::optional<std::filesystem::path> project_path_;
 
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
@@ -144,6 +147,8 @@ public:
     bool save_project(std::string* error = nullptr);
     bool save_project_as(const std::filesystem::path& path, std::string* error = nullptr);
     void new_project();
+
+    std::string scene_schema_json() const;
 
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
     bool start_web(WebBridgeOptions options = {}, std::string* error = nullptr);

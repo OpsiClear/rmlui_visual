@@ -79,6 +79,15 @@ function propertyField(id: string, value: DocumentValueJson): PropertyField {
       return scalar("Text", value.id);
     case "time":
       return scalar("Time", value.flicks);
+    case "blob":
+      return {
+        id,
+        label: id,
+        kind: "Text",
+        value,
+        draft: `${value.dtype}[${value.shape.join("x")}] (${value.byteSize} B)`,
+        enabled: false,
+      };
   }
 }
 

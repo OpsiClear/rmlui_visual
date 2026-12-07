@@ -123,8 +123,8 @@ public:
 using OperatorParams = std::map<std::string, DocumentValue, std::less<>>;
 
 // Each type names one DocumentValue alternative: Integer is std::int64_t, Real is double, Color is DocumentColor,
-// Ref is Ref and Time is Time.
-enum class ParameterType { Bool, Integer, Real, String, Vec3, Transform, Color, Ref, Time };
+// Ref is Ref, Time is Time and Blob is Blob.
+enum class ParameterType { Bool, Integer, Real, String, Vec3, Transform, Color, Ref, Time, Blob };
 
 // The types a prompt can ask for as typed text or a choice: String, Integer, Real and Color.
 bool is_promptable(ParameterType type);

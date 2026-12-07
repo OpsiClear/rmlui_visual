@@ -6,6 +6,8 @@
 #include <rmlui_visual/ui_config.hpp>
 #endif
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -175,6 +177,38 @@ WebTimelineState build_timeline_state(const Document& document, const TimelineCo
 }
 #endif
 
+nlohmann::json schema_value_json(const DocumentValue& value) {
+    return std::visit([](const auto& entry) -> nlohmann::json {
+        using T = std::decay_t<decltype(entry)>;
+        if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, double> || std::is_same_v<T, std::string>)
+            return entry;
+        if constexpr (std::is_same_v<T, std::int64_t>) return entry;
+        if constexpr (std::is_same_v<T, Vec3>) return nlohmann::json::array({entry.x, entry.y, entry.z});
+        if constexpr (std::is_same_v<T, DocumentColor>)
+            return nlohmann::json::array({entry.r, entry.g, entry.b, entry.a});
+        if constexpr (std::is_same_v<T, Transform>) {
+            return {
+                {"$type", "transform"},
+                {"translation", nlohmann::json::array({entry.translation.x, entry.translation.y, entry.translation.z})},
+                {"rotation", nlohmann::json::array({entry.rotation_degrees.x, entry.rotation_degrees.y, entry.rotation_degrees.z})},
+                {"scale", nlohmann::json::array({entry.scale.x, entry.scale.y, entry.scale.z})},
+            };
+        }
+        if constexpr (std::is_same_v<T, Ref>) return entry.id;
+        if constexpr (std::is_same_v<T, Time>) return entry.flicks;
+        if constexpr (std::is_same_v<T, Blob>) {
+            return {
+                {"$type", "blob"},
+                {"hash", entry.hash},
+                {"dtype", std::string(blob_dtype_name(entry.dtype))},
+                {"shape", entry.shape},
+                {"byteSize", entry.byte_size()},
+                {"mime", entry.mime},
+            };
+        }
+    }, value);
+}
+
 } // namespace
 
 Session::Session(SessionOptions options)
@@ -189,6 +223,8 @@ Session::Session(SessionOptions options)
     scene_.attach({&document_, &operators_, &selection_, &actions_, &types_, {}, &keys_, translate});
     timeline_.attach({&document_, &operators_, &selection_, &types_, &evaluated_, &actions_, &keys_, translate,
         std::move(options.clock), {}});
+    canonical_types_ = register_canonical_scene_types(types_, translate);
+    canonical_operators_ = register_scene_type_operators(operators_, &types_, translate);
 
     outliner_types_revision_ = types_.revision();
     outliner_tree_.replace(outliner_rows(document_, &types_));
@@ -219,6 +255,8 @@ Session::~Session() {
     }
     timeline_.detach();
     scene_.detach();
+    for (const auto& id : canonical_operators_) operators_.remove(id);
+    for (const auto& id : canonical_types_) types_.remove(id);
 }
 
 const Translate* Session::translate_ptr() const { return translate_ ? &translate_ : nullptr; }
@@ -328,6 +366,37 @@ void Session::new_project() {
     undo_.mark_saved(undo_.state());
 }
 
+std::string Session::scene_schema_json() const {
+    nlohmann::json types = nlohmann::json::array();
+    for (const auto& schema : canonical_scene_types()) {
+        nlohmann::json props = nlohmann::json::array();
+        for (const auto& prop : schema.properties) {
+            nlohmann::json item = {
+                {"name", prop.name},
+                {"type", std::string(parameter_type_name(prop.type))},
+                {"required", prop.required},
+                {"description", prop.description},
+            };
+            if (prop.default_value) item["default"] = schema_value_json(*prop.default_value);
+            props.push_back(std::move(item));
+        }
+        types.push_back({
+            {"id", schema.id},
+            {"label", schema.label},
+            {"category", std::string(scene_type_category_name(schema.category))},
+            {"outliner", schema.outliner},
+            {"spatial", schema.spatial},
+            {"properties", std::move(props)},
+        });
+    }
+    const nlohmann::json doc = {
+        {"version", 1},
+        {"operators", {scene_add_object_operator, scene_set_property_operator, scene_set_visible_operator}},
+        {"types", std::move(types)},
+    };
+    return doc.dump();
+}
+
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
 bool Session::start_web(WebBridgeOptions options, std::string* error) {
     if (bridge_ && bridge_->running()) return true;
@@ -411,6 +480,18 @@ bool Session::start_web(WebBridgeOptions options, std::string* error) {
         } else if (command.command == "keyColor") {
             timeline_.run_action(key_color_action);
         }
+    };
+    host.on_http_request = [this](const WebHttpRequest& req) -> std::optional<WebHttpResponse> {
+        if ((req.method == "GET" || req.method == "HEAD") && req.path == "/schema.json") {
+            WebHttpResponse res;
+            res.status = 200;
+            res.content_type = "application/json; charset=utf-8";
+            res.headers["Cache-Control"] = "no-store";
+            const std::string body = scene_schema_json();
+            res.body.assign(body.begin(), body.end());
+            return res;
+        }
+        return std::nullopt;
     };
 
     bridge_ = std::make_unique<WebBridge>(std::move(options), std::move(host));

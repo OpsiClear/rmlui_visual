@@ -1508,5 +1508,25 @@ int main() {
             check(!f.actions.invoke("check.at") && !f.actions.invoke("check.to") && asked == 0,
                 "a required Time or Ref prompted");
         }},
+        {"blob_parameter_type_validates_and_shares_buffers", [] {
+            Fixture f;
+            f.document.apply(Change().create("mesh", "mesh"));
+            f.operators.add(OperatorDefinition({"check.blob", "Blob", "Check"}, "Sets a binary blob.",
+                    {{"positions", "Vertex positions.", ParameterType::Blob, true}}),
+                [](const Document&, const OperatorParams& params, const ActionContext&) {
+                    return Change().set("mesh", "positions", params.at("positions"));
+                });
+            const auto blob = Blob::from_bytes(std::vector<std::uint8_t>(12, 7), BlobDType::Float32, {1, 3});
+            check(!f.operators.run("check.blob", {{"positions", std::string("not-a-blob")}}),
+                "string passed as Blob");
+            check(bool(f.operators.run("check.blob", {{"positions", blob}})), "Blob parameter refused");
+            const auto* stored = std::get_if<Blob>(f.document.get("mesh", "positions"));
+            check(stored && stored->data.get() == blob.data.get() && *stored == blob,
+                "Blob parameter not stored or copied unnecessarily");
+            check(!is_promptable(ParameterType::Blob), "Blob must not be promptable");
+            check(f.undo.undo() && !f.document.get("mesh", "positions"), "undo removed blob");
+            check(f.undo.redo() && std::get_if<Blob>(f.document.get("mesh", "positions"))->data.get() == blob.data.get(),
+                "redo preserved shared blob buffer");
+        }},
     });
 }

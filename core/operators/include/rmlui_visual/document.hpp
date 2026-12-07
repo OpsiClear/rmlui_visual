@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -69,8 +70,36 @@ inline constexpr std::int64_t time_limit = std::int64_t(1) << 52;
 // True from -time_limit to time_limit, both included.
 bool within_time_limit(Time time);
 
+enum class BlobDType : std::uint8_t {
+    Bytes, Float32, Float64, Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64
+};
+
+std::string_view blob_dtype_name(BlobDType dtype);
+std::optional<BlobDType> parse_blob_dtype(std::string_view name);
+std::size_t blob_dtype_size(BlobDType dtype);
+
+// Content-addressed immutable binary or typed-array buffer carried inside DocumentValue without per-edit copies.
+struct Blob {
+    std::shared_ptr<const std::vector<std::uint8_t>> data;
+    std::string hash;
+    BlobDType dtype = BlobDType::Bytes;
+    std::vector<std::uint64_t> shape;
+    std::string mime;
+
+    static Blob from_bytes(std::vector<std::uint8_t> bytes, BlobDType dtype = BlobDType::Bytes,
+        std::vector<std::uint64_t> shape = {}, std::string mime = {});
+    static Blob from_shared(std::shared_ptr<const std::vector<std::uint8_t>> bytes, BlobDType dtype = BlobDType::Bytes,
+        std::vector<std::uint64_t> shape = {}, std::string mime = {});
+
+    std::size_t byte_size() const { return data ? data->size() : 0; }
+    const std::uint8_t* bytes() const { return data && !data->empty() ? data->data() : nullptr; }
+    bool empty() const { return byte_size() == 0; }
+    bool operator==(const Blob& other) const;
+    bool operator!=(const Blob& other) const { return !(*this == other); }
+};
+
 using DocumentValue = std::variant<bool, std::int64_t, double, std::string, Vec3, Transform, DocumentColor, Ref,
-    Time>;
+    Time, Blob>;
 using Properties = std::map<std::string, DocumentValue, std::less<>>;
 
 // "#RRGGBB" or "#RRGGBBAA", either case. Returns nothing for any other text.

@@ -12,7 +12,7 @@ namespace rmlui_visual {
 
 namespace {
 
-static_assert(std::variant_size_v<DocumentValue> == 9,
+static_assert(std::variant_size_v<DocumentValue> == 10,
     "A new DocumentValue alternative needs a ParameterType value and a case in has_type");
 
 bool has_type(ParameterType type, const DocumentValue& value) {
@@ -26,6 +26,7 @@ bool has_type(ParameterType type, const DocumentValue& value) {
     case ParameterType::Color: return std::holds_alternative<DocumentColor>(value);
     case ParameterType::Ref: return std::holds_alternative<Ref>(value);
     case ParameterType::Time: return std::holds_alternative<Time>(value);
+    case ParameterType::Blob: return std::holds_alternative<Blob>(value);
     }
     return false;
 }

@@ -16,6 +16,7 @@
 
 #include <rmlui_visual/evaluated_view.hpp>
 #include <rmlui_visual/operators.hpp>
+#include <rmlui_visual/sha256.hpp>
 #include <rmlui_visual/web_bridge.hpp>
 #include <nlohmann/json.hpp>
 
@@ -706,6 +707,168 @@ void test_http_and_resume(const std::filesystem::path& config_path) {
     }
 }
 
+void test_blobs(const std::filesystem::path& config_path) {
+    Sockets sockets;
+    Document document;
+    document.apply(Change().create("world", "scene"));
+    UndoStack undo(document);
+    ActionRegistry actions;
+    OperatorRegistry operators(document, undo, actions);
+    operators.add({"blob.set", "Set Blob", "Blob"},
+        [](const Document&, const OperatorParams& params, const ActionContext&) {
+            return Change().set(std::get<std::string>(params.at("object")), "data", params.at("data"));
+        });
+
+    auto loaded = load_ui_config_file(config_path);
+    check(static_cast<bool>(loaded), "blob test ui config fixture");
+    WebBridgeOptions options;
+    options.host = "127.0.0.1";
+    options.port = 0;
+    options.auth_token = "blob-secret";
+    options.ui_config = std::move(loaded.config);
+
+    WebBridgeHost host;
+    host.document = &document;
+    host.undo = &undo;
+    host.operators = &operators;
+    host.actions = &actions;
+
+    WebBridge bridge(std::move(options), std::move(host));
+    check(bridge.start(), "start blob bridge");
+
+    // 72,000 bytes (> 64 KiB chunk size) to test streamed GET /blobs/<hash>.
+    std::string raw(72000, '\0');
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        raw[i] = static_cast<char>((i * 131 + 17) & 0xff);
+    }
+    const std::string expected_hash = sha256_hex(
+        reinterpret_cast<const std::uint8_t*>(raw.data()), raw.size());
+
+    // 1. Unauthorized POST /blobs denied with 401.
+    {
+        Client client(bridge);
+        client.send_text("POST /blobs HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\nping");
+        check(client.headers().find("HTTP/1.1 401 Unauthorized\r\n") == 0, "unauthenticated POST /blobs denied");
+    }
+
+    // 2. Authorized POST /blobs returns SHA-256 hash and byteSize.
+    std::string returned_hash;
+    {
+        Client client(bridge);
+        client.send_text("POST /blobs HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer blob-secret\r\n"
+            "Content-Type: application/octet-stream\r\nContent-Length: " + std::to_string(raw.size()) +
+            "\r\n\r\n" + raw);
+        const auto h = client.headers();
+        const auto body = Json::parse(client.body_until_close());
+        check(h.find("HTTP/1.1 200 OK\r\n") == 0, "POST /blobs succeeded");
+        returned_hash = body.at("hash").get<std::string>();
+        check(returned_hash == expected_hash && body.at("byteSize") == raw.size(),
+            "POST /blobs returned matching hash and byteSize");
+    }
+
+    // 3. Invoke operator referencing uploaded hash via WS and verify DocumentPatchMessage metadata.
+    Client ws(bridge);
+    ws.upgrade("/?token=blob-secret");
+    (void)ws.batch(true);
+
+    const std::int64_t float_count = static_cast<std::int64_t>(raw.size() / 4);
+    ws.send_frame(2, Json::to_msgpack(Json{
+        {"type", "WorkbenchOperatorInvokeMessage"},
+        {"id", "blob.set"},
+        {"params", {
+            {"object", "world"},
+            {"data", {
+                {"$type", "blob"},
+                {"hash", returned_hash},
+                {"dtype", "float32"},
+                {"shape", {float_count, 1}},
+                {"mime", "application/octet-stream"},
+            }},
+        }},
+    }));
+    pump(bridge, [&] {
+        const auto* val = document.get("world", "data");
+        return val && std::holds_alternative<Blob>(*val);
+    }, "operator stored blob by uploaded hash");
+
+    const auto patch_msg = message(ws.batch(), "DocumentPatchMessage");
+    const auto& blob_meta = patch_msg.at("propertyPatches").at("world").at("data");
+    check(blob_meta.at("$type") == "blob" && blob_meta.at("hash") == expected_hash &&
+        blob_meta.at("dtype") == "float32" && blob_meta.at("byteSize") == raw.size() &&
+        blob_meta.at("mime") == "application/octet-stream" && blob_meta.at("shape").at(0) == float_count,
+        "DocumentPatchMessage carries blob metadata");
+
+    // 4. HEAD /blobs/<hash> returns immutable Cache-Control and exact Content-Length without body.
+    {
+        Client client(bridge);
+        client.send_text("HEAD /blobs/" + expected_hash +
+            " HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer blob-secret\r\n\r\n");
+        const auto h = client.headers();
+        const auto body = client.body_until_close();
+        check(h.find("HTTP/1.1 200 OK\r\n") == 0 &&
+            h.find("Cache-Control: public, max-age=31536000, immutable") != std::string::npos &&
+            h.find("Content-Length: " + std::to_string(raw.size())) != std::string::npos &&
+            body.empty(),
+            "HEAD /blobs/<hash> headers and empty body");
+    }
+
+    // 5. GET /blobs/<hash> streams exact bytes chunked.
+    {
+        Client client(bridge);
+        client.send_text("GET /blobs/" + expected_hash + "?token=blob-secret HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        const auto h = client.headers();
+        const auto body = decode_chunked_body(client.body_until_close());
+        check(h.find("HTTP/1.1 200 OK\r\n") == 0 &&
+            h.find("Cache-Control: public, max-age=31536000, immutable") != std::string::npos &&
+            body == raw,
+            "GET /blobs/<hash> streamed exact bytes");
+    }
+
+    // 6. Missing blob hash returns 404 Not Found.
+    {
+        Client client(bridge);
+        client.send_text("GET /blobs/" + std::string(64, '0') +
+            "?token=blob-secret HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        check(client.headers().find("HTTP/1.1 404 Not Found\r\n") == 0, "missing blob returns 404");
+    }
+
+    // 7. Inline MessagePack binary blob creates Blob and becomes fetchable via GET /blobs/<hash>.
+    const Bytes inline_bytes = {1, 2, 3, 4};
+    const std::string inline_hash = sha256_hex(inline_bytes.data(), inline_bytes.size());
+    ws.send_frame(2, Json::to_msgpack(Json{
+        {"type", "WorkbenchOperatorInvokeMessage"},
+        {"id", "blob.set"},
+        {"params", {
+            {"object", "world"},
+            {"data", {
+                {"$type", "blob"},
+                {"dtype", "uint8"},
+                {"shape", {4}},
+                {"data", Json::binary(inline_bytes)},
+            }},
+        }},
+    }));
+    pump(bridge, [&] {
+        const auto* val = document.get("world", "data");
+        const auto* b = val ? std::get_if<Blob>(val) : nullptr;
+        return b && b->hash == inline_hash;
+    }, "inline msgpack binary blob applied");
+
+    const auto inline_patch = message(ws.batch(), "DocumentPatchMessage");
+    check(inline_patch.at("propertyPatches").at("world").at("data").at("hash") == inline_hash,
+        "inline msgpack blob patch broadcasted new hash");
+
+    {
+        Client client(bridge);
+        client.send_text("GET /blobs/" + inline_hash + "?token=blob-secret HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        const auto h = client.headers();
+        const auto body = decode_chunked_body(client.body_until_close());
+        const Bytes got(body.begin(), body.end());
+        check(h.find("HTTP/1.1 200 OK\r\n") == 0 && got == inline_bytes,
+            "GET /blobs/<inline_hash> returned inline binary payload");
+    }
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -714,6 +877,7 @@ int main(int argc, char** argv) {
         const auto config_path = std::filesystem::u8path(argv[1]);
         test(config_path);
         test_http_and_resume(config_path);
+        test_blobs(config_path);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

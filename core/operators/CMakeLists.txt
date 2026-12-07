@@ -5,6 +5,7 @@ add_library(rmlui_visual_operators STATIC
   src/operators.cpp
   src/refusal_queue.cpp
   src/selection.cpp
+  src/sha256.cpp
   src/undo.cpp)
 add_library(rmlui_visual::operators ALIAS rmlui_visual_operators)
 set_target_properties(rmlui_visual_operators PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME operators)

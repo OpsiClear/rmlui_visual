@@ -2,6 +2,28 @@ import type { ActionContext } from "../types.ts";
 
 type Vec3 = [number, number, number];
 
+export type BlobDType =
+  | "bytes"
+  | "float32"
+  | "float64"
+  | "int8"
+  | "uint8"
+  | "int16"
+  | "uint16"
+  | "int32"
+  | "uint32"
+  | "int64"
+  | "uint64";
+
+export interface DocumentBlobValueJson {
+  $type: "blob";
+  hash: string;
+  dtype: BlobDType;
+  shape: number[];
+  byteSize: number;
+  mime?: string;
+}
+
 export type DocumentValueJson =
   | boolean
   | number
@@ -12,7 +34,8 @@ export type DocumentValueJson =
   | { $type: "transform"; translation: Vec3; rotation: Vec3; scale: Vec3 }
   | { $type: "color"; value: string }
   | { $type: "ref"; id: string }
-  | { $type: "time"; flicks: number };
+  | { $type: "time"; flicks: number }
+  | DocumentBlobValueJson;
 
 export interface DocumentObjectJson {
   id: string;
@@ -211,6 +234,24 @@ const strings = (value: unknown) => Array.isArray(value) && value.every(string);
 const vec3 = (value: unknown) =>
   Array.isArray(value) && value.length === 3 && value.every(number);
 
+const BLOB_DTYPES = new Set<string>([
+  "bytes",
+  "float32",
+  "float64",
+  "int8",
+  "uint8",
+  "int16",
+  "uint16",
+  "int32",
+  "uint32",
+  "int64",
+  "uint64",
+]);
+
+function isNonNegativeInt(value: unknown): boolean {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
 function documentValue(value: unknown): boolean {
   if (typeof value === "boolean" || string(value) || number(value)) return true;
   if (Array.isArray(value)) return value.every(number);
@@ -229,6 +270,12 @@ function documentValue(value: unknown): boolean {
       return string(value.id);
     case "time":
       return Number.isInteger(value.flicks);
+    case "blob":
+      return string(value.hash) && /^[0-9a-f]{64}$/.test(value.hash) &&
+        string(value.dtype) && BLOB_DTYPES.has(value.dtype) &&
+        Array.isArray(value.shape) && value.shape.every(isNonNegativeInt) &&
+        isNonNegativeInt(value.byteSize) &&
+        (value.mime === undefined || string(value.mime));
     default:
       return false;
   }

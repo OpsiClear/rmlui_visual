@@ -8,7 +8,8 @@ target_include_directories(rmlui_visual_session PUBLIC
 target_link_libraries(rmlui_visual_session PUBLIC
   rmlui_visual::model rmlui_visual::extensions rmlui_visual::operators rmlui_visual::jobs
   rmlui_visual::project rmlui_visual::animation rmlui_visual::scene_model
-  rmlui_visual::inspector_model rmlui_visual::timeline_model)
+  rmlui_visual::inspector_model rmlui_visual::timeline_model
+  PRIVATE nlohmann_json::nlohmann_json)
 if(RMLUI_VISUAL_BUILD_WEB_BRIDGE)
   target_link_libraries(rmlui_visual_session PUBLIC rmlui_visual::web_bridge)
   target_compile_definitions(rmlui_visual_session PUBLIC RMLUI_VISUAL_WITH_WEB_BRIDGE=1)
