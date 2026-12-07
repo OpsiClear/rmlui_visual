@@ -2543,6 +2543,7 @@ std::vector<CommandCenterAction> Workbench::take_command_center_actions() {
 
 void Workbench::place_status_bar(const Rect& slot, const StatusBarSnapshot& snapshot) {
     auto& p = *impl_;
+    p.status.validate(snapshot, slot);
     const bool changing = !p.status.same_structure(snapshot) || slot.width <= 0 || slot.height <= 0;
     const auto previous = changing && status_bar_focused() ? std::string(focused_control()) : std::string{};
     const bool keyboard = p.keyboard_navigation;

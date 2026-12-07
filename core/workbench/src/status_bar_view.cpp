@@ -60,7 +60,7 @@ bool StatusBarView::same_structure(const StatusBarSnapshot& next) const {
         });
 }
 
-void StatusBarView::present(const StatusBarSnapshot& next, Rect slot, const Frame& frame) {
+void StatusBarView::validate(const StatusBarSnapshot& next, Rect slot) const {
     if (!std::isfinite(slot.x) || !std::isfinite(slot.y) || !std::isfinite(slot.width) || !std::isfinite(slot.height) ||
             slot.width < 0 || slot.height < 0) throw std::invalid_argument("Invalid status bar placement");
     const bool same_items = same_structure(next);
@@ -71,6 +71,20 @@ void StatusBarView::present(const StatusBarSnapshot& next, Rect slot, const Fram
             if (item.id.empty() || item.id.find('/') != std::string::npos || !ids.insert(item.id).second)
                 throw std::invalid_argument("Invalid or duplicate status item ID: " + item.id);
     }
+    if (!same_items && root_) {
+        auto* document = root_->GetOwnerDocument();
+        for (const auto& item : next.items) {
+            const auto id = status_control_id(item.id);
+            if (const auto* existing = document->GetElementById(id);
+                    existing && (existing == root_ || !owns(existing)))
+                throw std::invalid_argument("Reserved status item ID: " + id);
+        }
+    }
+}
+
+void StatusBarView::present(const StatusBarSnapshot& next, Rect slot, const Frame& frame) {
+    validate(next, slot);
+    const bool same_items = same_structure(next);
     const bool fit_needed = !same_items || slot.width != slot_.width || slot.height != slot_.height ||
         !std::equal(next.items.begin(), next.items.end(), snapshot_.items.begin(), [](const auto& a, const auto& b) {
             return a.label == b.label && a.compact_label == b.compact_label;

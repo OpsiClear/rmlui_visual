@@ -21,6 +21,7 @@ class StatusBarView {
 public:
     static constexpr auto root_id = "rmlui-status-bar";
     void attach(Rml::ElementDocument&, const Frame&);
+    void validate(const StatusBarSnapshot&, Rect) const;
     void present(const StatusBarSnapshot&, Rect, const Frame&);
     void set_blocked(bool);
     bool same_structure(const StatusBarSnapshot&) const;

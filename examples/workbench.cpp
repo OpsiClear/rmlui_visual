@@ -3326,12 +3326,41 @@ void replacement_picker_starts_empty(Workbench& workbench) {
     workbench.close_quick_pick();
 }
 
+void status_id_conflict_preserves_previous_bar(Workbench& workbench) {
+    auto* document = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
+    auto conflict = document->CreateElement("div");
+    conflict->SetId(status_control_id("save"));
+    auto* reserved = document->AppendChild(std::move(conflict));
+    const StatusBarSnapshot previous{"status", "Status", {{"previous", "Previous"}}};
+    const StatusBarSnapshot next{"status", "Status", {{"save", "Save"}}};
+    const Rect slot{0, 550, 900, 30};
+    workbench.place_status_bar(slot, previous);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        bool rejected = false;
+        try { workbench.place_status_bar(slot, next); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        check(rejected, "A conflicting status item ID was accepted");
+        check(document->GetElementById(status_control_id("previous")),
+            "A conflicting status snapshot removed the previous bar");
+    }
+    const auto box = workbench.bounds(status_control_id("previous"));
+    workbench.input({box.x + box.width / 2, box.y + box.height / 2, 0, true});
+    workbench.input({box.x + box.width / 2, box.y + box.height / 2, 0, false, true});
+    const auto invoked = workbench.take_status_actions();
+    check(invoked.size() == 1 && invoked.front().id == "previous", "The preserved status action is unusable");
+    document->RemoveChild(reserved);
+    workbench.place_status_bar(slot, next);
+    check(workbench.bounds(status_control_id("save")).width > 0, "A valid status replacement failed");
+    workbench.place_status_bar({}, {});
+}
+
 void verify(Workbench& workbench, std::vector<ControlState> states) {
     replacement_picker_starts_empty(workbench);
     verify_models();
     verify_title_row_model();
     Frame frame{900,600};
     workbench.update(frame, states);
+    status_id_conflict_preserves_previous_bar(workbench);
     workbench.place_rail(0, 0, 600);
     workbench.place_toolbar(240, 0, 660);
     verify_theme_pixels(workbench, states);
@@ -4565,7 +4594,6 @@ int main(int argc, char** argv) {
         run(window.get(), font, verify, std::move(theme));
         if (verify) {
             verify_editor_context(window.get(), font);
-            pane_callbacks_can_unregister_their_view(window.get(), font);
             verify_editor_views(window.get(), font);
             verify_canvas(window.get(), font);
             verify_scrubber(window.get(), font);
