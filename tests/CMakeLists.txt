@@ -101,7 +101,7 @@ if(TARGET rmlui_visual::extensions)
   add_test(NAME theme_loader COMMAND theme_loader_test "${CMAKE_CURRENT_SOURCE_DIR}/theme_fixtures")
 
   add_executable(ui_config_test ui_config_test.cpp)
-  target_link_libraries(ui_config_test PRIVATE rmlui_visual::extensions)
+  target_link_libraries(ui_config_test PRIVATE rmlui_visual::extensions nlohmann_json::nlohmann_json)
   add_test(NAME ui_config COMMAND ui_config_test "${PROJECT_SOURCE_DIR}/examples/ui_config/studio_workbench.json")
 endif()
 

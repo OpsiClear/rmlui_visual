@@ -103,9 +103,22 @@ function record(value: unknown, path: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function object<T extends Shape>(shape: T): Read<Output<T>> {
+function object<T extends Shape>(
+  shape: T,
+  rejectUnknown = false,
+): Read<Output<T>> {
   return (value, path) => {
     const input = record(value, path);
+    if (rejectUnknown) {
+      const unknownField = Reflect.ownKeys(input).find((key) =>
+        !Object.hasOwn(shape, key)
+      );
+      if (unknownField !== undefined) {
+        throw new Error(
+          path + "." + String(unknownField) + " is an unknown field",
+        );
+      }
+    }
     return Object.fromEntries(
       Object.entries(shape).flatMap(([key, read]) => {
         const field = read(
@@ -183,6 +196,18 @@ const flag = optional(bool);
 const area = oneOf(...VIEW_AREAS);
 const propertyKey = optional(oneOf("None", "Unkeyed", "Animated", "Keyed"));
 const hex = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+const statusBarItemShape = {
+  id,
+  text: string,
+  tooltip: text,
+  command: text,
+  priority: optional(integer),
+  alignment: optional(oneOf("left", "right")),
+  warning: flag,
+};
+const readStatusBarItems = array(object(statusBarItemShape));
+const readStrictStatusBarItems = array(object(statusBarItemShape, true));
 
 function readConfig(input: unknown, diagnostics: string[]): UiConfig {
   const color: Read<string | undefined> = (value, path) => {
@@ -367,15 +392,7 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
           ),
         ),
       }))),
-      statusBar: optional(array(object({
-        id,
-        text: string,
-        tooltip: text,
-        command: text,
-        priority: optional(integer),
-        alignment: optional(oneOf("left", "right")),
-        warning: flag,
-      }))),
+      statusBar: optional(readStatusBarItems),
     })),
     views: optional(dictionary(binding)),
   })(input, "UI config");
@@ -451,6 +468,23 @@ export function parseUiConfig(input: unknown): {
     return {
       error: error instanceof Error ? error.message : "Invalid UI config",
       diagnostics,
+    };
+  }
+}
+
+export function parseUiStatusBarItems(input: unknown, path = "statusBar"): {
+  items?: UiStatusBarItemConfig[];
+  diagnostics: string[];
+  error?: string;
+} {
+  try {
+    return { items: readStrictStatusBarItems(input, path), diagnostics: [] };
+  } catch (error) {
+    return {
+      error: error instanceof Error
+        ? error.message
+        : "Invalid status bar items",
+      diagnostics: [],
     };
   }
 }

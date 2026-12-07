@@ -1,4 +1,5 @@
 #include <rmlui_visual/ui_config.hpp>
+#include <nlohmann/json.hpp>
 
 #include "check.hpp"
 
@@ -135,6 +136,28 @@ int main(int argc, char** argv) {
             conflicting.views[0].container = "elsewhere";
             const auto rejected = load_ui_config_json(serialize_ui_config_json(conflicting));
             check(!rejected && rejected.error.find("membership") != std::string::npos, "conflicting membership rejected");
+        }},
+        {"serialize_status_bar", [] {
+            using Json = nlohmann::json;
+            const auto empty = Json::parse(serialize_ui_config_json(UiConfig{}));
+            check(empty.at("contributions").at("statusBar") == Json::array(), "empty status bar array");
+
+            UiConfig config;
+            auto& item = config.status_bar.emplace_back();
+            item.id = "studio.status";
+            item.text = "$(warning) Busy";
+            item.tooltip = "Studio status";
+            item.command = "studio.showStatus";
+            item.priority = -7;
+            item.right_aligned = true;
+            item.warning = true;
+
+            const auto serialized = Json::parse(serialize_ui_config_json(config));
+            const auto expected = Json::array({{
+                {"id", "studio.status"}, {"text", "$(warning) Busy"}, {"tooltip", "Studio status"},
+                {"command", "studio.showStatus"}, {"priority", -7}, {"alignment", "right"}, {"warning", true},
+            }});
+            check(serialized.at("contributions").at("statusBar") == expected, "serialized status bar fields");
         }},
         {"canonical_round_trip", [] {
             auto original = studio_config();

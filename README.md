@@ -3076,7 +3076,7 @@ builds the other targets (`operators`, `module`, `scene`, `inspector` and
 
 ## Web frontend and bridge
 
-The [SolidJS frontend](web/src/README.md) supports four deployment modes.
+The [SolidJS frontend](web/) supports four deployment modes.
 
 1. **Default Native.** `RMLUI_VISUAL_BUILD_WEB_BRIDGE=OFF` is the CMake
    default. The native workbench has no dependency on the web frontend, Deno,
@@ -3104,7 +3104,7 @@ The [SolidJS frontend](web/src/README.md) supports four deployment modes.
 
 The native [`ui_config.hpp`](core/extensions/include/rmlui_visual/ui_config.hpp)
 API and `web/` share a JSON configuration with `"schemaVersion": 1`. See the
-[UI configuration schema](docs/ui-config-schema.md) and the
+[UI configuration schema](web/src/config/uiConfigSchema.ts) and the
 [Studio Workbench fixture](examples/ui_config/studio_workbench.json).
 
 Single-source generators share metrics and shadows, VS Code colors and

@@ -16,6 +16,7 @@ import {
   detectStandaloneBootConfig,
   loadStandaloneUiConfig,
   parseUiConfig,
+  parseUiStatusBarItems,
   resolveUiConfigTheme,
   serializeUiConfig,
 } from "./index.ts";
@@ -46,6 +47,67 @@ Deno.test("the served studio config is byte-identical to the native fixture and 
     parseUiConfig(JSON.parse(serializeUiConfig(config))).config,
     config,
   );
+});
+
+Deno.test("standalone status bar parsing matches full config normalization", () => {
+  const items = [
+    { id: "mode", text: "", tooltip: undefined },
+    {
+      id: "ready",
+      text: "$(check) Ready",
+      tooltip: "Studio status",
+      command: "studio.status",
+      priority: -7,
+      alignment: "right",
+      warning: false,
+    },
+  ];
+  const full = parseUiConfig({
+    schemaVersion: 1,
+    contributions: { statusBar: items },
+  });
+  assert(full.config, full.error);
+  assertEquals(parseUiStatusBarItems(items), {
+    items: [{ id: "mode", text: "" }, { ...items[1], alignment: "right" }],
+    diagnostics: [],
+  });
+  assertEquals(
+    parseUiStatusBarItems(items).items,
+    full.config.contributions?.statusBar,
+  );
+  assertEquals(parseUiStatusBarItems([]), { items: [], diagnostics: [] });
+});
+
+Deno.test("standalone status bar parsing rejects invalid lists and fields", () => {
+  assertEquals(parseUiStatusBarItems(null), {
+    error: "statusBar must be an array",
+    diagnostics: [],
+  });
+  const item = { id: "mode", text: "Studio" };
+  for (
+    const [input, error] of [
+      [{ ...item, extra: true }, ".extra is an unknown field"],
+      [{ ...item, id: "" }, ".id must be a nonempty string"],
+      [{ id: "mode" }, ".text must be a string"],
+      [{ ...item, tooltip: null }, ".tooltip must be a string"],
+      [{ ...item, command: 42 }, ".command must be a string"],
+      [{ ...item, priority: 0.5 }, ".priority must be an integer"],
+      [{ ...item, alignment: "Right" }, ".alignment must be left or right"],
+      [{ ...item, warning: "false" }, ".warning must be a boolean"],
+      [null, " must be an object"],
+    ] as const
+  ) {
+    assertEquals(parseUiStatusBarItems([item, input], "payload.items"), {
+      error: "payload.items[1]" + error,
+      diagnostics: [],
+    });
+  }
+  const full = parseUiConfig({
+    schemaVersion: 1,
+    contributions: { statusBar: [{ ...item, extra: true }] },
+  });
+  assert(full.config, full.error);
+  assertEquals(full.config.contributions?.statusBar, [item]);
 });
 
 Deno.test("malformed config inputs return an error without throwing", () => {
