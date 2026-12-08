@@ -11,9 +11,8 @@ import {
   Show,
 } from "solid-js";
 import { useThree } from "../three/useThree.ts";
-import { LucideIcon } from "../utils/LucideIcon.tsx";
+import { WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
 import HoverTooltip from "../solid-components/HoverTooltip.tsx";
-import { toolbarButton } from "../solid-components/ComponentStyles.css.ts";
 import {
   useViewer,
   useViewerViewportMutable,
@@ -90,14 +89,14 @@ const ToolbarButton: Component<ToolbarButtonProps> = (props) => {
     <HoverTooltip text={props.tooltip} popup>
       <button
         type="button"
-        class={toolbarButton}
+        class="viser-toolbar-button"
         data-active={props.active() || undefined}
         aria-label={props.tooltip}
         aria-pressed={props.toggle ? props.active() : undefined}
         onClick={props.onClick}
         style={{ color: "inherit" }}
       >
-        <LucideIcon name={props.icon} size={16} />
+        <WorkbenchIcon name={props.icon} size="md" />
       </button>
     </HoverTooltip>
   );
@@ -124,42 +123,42 @@ export const ViewerToolbar: Component = () => {
       onPointerDown={(e) => e.stopPropagation()}
     >
       <ToolbarButton
-        icon="grid-3x3"
+        icon="layers"
         tooltip="Toggle Grid"
         active={showGrid}
         onClick={() => viewer.setShowGrid((v) => !v)}
         toggle
       />
       <ToolbarButton
-        icon="axis-3d"
+        icon="hub"
         tooltip="Toggle Axes"
         active={showAxes}
         onClick={() => viewer.setShowAxes((v) => !v)}
         toggle
       />
       <ToolbarButton
-        icon="bar-chart-3"
+        icon="scatter_plot"
         tooltip="Toggle Stats"
         active={showStats}
         onClick={() => viewer.devSettingsStore.actions.setShowStats(!showStats())}
         toggle
       />
       <ToolbarButton
-        icon="crosshair"
+        icon="donut_large"
         tooltip="Toggle Crosshair"
         active={showCrosshair}
         onClick={() => viewer.setShowOrbitOriginTool((v) => !v)}
         toggle
       />
       <ToolbarButton
-        icon="camera"
+        icon="image"
         tooltip="Save Image"
         active={() => false}
         onClick={() => saveCanvasAsPng(viewport.canvas)}
       />
       <Show when={showTimelineToggle()}>
         <ToolbarButton
-          icon="film"
+          icon="history"
           tooltip="Toggle Timeline"
           active={timelinePanelOpen}
           onClick={() => viewer.setTimelinePanelOpen((open) => !open)}
@@ -167,7 +166,7 @@ export const ViewerToolbar: Component = () => {
         />
       </Show>
       <ToolbarButton
-        icon="home"
+        icon="restart_alt"
         tooltip="Reset View"
         active={() => false}
         onClick={() => viewport.resetCameraView?.()}
@@ -183,21 +182,21 @@ export const ViewerToolbar: Component = () => {
           }}
         />
         <ToolbarButton
-          icon="move"
+          icon="arrow_selector_tool"
           tooltip="Move (W)"
           active={() => viewer.layer1GizmoMode() === "translate"}
           onClick={() => viewer.setLayer1GizmoMode("translate")}
           toggle
         />
         <ToolbarButton
-          icon="rotate-cw"
+          icon="3d_rotation"
           tooltip="Rotate (E)"
           active={() => viewer.layer1GizmoMode() === "rotate"}
           onClick={() => viewer.setLayer1GizmoMode("rotate")}
           toggle
         />
         <ToolbarButton
-          icon="maximize-2"
+          icon="fit_screen"
           tooltip="Scale (R)"
           active={() => viewer.layer1GizmoMode() === "scale"}
           onClick={() => viewer.setLayer1GizmoMode("scale")}

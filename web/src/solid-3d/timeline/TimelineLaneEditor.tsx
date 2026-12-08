@@ -15,9 +15,8 @@ import { type Component, For, Index, Show } from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 
 import HoverTooltip from "../../solid-components/HoverTooltip.tsx";
-import { LucideIcon } from "../../utils/LucideIcon.tsx";
+import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { COLORS, SIZES } from "../../solid-components/StyleConstants.ts";
-import { toolbarButton } from "../../solid-components/ComponentStyles.css.ts";
 
 import type {
   TimelineBindingRow,
@@ -115,11 +114,11 @@ const BindingSection: Component<{
             "min-width": "0",
           }}
         >
-          <LucideIcon
+          <WorkbenchIcon
             name={ctx.expandedBindingSectionId() === props.section.id
-              ? "chevron-down"
-              : "chevron-right"}
-            size={12}
+              ? "expand_more"
+              : "chevron_right"}
+            size="sm"
           />
           <span>{props.section.label}</span>
         </span>
@@ -285,7 +284,7 @@ const BindingRow: Component<{ row: TimelineBindingRow }> = (props) => {
           </span>
           <Show when={props.row.selected}>
             <span style={{ color: COLORS.primary }}>
-              <LucideIcon name="check" size={12} />
+              <WorkbenchIcon name="check" size="sm" />
             </span>
           </Show>
         </button>
@@ -516,7 +515,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
         >
           <button
             type="button"
-            class={toolbarButton}
+            class="viser-toolbar-button"
             onClick={() => {
               const target = props.rowCreateTargets()[0];
               if (target === undefined || !target.availableAtCurrentTime) {
@@ -529,7 +528,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
             aria-label={`Create section for ${props.row.label}`}
             style={{ color: COLORS.text }}
           >
-            <LucideIcon name="plus" size={SIZES.iconSizeMd} />
+            <WorkbenchIcon name="add" size="sm" />
           </button>
         </HoverTooltip>
       </Show>
@@ -538,13 +537,13 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
         <DropdownMenu>
           <DropdownMenu.Trigger
             as="button"
-            class={toolbarButton}
+            class="viser-toolbar-button"
             disabled={props.availableRowCreateTargets().length === 0 ||
               controllerProps.createLaneSection === undefined}
             aria-label={`Create section for ${props.row.label}`}
             style={{ color: COLORS.text }}
           >
-            <LucideIcon name="plus" size={SIZES.iconSizeMd} />
+            <WorkbenchIcon name="add" size="sm" />
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content class="vscode-menu-content">
@@ -557,7 +556,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
                     onSelect={() => controllerProps.createLaneSection?.(target)}
                   >
                     <span class="vscode-menu-item-icon">
-                      <LucideIcon name="plus" size={14} />
+                      <WorkbenchIcon name="add" size="sm" />
                     </span>
                     <span class="vscode-menu-item-label">{target.label}</span>
                   </DropdownMenu.Item>
@@ -571,28 +570,28 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
       <HoverTooltip text={`Previous key | ${props.row.label}`} popup>
         <button
           type="button"
-          class={toolbarButton}
+          class="viser-toolbar-button"
           onClick={() =>
             controllerProps.jumpToPreviousBindingMarker?.(props.row.id)}
           disabled={!props.row.canJumpToPreviousKey}
           aria-label={`Previous marker for ${props.row.label}`}
           style={{ color: COLORS.text }}
         >
-          <LucideIcon name="chevrons-left" size={SIZES.iconSizeMd} />
+          <WorkbenchIcon name="skip_previous" size="sm" />
         </button>
       </HoverTooltip>
 
       <HoverTooltip text={`Next key | ${props.row.label}`} popup>
         <button
           type="button"
-          class={toolbarButton}
+          class="viser-toolbar-button"
           onClick={() =>
             controllerProps.jumpToNextBindingMarker?.(props.row.id)}
           disabled={!props.row.canJumpToNextKey}
           aria-label={`Next marker for ${props.row.label}`}
           style={{ color: COLORS.text }}
         >
-          <LucideIcon name="chevrons-right" size={SIZES.iconSizeMd} />
+          <WorkbenchIcon name="skip_next" size="sm" />
         </button>
       </HoverTooltip>
 
@@ -621,7 +620,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
           >
             <DropdownMenu.Trigger
               as="button"
-              class={toolbarButton}
+              class="viser-toolbar-button"
               disabled={controllerProps.updateLaneSegment === undefined}
               aria-label={`Retarget bundle for ${props.row.label}`}
               style={{
@@ -632,7 +631,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
                 color: COLORS.text,
               }}
             >
-              <LucideIcon name="camera" size={SIZES.iconSizeMd} />
+              <WorkbenchIcon name="view_in_ar" size="sm" />
               <span
                 style={{
                   overflow: "hidden",
@@ -645,7 +644,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
                 {props.selectedCameraBundleOption()?.label ??
                   props.selectedCameraOutputLaneSegment()?.label}
               </span>
-              <LucideIcon name="chevron-down" size={12} />
+              <WorkbenchIcon name="expand_more" size="sm" />
             </DropdownMenu.Trigger>
           </HoverTooltip>
           <DropdownMenu.Portal>
@@ -673,7 +672,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
                         when={props.selectedCameraOutputLaneSegment()
                           ?.cameraBundleId === option.id}
                       >
-                        <LucideIcon name="check" size={14} />
+                        <WorkbenchIcon name="check" size="sm" />
                       </Show>
                     </span>
                     <span class="vscode-menu-item-label">{option.label}</span>
@@ -697,7 +696,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
         >
           <button
             type="button"
-            class={toolbarButton}
+            class="viser-toolbar-button"
             onClick={() => {
               const segment = props.rowSelectedLaneSegment();
               if (
@@ -715,9 +714,11 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
             } section for ${props.row.label}`}
             style={{ color: COLORS.text }}
           >
-            <LucideIcon
-              name={props.rowSelectedLaneSegment()?.enabled ? "eye-off" : "eye"}
-              size={SIZES.iconSizeMd}
+            <WorkbenchIcon
+              name={props.rowSelectedLaneSegment()?.enabled
+                ? "visibility_off"
+                : "visibility"}
+              size="sm"
             />
           </button>
         </HoverTooltip>
@@ -727,7 +728,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
         <HoverTooltip text={`Duplicate section | ${props.row.label}`} popup>
           <button
             type="button"
-            class={toolbarButton}
+            class="viser-toolbar-button"
             onClick={() => {
               const segment = props.selectedSequenceLaneSegment();
               if (
@@ -742,7 +743,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
             aria-label={`Duplicate section for ${props.row.label}`}
             style={{ color: COLORS.text }}
           >
-            <LucideIcon name="copy" size={SIZES.iconSizeMd} />
+            <WorkbenchIcon name="content_copy" size="sm" />
           </button>
         </HoverTooltip>
       </Show>
@@ -756,7 +757,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
         >
           <button
             type="button"
-            class={toolbarButton}
+            class="viser-toolbar-button"
             onClick={() => {
               const segment = props.selectedSequenceLaneSegment();
               if (
@@ -773,7 +774,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
             aria-label={`Split section for ${props.row.label}`}
             style={{ color: COLORS.text }}
           >
-            <LucideIcon name="split" size={SIZES.iconSizeMd} />
+            <WorkbenchIcon name="splitscreen" size="sm" />
           </button>
         </HoverTooltip>
       </Show>
@@ -782,7 +783,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
         <HoverTooltip text={`Delete section | ${props.row.label}`} popup>
           <button
             type="button"
-            class={toolbarButton}
+            class="viser-toolbar-button"
             onClick={() => {
               const segment = props.rowSelectedLaneSegment();
               if (
@@ -796,7 +797,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
             aria-label={`Delete section for ${props.row.label}`}
             style={{ color: COLORS.text }}
           >
-            <LucideIcon name="trash-2" size={SIZES.iconSizeMd} />
+            <WorkbenchIcon name="delete" size="sm" />
           </button>
         </HoverTooltip>
       </Show>
@@ -820,39 +821,39 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
         <HoverTooltip text={`Add key | ${props.row.label}`} popup>
           <button
             type="button"
-            class={toolbarButton}
+            class="viser-toolbar-button"
             onClick={() => controllerProps.addBindingKey?.(props.row.id)}
             disabled={!props.row.canAddKey}
             aria-label={`Add key for ${props.row.label}`}
             style={{ color: COLORS.text }}
           >
-            <LucideIcon name="plus" size={SIZES.iconSizeMd} />
+            <WorkbenchIcon name="add" size="sm" />
           </button>
         </HoverTooltip>
 
         <HoverTooltip text={`Overwrite key | ${props.row.label}`} popup>
           <button
             type="button"
-            class={toolbarButton}
+            class="viser-toolbar-button"
             onClick={() => controllerProps.overwriteBindingKey?.(props.row.id)}
             disabled={!props.row.canOverwriteKey}
             aria-label={`Overwrite key for ${props.row.label}`}
             style={{ color: COLORS.text }}
           >
-            <LucideIcon name="pencil" size={SIZES.iconSizeMd} />
+            <WorkbenchIcon name="edit" size="sm" />
           </button>
         </HoverTooltip>
 
         <HoverTooltip text={`Delete key | ${props.row.label}`} popup>
           <button
             type="button"
-            class={toolbarButton}
+            class="viser-toolbar-button"
             onClick={() => controllerProps.deleteBindingKey?.(props.row.id)}
             disabled={!props.row.canDeleteKey}
             aria-label={`Delete key for ${props.row.label}`}
             style={{ color: COLORS.text }}
           >
-            <LucideIcon name="trash-2" size={SIZES.iconSizeMd} />
+            <WorkbenchIcon name="delete" size="sm" />
           </button>
         </HoverTooltip>
       </Show>

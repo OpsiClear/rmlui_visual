@@ -1,12 +1,8 @@
 import { Show } from "solid-js";
 import { Select } from "@kobalte/core/select";
-import { LucideIcon } from "../utils/LucideIcon.tsx";
+import { WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
 import type { Accessor, Setter } from "solid-js";
 import type { DevSettingsStore } from "../stores/devSettingsStore.ts";
-import {
-  inputBase,
-  interactiveBase,
-} from "../solid-components/ComponentStyles.css.ts";
 import { LabeledInput } from "../solid-components/common.tsx";
 
 interface DevSettingsPanelProps {
@@ -52,7 +48,7 @@ function NativeCheckbox(props: {
         }}
       />
       <span
-        class={interactiveBase}
+        class="viser-interactive-base"
         style={{
           width: "var(--viser-component-checkbox-size)",
           height: "var(--viser-component-checkbox-size)",
@@ -67,11 +63,7 @@ function NativeCheckbox(props: {
       >
         <Show when={props.checked}>
           <span style={{ color: "var(--vscode-checkbox-foreground)" }}>
-            <LucideIcon
-              name="check"
-              size="var(--viser-component-checkbox-checkSize)"
-              stroke-width={3}
-            />
+            <WorkbenchIcon name="check" size="sm" />
           </span>
         </Show>
       </span>
@@ -116,7 +108,7 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
               input={
                 <input
                   type="text"
-                  class={inputBase}
+                  class="viser-input-base"
                   value={server()}
                   onBlur={(event) =>
                     props.setServerUrl?.(
@@ -221,13 +213,13 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
                       )?.label}
                     </Select.ItemLabel>
                     <Select.ItemIndicator class="viser-select-item-indicator">
-                      <LucideIcon name="check" size={16} stroke-width={2} />
+                      <WorkbenchIcon name="check" size="sm" />
                     </Select.ItemIndicator>
                   </Select.Item>
                 )}
               >
                 <Select.Trigger
-                  class={`kobalte-select-trigger ${inputBase}`}
+                  class="kobalte-select-trigger viser-input-base"
                   style={{
                     "border-radius": "var(--viser-radius-sm)",
                     padding: "var(--viser-component-input-padding)",
@@ -246,11 +238,7 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
                 >
                   <Select.Value<string>>{() => dprLabel()}</Select.Value>
                   <Select.Icon>
-                    <LucideIcon
-                      name="chevron-down"
-                      size={12}
-                      stroke-width={2}
-                    />
+                    <WorkbenchIcon name="expand_more" size="sm" />
                   </Select.Icon>
                 </Select.Trigger>
                 <Select.Portal>

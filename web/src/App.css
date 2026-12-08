@@ -1,0 +1,29 @@
+html {
+  font-size: 92.5%;
+}
+
+@media (max-width: 767px) {
+  html {
+    font-size: 83%;
+  }
+}
+
+/*
+ * Pulsing-dot keyframes used by ConnectionStatus.tsx to indicate an active
+ * connection attempt. Hoisted here as a uniquely-named global keyframe so the
+ * rule lands in the central CSS bundle once and avoids leaking inline
+ * `<style>` tags or colliding with generic keyframe names.
+ */
+@keyframes viserConnectionPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.viser-connection-pulse {
+  animation: viserConnectionPulse 1.5s ease-in-out infinite;
+}

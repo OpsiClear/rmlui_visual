@@ -17,6 +17,8 @@ jobs:
           uv run tools/design_tokens/generate.py --check
           uv run tools/vscode_themes/generate.py --from-cpp core/model/src --web-output web/src/theme/generated --check
           uv run tools/material_symbols/subset.py --web-only --check
+          uv run tools/data_types/generate.py --check
+          uv run python -m unittest discover -s tools/data_types -p "test_*.py"
 
   web:
     runs-on: ubuntu-latest
@@ -30,7 +32,7 @@ jobs:
           deno-version: v2.x
       - name: Verify web checks, tests, and bundle
         run: |
-          deno check scripts/verifyStudioBridgeE2E.ts scripts/verifyStudioBrowserSmoke.ts
+          deno check scripts/verifyWebBridgeE2E.ts scripts/verifyStudioBridgeE2E.ts scripts/verifyStudioBrowserSmoke.ts scripts/verifyJsSdkE2E.ts
           deno task check:tokens
           deno task check:contracts
           deno task typecheck
@@ -43,6 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
@@ -50,15 +53,25 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
-      - name: Configure and build headless + WebBridge
+      - name: Set up Python SDK test environment
         run: |
-          cmake -S . -B build-ci -DCMAKE_BUILD_TYPE=Release -DRMLUI_VISUAL_BUILD_WORKBENCH=OFF -DRMLUI_VISUAL_BUILD_WEB_BRIDGE=ON -DRMLUI_VISUAL_BUILD_TESTS=ON -DRMLUI_VISUAL_BUILD_EXAMPLE=ON
+          uv venv --python 3.12 .venv-ci
+          uv pip install --python .venv-ci/bin/python nanobind msgpack numpy pytest
+      - name: Configure and build headless + WebBridge + Python
+        run: |
+          cmake -S . -B build-ci -DCMAKE_BUILD_TYPE=Release -DRMLUI_VISUAL_BUILD_WORKBENCH=OFF -DRMLUI_VISUAL_BUILD_WEB_BRIDGE=ON -DRMLUI_VISUAL_BUILD_PYTHON=ON -DPython_EXECUTABLE="$PWD/.venv-ci/bin/python" -DRMLUI_VISUAL_BUILD_TESTS=ON -DRMLUI_VISUAL_BUILD_EXAMPLE=ON
           cmake --build build-ci --parallel
       - name: Run CTest
         run: ctest --test-dir build-ci --output-on-failure
+      - name: Run Python SDK tests
+        run: |
+          cp build-ci/bindings/python/_native*.so bindings/python/rmlui_visual/
+          PYTHONPATH=bindings/python .venv-ci/bin/pytest bindings/python/tests/test_python_sdk.py -v
       - name: Build web bundle for E2E
         working-directory: web
         run: deno task build
-      - name: Run headless WebBridge E2E
+      - name: Run headless WebBridge and JS SDK E2E
         working-directory: web
-        run: deno run --allow-net --allow-run --allow-read scripts/verifyWebBridgeE2E.ts ../build-ci/rmlui_visual_web_bridge_headless
+        run: |
+          deno run --allow-net --allow-run --allow-read scripts/verifyWebBridgeE2E.ts ../build-ci/rmlui_visual_web_bridge_headless
+          deno run --allow-net --allow-run --allow-read scripts/verifyJsSdkE2E.ts ../build-ci/rmlui_visual_web_bridge_headless

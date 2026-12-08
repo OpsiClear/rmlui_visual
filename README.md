@@ -64,19 +64,20 @@ target_link_libraries(my_app PRIVATE rmlui_visual::workbench)
 target_link_libraries(my_app PRIVATE glfw OpenGL::GL)
 ```
 
-Request the `model` component for the headless API, `extensions` for
-the model and manifest loader, or `jobs` for the background job system
-(`find_package(rmlui_visual 0.1 CONFIG REQUIRED COMPONENTS model jobs)`).
-These components load without finding OpenGL. The `operators` target
-(document, undoable operators and undo stack) is built in tree and is not
-part of the installed package yet. Neither are the `project`, `module`,
-`scene`, `inspector` and `viewport` targets, which
-`RMLUI_VISUAL_BUILD_MODULES` builds (see
+Request any headless component (`model`, `jobs`, `operators`, `animation`,
+`scene_model`, `inspector_model`, `timeline_model`, plus `extensions`,
+`project`, and `session` when building with workbench or web bridge, and
+`web_bridge` when `RMLUI_VISUAL_BUILD_WEB_BRIDGE=ON`), for example
+`find_package(rmlui_visual 0.1 CONFIG REQUIRED COMPONENTS session)` or
+`find_package(rmlui_visual 0.1 CONFIG REQUIRED COMPONENTS model jobs)`.
+Headless components load without finding OpenGL. The UI/GPU targets (`canvas`,
+`gpu_dawn`, `module`, `scene`, `inspector`, `timeline`, and `viewport`) are built
+in tree when enabled (see
 [Documents, operators and project files](#documents-operators-and-project-files)
 and [Dawn renderer and modules](#dawn-renderer-and-modules)). Use
 `RMLUI_VISUAL_BUILD_WORKBENCH=OFF` to build an installation containing only
-the headless `model` and `jobs` components. It configures without fetching
-anything.
+headless components (when `RMLUI_VISUAL_BUILD_WEB_BRIDGE=OFF`, configuring does
+not fetch anything).
 
 Build the installed Notes example as a separate project and run its
 desktop check. The check uses the installed font and manifests, including
@@ -3112,32 +3113,53 @@ API and `web/` share a JSON configuration with `"schemaVersion": 1`. See the
 [UI configuration schema](web/src/config/uiConfigSchema.ts) and the
 [Studio Workbench fixture](examples/ui_config/studio_workbench.json).
 
-Single-source generators share metrics and shadows, VS Code colors and
-built-in themes, and Material Symbols across the native and web frontends.
-Check the generated outputs from the repository root.
+All three frontends (native Studio, the `web/` Layer 1 frontend and JS/TS SDK,
+and the Python SDK in [`bindings/python/`](bindings/python/)) share a single
+38-type canonical schema defined in
+[`tools/data_types/schema.json`](tools/data_types/schema.json), communicating over
+Layer 1 MessagePack WebSocket messages, content-addressed `Blob` uploads/fetches,
+and the 60 Hz ephemeral stream channel. Single-source generators also share
+metrics and shadows, VS Code colors and built-in themes, and Material Symbols
+across the native and web frontends. Check the generated outputs from the
+repository root.
 
 ```sh
 uv run tools/design_tokens/generate.py --check
 uv run tools/vscode_themes/generate.py --from-cpp core/model/src --web-output web/src/theme/generated --check
 uv run tools/material_symbols/subset.py --web-only --check
+uv run tools/data_types/generate.py --check
+uv run python -m unittest discover -s tools/data_types -p "test_*.py"
 ```
 
-Run the web checks and build from `web/`.
+Run the web checks, contract gates, and bundle build from `web/`.
 
 ```sh
 deno task check:tokens
+deno task check:contracts
 deno task typecheck
 deno task lint
 deno task test
 deno task build
 ```
 
-With the headless or Studio target built, run the cross-language bridge and browser smoke tests from `web/`.
+With the headless or Studio target built, run the cross-language bridge, JS/TS
+SDK ([`web/src/sdk/`](web/src/sdk/)), and browser smoke tests from `web/`.
 
 ```sh
 deno run --allow-net --allow-run --allow-read scripts/verifyWebBridgeE2E.ts <path-to-rmlui_visual_web_bridge_headless>
+deno run --allow-net --allow-run --allow-read scripts/verifyJsSdkE2E.ts <path-to-rmlui_visual_web_bridge_headless>
 deno run --allow-net --allow-run --allow-read scripts/verifyStudioBridgeE2E.ts <path-to-rmlui_visual_studio>
 deno run --allow-net --allow-run --allow-read --allow-write --allow-env scripts/verifyStudioBrowserSmoke.ts <path-to-rmlui_visual_studio>
+```
+
+To build and test the Python SDK (embedded nanobind `rv.Server()` + remote
+WebSocket `rv.connect()`), configure with `-DRMLUI_VISUAL_BUILD_PYTHON=ON` and
+run `pytest`:
+
+```sh
+cmake -S . -B build-python -DRMLUI_VISUAL_BUILD_WORKBENCH=OFF -DRMLUI_VISUAL_BUILD_WEB_BRIDGE=ON -DRMLUI_VISUAL_BUILD_PYTHON=ON -DPython_EXECUTABLE=.venv-py/Scripts/python.exe
+cmake --build build-python --config Release --target _native
+pytest bindings/python/tests/test_python_sdk.py -v
 ```
 
 ## Source and licenses

@@ -352,11 +352,521 @@ def generate_python(schema: dict) -> str:
     return "\n".join(lines)
 
 
+_SCENE_STEM_ALIASES = {
+    "scene_environment": "environment",
+    "scene_fog": "fog",
+    "viewport_post_fx": "post_fx",
+    "scene_camera": "camera",
+}
+
+_SPATIAL_COMMON_PROPS = frozenset({"name", "transform", "visible", "color"})
+_NONSPATIAL_COMMON_PROPS = frozenset({"name", "visible"})
+_MATERIAL_COMMON_PROPS = frozenset({"wireframe", "flat_shading", "opacity", "cast_shadow", "receive_shadow"})
+_GUI_COMMON_PROPS = frozenset({"label", "hint", "order", "visible", "disabled"})
+
+# Per-(type_id, prop_name) SDK parameter customizations (names, narrower unions, blob encoding).
+_SDK_PROP_META: dict[tuple[str, str], dict[str, object]] = {
+    ("glb", "data"): {"py_param": "glb_data", "py_default": 'b""', "mime": "model/gltf-binary"},
+    ("glb", "scale"): {"ts_param": "scaleFactor"},
+    ("mesh", "vertices"): {"py_dtype": "np.float32"},
+    ("mesh", "faces"): {"py_dtype": "np.uint32"},
+    ("mesh", "normals"): {"py_dtype": "np.float32"},
+    ("mesh", "uvs"): {"py_dtype": "np.float32"},
+    ("point_cloud", "points"): {"py_dtype": "np.float32"},
+    ("point_cloud", "point_shape"): {"ts_type": '"square" | "diamond" | "circle"'},
+    ("gaussian_splats", "centers"): {"py_dtype": "np.float32"},
+    ("gaussian_splats", "rgbs"): {"py_dtype": "np.float32"},
+    ("gaussian_splats", "opacities"): {"py_dtype": "np.float32"},
+    ("gaussian_splats", "covariances"): {"py_dtype": "np.float32"},
+    ("line_segments", "points"): {"py_dtype": "np.float32"},
+    ("spline_catmull_rom", "points"): {"py_dtype": "np.float32"},
+    ("spline_catmull_rom", "curve_type"): {"ts_type": '"centripetal" | "chordal" | "catmullrom"'},
+    ("spline_cubic_bezier", "points"): {"py_dtype": "np.float32"},
+    ("spline_cubic_bezier", "control_points"): {"py_dtype": "np.float32"},
+    ("grid", "plane"): {"ts_type": '"xy" | "xz" | "yz"'},
+    ("image", "data"): {"py_param": "image_bytes", "py_default": 'b""', "mime_from_format": True},
+    ("image", "format"): {"ts_type": '"png" | "jpeg"'},
+    ("label", "font_size_mode"): {"ts_type": '"screen" | "scene"'},
+    ("camera_frustum", "scale"): {"ts_param": "frustumScale"},
+    ("gui_dropdown", "options"): {"dropdown_options": True},
+    ("gui_plot", "x"): {"py_dtype": "np.float32", "ts_float32": True},
+    ("gui_plot", "y"): {"py_dtype": "np.float32", "ts_float32": True},
+    ("gui_plot", "series_labels"): {"series_labels": True},
+    ("gui_image", "data"): {"py_default": 'b""', "mime_from_format_bytes_only": True},
+}
+
+
+def _snake_to_camel(name: str) -> str:
+    parts = name.split("_")
+    return parts[0] + "".join(part.capitalize() for part in parts[1:])
+
+
+def _snake_to_pascal(name: str) -> str:
+    return "".join(part.capitalize() for part in name.split("_"))
+
+
+def _sdk_method_stem(type_id: str) -> str:
+    if type_id.startswith("gui_"):
+        return type_id[4:]
+    if type_id.startswith("light_"):
+        return f"{type_id[6:]}_light"
+    return _SCENE_STEM_ALIASES.get(type_id, type_id)
+
+
+def _own_sdk_props(schema: dict, entry: dict) -> list[dict]:
+    tid = entry["id"]
+    cat = entry["category"]
+    groups = set(entry.get("groups", []))
+    skip = set()
+    if cat == "gui":
+        skip |= _GUI_COMMON_PROPS
+        if tid == "gui_button":
+            skip.add("clicks")
+    elif entry["spatial"]:
+        skip |= _SPATIAL_COMMON_PROPS
+        if "material" in groups:
+            skip |= _MATERIAL_COMMON_PROPS
+    else:
+        skip |= _NONSPATIAL_COMMON_PROPS
+
+    seen = set()
+    result = []
+    for prop in expand_properties(schema, entry):
+        name = prop["name"]
+        if name in skip or name in seen:
+            continue
+        seen.add(name)
+        result.append(prop)
+    return result
+
+
+def _ts_prop_info(type_id: str, category: str, prop: dict) -> dict[str, object]:
+    name = prop["name"]
+    ptype = prop["type"]
+    meta = _SDK_PROP_META.get((type_id, name), {})
+    param = str(meta.get("ts_param") or (
+        "initialValue" if category == "gui" and name == "value" else _snake_to_camel(name)
+    ))
+    required = bool(prop.get("required", False))
+    if meta.get("dropdown_options") or (type_id == "gui_markdown" and name == "content"):
+        required = True
+
+    ts_type = meta.get("ts_type")
+    if not ts_type:
+        if meta.get("dropdown_options"):
+            ts_type = "readonly string[]"
+        elif meta.get("series_labels"):
+            ts_type = "string | readonly string[]"
+        else:
+            ts_type = {
+                "bool": "boolean",
+                "int": "number",
+                "real": "number",
+                "string": "string",
+                "vec3": "Vec3",
+                "transform": "DocumentValueJson",
+                "color": "ColorInput",
+                "ref": "string | ObjectHandle | GuiHandle",
+                "time": "number",
+                "blob": "BlobInput",
+            }[ptype]
+    return {
+        "schema_name": name,
+        "schema_type": ptype,
+        "param": param,
+        "ts_type": ts_type,
+        "required": required,
+        "meta": meta,
+    }
+
+
+def _ts_extra_expr(info: dict[str, object]) -> tuple[str, set[str]]:
+    ptype = str(info["schema_type"])
+    param = str(info["param"])
+    meta = info["meta"]
+    assert isinstance(meta, dict)
+    ref = f"opts.{param}"
+    if meta.get("series_labels"):
+        return f"Array.isArray({ref}) ? {ref}.join(\", \") : {ref}", set()
+    if meta.get("ts_float32"):
+        return f"asFloat32Blob({ref})", {"asFloat32Blob"}
+    if "mime" in meta:
+        return f"asMimeBlob({ref}, {q(str(meta['mime']))})", {"asMimeBlob"}
+    if meta.get("mime_from_format"):
+        return f'asMimeBlob({ref}, `image/${{opts.format ?? "png"}}`)', {"asMimeBlob"}
+    if meta.get("mime_from_format_bytes_only"):
+        return f'asMimeBlob({ref}, `image/${{opts.format ?? "png"}}`, true)', {"asMimeBlob"}
+    if ptype == "int":
+        return f"toInt({ref})", {"toInt"}
+    if ptype == "vec3":
+        return f"toVec3({ref})", {"toVec3"}
+    if ptype == "color":
+        return f"toColor({ref})", {"toColor"}
+    if ptype == "ref":
+        return f"encodeRef({ref})", {"encodeRef"}
+    return ref, set()
+
+
+def generate_ts_sdk(schema: dict) -> str:
+    type_blocks: list[str] = []
+    scene_methods: list[str] = []
+    gui_methods: list[str] = []
+    used_value_imports: set[str] = set()
+    used_type_imports: set[str] = {
+        "GuiCommonOptions",
+        "MaterialCommonOptions",
+        "NonSpatialCommonOptions",
+        "SpatialCommonOptions",
+    }
+
+    def add_imports_for_ts_type(ts_type: str) -> None:
+        for sym in ("BlobInput", "ColorInput", "Vec3"):
+            if sym in ts_type:
+                used_type_imports.add(sym)
+        if "ObjectHandle" in ts_type:
+            used_type_imports.add("ObjectHandle")
+        if "GuiHandle" in ts_type:
+            used_type_imports.add("GuiHandle")
+
+    for entry in schema["types"]:
+        tid = entry["id"]
+        cat = entry["category"]
+        spatial = bool(entry["spatial"])
+        has_material = "material" in entry.get("groups", [])
+        stem = _sdk_method_stem(tid)
+        method_name = f"add{_snake_to_pascal(stem)}"
+        props = _own_sdk_props(schema, entry)
+        infos = [_ts_prop_info(tid, cat, p) for p in props]
+
+        if cat == "gui":
+            iface = f"AddGui{_snake_to_pascal(stem)}Options"
+            base = "GuiCommonOptions"
+            default_label = entry["label"][4:] if entry["label"].startswith("GUI ") else entry["label"]
+            fields = ["  label?: string;"]
+            for info in infos:
+                mark = "" if info["required"] else "?"
+                fields.append(f"  {info['param']}{mark}: {info['ts_type']};")
+                add_imports_for_ts_type(str(info["ts_type"]))
+            type_blocks.append(f"export interface {iface} extends {base} {{\n" + "\n".join(fields) + "\n}")
+
+            opts_required = any(info["required"] for info in infos)
+            opts_sig = f"opts: {iface}" if opts_required else f"opts: {iface} = {{}}"
+            body = [f"  {method_name}({opts_sig}): Promise<GuiHandle> {{"]
+            if tid == "gui_dropdown":
+                body.extend([
+                    "    const extra: Record<string, unknown> = {",
+                    '      value: opts.initialValue ?? opts.options[0] ?? "",',
+                    '      options: opts.options.join("\\n"),',
+                    "    };",
+                ])
+            elif infos:
+                body.append("    const extra: Record<string, unknown> = {};")
+                for info in infos:
+                    expr, helpers = _ts_extra_expr(info)
+                    used_value_imports.update(helpers)
+                    param = str(info["param"])
+                    sname = str(info["schema_name"])
+                    if info["required"]:
+                        body.append(f"    extra.{sname} = {expr};")
+                    else:
+                        body.append(f"    if (opts.{param} !== undefined) extra.{sname} = {expr};")
+            else:
+                body.append("    return this.addGui(" + q(tid) + f", opts.label ?? {q(default_label)}, opts);")
+            if infos:
+                body.append(f"    return this.addGui({q(tid)}, opts.label ?? {q(default_label)}, opts, extra);")
+            body.append("  }")
+            gui_methods.append("\n".join(body))
+        else:
+            iface = f"Add{_snake_to_pascal(stem)}Options"
+            base = (
+                "MaterialCommonOptions"
+                if (spatial and has_material)
+                else ("SpatialCommonOptions" if spatial else "NonSpatialCommonOptions")
+            )
+            if not infos:
+                type_blocks.append(f"export type {iface} = {base};")
+            else:
+                fields = []
+                for info in infos:
+                    mark = "" if info["required"] else "?"
+                    fields.append(f"  {info['param']}{mark}: {info['ts_type']};")
+                    add_imports_for_ts_type(str(info["ts_type"]))
+                type_blocks.append(f"export interface {iface} extends {base} {{\n" + "\n".join(fields) + "\n}")
+
+            opts_required = any(info["required"] for info in infos)
+            opts_sig = f"opts: {iface}" if opts_required else f"opts: {iface} = {{}}"
+            body = [f"  {method_name}({opts_sig}): Promise<ObjectHandle> {{"]
+            if not infos:
+                if has_material:
+                    body.append(f"    return this.addObject({q(tid)}, opts, {{}}, {'true' if spatial else 'false'}, true);")
+                elif not spatial:
+                    body.append(f"    return this.addObject({q(tid)}, opts, {{}}, false);")
+                else:
+                    body.append(f"    return this.addObject({q(tid)}, opts);")
+            else:
+                body.append("    const extra: Record<string, unknown> = {};")
+                for info in infos:
+                    expr, helpers = _ts_extra_expr(info)
+                    used_value_imports.update(helpers)
+                    param = str(info["param"])
+                    sname = str(info["schema_name"])
+                    if info["required"]:
+                        body.append(f"    extra.{sname} = {expr};")
+                    else:
+                        body.append(f"    if (opts.{param} !== undefined) extra.{sname} = {expr};")
+                if has_material:
+                    body.append(f"    return this.addObject({q(tid)}, opts, extra, {'true' if spatial else 'false'}, true);")
+                elif not spatial:
+                    body.append(f"    return this.addObject({q(tid)}, opts, extra, false);")
+                else:
+                    body.append(f"    return this.addObject({q(tid)}, opts, extra);")
+            body.append("  }")
+            scene_methods.append("\n".join(body))
+
+    handle_type_names = {"GuiCommonOptions", "GuiHandle", "MaterialCommonOptions", "NonSpatialCommonOptions", "ObjectHandle", "SpatialCommonOptions"}
+    type_only_types = sorted(sym for sym in ("BlobInput", "ColorInput", "Vec3") if sym in used_type_imports)
+    handle_types = sorted(sym for sym in used_type_imports if sym in handle_type_names)
+    handle_vals = sorted(used_value_imports)
+
+    lines = [
+        *("// " + line for line in NOTICE.splitlines()),
+        "",
+        "import {",
+        *(f"  {sym}," for sym in handle_vals),
+        *(f"  type {sym}," for sym in handle_types),
+        '} from "./handles.ts";',
+    ]
+    if type_only_types:
+        lines.append(f'import type {{ {", ".join(type_only_types)} }} from "./types.ts";')
+    lines.extend([
+        "",
+        *type_blocks,
+        "",
+        "export abstract class GeneratedSceneApi {",
+        "  protected abstract addObject(",
+        "    typeId: string,",
+        "    opts?: SpatialCommonOptions | NonSpatialCommonOptions,",
+        "    extra?: Record<string, unknown>,",
+        "    spatial?: boolean,",
+        "    hasMaterial?: boolean,",
+        "  ): Promise<ObjectHandle>;",
+        "",
+        "\n\n".join(scene_methods),
+        "}",
+        "",
+        "export abstract class GeneratedGuiApi {",
+        "  protected abstract addGui(",
+        "    typeId: string,",
+        "    label: string,",
+        "    opts?: GuiCommonOptions,",
+        "    extra?: Record<string, unknown>,",
+        "  ): Promise<GuiHandle>;",
+        "",
+        "\n\n".join(gui_methods),
+        "}",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def _py_param_type(ptype: str, meta: dict[str, object]) -> str:
+    if meta.get("dropdown_options"):
+        return "Sequence[str]"
+    if meta.get("series_labels"):
+        return "str | Sequence[str] | None"
+    return {
+        "bool": "bool | None",
+        "int": "int | None",
+        "real": "float | None",
+        "string": "str | None",
+        "vec3": "Sequence[float] | np.ndarray | None",
+        "transform": "dict[str, Any] | None",
+        "color": "str | Sequence[float] | np.ndarray | None",
+        "ref": "Any",
+        "time": "int | None",
+        "blob": "Any",
+    }[ptype]
+
+
+def _py_encode_expr(ptype: str, param: str, meta: dict[str, object]) -> str:
+    if "py_dtype" in meta:
+        return f"_encode_blob(np.asarray({param}, dtype={meta['py_dtype']}))"
+    if "mime" in meta:
+        return f"_encode_blob({param}, {meta['mime']!r})"
+    if meta.get("mime_from_format"):
+        return f'_encode_blob({param}, f"image/{{format or \'png\'}}")'
+    if meta.get("mime_from_format_bytes_only"):
+        return (
+            f'_encode_blob({param}, f"image/{{format or \'png\'}}" '
+            f'if isinstance({param}, (bytes, bytearray, memoryview)) else "")'
+        )
+    if meta.get("series_labels"):
+        return f"{param} if isinstance({param}, str) else \", \".join(str(s) for s in {param})"
+    return {
+        "bool": f"bool({param})",
+        "int": f"int({param})",
+        "real": f"float({param})",
+        "string": f"str({param})",
+        "vec3": f"_to_vec3({param})",
+        "color": f"_to_color({param})",
+        "ref": f"_to_ref({param})",
+        "time": f"int({param})",
+        "blob": f"_encode_blob({param})",
+        "transform": param,
+    }[ptype]
+
+
+def generate_py_sdk(schema: dict) -> str:
+    scene_methods: list[str] = []
+    gui_methods: list[str] = []
+
+    for entry in schema["types"]:
+        tid = entry["id"]
+        cat = entry["category"]
+        stem = _sdk_method_stem(tid)
+        method_name = f"add_{stem}"
+        props = _own_sdk_props(schema, entry)
+
+        if cat == "gui":
+            default_label = entry["label"][4:] if entry["label"].startswith("GUI ") else entry["label"]
+            params: list[str] = []
+            if tid == "gui_markdown":
+                params.append('content: str = ""')
+                params.append(f"label: str = {default_label!r}")
+                params.append("**kwargs: Any")
+                extra_lines = ['        extra = {"content": str(content)}']
+            elif tid == "gui_dropdown":
+                params.extend([
+                    f"label: str = {default_label!r}",
+                    "options: Sequence[str] = ()",
+                    "initial_value: str | None = None",
+                    "**kwargs: Any",
+                ])
+                extra_lines = [
+                    "        choice = initial_value if initial_value is not None else (options[0] if options else \"\")",
+                    '        extra = {"value": str(choice), "options": "\\n".join(str(o) for o in options)}',
+                ]
+            else:
+                params.append(f"label: str = {default_label!r}")
+                extra_lines = ["        extra: dict[str, Any] = {}"] if props else []
+                for p in props:
+                    pname = p["name"]
+                    ptype = p["type"]
+                    meta = _SDK_PROP_META.get((tid, pname), {})
+                    py_param = str(meta.get("py_param") or ("initial_value" if pname == "value" else pname))
+                    py_default_str = str(meta.get("py_default") or "None")
+                    ann = _py_param_type(ptype, meta)
+                    if py_default_str != "None" and ann == "Any":
+                        ann = "Any"
+                    elif py_default_str == "None" and not ann.endswith("None"):
+                        ann = f"{ann} | None"
+                    params.append(f"{py_param}: {ann} = {py_default_str}")
+                    expr = _py_encode_expr(ptype, py_param, meta)
+                    if py_default_str != "None":
+                        extra_lines.append(f"        extra[{pname!r}] = {expr}")
+                    else:
+                        extra_lines.append(f"        if {py_param} is not None:")
+                        extra_lines.append(f"            extra[{pname!r}] = {expr}")
+                params.append("**kwargs: Any")
+
+            sig = ", ".join(["self", *params])
+            block = [f"    def {method_name}({sig}) -> GuiHandle:"]
+            block.extend(extra_lines)
+            if extra_lines:
+                block.append(f"        return self._add({tid!r}, label, extra=extra, **kwargs)")
+            else:
+                block.append(f"        return self._add({tid!r}, label, **kwargs)")
+            gui_methods.append("\n".join(block))
+        else:
+            params = ["name: str | None = None"]
+            extra_lines = ["        extra: dict[str, Any] = {}"] if props else []
+            for p in props:
+                pname = p["name"]
+                ptype = p["type"]
+                meta = _SDK_PROP_META.get((tid, pname), {})
+                py_param = str(meta.get("py_param") or pname)
+                py_default_str = str(meta.get("py_default") or "None")
+                ann = _py_param_type(ptype, meta)
+                params.append(f"{py_param}: {ann} = {py_default_str}")
+                expr = _py_encode_expr(ptype, py_param, meta)
+                if py_default_str != "None":
+                    extra_lines.append(f"        extra[{pname!r}] = {expr}")
+                else:
+                    extra_lines.append(f"        if {py_param} is not None:")
+                    extra_lines.append(f"            extra[{pname!r}] = {expr}")
+            params.append("**kwargs: Any")
+            sig = ", ".join(["self", *params])
+            block = [f"    def {method_name}({sig}) -> ObjectHandle:"]
+            block.extend(extra_lines)
+            if extra_lines:
+                block.append(f"        return self._add({tid!r}, name, extra=extra, **kwargs)")
+            else:
+                block.append(f"        return self._add({tid!r}, name, **kwargs)")
+            scene_methods.append("\n".join(block))
+
+    lines = [
+        *(f"# {line}" for line in NOTICE.splitlines()),
+        "from __future__ import annotations",
+        "",
+        "from typing import TYPE_CHECKING, Any, Sequence",
+        "",
+        "import numpy as np",
+        "",
+        "from ._backend import BlobData, to_blob_data",
+        "",
+        "if TYPE_CHECKING:",
+        "    from ._api import GuiHandle, ObjectHandle",
+        "",
+        "",
+        "def _to_vec3(value: Sequence[float] | np.ndarray) -> dict[str, Any]:",
+        '    return {"$type": "vec3", "value": [float(value[0]), float(value[1]), float(value[2])]}',
+        "",
+        "",
+        "def _to_color(value: str | Sequence[float] | np.ndarray) -> dict[str, Any]:",
+        "    if isinstance(value, str):",
+        '        return {"$type": "color", "value": value}',
+        "    channels = [float(c) for c in value]",
+        "    if len(channels) == 3:",
+        "        channels.append(1.0)",
+        "    if len(channels) != 4:",
+        '        raise ValueError("Expected RGB or RGBA color")',
+        "    rgba = [max(0, min(255, round(c * 255.0))) for c in channels]",
+        '    return {"$type": "color", "value": "#{:02X}{:02X}{:02X}{:02X}".format(*rgba)}',
+        "",
+        "",
+        "def _to_ref(value: Any) -> dict[str, Any]:",
+        '    obj_id = value.id if hasattr(value, "id") else str(value)',
+        '    return {"$type": "ref", "id": obj_id}',
+        "",
+        "",
+        'def _encode_blob(value: Any, mime: str = "") -> BlobData:',
+        "    return to_blob_data(value, mime=mime)",
+        "",
+        "",
+        "class GeneratedSceneApiMixin:",
+        '    def _add(self, type_id: str, name: str | None = None, *, extra: dict[str, Any] | None = None, **kwargs: Any) -> ObjectHandle:',
+        '        raise NotImplementedError',
+        "",
+        "\n\n".join(scene_methods),
+        "",
+        "",
+        "class GeneratedGuiApiMixin:",
+        '    def _add(self, type_id: str, label: str, *, extra: dict[str, Any] | None = None, **kwargs: Any) -> GuiHandle:',
+        '        raise NotImplementedError',
+        "",
+        "\n\n".join(gui_methods),
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def outputs(schema: dict) -> dict[Path, str]:
     return {
         ROOT / "core/scene_model/include/rmlui_visual/scene_types_data.hpp": generate_cpp(schema),
         ROOT / "web/src/workbench/protocol/generated/sceneTypes.ts": generate_ts(schema),
         ROOT / "bindings/python/rmlui_visual/_generated_types.py": generate_python(schema),
+        ROOT / "web/src/sdk/generatedBuilders.ts": generate_ts_sdk(schema),
+        ROOT / "bindings/python/rmlui_visual/_generated_api.py": generate_py_sdk(schema),
     }
 
 

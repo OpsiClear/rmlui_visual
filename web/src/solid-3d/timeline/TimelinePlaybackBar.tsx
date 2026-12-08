@@ -9,9 +9,8 @@ import { type Component, Index, Show } from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 
 import HoverTooltip from "../../solid-components/HoverTooltip.tsx";
-import { LucideIcon } from "../../utils/LucideIcon.tsx";
+import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { COLORS, SIZES } from "../../solid-components/StyleConstants.ts";
-import { toolbarButton } from "../../solid-components/ComponentStyles.css.ts";
 
 import { BindingTreeDropdown } from "./BindingTreeDropdown.tsx";
 import { useTimelineBarContext } from "./TimelineBarContext.ts";
@@ -55,12 +54,12 @@ export const TimelinePlaybackBar: Component = () => {
         <HoverTooltip text="Step backward  [left arrow]" popup>
           <button
             type="button"
-            class={toolbarButton}
+            class="viser-toolbar-button"
             onClick={() => ctx.stepByFrames(-1, 1)}
             style={{ color: COLORS.text }}
             aria-label="Step backward"
           >
-            <LucideIcon name="chevron-left" size={SIZES.iconSizeMd} />
+            <WorkbenchIcon name="chevron_left" size="sm" />
           </button>
         </HoverTooltip>
 
@@ -71,12 +70,12 @@ export const TimelinePlaybackBar: Component = () => {
           <HoverTooltip text="Previous key" popup>
             <button
               type="button"
-              class={toolbarButton}
+              class="viser-toolbar-button"
               onClick={() => props.jumpToPreviousMarker?.()}
               style={{ color: COLORS.text }}
               aria-label="Previous key"
             >
-              <LucideIcon name="chevrons-left" size={SIZES.iconSizeMd} />
+              <WorkbenchIcon name="skip_previous" size="sm" />
             </button>
           </HoverTooltip>
         </Show>
@@ -84,7 +83,7 @@ export const TimelinePlaybackBar: Component = () => {
         <HoverTooltip text={ctx.displayPlaying() ? "Pause" : "Play"} popup>
           <button
             type="button"
-            class={toolbarButton}
+            class="viser-toolbar-button"
             onClick={() => ctx.requestPlayback(!ctx.displayPlaying())}
             data-active={ctx.displayPlaying() || undefined}
             aria-pressed={ctx.displayPlaying()}
@@ -93,9 +92,9 @@ export const TimelinePlaybackBar: Component = () => {
           >
             <Show
               when={ctx.displayPlaying()}
-              fallback={<LucideIcon name="play" size={SIZES.iconSizeMd} />}
+              fallback={<WorkbenchIcon name="play_arrow" size="sm" />}
             >
-              <LucideIcon name="pause" size={SIZES.iconSizeMd} />
+              <WorkbenchIcon name="pause" size="sm" />
             </Show>
           </button>
         </HoverTooltip>
@@ -107,12 +106,12 @@ export const TimelinePlaybackBar: Component = () => {
           <HoverTooltip text="Next key" popup>
             <button
               type="button"
-              class={toolbarButton}
+              class="viser-toolbar-button"
               onClick={() => props.jumpToNextMarker?.()}
               style={{ color: COLORS.text }}
               aria-label="Next key"
             >
-              <LucideIcon name="chevrons-right" size={SIZES.iconSizeMd} />
+              <WorkbenchIcon name="skip_next" size="sm" />
             </button>
           </HoverTooltip>
         </Show>
@@ -120,12 +119,12 @@ export const TimelinePlaybackBar: Component = () => {
         <HoverTooltip text="Step forward  [right arrow]" popup>
           <button
             type="button"
-            class={toolbarButton}
+            class="viser-toolbar-button"
             onClick={() => ctx.stepByFrames(1, 1)}
             style={{ color: COLORS.text }}
             aria-label="Step forward"
           >
-            <LucideIcon name="chevron-right" size={SIZES.iconSizeMd} />
+            <WorkbenchIcon name="chevron_right" size="sm" />
           </button>
         </HoverTooltip>
       </div>
@@ -174,12 +173,12 @@ export const TimelinePlaybackBar: Component = () => {
             <HoverTooltip text="Select scene time target" popup>
               <button
                 type="button"
-                class={toolbarButton}
+                class="viser-toolbar-button"
                 onClick={() => props.selectSceneTimeTarget?.()}
                 aria-label="Select scene time target"
                 style={{ color: COLORS.text }}
               >
-                <LucideIcon name="clock" size={SIZES.iconSizeMd} />
+                <WorkbenchIcon name="history" size="sm" />
               </button>
             </HoverTooltip>
           </Show>
@@ -228,7 +227,7 @@ export const TimelinePlaybackBar: Component = () => {
             >
               <button
                 type="button"
-                class={toolbarButton}
+                class="viser-toolbar-button"
                 data-active={ctx.recordArmed() || undefined}
                 onClick={() => props.toggleRecordArmed?.()}
                 aria-pressed={ctx.recordArmed()}
@@ -332,13 +331,13 @@ export const TimelinePlaybackBar: Component = () => {
             <HoverTooltip text="Add key at playhead" popup>
               <button
                 type="button"
-                class={toolbarButton}
+                class="viser-toolbar-button"
                 onClick={() => props.addKey?.()}
                 disabled={props.canAddKey !== undefined && !props.canAddKey()}
                 aria-label="Add key at playhead"
                 style={{ color: COLORS.text }}
               >
-                <LucideIcon name="plus" size={SIZES.iconSizeMd} />
+                <WorkbenchIcon name="add" size="sm" />
               </button>
             </HoverTooltip>
           </Show>
@@ -347,14 +346,14 @@ export const TimelinePlaybackBar: Component = () => {
             <HoverTooltip text="Overwrite key at playhead" popup>
               <button
                 type="button"
-                class={toolbarButton}
+                class="viser-toolbar-button"
                 onClick={() => props.overwriteKey?.()}
                 disabled={props.canOverwriteKey !== undefined &&
                   !props.canOverwriteKey()}
                 aria-label="Overwrite key at playhead"
                 style={{ color: COLORS.text }}
               >
-                <LucideIcon name="pencil" size={SIZES.iconSizeMd} />
+                <WorkbenchIcon name="edit" size="sm" />
               </button>
             </HoverTooltip>
           </Show>
@@ -363,14 +362,14 @@ export const TimelinePlaybackBar: Component = () => {
             <HoverTooltip text="Delete key at playhead" popup>
               <button
                 type="button"
-                class={toolbarButton}
+                class="viser-toolbar-button"
                 onClick={() => props.deleteKey?.()}
                 disabled={props.canDeleteKey !== undefined &&
                   !props.canDeleteKey()}
                 aria-label="Delete key at playhead"
                 style={{ color: COLORS.text }}
               >
-                <LucideIcon name="trash-2" size={SIZES.iconSizeMd} />
+                <WorkbenchIcon name="delete" size="sm" />
               </button>
             </HoverTooltip>
           </Show>
@@ -389,13 +388,13 @@ export const TimelinePlaybackBar: Component = () => {
           <HoverTooltip text="Add camera key at playhead" popup>
             <button
               type="button"
-              class={toolbarButton}
+              class="viser-toolbar-button"
               onClick={() => props.addKey?.()}
               disabled={props.canAddKey !== undefined && !props.canAddKey()}
               aria-label="Add camera key at playhead"
               style={{ color: COLORS.text }}
             >
-              <LucideIcon name="plus" size={SIZES.iconSizeMd} />
+              <WorkbenchIcon name="add" size="sm" />
             </button>
           </HoverTooltip>
 
@@ -403,14 +402,14 @@ export const TimelinePlaybackBar: Component = () => {
             <HoverTooltip text="Overwrite camera key at playhead" popup>
               <button
                 type="button"
-                class={toolbarButton}
+                class="viser-toolbar-button"
                 onClick={() => props.overwriteKey?.()}
                 disabled={props.canOverwriteKey !== undefined &&
                   !props.canOverwriteKey()}
                 aria-label="Overwrite camera key at playhead"
                 style={{ color: COLORS.text }}
               >
-                <LucideIcon name="pencil" size={SIZES.iconSizeMd} />
+                <WorkbenchIcon name="edit" size="sm" />
               </button>
             </HoverTooltip>
           </Show>
@@ -422,12 +421,12 @@ export const TimelinePlaybackBar: Component = () => {
             <HoverTooltip text="Delete camera key at playhead" popup>
               <button
                 type="button"
-                class={toolbarButton}
+                class="viser-toolbar-button"
                 onClick={() => props.deleteKey?.()}
                 aria-label="Delete camera key at playhead"
                 style={{ color: COLORS.text }}
               >
-                <LucideIcon name="trash-2" size={SIZES.iconSizeMd} />
+                <WorkbenchIcon name="delete" size="sm" />
               </button>
             </HoverTooltip>
           </Show>
@@ -569,13 +568,13 @@ const ValueEditorInline: Component = () => {
       <HoverTooltip text="Set keyframe value" popup>
         <button
           type="button"
-          class={toolbarButton}
+          class="viser-toolbar-button"
           onClick={ctx.commitValueDraft}
           disabled={!ctx.canSetKeyframeValue()}
           aria-label="Set keyframe value"
           style={{ color: COLORS.text }}
         >
-          <LucideIcon name="check" size={SIZES.iconSizeMd} />
+          <WorkbenchIcon name="check" size="sm" />
         </button>
       </HoverTooltip>
     </div>
@@ -589,7 +588,7 @@ const BoolValueDropdown: Component = () => {
     <DropdownMenu open={ctx.boolMenuOpen()} onOpenChange={ctx.setBoolMenuOpen}>
       <DropdownMenu.Trigger
         as="button"
-        class={toolbarButton}
+        class="viser-toolbar-button"
         data-active={ctx.boolMenuOpen() || undefined}
         disabled={!ctx.canSetKeyframeValue()}
         aria-label="Set keyframe boolean value"
@@ -609,7 +608,7 @@ const BoolValueDropdown: Component = () => {
         title={ctx.boolValueTriggerLabel()}
       >
         <span>{ctx.boolValueTriggerLabel()}</span>
-        <LucideIcon name="chevron-down" size={12} />
+        <WorkbenchIcon name="expand_more" size="sm" />
       </DropdownMenu.Trigger>
 
       <DropdownMenu.Portal>
@@ -635,7 +634,7 @@ const BoolValueDropdown: Component = () => {
                   }}
                 >
                   <Show when={ctx.activeBindingValue() === value()}>
-                    <LucideIcon name="check" size={14} />
+                    <WorkbenchIcon name="check" size="sm" />
                   </Show>
                 </span>
                 <span class="vscode-menu-item-label">
@@ -657,7 +656,7 @@ const EnumValueDropdown: Component = () => {
     <DropdownMenu open={ctx.enumMenuOpen()} onOpenChange={ctx.setEnumMenuOpen}>
       <DropdownMenu.Trigger
         as="button"
-        class={toolbarButton}
+        class="viser-toolbar-button"
         data-active={ctx.enumMenuOpen() || undefined}
         disabled={!ctx.canSetKeyframeValue()}
         aria-label="Set keyframe value"
@@ -688,7 +687,7 @@ const EnumValueDropdown: Component = () => {
         >
           {ctx.enumValueTriggerLabel()}
         </span>
-        <LucideIcon name="chevron-down" size={12} />
+        <WorkbenchIcon name="expand_more" size="sm" />
       </DropdownMenu.Trigger>
 
       <DropdownMenu.Portal>
@@ -714,7 +713,7 @@ const EnumValueDropdown: Component = () => {
                   }}
                 >
                   <Show when={ctx.activeBindingEnumValue() === value()}>
-                    <LucideIcon name="check" size={14} />
+                    <WorkbenchIcon name="check" size="sm" />
                   </Show>
                 </span>
                 <span class="vscode-menu-item-label">{value()}</span>
@@ -737,7 +736,7 @@ const InterpolationDropdown: Component = () => {
     >
       <DropdownMenu.Trigger
         as="button"
-        class={toolbarButton}
+        class="viser-toolbar-button"
         data-active={ctx.interpolationMenuOpen() || undefined}
         aria-label="Set keyframe interpolation"
         style={{
@@ -754,7 +753,7 @@ const InterpolationDropdown: Component = () => {
         title="Set keyframe interpolation"
       >
         <span>{ctx.interpolationTriggerLabel()}</span>
-        <LucideIcon name="chevron-down" size={12} />
+        <WorkbenchIcon name="expand_more" size="sm" />
       </DropdownMenu.Trigger>
 
       <DropdownMenu.Portal>
@@ -782,7 +781,7 @@ const InterpolationDropdown: Component = () => {
                   <Show
                     when={ctx.activeKeyframeInterpolation() === interpolation()}
                   >
-                    <LucideIcon name="check" size={14} />
+                    <WorkbenchIcon name="check" size="sm" />
                   </Show>
                 </span>
                 <span class="vscode-menu-item-label">

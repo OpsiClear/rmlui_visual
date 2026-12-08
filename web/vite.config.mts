@@ -1,6 +1,5 @@
 import { defineConfig, Plugin } from "vite";
 import solid from "vite-plugin-solid";
-import { vanillaExtractPlugin } from "@vanilla-extract/vite-plugin";
 import viteCompression from "vite-plugin-compression";
 import { visualizer } from "rollup-plugin-visualizer";
 
@@ -51,7 +50,6 @@ export default defineConfig({
   plugins: [
     suppressWasmWarnings(),
     solid(),
-    vanillaExtractPlugin(),
     ...(shouldGenerateCompressedAssets
       ? [
         // Generate gzip compressed files when explicitly requested.
@@ -138,8 +136,6 @@ export default defineConfig({
           ],
           // UI component libraries
           "ui": ["@kobalte/core"],
-          // Icon packs
-          "icons": ["lucide"],
           // Core framework and utilities
           "vendor": ["solid-js"],
         },

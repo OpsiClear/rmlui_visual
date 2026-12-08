@@ -1,7 +1,6 @@
 import { createMemo, For, type JSX, Show } from "solid-js";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { isValidIconName } from "../../icons/iconNames.ts";
-import { iconNameToSvg } from "../../utils/iconResolver.ts";
 import type { ActivityDestination, ViewArea } from "../types.ts";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 
@@ -68,18 +67,10 @@ export function WorkbenchActivityBar(
                 onClick={activate}
               >
                 <span class="workbench-activity-indicator" />
-                <Show
-                  when={isValidIconName(name)}
-                  fallback={
-                    <span
-                      class="workbench-activity-svg"
-                      aria-hidden="true"
-                      innerHTML={iconNameToSvg(name) ?? ""}
-                    />
-                  }
-                >
-                  <WorkbenchIcon name={name} size="lg" />
-                </Show>
+                <WorkbenchIcon
+                  name={isValidIconName(name) ? name : "view_sidebar"}
+                  size="lg"
+                />
                 <Show when={item.badge}>
                   <span
                     class="workbench-activity-badge"

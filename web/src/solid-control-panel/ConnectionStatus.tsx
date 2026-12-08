@@ -112,13 +112,11 @@ export function ConnectionStatus() {
           <Show when={display().showRedDot}>
             {
               /*
-               * The pulsing animation is defined as a vanilla-extract
-               * global keyframe + class (`viser-connection-pulse`) in
-               * `App.css.ts` — see the comment there for the rationale.
-               * Keeping the keyframes out of the JSX prevents a leaked
-               * inline `<style>` element from being injected on every
-               * mount and avoids the historical collision with the
-               * generic `@keyframes pulse` in `component-styles.css`.
+               * The pulsing animation is defined as a global keyframe +
+               * class (`viser-connection-pulse`) in `App.css` — see the
+               * comment there for the rationale. Keeping the keyframes out of
+               * the JSX prevents a leaked inline `<style>` element from being
+               * injected on every mount.
                */
             }
             <div

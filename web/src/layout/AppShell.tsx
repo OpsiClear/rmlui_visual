@@ -5,18 +5,7 @@ import type {
   PanelPosition,
   SideBarPosition,
 } from "../workbench/types.ts";
-import {
-  activityBarArea,
-  appShell,
-  canvasArea,
-  leftPanelArea,
-  rightPanelArea,
-  statusBarArea,
-  toolbarPanelArea,
-  topBarArea,
-  workbenchPanelArea,
-  workspaceArea,
-} from "./AppLayout.css.ts";
+import "./AppLayout.css";
 import { resolveWorkspaceGrid } from "./shellLayoutState.ts";
 
 // ============================================================================
@@ -112,7 +101,7 @@ const AppShell: Component<AppShellProps> = (props) => {
 
   return (
     <div
-      class={`${appShell}${props.class ? ` ${props.class}` : ""}`}
+      class={`app-shell${props.class ? ` ${props.class}` : ""}`}
       style={{
         "grid-template-rows": `${props.topBarHeight ?? "auto"} ${
           props.toolbarPanelHeight ?? "auto"
@@ -120,18 +109,18 @@ const AppShell: Component<AppShellProps> = (props) => {
       }}
     >
       {/* Top Bar */}
-      <div class={topBarArea}>
+      <div class="app-top-bar-area">
         {props.topBar}
       </div>
 
       {/* Toolbar Panel (full-width, below top bar) */}
-      <div class={toolbarPanelArea}>
+      <div class="app-toolbar-panel-area">
         {props.toolbarPanel}
       </div>
 
       <div
         ref={workspaceRef}
-        class={workspaceArea}
+        class="app-workspace-area"
         style={{
           "grid-template-columns": workspaceGrid().columns,
           "grid-template-rows": workspaceGrid().rows,
@@ -139,24 +128,24 @@ const AppShell: Component<AppShellProps> = (props) => {
         }}
       >
         <Show when={activityBar()}>
-          <div class={activityBarArea}>{activityBar()}</div>
+          <div class="app-activity-bar-area">{activityBar()}</div>
         </Show>
-        <div class={leftPanelArea}>{props.leftPanel}</div>
+        <div class="app-left-panel-area">{props.leftPanel}</div>
         <div
-          class={canvasArea}
+          class="app-canvas-area"
           onContextMenu={props.onCanvasContextMenu}
           style={{ "background-color": props.canvasBackground }}
         >
           {props.canvas}
         </div>
-        <div class={rightPanelArea}>{props.rightPanel}</div>
+        <div class="app-right-panel-area">{props.rightPanel}</div>
         <Show when={panelContent()}>
-          <div class={workbenchPanelArea}>{panelContent()}</div>
+          <div class="app-workbench-panel-area">{panelContent()}</div>
         </Show>
       </div>
 
       {/* Status Bar */}
-      <div class={statusBarArea}>
+      <div class="app-status-bar-area">
         {props.statusBar}
       </div>
     </div>

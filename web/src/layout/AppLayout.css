@@ -1,0 +1,125 @@
+/* App Shell - Root Grid Container & Panel Chrome */
+
+.app-shell {
+  display: grid;
+  grid-template-areas: "top-bar" "toolbar-panel" "workspace" "status-bar";
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--vscode-editor-background);
+  color: var(--vscode-editor-foreground);
+}
+
+.app-shell > * {
+  min-width: 0;
+  min-height: 0;
+}
+
+.app-workspace-area {
+  display: grid;
+  grid-area: workspace;
+  overflow: hidden;
+}
+
+.app-activity-bar-area {
+  grid-area: activity-bar;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.app-workbench-panel-area {
+  grid-area: panel;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--vscode-panel-background);
+}
+
+.app-top-bar-area {
+  grid-area: top-bar;
+  min-height: 0;
+}
+
+.app-toolbar-panel-area {
+  grid-area: toolbar-panel;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--vscode-toolbar-hoverBackground);
+  color: var(--vscode-titleBar-activeForeground);
+  border-bottom: 1px solid var(--vscode-editorWidget-border);
+}
+
+.app-left-panel-area {
+  grid-area: left-panel;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--vscode-sideBar-foreground);
+}
+
+.app-canvas-area {
+  grid-area: canvas;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.app-right-panel-area {
+  grid-area: right-panel;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--vscode-sideBar-background);
+  color: var(--vscode-sideBar-foreground);
+}
+
+.app-status-bar-area {
+  grid-area: status-bar;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Panel Components */
+
+.app-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  overflow: visible;
+  position: relative;
+}
+
+.app-panel-header--collapsed {
+  justify-content: center;
+  padding: var(--viser-spacing-xs);
+}
+
+.app-panel-content {
+  flex-grow: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--viser-spacing-sm);
+}
+
+.app-collapsed-title {
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: var(--viser-spacing-lg);
+  opacity: var(--viser-opacity-dimmed);
+  overflow: hidden;
+  max-height: 100%;
+}
+
+.app-collapsed-title-text {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  white-space: nowrap;
+}

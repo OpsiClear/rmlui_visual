@@ -16,10 +16,6 @@ import {
   type ParentComponent,
   useContext,
 } from "solid-js";
-import { assignInlineVars } from "@vanilla-extract/dynamic";
-import { vizContract } from "./contract.css.ts";
-import { darkVizTheme, lightVizTheme } from "./themes/visualization.ts";
-import { deepMerge } from "./utils/deepMerge.ts";
 import {
   clearThemeColors,
   parseThemeJson,
@@ -69,15 +65,6 @@ export function useTheme(): ThemeContextValue {
   }
   return context;
 }
-
-// =============================================================================
-// Built-in Themes
-// =============================================================================
-
-const vizThemes: Record<"light" | "dark", VisualizationTokens> = {
-  light: lightVizTheme,
-  dark: darkVizTheme,
-};
 
 type TokenTree = {
   readonly [key: string]: string | TokenTree | undefined;
@@ -163,11 +150,6 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
   );
   const [serverDefaultVSCodeThemeJson, setServerDefaultVSCodeThemeJson] =
     createSignal<string | null>(props.initialVSCodeTheme ?? null);
-  const [vizTokens, setVizTokens] = createSignal<
-    DeepPartial<VisualizationTokens>
-  >(
-    props.initialVizTokens ?? {},
-  );
 
   const commitAppearancePreferences = (
     nextPreferences:
@@ -240,19 +222,6 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
   );
   const resolvedMode = createMemo<"light" | "dark">(() => mode());
 
-  // Compute merged visualization theme using proper deep merge (memoized)
-  const mergedVizTheme = createMemo((): VisualizationTokens => {
-    const baseTheme = vizThemes[resolvedMode()];
-    const custom = vizTokens();
-    if (!custom || Object.keys(custom).length === 0) {
-      return baseTheme;
-    }
-    return deepMerge<VisualizationTokens>(baseTheme, custom);
-  });
-
-  // Track previous CSS variable keys for cleanup
-  let previousVizVarKeys: string[] = [];
-
   let lastInvalidThemeJson: string | null = null;
 
   const resolvedUserOrServerTheme = createMemo<VSCodeTheme | null>(() => {
@@ -320,31 +289,6 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
       root.style.setProperty(key, value);
     }
     onCleanup(() => clearThemeColors(root));
-  });
-
-  // ==========================================================================
-  // Effect 2: Apply visualization theme CSS variables (3D colors)
-  // Dependencies: mergedVizTheme()
-  // ==========================================================================
-  createEffect(() => {
-    if (typeof document === "undefined") return;
-    const root = document.documentElement;
-    const viz = mergedVizTheme();
-
-    // Clean up previous visualization CSS variables
-    previousVizVarKeys.forEach((key) => {
-      root.style.removeProperty(key);
-    });
-
-    // Apply visualization theme CSS variables (mode-dependent for 3D colors)
-    const vizVars = assignInlineVars(vizContract, viz) as Record<
-      string,
-      string
-    >;
-    previousVizVarKeys = Object.keys(vizVars);
-    Object.entries(vizVars).forEach(([key, value]) => {
-      root.style.setProperty(key, value);
-    });
   });
 
   // ==========================================================================
@@ -452,11 +396,6 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
   onCleanup(() => {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
-
-    // Remove all applied CSS variables
-    previousVizVarKeys.forEach((key) => {
-      root.style.removeProperty(key);
-    });
     clearThemeColors(root);
 
     // Remove data attributes
@@ -539,7 +478,7 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
     appearanceStatus,
     setMode,
     setAppearanceStorageScope,
-    setVizTokens: (tokens) => setVizTokens(tokens),
+    setVizTokens: () => {},
     setServerDefaultVSCodeTheme,
     loadVSCodeTheme,
     setVSCodeTheme,

@@ -15,12 +15,6 @@ import {
   fetchVSCodeThemeWithIncludes,
   loadVSCodeThemeFromFile,
 } from "../theme/VSCodeTheme.ts";
-import {
-  buttonBase,
-  buttonGroupContainer,
-  buttonGroupItem,
-  themeCard,
-} from "./ComponentStyles.css.ts";
 import ViserDialog from "./ViserDialog.tsx";
 
 interface ThemeBrowserDialogProps {
@@ -426,11 +420,11 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
               value={searchQuery()}
               onInput={(e) => setSearchQuery(e.currentTarget.value)}
             />
-            <div class={buttonGroupContainer}>
+            <div class="viser-button-group">
               {(["all", "dark", "light"] as const).map((filter, index, arr) => (
                 <button
                   type="button"
-                  class={`${buttonBase} ${buttonGroupItem}`}
+                  class="viser-button-base viser-button-group-item"
                   onClick={() => setThemeFilter(filter)}
                   style={{
                     "flex-grow": "1",
@@ -467,7 +461,7 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
             <For each={filteredCatalog()}>
               {(catalogTheme) => (
                 <div
-                  class={themeCard}
+                  class="viser-theme-card"
                   style={styles.themeCardStyle}
                   onClick={() => handleApplyCatalogTheme(catalogTheme)}
                 >
@@ -527,7 +521,7 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
         <Show when={activeTab() === "import"}>
           {/* Import Method Tabs */}
           <div style={{ "margin-bottom": "var(--viser-spacing-md)" }}>
-            <div class={buttonGroupContainer}>
+            <div class="viser-button-group">
               {([
                 { value: "url", label: "From URL" },
                 { value: "json", label: "Paste JSON" },
@@ -535,7 +529,7 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
               ] as const).map((method, index, arr) => (
                 <button
                   type="button"
-                  class={`${buttonBase} ${buttonGroupItem}`}
+                  class="viser-button-base viser-button-group-item"
                   onClick={() => setImportMethod(method.value)}
                   style={{
                     "flex-grow": "1",

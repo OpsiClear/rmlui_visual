@@ -452,124 +452,6 @@ ul.viser-dropdown-listbox-reset > li,
 }
 
 /* ================================================
-   KOBALTE POPOVER STYLES
-   ================================================ */
-
-/* [data-kb-popover-content-wrapper] is now handled in the KOBALTE PORTAL/Z-INDEX
-   section above. This comment intentionally left for the content rule below. */
-
-[data-kb-popover-content] {
-  animation: kobalte-content-show 0.15s ease-out;
-  background-color: var(--vscode-editor-background);
-  border: 1px solid var(--vscode-contrastBorder);
-  border-radius: var(--viser-radius-sm);
-  padding: 0.75rem;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
-  max-width: 400px;
-  box-sizing: border-box;
-}
-
-[data-kb-popover-arrow] {
-  fill: var(--vscode-editor-background);
-  stroke: var(--vscode-contrastBorder);
-  stroke-width: 1px;
-}
-
-/* ================================================
-   COLOR PICKER STYLES
-   ================================================ */
-
-/* Range slider thumb styling for color picker */
-[data-kb-popover-content] input[type="range"] {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 12px;
-  border-radius: 6px;
-  outline: none;
-}
-
-[data-kb-popover-content] input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--vscode-button-background);
-  border: 2px solid var(--vscode-editorWidget-background);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-  cursor: pointer;
-}
-
-[data-kb-popover-content] input[type="range"]::-webkit-slider-thumb:hover {
-  background: var(--vscode-button-hoverBackground);
-}
-
-[data-kb-popover-content] input[type="range"]::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--vscode-button-background);
-  border: 2px solid var(--vscode-editorWidget-background);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-  cursor: pointer;
-}
-
-[data-kb-popover-content] input[type="range"]::-moz-range-thumb:hover {
-  background: var(--vscode-button-hoverBackground);
-}
-
-[data-kb-popover-content] input[type="range"]:focus {
-  outline: none;
-}
-
-[data-kb-popover-content]
-  input[type="range"]:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 2px var(--vscode-focusBorder);
-}
-
-/* ================================================
-   DATE PICKER STYLES
-   ================================================ */
-
-/* Style the date input field */
-input[type="date"] {
-  color-scheme: dark light;
-}
-
-/* Chrome/Edge/Safari date picker popup styling */
-input[type="date"]::-webkit-calendar-picker-indicator {
-  cursor: pointer;
-  filter: var(--viser-date-picker-icon-filter, none);
-  opacity: 0.7;
-}
-
-input[type="date"]::-webkit-calendar-picker-indicator:hover {
-  opacity: 1;
-}
-
-/* Style date picker dropdown (limited browser support) */
-::-webkit-datetime-edit {
-  font-family: inherit;
-  font-size: var(--viser-typography-fontSize-sm);
-}
-
-::-webkit-datetime-edit-fields-wrapper {
-  padding: 0;
-}
-
-::-webkit-datetime-edit-text,
-::-webkit-datetime-edit-month-field,
-::-webkit-datetime-edit-day-field,
-::-webkit-datetime-edit-year-field {
-  color: var(--vscode-input-foreground);
-}
-
-/* Firefox date input styling */
-input[type="date"]::-moz-calendar-picker-indicator {
-  cursor: pointer;
-}
-
-/* ================================================
    FORM ELEMENT STYLES
    ================================================ */
 
@@ -647,52 +529,6 @@ button:active:not(:disabled) {
 }
 
 /* ================================================
-   KOBALTE COMPONENT STYLES
-   ================================================ */
-
-/* ================================================
-   TABLE STYLES
-   ================================================ */
-
-table {
-  border-collapse: collapse;
-  color: var(--vscode-input-foreground);
-}
-
-th {
-  text-align: left;
-  font-weight: 450;
-  color: var(--vscode-editorWidget-foreground);
-  border-bottom: 1px solid var(--vscode-editorWidget-border);
-}
-
-td {
-  color: inherit;
-  border-bottom: 1px solid var(--vscode-editorWidget-border);
-}
-
-tr:hover {
-  background-color: var(--vscode-list-hoverBackground);
-}
-
-tr:last-child td {
-  border-bottom: none;
-}
-
-/* Table row selection states */
-tr[aria-selected="true"],
-tr.selected {
-  background-color: var(--vscode-list-activeSelectionBackground) !important;
-  color: var(--vscode-list-activeSelectionForeground) !important;
-}
-
-/* Table cell selection states */
-td[aria-selected="true"] {
-  background-color: var(--vscode-list-activeSelectionBackground) !important;
-  color: var(--vscode-list-activeSelectionForeground) !important;
-}
-
-/* ================================================
    SCROLLBAR STYLING
    ================================================ */
 
@@ -747,25 +583,6 @@ select:focus-visible,
 textarea:focus-visible {
   outline: 2px solid var(--vscode-focusBorder);
   outline-offset: 2px;
-}
-
-/* ================================================
-   STATUS BAR ICON ALIGNMENT
-   ================================================ */
-
-.status-bar-item svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-/* Lucide icons are stroke-based - apply currentColor to all stroke elements */
-.status-bar-item svg path,
-.status-bar-item svg circle,
-.status-bar-item svg rect,
-.status-bar-item svg line,
-.status-bar-item svg polyline {
-  stroke: currentColor;
 }
 
 /* ================================================
@@ -824,139 +641,6 @@ textarea:focus-visible {
 .toolbar-button-icon svg line,
 .toolbar-button-icon svg polyline {
   stroke: currentColor;
-}
-
-/* ================================================
-   LIST COMPONENT STYLES
-   ================================================ */
-
-.viser-list-container {
-  border-color: var(--vscode-editorWidget-border) !important;
-  background-color: var(--vscode-input-background) !important;
-  color: var(--vscode-input-foreground) !important;
-}
-
-.viser-list-item {
-  border-bottom-color: var(--vscode-editorWidget-border) !important;
-  color: var(--vscode-input-foreground) !important;
-}
-
-.viser-list-item:hover {
-  background-color: var(--vscode-list-hoverBackground) !important;
-}
-
-.viser-list-item-selected {
-  border-color: var(--vscode-list-activeSelectionBackground) !important;
-  background-color: var(--vscode-list-activeSelectionBackground) !important;
-  color: var(--vscode-list-activeSelectionForeground) !important;
-}
-
-.viser-list-item-hover {
-  background-color: var(--vscode-list-hoverBackground) !important;
-}
-
-/* ================================================
-   MARKDOWN CONTENT STYLES
-   ================================================ */
-
-.markdown-content h1,
-.markdown-content h2,
-.markdown-content h3,
-.markdown-content h4,
-.markdown-content h5,
-.markdown-content h6 {
-  margin: 0;
-  padding: 0;
-  font-weight: 500;
-  line-height: 1.3;
-  color: var(--vscode-foreground);
-}
-
-.markdown-content h1 {
-  font-size: var(--viser-typography-fontSize-lg);
-}
-
-.markdown-content h2 {
-  font-size: var(--viser-typography-fontSize-md);
-}
-
-.markdown-content h3,
-.markdown-content h4,
-.markdown-content h5,
-.markdown-content h6 {
-  font-size: var(--viser-typography-fontSize-sm);
-}
-
-.markdown-content p {
-  margin: 0;
-  padding: 0;
-}
-
-.markdown-content p + p {
-  margin-top: var(--viser-spacing-xs);
-}
-
-.markdown-content hr {
-  margin: var(--viser-spacing-xs) 0;
-  border: none;
-  border-top: 1px solid var(--vscode-panel-border);
-}
-
-.markdown-content ul,
-.markdown-content ol {
-  margin: var(--viser-spacing-xs) 0;
-  padding-left: 1.5em;
-}
-
-.markdown-content li {
-  margin: 0;
-  padding: 0;
-}
-
-.markdown-content code {
-  font-family: var(--vscode-editor-font-family, monospace);
-  font-size: 0.9em;
-  background-color: var(--vscode-textCodeBlock-background);
-  padding: 0.1em 0.3em;
-  border-radius: var(--viser-radius-xs);
-}
-
-.markdown-content pre {
-  margin: var(--viser-spacing-xs) 0;
-  padding: var(--viser-spacing-sm);
-  background-color: var(--vscode-textCodeBlock-background);
-  border-radius: var(--viser-radius-sm);
-  overflow: auto;
-  max-height: 400px;
-  white-space: pre;
-  word-wrap: normal;
-}
-
-/* Code blocks inside dialogs - more constrained */
-.viser-dialog-body .markdown-content pre {
-  max-height: 50vh;
-  min-height: 100px;
-}
-
-.markdown-content pre code {
-  padding: 0;
-  background: none;
-}
-
-.markdown-content blockquote {
-  margin: var(--viser-spacing-xs) 0;
-  padding-left: var(--viser-spacing-sm);
-  border-left: 2px solid var(--vscode-panel-border);
-  color: var(--vscode-descriptionForeground);
-}
-
-.markdown-content a {
-  color: var(--vscode-textLink-foreground);
-  text-decoration: none;
-}
-
-.markdown-content a:hover {
-  text-decoration: underline;
 }
 
 /* ================================================
@@ -1149,4 +833,132 @@ textarea:focus-visible {
   .show-mobile {
     display: flex !important;
   }
+}
+
+/* =================================================
+   SHARED CONTROL CHROME
+   ================================================= */
+
+.viser-button-base {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.viser-button-base:hover {
+  background-color: var(--vscode-button-hoverBackground);
+}
+
+.viser-button-base:active {
+  opacity: 0.85;
+}
+
+.viser-button-base:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+.viser-button-base:focus {
+  outline: none;
+}
+
+.viser-input-base::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+}
+
+.viser-input-base:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+.viser-input-base:focus {
+  outline: none;
+}
+
+.viser-input-base:disabled {
+  opacity: var(--viser-opacity-disabled);
+  cursor: not-allowed;
+  color: var(--vscode-disabledForeground);
+  background-color: var(--vscode-input-background);
+}
+
+.viser-input-base:disabled:focus-visible {
+  outline: none;
+}
+
+.viser-interactive-base:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+.viser-interactive-base:focus {
+  outline: none;
+}
+
+.viser-button-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  gap: 1px;
+  background-color: var(--vscode-editorWidget-border);
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: var(--viser-radius-sm);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.viser-button-group-item:hover:not(:disabled) {
+  background-color: var(--vscode-list-hoverBackground);
+}
+
+.viser-toolbar-button {
+  width: var(--viser-component-toolbar-buttonSize);
+  height: var(--viser-component-toolbar-buttonSize);
+  background-color: transparent;
+  padding: var(--viser-component-toolbar-buttonPadding);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--viser-radius-sm);
+  transition: background-color 0.15s ease;
+}
+
+.viser-toolbar-button:hover:not(:disabled):not([data-active]) {
+  background-color: var(--vscode-toolbar-hoverBackground);
+}
+
+.viser-toolbar-button[data-active] {
+  background-color: var(--vscode-toolbar-activeBackground);
+}
+
+.viser-toolbar-button:disabled {
+  opacity: var(--viser-opacity-disabled);
+  cursor: not-allowed;
+}
+
+.viser-toolbar-button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.viser-theme-card {
+  border: 2px solid transparent;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.viser-theme-card:hover:not([data-selected]) {
+  border-color: var(--vscode-focusBorder);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+.viser-theme-card[data-selected] {
+  border-color: var(--vscode-button-background);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+.viser-theme-card:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
 }

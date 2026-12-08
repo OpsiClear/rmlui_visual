@@ -21,10 +21,6 @@ import {
 import type { TimelineController } from "../solid-3d/timeline/index.ts";
 import { createTimelineControllerBridge } from "../solid-3d/timeline/timelineControllerBridge.ts";
 import {
-  createMiniAppRegistry,
-  type MiniAppRegistry,
-} from "../mini-apps/index.ts";
-import {
   createDocumentStore,
   createLayer1BridgeState,
   createLayer1Sender,
@@ -55,7 +51,6 @@ export interface ViewerContextValue {
   layer1GizmoMode: Accessor<"translate" | "rotate" | "scale">;
   setLayer1GizmoMode: Setter<"translate" | "rotate" | "scale">;
   setLayer1Transport: (send: ((message: unknown) => void) | null) => void;
-  miniAppRegistry: MiniAppRegistry;
   mutable: ViewerMutable;
   canvasCursor: Accessor<"auto" | "pointer">;
   setCanvasCursor: Setter<"auto" | "pointer">;
@@ -118,7 +113,6 @@ export function ViewerProvider(props: ViewerProviderProps) {
 
   const devSettingsStore = createDevSettingsStore();
   const preferencesStore = createPreferencesStore();
-  const miniAppRegistry = createMiniAppRegistry();
 
   const [canvasCursor, setCanvasCursor] = createSignal<"auto" | "pointer">(
     "auto",
@@ -170,7 +164,6 @@ export function ViewerProvider(props: ViewerProviderProps) {
     setLayer1Transport: (send) => {
       sendLayer1Message = send;
     },
-    miniAppRegistry,
     mutable,
     canvasCursor,
     setCanvasCursor,

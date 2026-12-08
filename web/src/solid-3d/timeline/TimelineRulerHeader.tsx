@@ -11,9 +11,8 @@ import { type Component, For, Index, Show } from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 
 import HoverTooltip from "../../solid-components/HoverTooltip.tsx";
-import { LucideIcon } from "../../utils/LucideIcon.tsx";
+import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { COLORS, SIZES } from "../../solid-components/StyleConstants.ts";
-import { toolbarButton } from "../../solid-components/ComponentStyles.css.ts";
 
 import { TimelineKeyframeOverlays } from "./TimelineKeyframeOverlays.tsx";
 import { useTimelineBarContext } from "./TimelineBarContext.ts";
@@ -229,7 +228,7 @@ const RangeAssetSelector: Component = () => {
         >
           <DropdownMenu.Trigger
             as="button"
-            class={toolbarButton}
+            class="viser-toolbar-button"
             data-active={ctx.rangeAssetMenuOpen() || undefined}
             aria-label="Select sequence range asset"
             style={{
@@ -255,7 +254,7 @@ const RangeAssetSelector: Component = () => {
             >
               {ctx.activeRangeAsset()?.label ?? "Select asset"}
             </span>
-            <LucideIcon name="chevron-down" size={12} />
+            <WorkbenchIcon name="expand_more" size="sm" />
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content
@@ -282,7 +281,7 @@ const RangeAssetSelector: Component = () => {
                       <Show
                         when={ctx.selectedRangeAssetId() === asset.assetId}
                       >
-                        <LucideIcon name="check" size={14} />
+                        <WorkbenchIcon name="check" size="sm" />
                       </Show>
                     </span>
                     <span class="vscode-menu-item-label">
@@ -342,7 +341,7 @@ const RangeKindBadge: Component<{ kind: TimelineSequenceRangeKind }> = (
         fallback={
           <button
             type="button"
-            class={toolbarButton}
+            class="viser-toolbar-button"
             onClick={() => ctx.createOrResetRange(badgeProps.kind)}
             disabled={ctx.activeRangeAsset() === null ||
               controllerProps.setSequenceRange === undefined}
@@ -354,7 +353,7 @@ const RangeKindBadge: Component<{ kind: TimelineSequenceRangeKind }> = (
               color: COLORS.textDimmed,
             }}
           >
-            <LucideIcon name="plus" size={12} />
+            <WorkbenchIcon name="add" size="sm" />
             <span
               style={{
                 "font-size": SIZES.fontXs,
@@ -380,13 +379,13 @@ const RangeKindBadge: Component<{ kind: TimelineSequenceRangeKind }> = (
         <HoverTooltip text={`Clear ${badgeProps.kind} range`} popup>
           <button
             type="button"
-            class={toolbarButton}
+            class="viser-toolbar-button"
             onClick={() => ctx.clearRange(badgeProps.kind)}
             disabled={controllerProps.clearSequenceRange === undefined}
             aria-label={`Clear ${badgeProps.kind} range`}
             style={{ color: COLORS.textDimmed }}
           >
-            <LucideIcon name="x" size={12} />
+            <WorkbenchIcon name="close" size="sm" />
           </button>
         </HoverTooltip>
       </Show>

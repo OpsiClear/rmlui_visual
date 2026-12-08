@@ -120,60 +120,21 @@ std::optional<std::array<double, 3>> parse_vec3_json(std::string_view text) {
     return out;
 }
 
+bool status_items_equal(const std::vector<UiStatusBarItemConfig>& a, const std::vector<UiStatusBarItemConfig>& b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (a[i].id != b[i].id || a[i].text != b[i].text || a[i].tooltip != b[i].tooltip ||
+                a[i].command != b[i].command || a[i].priority != b[i].priority ||
+                a[i].right_aligned != b[i].right_aligned || a[i].warning != b[i].warning)
+            return false;
+    }
+    return true;
+}
+
 template <typename T>
 const T* stored(const Document& document, std::string_view id, std::string_view property) {
     const auto* value = document.get(id, property);
     return value ? std::get_if<T>(value) : nullptr;
-}
-
-WebTimelineState build_timeline_state(const Document& document, const TimelineController& timeline) {
-    WebTimelineState state;
-    state.sequence_id = timeline.sequence();
-    const auto& transport = timeline.transport();
-    state.time_flicks = transport.playhead().flicks;
-    state.playing = transport.playing();
-    state.loop = transport.loop();
-    if (const auto& range = transport.range()) {
-        state.start_flicks = range->start.flicks;
-        state.duration_flicks = range->duration.flicks;
-        state.rate_numerator = range->rate.numerator;
-        state.rate_denominator = range->rate.denominator;
-    }
-    if (!state.sequence_id.empty() && document.contains(state.sequence_id)) {
-        for (const auto& track_id : document.children(state.sequence_id)) {
-            if (document.type(track_id) != track_type) continue;
-            const auto* kind = stored<std::string>(document, track_id, kind_property);
-            if (kind && *kind != animation_track_kind) continue;
-            const auto* muted = stored<bool>(document, track_id, mute_property);
-            if (muted && *muted) continue;
-            for (const auto& clip_id : document.children(track_id)) {
-                if (document.type(clip_id) != clip_type) continue;
-                const auto* start = stored<Time>(document, clip_id, start_property);
-                const auto* duration = stored<Time>(document, clip_id, duration_property);
-                if (!start || !duration || duration->flicks <= 0 || !within_time_limit(*start) ||
-                        !within_time_limit(*duration) || !within_time_limit(*start + *duration))
-                    continue;
-                const auto* offset = stored<Time>(document, clip_id, offset_property);
-                const std::int64_t clip_offset = offset && within_time_limit(*offset) ? offset->flicks : 0;
-                const std::int64_t clip_end = start->flicks + duration->flicks;
-                for (const auto& channel_id : document.children(clip_id)) {
-                    if (document.type(channel_id) != channel_type) continue;
-                    for (const auto& key_id : document.children(channel_id)) {
-                        if (document.type(key_id) != key_type) continue;
-                        const auto* key_time = stored<Time>(document, key_id, time_property);
-                        if (!key_time || !within_time_limit(*key_time)) continue;
-                        const std::int64_t seq_time = key_time->flicks - clip_offset + start->flicks;
-                        if (seq_time >= start->flicks && seq_time < clip_end)
-                            state.key_times_flicks.push_back(seq_time);
-                    }
-                }
-            }
-        }
-        std::sort(state.key_times_flicks.begin(), state.key_times_flicks.end());
-        state.key_times_flicks.erase(std::unique(state.key_times_flicks.begin(), state.key_times_flicks.end()),
-            state.key_times_flicks.end());
-    }
-    return state;
 }
 #endif
 
@@ -218,32 +179,37 @@ Session::Session(SessionOptions options)
       operators_(document_, undo_, actions_),
       evaluated_(document_),
       layout_(std::vector<ViewContribution>{}),
-      extensions_(layout_, actions_) {
-    const auto* translate = translate_ptr();
-    scene_.attach({&document_, &operators_, &selection_, &actions_, &types_, {}, &keys_, translate});
-    timeline_.attach({&document_, &operators_, &selection_, &types_, &evaluated_, &actions_, &keys_, translate,
-        std::move(options.clock), {}});
-    canonical_types_ = register_canonical_scene_types(types_, translate);
-    canonical_operators_ = register_scene_type_operators(operators_, &types_, translate);
-
-    outliner_types_revision_ = types_.revision();
-    outliner_tree_.replace(outliner_rows(document_, &types_));
-    outliner_selection_ = selection_;
+      extensions_(layout_, actions_),
+      builtin_controllers_attached_(options.attach_builtin_controllers) {
+    if (builtin_controllers_attached_) {
+        const auto* translate = translate_ptr();
+        scene_.attach({&document_, &operators_, &selection_, &actions_, &types_, {}, &keys_, translate});
+        timeline_.attach({&document_, &operators_, &selection_, &types_, &evaluated_, &actions_, &keys_, translate,
+            std::move(options.clock), {}});
+        register_canonical_scene();
+        outliner_types_revision_ = types_.revision();
+        outliner_tree_.replace(outliner_rows(document_, &types_));
+        outliner_selection_ = selection_;
+    }
     outliner_subscription_ = document_.subscribe([this](const DocumentChange& change) {
         if (change.replaced) {
-            outliner_tree_ = CollectionTree(outliner_view);
-            outliner_anchor_.clear();
-            outliner_selection_.clear();
+            if (builtin_controllers_attached_) {
+                outliner_tree_ = CollectionTree(outliner_view);
+                outliner_anchor_.clear();
+                outliner_selection_.clear();
+            }
             clear_all_stream_overrides();
         }
-        if (outliner_shows_rows(change)) {
-            outliner_types_revision_ = types_.revision();
-            outliner_tree_.replace(outliner_rows(document_, &types_));
-            outliner_snapshot_.reset();
+        if (builtin_controllers_attached_) {
+            if (outliner_shows_rows(change)) {
+                outliner_types_revision_ = types_.revision();
+                outliner_tree_.replace(outliner_rows(document_, &types_));
+                outliner_snapshot_.reset();
+            }
+            if (!document_.contains(outliner_anchor_)) outliner_anchor_.clear();
         }
-        if (!document_.contains(outliner_anchor_)) outliner_anchor_.clear();
         if (document_removes_objects(change)) {
-            outliner_selection_.prune(document_, change);
+            if (builtin_controllers_attached_) outliner_selection_.prune(document_, change);
             bool erased = false;
             for (const auto& entry : change.changes) {
                 if (!document_.contains(entry.id) && stream_overrides_.erase(entry.id) > 0) erased = true;
@@ -261,10 +227,26 @@ Session::~Session() {
         document_.unsubscribe(outliner_subscription_);
         outliner_subscription_ = 0;
     }
-    timeline_.detach();
-    scene_.detach();
+    if (builtin_controllers_attached_) {
+        timeline_.detach();
+        scene_.detach();
+        builtin_controllers_attached_ = false;
+    }
+    unregister_canonical_scene();
+}
+
+void Session::register_canonical_scene() {
+    if (!canonical_types_.empty() || !canonical_operators_.empty()) return;
+    const auto* translate = translate_ptr();
+    canonical_types_ = register_canonical_scene_types(types_, translate);
+    canonical_operators_ = register_scene_type_operators(operators_, &types_, translate);
+}
+
+void Session::unregister_canonical_scene() {
     for (const auto& id : canonical_operators_) operators_.remove(id);
     for (const auto& id : canonical_types_) types_.remove(id);
+    canonical_operators_.clear();
+    canonical_types_.clear();
 }
 
 const Translate* Session::translate_ptr() const { return translate_ ? &translate_ : nullptr; }
@@ -278,16 +260,20 @@ void Session::follow_outliner_types() {
 }
 
 bool Session::tick() {
-    follow_outliner_types();
-    const bool scene_active = scene_.tick();
-    const bool timeline_active = timeline_.tick();
+    bool active = false;
+    if (builtin_controllers_attached_) {
+        follow_outliner_types();
+        const bool scene_active = scene_.tick();
+        const bool timeline_active = timeline_.tick();
+        active = scene_active || timeline_active;
+    }
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
     if (bridge_ && bridge_->running()) {
         bridge_->poll();
         sync_web();
     }
 #endif
-    return scene_active || timeline_active;
+    return active;
 }
 
 std::shared_ptr<const CollectionSnapshot> Session::outliner() {
@@ -375,8 +361,8 @@ void Session::new_project() {
     undo_.mark_saved(undo_.state());
 }
 
-void Session::set_stream_override(std::string_view object, std::string_view property, DocumentValue value) {
-    if (object.empty() || property.empty() || !document_.contains(object)) return;
+bool Session::set_stream_override(std::string_view object, std::string_view property, DocumentValue value) {
+    if (object.empty() || property.empty() || !document_.contains(object)) return false;
     auto obj_it = stream_overrides_.find(object);
     if (obj_it == stream_overrides_.end()) {
         obj_it = stream_overrides_.emplace(std::string(object), Properties{}).first;
@@ -388,6 +374,7 @@ void Session::set_stream_override(std::string_view object, std::string_view prop
         prop_it->second = std::move(value);
     }
     ++stream_revision_;
+    return true;
 }
 
 bool Session::clear_stream_override(std::string_view object, std::string_view property) {
@@ -457,9 +444,64 @@ std::string canonical_scene_schema_json() {
 std::string Session::scene_schema_json() const { return canonical_scene_schema_json(); }
 
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+WebTimelineState build_web_timeline_state(
+    const Document& document, std::string_view sequence_id, const Transport& transport) {
+    WebTimelineState state;
+    state.sequence_id = std::string(sequence_id);
+    state.time_flicks = transport.playhead().flicks;
+    state.playing = transport.playing();
+    state.loop = transport.loop();
+    if (const auto& range = transport.range()) {
+        state.start_flicks = range->start.flicks;
+        state.duration_flicks = range->duration.flicks;
+        state.rate_numerator = range->rate.numerator;
+        state.rate_denominator = range->rate.denominator;
+    }
+    if (!state.sequence_id.empty() && document.contains(state.sequence_id)) {
+        for (const auto& track_id : document.children(state.sequence_id)) {
+            if (document.type(track_id) != track_type) continue;
+            const auto* kind = stored<std::string>(document, track_id, kind_property);
+            if (kind && *kind != animation_track_kind) continue;
+            const auto* muted = stored<bool>(document, track_id, mute_property);
+            if (muted && *muted) continue;
+            for (const auto& clip_id : document.children(track_id)) {
+                if (document.type(clip_id) != clip_type) continue;
+                const auto* start = stored<Time>(document, clip_id, start_property);
+                const auto* duration = stored<Time>(document, clip_id, duration_property);
+                if (!start || !duration || duration->flicks <= 0 || !within_time_limit(*start) ||
+                        !within_time_limit(*duration) || !within_time_limit(*start + *duration))
+                    continue;
+                const auto* offset = stored<Time>(document, clip_id, offset_property);
+                const std::int64_t clip_offset = offset && within_time_limit(*offset) ? offset->flicks : 0;
+                const std::int64_t clip_end = start->flicks + duration->flicks;
+                for (const auto& channel_id : document.children(clip_id)) {
+                    if (document.type(channel_id) != channel_type) continue;
+                    for (const auto& key_id : document.children(channel_id)) {
+                        if (document.type(key_id) != key_type) continue;
+                        const auto* key_time = stored<Time>(document, key_id, time_property);
+                        if (!key_time || !within_time_limit(*key_time)) continue;
+                        const std::int64_t seq_time = key_time->flicks - clip_offset + start->flicks;
+                        if (seq_time >= start->flicks && seq_time < clip_end)
+                            state.key_times_flicks.push_back(seq_time);
+                    }
+                }
+            }
+        }
+        std::sort(state.key_times_flicks.begin(), state.key_times_flicks.end());
+        state.key_times_flicks.erase(std::unique(state.key_times_flicks.begin(), state.key_times_flicks.end()),
+            state.key_times_flicks.end());
+    }
+    return state;
+}
+
 bool Session::start_web(WebBridgeOptions options, std::string* error) {
+    return start_web(std::move(options), {}, error);
+}
+
+bool Session::start_web(WebBridgeOptions options, SessionWebHooks hooks, std::string* error) {
     if (bridge_ && bridge_->running()) return true;
     stop_web();
+    web_hooks_ = std::move(hooks);
 
     WebBridgeHost host;
     host.document = &document_;
@@ -468,6 +510,7 @@ bool Session::start_web(WebBridgeOptions options, std::string* error) {
     host.actions = &actions_;
     host.layout = &layout_;
     host.evaluated = &evaluated_;
+    host.on_wake = web_hooks_.on_wake;
     host.on_selection_change = [this](const WebSelectionState& next) {
         std::vector<std::string> valid;
         valid.reserve(next.objects.size());
@@ -477,6 +520,10 @@ bool Session::start_web(WebBridgeOptions options, std::string* error) {
         selection_.replace(std::move(valid), std::move(primary));
     };
     host.on_collection_interaction = [this](std::string_view view_id, std::string_view row_id, bool expand_toggle) {
+        if (web_hooks_.on_collection_interaction) {
+            web_hooks_.on_collection_interaction(view_id, row_id, expand_toggle);
+            return;
+        }
         if (view_id != outliner_view) return;
         CollectionInteraction interaction;
         interaction.row = std::string(row_id);
@@ -511,6 +558,10 @@ bool Session::start_web(WebBridgeOptions options, std::string* error) {
         commit_inspector_property(field_id, draft);
     };
     host.on_timeline_command = [this](const WebTimelineCommand& command) {
+        if (web_hooks_.on_timeline_command) {
+            web_hooks_.on_timeline_command(command);
+            return;
+        }
         if (command.command == "play") {
             timeline_.set_playing(true);
         } else if (command.command == "pause") {
@@ -558,14 +609,16 @@ bool Session::start_web(WebBridgeOptions options, std::string* error) {
             if (object.empty()) clear_all_stream_overrides();
             else if (property.empty()) clear_stream_overrides(object);
             else clear_stream_override(object, property);
-            return;
+        } else {
+            set_stream_override(object, property, std::move(*value));
         }
-        set_stream_override(object, property, std::move(*value));
+        if (web_hooks_.on_stream_change) web_hooks_.on_stream_change();
     };
 
     bridge_ = std::make_unique<WebBridge>(std::move(options), std::move(host));
     if (!bridge_->start(error)) {
         bridge_.reset();
+        web_hooks_ = {};
         return false;
     }
     sync_web();
@@ -575,11 +628,13 @@ bool Session::start_web(WebBridgeOptions options, std::string* error) {
 void Session::stop_web() {
     if (bridge_) bridge_->stop();
     bridge_.reset();
+    web_hooks_ = {};
     synced_outliner_snapshot_.reset();
     selection_synced_ = false;
     properties_synced_ = false;
     timeline_synced_ = false;
     status_synced_ = false;
+    synced_status_items_.clear();
     evaluated_revision_ = 0;
     synced_stream_revision_ = 0;
 }
@@ -593,10 +648,14 @@ std::string Session::web_url() const {
     return "http://127.0.0.1:" + std::to_string(web_port()) + "/";
 }
 
+void Session::poll_web() {
+    if (bridge_ && bridge_->running()) bridge_->poll();
+}
+
 void Session::sync_web() {
     if (!bridge_ || !bridge_->running()) return;
 
-    const auto snapshot = outliner();
+    const auto snapshot = web_hooks_.outliner ? web_hooks_.outliner() : outliner();
     if (snapshot && snapshot != synced_outliner_snapshot_) {
         bridge_->publish_collection(*snapshot);
         synced_outliner_snapshot_ = snapshot;
@@ -631,51 +690,52 @@ void Session::sync_web() {
     }
 
     const auto doc_rev = document_.revision();
-    const auto& transport = timeline_.transport();
-    const auto& seq = timeline_.sequence();
-    const auto playhead = transport.playhead().flicks;
-    const auto& range = transport.range();
-    const auto start = range ? range->start.flicks : std::int64_t{0};
-    const auto duration = range ? range->duration.flicks : std::int64_t{0};
-    const auto rate_num = range ? range->rate.numerator : std::int64_t{24};
-    const auto rate_den = range ? range->rate.denominator : std::int64_t{1};
-    const bool playing = transport.playing();
-    const bool loop = transport.loop();
-    if (!timeline_synced_ || seq != timeline_sequence_ || playhead != timeline_time_ ||
-            start != timeline_start_ || duration != timeline_duration_ || rate_num != timeline_rate_num_ ||
-            rate_den != timeline_rate_den_ || playing != timeline_playing_ || loop != timeline_loop_ ||
-            doc_rev != timeline_doc_revision_) {
-        bridge_->publish_timeline(build_timeline_state(document_, timeline_));
-        timeline_synced_ = true;
-        timeline_sequence_ = seq;
-        timeline_time_ = playhead;
-        timeline_start_ = start;
-        timeline_duration_ = duration;
-        timeline_rate_num_ = rate_num;
-        timeline_rate_den_ = rate_den;
-        timeline_playing_ = playing;
-        timeline_loop_ = loop;
-        timeline_doc_revision_ = doc_rev;
+    std::optional<WebTimelineState> next_tl;
+    if (web_hooks_.timeline_state) next_tl = web_hooks_.timeline_state();
+    else next_tl = build_web_timeline_state(document_, timeline_.sequence(), timeline_.transport());
+    if (next_tl) {
+        const auto& tl = *next_tl;
+        if (!timeline_synced_ || tl.sequence_id != timeline_sequence_ || tl.time_flicks != timeline_time_ ||
+                tl.start_flicks != timeline_start_ || tl.duration_flicks != timeline_duration_ ||
+                tl.rate_numerator != timeline_rate_num_ || tl.rate_denominator != timeline_rate_den_ ||
+                tl.playing != timeline_playing_ || tl.loop != timeline_loop_ ||
+                doc_rev != timeline_doc_revision_) {
+            bridge_->publish_timeline(tl);
+            timeline_synced_ = true;
+            timeline_sequence_ = tl.sequence_id;
+            timeline_time_ = tl.time_flicks;
+            timeline_start_ = tl.start_flicks;
+            timeline_duration_ = tl.duration_flicks;
+            timeline_rate_num_ = tl.rate_numerator;
+            timeline_rate_den_ = tl.rate_denominator;
+            timeline_playing_ = tl.playing;
+            timeline_loop_ = tl.loop;
+            timeline_doc_revision_ = doc_rev;
+        }
     }
 
-    const auto undo_state = undo_.state();
-    const bool modified = undo_.modified();
-    std::string alert;
-    if (const auto refusal = timeline_.take_refusal()) alert = refusal->reason;
-    if (!status_synced_ || undo_state != status_undo_state_ || modified != status_modified_ ||
-            alert != status_alert_) {
+    std::optional<std::vector<UiStatusBarItemConfig>> next_status;
+    if (web_hooks_.status_bar) {
+        next_status = web_hooks_.status_bar();
+    } else {
         std::vector<UiStatusBarItemConfig> items;
+        std::string alert;
+        if (builtin_controllers_attached_) {
+            if (const auto refusal = timeline_.take_refusal()) alert = refusal->reason;
+        }
         if (!alert.empty()) items.push_back({"status.alert", alert, {}, {}, 200, false, true});
-        items.push_back({"status.document", modified ? "Unsaved changes" : "Saved", {}, {}, 100, false, false});
+        items.push_back(
+            {"status.document", undo_.modified() ? "Unsaved changes" : "Saved", {}, {}, 100, false, false});
         if (undo_.can_undo()) {
             const auto label = undo_.undo_label();
             items.push_back({"status.undo", "Undo: " + std::string(label), {}, "edit.undo", 50, true, false});
         }
-        bridge_->publish_status_bar(items);
+        next_status = std::move(items);
+    }
+    if (next_status && (!status_synced_ || !status_items_equal(*next_status, synced_status_items_))) {
+        bridge_->publish_status_bar(*next_status);
+        synced_status_items_ = std::move(*next_status);
         status_synced_ = true;
-        status_undo_state_ = undo_state;
-        status_modified_ = modified;
-        status_alert_ = std::move(alert);
     }
 }
 

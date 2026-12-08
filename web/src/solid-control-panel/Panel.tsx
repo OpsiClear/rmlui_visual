@@ -13,13 +13,7 @@ import { type Component, createSignal, type JSX, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import HoverTooltip from "../solid-components/HoverTooltip.tsx";
 import { useUiDebugLabel } from "../solid-components/uiDebugLabel.ts";
-import {
-  collapsedTitle,
-  collapsedTitleText,
-  panel,
-  panelContent,
-  panelHeaderCollapsed,
-} from "../layout/AppLayout.css.ts";
+import "../layout/AppLayout.css";
 
 export interface PanelProps {
   /** Whether the panel content is expanded. */
@@ -80,7 +74,7 @@ function ResizeHandle(props: {
     e.preventDefault();
     const target = e.currentTarget as HTMLElement;
     target.setPointerCapture(e.pointerId);
-    panelEl = target.closest(`.${panel}`) as HTMLElement | null;
+    panelEl = target.closest(".app-panel") as HTMLElement | null;
     startRect = panelEl?.getBoundingClientRect() ?? null;
     setPreviewX(e.clientX);
     setDragging(true);
@@ -184,7 +178,7 @@ function ResizeHandle(props: {
 const Panel: Component<PanelProps> = (props) => {
   const debug = useUiDebugLabel();
   return (
-    <div class={panel + " workbench-sidebar"} style={props.style}>
+    <div class="app-panel workbench-sidebar" style={props.style}>
       {/* Resize handle */}
       <Show when={props.expanded && props.resizeEdge && props.onResize}>
         <ResizeHandle
@@ -199,7 +193,7 @@ const Panel: Component<PanelProps> = (props) => {
       <HoverTooltip text={props.hoverInfo}>
         <div
           class={`workbench-sidebar-header${
-            !props.expanded ? ` ${panelHeaderCollapsed}` : ""
+            !props.expanded ? " app-panel-header--collapsed" : ""
           }`}
         >
           {/* Title (expanded only) */}
@@ -239,13 +233,13 @@ const Panel: Component<PanelProps> = (props) => {
 
       {/* Content (expanded only) */}
       <Show when={props.expanded}>
-        <div class={panelContent}>{props.children}</div>
+        <div class="app-panel-content">{props.children}</div>
       </Show>
 
       {/* Collapsed vertical title */}
       <Show when={!props.expanded && props.title}>
-        <div class={collapsedTitle}>
-          <div class={collapsedTitleText}>{props.title}</div>
+        <div class="app-collapsed-title">
+          <div class="app-collapsed-title-text">{props.title}</div>
         </div>
       </Show>
     </div>

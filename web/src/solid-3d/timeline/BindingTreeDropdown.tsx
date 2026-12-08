@@ -9,8 +9,7 @@ import { type Component, For, Show } from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 
 import { COLORS, SIZES } from "../../solid-components/StyleConstants.ts";
-import { toolbarButton } from "../../solid-components/ComponentStyles.css.ts";
-import { LucideIcon } from "../../utils/LucideIcon.tsx";
+import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { useTimelineBarContext } from "./TimelineBarContext.ts";
 
 export const BindingTreeDropdown: Component = () => {
@@ -23,7 +22,7 @@ export const BindingTreeDropdown: Component = () => {
     >
       <DropdownMenu.Trigger
         as="button"
-        class={toolbarButton}
+        class="viser-toolbar-button"
         data-active={ctx.bindingMenuOpen() || undefined}
         aria-label="Select animation target"
         style={{
@@ -50,7 +49,7 @@ export const BindingTreeDropdown: Component = () => {
         >
           {props.activeBindingLabel?.()}
         </span>
-        <LucideIcon name="chevron-down" size={12} />
+        <WorkbenchIcon name="expand_more" size="sm" />
       </DropdownMenu.Trigger>
 
       <DropdownMenu.Portal>
@@ -83,7 +82,7 @@ export const BindingTreeDropdown: Component = () => {
                       <Show
                         when={props.selectedBindingOptionId?.() === option.id}
                       >
-                        <LucideIcon name="check" size={14} />
+                        <WorkbenchIcon name="check" size="sm" />
                       </Show>
                     </span>
                     <span class="vscode-menu-item-label">
@@ -137,7 +136,7 @@ export const BindingTreeDropdown: Component = () => {
                             when={item.selectable &&
                               props.selectedBindingOptionId?.() === item.id}
                           >
-                            <LucideIcon name="check" size={14} />
+                            <WorkbenchIcon name="check" size="sm" />
                           </Show>
                         </span>
                         <span class="vscode-menu-item-label">

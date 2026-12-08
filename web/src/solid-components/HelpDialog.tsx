@@ -11,7 +11,7 @@
  */
 import { type Component, For } from "solid-js";
 
-import ViserDialog from "../solid-components/ViserDialog.tsx";
+import ViserDialog from "./ViserDialog.tsx";
 import { HELP_SECTIONS } from "./helpDialog.ts";
 
 // Re-export the pure helpers so callers can keep a single import.

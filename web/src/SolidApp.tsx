@@ -6,7 +6,6 @@
 import "./component-styles.css";
 import HoverTooltip from "./solid-components/HoverTooltip.tsx";
 import { useUiDebugLabel } from "./solid-components/uiDebugLabel.ts";
-import MiniAppModalHost from "./mini-apps/hosts/MiniAppModalHost.tsx";
 
 import {
   type Component,
@@ -69,7 +68,7 @@ import {
 } from "./workbench/components/index.ts";
 import { ACTIVITY_BAR_WIDTH_PX } from "./layout/responsiveLayout.ts";
 
-import "./App.css.ts";
+import "./App.css";
 import "./index.css";
 
 export const Root: Component = () => {
@@ -443,7 +442,6 @@ const ViewerContents: Component<{
 
       <WorkbenchQuickPick store={workbench} />
       <NotificationContainer />
-      <MiniAppModalHost />
     </>
   );
 };

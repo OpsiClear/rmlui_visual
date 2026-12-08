@@ -16,8 +16,10 @@ export {
   toVec3,
   type GuiCommonOptions,
   type MaterialCommonOptions,
+  type NonSpatialCommonOptions,
   type SpatialCommonOptions,
 } from "./sceneApi.ts";
+export type * from "./generatedBuilders.ts";
 export type {
   BlobInput,
   BlobSpec,

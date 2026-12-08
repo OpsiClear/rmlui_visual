@@ -13,6 +13,7 @@
 #include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/scene_types.hpp>
+#include <rmlui_visual/session.hpp>
 #include <rmlui_visual/timeline.hpp>
 #include <rmlui_visual/viewport.hpp>
 #include <rmlui_visual/views.hpp>
@@ -145,30 +146,29 @@ struct Studio {
     GLFWwindow* window;
     // Whether something outside the frames asks for one: the job system's wake callback sets it from a worker thread
     // when a completion is ready, and the window's refresh, size, framebuffer size, content scale, focus and close
-    // callbacks set it. draw_frame() clears it. Declared before jobs, whose callback may set it until the JobSystem is
-    // gone.
+    // callbacks set it. draw_frame() clears it. Declared before session, whose JobSystem wake callback may set it
+    // until Session is gone.
     std::atomic<bool> woken{false};
-    // Work off the UI thread. Declared before the modules; draw_frame() drains its completions first. Its wake
-    // callback posts an empty GLFW event, so GLFW stays initialized until the studio is destroyed.
-    JobSystem jobs{1};
+    Session session;
     GpuDevice gpu;
     // Owned by the workbench.
     DawnBackend* backend = nullptr;
     Workbench workbench;
     Rml::Context* content = nullptr;
-    Document document;
-    UndoStack undo{document};
+    JobSystem& jobs{session.jobs()};
+    Document& document{session.document()};
+    UndoStack& undo{session.undo()};
     // The document's values at the studio's time, which the modules read through the context. It goes after the modules
     // detach and before the document.
-    EvaluatedView evaluated{document};
-    ActionRegistry actions;
-    ContextKeyService keys;
-    OperatorRegistry operators{document, undo, actions};
-    ViewLayout layout{{}};
+    EvaluatedView& evaluated{session.evaluated()};
+    ActionRegistry& actions{session.actions()};
+    ContextKeyService& keys{session.keys()};
+    OperatorRegistry& operators{session.operators()};
+    ViewLayout& layout{session.layout()};
     WorkbenchController controller{layout, actions, keys};
-    Selection selection;
+    Selection& selection{session.selection()};
     // The modules register their object types here on attach, and the Outliner and Select All follow it.
-    ObjectTypes types;
+    ObjectTypes& types{session.types()};
     Frame frame;
     // Window frames follow the monitor's pixels per dp. Offscreen frames keep the caller's frame.scale.
     std::optional<float> window_content_scale;
@@ -246,11 +246,6 @@ struct Studio {
     StudioShown shown;
     // Whether the RmlUi update delay was NaN or negative when the last frame started.
     bool delay_was_invalid = false;
-    // Ephemeral non-undoable stream overrides rendered directly by the Dawn viewport and mirrored via WebBridge.
-    std::map<std::string, Properties, std::less<>> stream_overrides;
-    std::uint64_t stream_revision = 0;
-    std::vector<std::string> canonical_types;
-    std::vector<std::string> canonical_operators;
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
     std::unique_ptr<StudioWebBridge> web_bridge;
 #endif

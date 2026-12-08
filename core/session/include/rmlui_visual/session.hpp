@@ -39,7 +39,24 @@ struct SessionOptions {
     Translate translate;
     unsigned job_workers = 0;
     std::size_t undo_limit = 256;
+    bool attach_builtin_controllers = true;
 };
+
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+struct SessionWebHooks {
+    std::function<void()> on_wake;
+    std::function<std::shared_ptr<const CollectionSnapshot>()> outliner;
+    std::function<void(std::string_view view_id, std::string_view row_id, bool expand_toggle)>
+        on_collection_interaction;
+    std::function<std::optional<WebTimelineState>()> timeline_state;
+    std::function<void(const WebTimelineCommand&)> on_timeline_command;
+    std::function<std::optional<std::vector<UiStatusBarItemConfig>>()> status_bar;
+    std::function<void()> on_stream_change;
+};
+
+WebTimelineState build_web_timeline_state(
+    const Document& document, std::string_view sequence_id, const Transport& transport);
+#endif
 
 // Headless session owning Document, UndoStack, ActionRegistry, OperatorRegistry, ObjectTypes, Selection,
 // EvaluatedView, ContextKeys, ViewLayout, Extensions, JobSystem, SceneController, TimelineController,
@@ -71,9 +88,11 @@ class Session {
     std::map<std::string, Properties, std::less<>> stream_overrides_;
     std::uint64_t stream_revision_ = 0;
     std::optional<std::filesystem::path> project_path_;
+    bool builtin_controllers_attached_ = false;
 
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
     std::unique_ptr<WebBridge> bridge_;
+    SessionWebHooks web_hooks_;
     std::shared_ptr<const CollectionSnapshot> synced_outliner_snapshot_;
     bool selection_synced_ = false;
     std::uint64_t selection_revision_ = 0;
@@ -94,9 +113,7 @@ class Session {
     bool timeline_loop_ = true;
     std::uint64_t timeline_doc_revision_ = 0;
     bool status_synced_ = false;
-    std::size_t status_undo_state_ = 0;
-    std::string status_alert_;
-    bool status_modified_ = false;
+    std::vector<UiStatusBarItemConfig> synced_status_items_;
 #endif
 
     void follow_outliner_types();
@@ -152,8 +169,11 @@ public:
     bool save_project_as(const std::filesystem::path& path, std::string* error = nullptr);
     void new_project();
 
+    void register_canonical_scene();
+    void unregister_canonical_scene();
+
     // Ephemeral non-undoable, non-persisted overrides for high-frequency streaming updates.
-    void set_stream_override(std::string_view object, std::string_view property, DocumentValue value);
+    bool set_stream_override(std::string_view object, std::string_view property, DocumentValue value);
     bool clear_stream_override(std::string_view object, std::string_view property);
     void clear_stream_overrides(std::string_view object);
     void clear_all_stream_overrides();
@@ -165,10 +185,12 @@ public:
 
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
     bool start_web(WebBridgeOptions options = {}, std::string* error = nullptr);
+    bool start_web(WebBridgeOptions options, SessionWebHooks hooks, std::string* error = nullptr);
     void stop_web();
     bool web_running() const;
     std::uint16_t web_port() const;
     std::string web_url() const;
+    void poll_web();
     void sync_web();
     WebBridge* web_bridge();
 #endif

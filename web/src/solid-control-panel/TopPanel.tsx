@@ -13,8 +13,12 @@ import { WorkbenchTitleBar } from "../workbench/components/index.ts";
 import ViserDialog from "../solid-components/ViserDialog.tsx";
 import { DevSettingsPanel } from "./DevSettingsPanel.tsx";
 import ThemeBrowserDialog from "../solid-components/ThemeBrowserDialog.tsx";
-import HelpDialog, { shouldOpenHelpDialog } from "../mini-apps/HelpDialog.tsx";
+import HelpDialog, {
+  shouldOpenHelpDialog,
+} from "../solid-components/HelpDialog.tsx";
 import { isEditableKeyboardContext } from "../utils/keyboardEventUtils.ts";
+
+type TopPanelModalId = "settings" | "theme" | "help";
 
 interface ToolbarIconButtonProps {
   icon: string;
@@ -42,35 +46,32 @@ function ToolbarIconButton(props: ToolbarIconButtonProps) {
   );
 }
 
-function SettingsButton() {
-  const { miniAppRegistry } = useViewer();
+function SettingsButton(props: { onToggle: (id: TopPanelModalId) => void }) {
   return (
     <ToolbarIconButton
       icon="settings"
       title="Settings"
-      onClick={() => miniAppRegistry.toggle("core.devSettings")}
+      onClick={() => props.onToggle("settings")}
     />
   );
 }
 
-function ThemeButton() {
-  const { miniAppRegistry } = useViewer();
+function ThemeButton(props: { onToggle: (id: TopPanelModalId) => void }) {
   return (
     <ToolbarIconButton
       icon="palette"
       title="Theme"
-      onClick={() => miniAppRegistry.toggle("core.theme")}
+      onClick={() => props.onToggle("theme")}
     />
   );
 }
 
-function HelpButton() {
-  const { miniAppRegistry } = useViewer();
+function HelpButton(props: { onToggle: (id: TopPanelModalId) => void }) {
   return (
     <ToolbarIconButton
       icon="info"
       title="Help (Shift + /)"
-      onClick={() => miniAppRegistry.toggle("core.help")}
+      onClick={() => props.onToggle("help")}
     />
   );
 }
@@ -111,41 +112,46 @@ function MobileToolbarButton(props: MobileToolbarButtonProps) {
   );
 }
 
-function MobileSettingsButton() {
-  const { miniAppRegistry } = useViewer();
+function MobileSettingsButton(props: { onToggle: (id: TopPanelModalId) => void }) {
   return (
     <MobileToolbarButton
       icon="settings"
       text="Settings"
-      onClick={() => miniAppRegistry.toggle("core.devSettings")}
+      onClick={() => props.onToggle("settings")}
     />
   );
 }
 
-function MobileThemeButton() {
-  const { miniAppRegistry } = useViewer();
+function MobileThemeButton(props: { onToggle: (id: TopPanelModalId) => void }) {
   return (
     <MobileToolbarButton
       icon="palette"
       text="Theme"
-      onClick={() => miniAppRegistry.toggle("core.theme")}
+      onClick={() => props.onToggle("theme")}
     />
   );
 }
 
-function MobileHelpButton() {
-  const { miniAppRegistry } = useViewer();
+function MobileHelpButton(props: { onToggle: (id: TopPanelModalId) => void }) {
   return (
     <MobileToolbarButton
       icon="info"
       text="Help"
-      onClick={() => miniAppRegistry.toggle("core.help")}
+      onClick={() => props.onToggle("help")}
     />
   );
 }
 
 export function TopPanel() {
   const viewer = useViewer();
+  const [activeModal, setActiveModal] = createSignal<TopPanelModalId | null>(
+    null,
+  );
+  const toggleModal = (id: TopPanelModalId) => {
+    setActiveModal((current) => (current === id ? null : id));
+  };
+  const closeModal = () => setActiveModal(null);
+
   const hasWorkbenchTitleBar = () => {
     const tb = viewer.workbenchStore.titleBar();
     return tb.visible &&
@@ -154,60 +160,6 @@ export function TopPanel() {
   };
 
   onMount(() => {
-    const unregDevSettings = viewer.miniAppRegistry.register({
-      id: "core.devSettings",
-      displayName: "Settings",
-      icon: null,
-      renderTarget: "modal",
-      modalSize: "sm",
-      content: (props) => (
-        <ViserDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) props.close();
-          }}
-          size="sm"
-        >
-          <ViserDialog.Header>
-            <ViserDialog.Title>Settings</ViserDialog.Title>
-            <ViserDialog.CloseButton />
-          </ViserDialog.Header>
-          <ViserDialog.Body>
-            <DevSettingsPanel
-              devSettingsStore={viewer.devSettingsStore}
-              serverUrl={viewer.serverUrl}
-              setServerUrl={viewer.setServerUrl}
-            />
-          </ViserDialog.Body>
-        </ViserDialog>
-      ),
-    });
-
-    const unregTheme = viewer.miniAppRegistry.register({
-      id: "core.theme",
-      displayName: "Theme Browser",
-      icon: null,
-      renderTarget: "modal",
-      modalSize: "lg",
-      content: (props) => (
-        <ThemeBrowserDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) props.close();
-          }}
-        />
-      ),
-    });
-
-    const unregHelp = viewer.miniAppRegistry.register({
-      id: "core.help",
-      displayName: "Help",
-      icon: null,
-      renderTarget: "modal",
-      modalSize: "md",
-      content: (props) => <HelpDialog close={props.close} />,
-    });
-
     const handleKeyDown = (event: KeyboardEvent) => {
       const inEditableTarget = isEditableKeyboardContext({
         activeElement: document.activeElement as HTMLElement | null,
@@ -215,15 +167,12 @@ export function TopPanel() {
       });
       if (shouldOpenHelpDialog({ key: event.key, inEditableTarget })) {
         event.preventDefault();
-        viewer.miniAppRegistry.toggle("core.help");
+        toggleModal("help");
       }
     };
     globalThis.addEventListener("keydown", handleKeyDown);
 
     onCleanup(() => {
-      unregDevSettings();
-      unregTheme();
-      unregHelp();
       globalThis.removeEventListener("keydown", handleKeyDown);
     });
   });
@@ -263,52 +212,89 @@ export function TopPanel() {
   const showControls = () => viewer.messageSource === "websocket";
 
   return (
-    <Show when={showControls() || hasWorkbenchTitleBar()}>
-      <WorkbenchTitleBar
-        store={viewer.workbenchStore}
-        rightSlot={
-          <Show when={showControls()}>
-            <div class="workbench-titlebar-slot hidden-mobile">
-              <HelpButton />
-              <SettingsButton />
-              <ThemeButton />
-            </div>
-            <button
-              ref={burgerButtonRef}
-              type="button"
-              class="workbench-icon-button show-mobile"
-              aria-expanded={burgerOpen()}
-              aria-controls="mobile-navigation-menu"
-              aria-label={burgerOpen()
-                ? "Close navigation menu"
-                : "Open navigation menu"}
-              onClick={() => setBurgerOpen(!burgerOpen())}
-            >
-              <WorkbenchIcon name={burgerOpen() ? "close" : "menu"} />
-            </button>
-            <Show when={burgerOpen()}>
-              <div
-                ref={menuRef}
-                id="mobile-navigation-menu"
-                role="menu"
-                aria-label="Navigation menu"
-                class="workbench-menu workbench-mobile-menu show-mobile"
-                onClick={(event) => {
-                  if (
-                    (event.target as Element).closest(
-                      '[role="menuitem"]:not(:disabled)',
-                    )
-                  ) closeMobileMenu();
-                }}
-              >
-                <MobileHelpButton />
-                <MobileSettingsButton />
-                <MobileThemeButton />
+    <>
+      <Show when={showControls() || hasWorkbenchTitleBar()}>
+        <WorkbenchTitleBar
+          store={viewer.workbenchStore}
+          rightSlot={
+            <Show when={showControls()}>
+              <div class="workbench-titlebar-slot hidden-mobile">
+                <HelpButton onToggle={toggleModal} />
+                <SettingsButton onToggle={toggleModal} />
+                <ThemeButton onToggle={toggleModal} />
               </div>
+              <button
+                ref={burgerButtonRef}
+                type="button"
+                class="workbench-icon-button show-mobile"
+                aria-expanded={burgerOpen()}
+                aria-controls="mobile-navigation-menu"
+                aria-label={burgerOpen()
+                  ? "Close navigation menu"
+                  : "Open navigation menu"}
+                onClick={() => setBurgerOpen(!burgerOpen())}
+              >
+                <WorkbenchIcon name={burgerOpen() ? "close" : "menu"} />
+              </button>
+              <Show when={burgerOpen()}>
+                <div
+                  ref={menuRef}
+                  id="mobile-navigation-menu"
+                  role="menu"
+                  aria-label="Navigation menu"
+                  class="workbench-menu workbench-mobile-menu show-mobile"
+                  onClick={(event) => {
+                    if (
+                      (event.target as Element).closest(
+                        '[role="menuitem"]:not(:disabled)',
+                      )
+                    ) closeMobileMenu();
+                  }}
+                >
+                  <MobileHelpButton onToggle={toggleModal} />
+                  <MobileSettingsButton onToggle={toggleModal} />
+                  <MobileThemeButton onToggle={toggleModal} />
+                </div>
+              </Show>
             </Show>
-          </Show>
-        }
-      />
-    </Show>
+          }
+        />
+      </Show>
+
+      <Show when={activeModal() === "settings"}>
+        <ViserDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) closeModal();
+          }}
+          size="sm"
+        >
+          <ViserDialog.Header>
+            <ViserDialog.Title>Settings</ViserDialog.Title>
+            <ViserDialog.CloseButton />
+          </ViserDialog.Header>
+          <ViserDialog.Body>
+            <DevSettingsPanel
+              devSettingsStore={viewer.devSettingsStore}
+              serverUrl={viewer.serverUrl}
+              setServerUrl={viewer.setServerUrl}
+            />
+          </ViserDialog.Body>
+        </ViserDialog>
+      </Show>
+
+      <Show when={activeModal() === "theme"}>
+        <ThemeBrowserDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) closeModal();
+          }}
+        />
+      </Show>
+
+      <Show when={activeModal() === "help"}>
+        <HelpDialog close={closeModal} />
+      </Show>
+    </>
   );
 }
