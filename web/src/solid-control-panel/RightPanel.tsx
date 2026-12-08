@@ -12,6 +12,7 @@ import { createMemo, For, type JSX, onCleanup, onMount, Show } from "solid-js";
 import { WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
 import { WorkbenchViewContainer } from "../workbench/components/index.ts";
 import Panel from "./Panel.tsx";
+import { DocumentGuiPanel } from "../workbench/views/DocumentGuiPanel.tsx";
 import GeneratedGuiContainer from "./Generated.tsx";
 import { ToolbarButton } from "./ToolbarButton.tsx";
 import { useViewer } from "../context/ViewerContext.tsx";
@@ -250,7 +251,13 @@ export default function RightPanel(props: RightPanelProps) {
         containerId={container()}
         renderView={props.renderView}
       />
-      <Show when={viewer.messageSource === "websocket"}>
+      <Show when={viewer.layer1SessionActive()}>
+        <DocumentGuiPanel />
+      </Show>
+      <Show
+        when={viewer.messageSource === "websocket" &&
+          !viewer.layer1SessionActive()}
+      >
         <PanelContentInner showGenerated={showGenerated} />
       </Show>
     </Panel>

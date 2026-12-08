@@ -4,6 +4,7 @@ import {
   SPATIAL_SCENE_TYPES,
 } from "../workbench/protocol/generated/sceneTypes.ts";
 import type {
+  DocumentBlobValueJson,
   DocumentObjectJson,
   DocumentValueJson,
 } from "../workbench/protocol/layer1Messages.ts";
@@ -157,7 +158,11 @@ export function projectDocumentScene(
     const local = localTransformMatrix(resolveProperty(obj, "transform"));
     const worldMatrix = parentWorld ? parentWorld.clone().multiply(local) : local;
 
-    if (SPATIAL_SCENE_TYPES.has(obj.type) && obj.type !== "group") {
+    if (
+      SPATIAL_SCENE_TYPES.has(obj.type) &&
+      obj.type !== "group" &&
+      obj.type !== "scene_camera"
+    ) {
       const nameVal = resolveProperty(obj, "name");
       const { color, opacity } = parseDocumentColor(
         resolveProperty(obj, "color"),
@@ -353,10 +358,209 @@ export function projectDocumentGuiFields(
       case "gui_text":
       default: {
         const text = typeof props.value === "string" ? props.value : "";
-        return { ...base, kind: "Text", value: text, draft: text };
+    return { ...base, kind: "Text", value: text, draft: text };
       }
     }
   });
+}
+
+export interface ProjectedViewportEnvironment {
+  hdri: string;
+  background: boolean;
+  backgroundColor: string;
+  backgroundBlurriness: number;
+  backgroundIntensity: number;
+  environmentIntensity: number;
+  enableDefaultLights: boolean;
+  backgroundImage: DocumentBlobValueJson | null;
+}
+
+export interface ProjectedViewportFog {
+  enabled: boolean;
+  color: string;
+  near: number;
+  far: number;
+}
+
+export interface ProjectedViewportPostFx {
+  exposure: number;
+  bloomIntensity: number;
+}
+
+export interface ProjectedViewportCamera {
+  id: string;
+  position: [number, number, number];
+  target: [number, number, number];
+  fov: number;
+  near: number;
+  far: number;
+}
+
+export interface ProjectedViewportSettings {
+  hasSceneLights: boolean;
+  environment: ProjectedViewportEnvironment | null;
+  fog: ProjectedViewportFog | null;
+  postFx: ProjectedViewportPostFx | null;
+  activeCamera: ProjectedViewportCamera | null;
+}
+
+export interface ProjectedGuiNode {
+  id: string;
+  type: string;
+  label: string;
+  hint: string;
+  order: number;
+  visible: boolean;
+  disabled: boolean;
+  properties: Record<string, DocumentValueJson>;
+  children: ProjectedGuiNode[];
+}
+
+function asBlobValue(
+  val: DocumentValueJson | undefined,
+): DocumentBlobValueJson | null {
+  return val && typeof val === "object" && !Array.isArray(val) &&
+      val.$type === "blob"
+    ? val
+    : null;
+}
+
+export function projectDocumentViewportSettings(
+  input: Pick<
+    DocumentSceneProjectionInput,
+    "roots" | "objects" | "evaluatedValues" | "streamValues"
+  >,
+): ProjectedViewportSettings {
+  const settings: ProjectedViewportSettings = {
+    hasSceneLights: false,
+    environment: null,
+    fog: null,
+    postFx: null,
+    activeCamera: null,
+  };
+  const seen = new Set<string>();
+
+  function visit(
+    id: string,
+    parentWorld: THREE.Matrix4 | null,
+    parentVisible: boolean,
+  ) {
+    if (seen.has(id) || !Object.hasOwn(input.objects, id)) return;
+    seen.add(id);
+    const obj = input.objects[id];
+    if (NON_SPATIAL_TYPES.has(obj.type) || GUI_CONTROL_TYPES.has(obj.type)) {
+      return;
+    }
+
+    const props = guiResolvedProps(
+      obj,
+      input.evaluatedValues,
+      input.streamValues,
+    );
+    const visible = parentVisible && props.visible !== false;
+    const local = localTransformMatrix(props.transform);
+    const worldMatrix = parentWorld ? parentWorld.clone().multiply(local) : local;
+
+    if (visible) {
+      if (obj.type.startsWith("light_")) {
+        settings.hasSceneLights = true;
+      } else if (obj.type === "scene_environment") {
+        settings.environment = {
+          hdri: typeof props.hdri === "string" ? props.hdri : "",
+          background: props.background === true,
+          backgroundColor: parseDocumentColor(props.background_color).color,
+          backgroundBlurriness: readRealValue(props.background_blurriness) ?? 0,
+          backgroundIntensity: readRealValue(props.background_intensity) ?? 1,
+          environmentIntensity: readRealValue(props.environment_intensity) ?? 1,
+          enableDefaultLights: props.enable_default_lights !== false,
+          backgroundImage: asBlobValue(props.background_image),
+        };
+      } else if (obj.type === "scene_fog") {
+        settings.fog = {
+          enabled: props.enabled === true,
+          color: parseDocumentColor(props.color).color,
+          near: readRealValue(props.near) ?? 10,
+          far: readRealValue(props.far) ?? 50,
+        };
+      } else if (obj.type === "viewport_post_fx") {
+        settings.postFx = {
+          exposure: readRealValue(props.exposure) ?? 1,
+          bloomIntensity: readRealValue(props.bloom_intensity) ?? 0,
+        };
+      } else if (obj.type === "scene_camera" && props.active === true) {
+        const pos = new THREE.Vector3().setFromMatrixPosition(worldMatrix);
+        settings.activeCamera = {
+          id: obj.id,
+          position: [pos.x, pos.y, pos.z],
+          target: readVec3Value(props.target),
+          fov: readRealValue(props.fov) ?? 50,
+          near: readRealValue(props.near) ?? 0.1,
+          far: readRealValue(props.far) ?? 1000,
+        };
+      }
+    }
+
+    for (const childId of obj.children) {
+      visit(childId, worldMatrix, visible);
+    }
+  }
+
+  for (const rootId of input.roots) {
+    visit(rootId, null, true);
+  }
+  return settings;
+}
+
+export function projectDocumentGuiTree(
+  roots: readonly string[],
+  objects: Record<string, DocumentObjectJson>,
+  evaluatedValues: Record<string, Record<string, DocumentValueJson>> = {},
+  streamValues?: Record<string, Record<string, DocumentValueJson>>,
+): ProjectedGuiNode[] {
+  const seen = new Set<string>();
+
+  function buildNode(id: string): ProjectedGuiNode | null {
+    if (seen.has(id) || !Object.hasOwn(objects, id)) return null;
+    const obj = objects[id];
+    if (!GUI_CONTROL_TYPES.has(obj.type)) return null;
+    seen.add(id);
+
+    const props = guiResolvedProps(obj, evaluatedValues, streamValues);
+    if (props.visible === false) return null;
+
+    const children: ProjectedGuiNode[] = [];
+    for (const childId of obj.children) {
+      const child = buildNode(childId);
+      if (child) children.push(child);
+    }
+    children.sort((a, b) =>
+      a.order !== b.order ? a.order - b.order : a.id.localeCompare(b.id)
+    );
+
+    return {
+      id: obj.id,
+      type: obj.type,
+      label: typeof props.label === "string" && props.label
+        ? props.label
+        : obj.id,
+      hint: typeof props.hint === "string" ? props.hint : "",
+      order: readRealValue(props.order) ?? 0,
+      visible: true,
+      disabled: props.disabled === true,
+      properties: props,
+      children,
+    };
+  }
+
+  const rootNodes: ProjectedGuiNode[] = [];
+  for (const rootId of roots) {
+    const node = buildNode(rootId);
+    if (node) rootNodes.push(node);
+  }
+  rootNodes.sort((a, b) =>
+    a.order !== b.order ? a.order - b.order : a.id.localeCompare(b.id)
+  );
+  return rootNodes;
 }
 
 const finiteOr = (value: number, fallback: number) =>

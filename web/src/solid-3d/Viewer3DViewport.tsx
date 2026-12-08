@@ -37,6 +37,7 @@ import {
 import { SceneTree } from "./SceneTree.tsx";
 import { DocumentSceneLayer } from "./DocumentSceneLayer.tsx";
 import { SynchronizedCameraControls } from "./CameraControls.tsx";
+import { DocumentViewportSettingsSync } from "./DocumentViewportSettingsSync.tsx";
 import { OrbitOriginTool } from "./OrbitOriginTool.tsx";
 import { SparkSplatManager } from "./splatting/SparkSplatRenderer.tsx";
 import SceneGuiContainers from "./SceneGuiContainers.tsx";
@@ -882,7 +883,9 @@ const ViewerCanvas: Component<{ children?: JSX.Element }> = (props) => {
           onCreated={handleCanvasCreated}
         >
           <BackgroundImage />
-          <BackgroundImageSync />
+          <Show when={!viewer.layer1SessionActive()}>
+            <BackgroundImageSync />
+          </Show>
           <SceneContextSetter />
           <SynchronizedCameraControls />
           <OrbitOriginTool />
@@ -892,10 +895,17 @@ const ViewerCanvas: Component<{ children?: JSX.Element }> = (props) => {
           <DocumentSceneLayer />
           <HoverDetectionLoop />
           <SceneGuiContainers mount={canvasContainerRef} />
-          <EnvironmentMapSync />
-          <SceneFogSync />
-          <DefaultLights />
-          <ViewportPostFxSync setRenderFrame={setRenderFrameOverride} />
+          <Show when={!viewer.layer1SessionActive()}>
+            <EnvironmentMapSync />
+            <SceneFogSync />
+            <DefaultLights />
+            <ViewportPostFxSync setRenderFrame={setRenderFrameOverride} />
+          </Show>
+          <Show when={viewer.layer1SessionActive()}>
+            <DocumentViewportSettingsSync
+              setRenderFrame={setRenderFrameOverride}
+            />
+          </Show>
           <ViewerHelpers />
         </Canvas>
         <WebGLStats />

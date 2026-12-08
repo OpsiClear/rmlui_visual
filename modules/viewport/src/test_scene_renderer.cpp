@@ -29,7 +29,7 @@
 namespace rmlui_visual {
 namespace {
 
-constexpr std::uint64_t scene_uniform_binding_size = 544;
+constexpr std::uint64_t scene_uniform_binding_size = 576;
 constexpr std::uint64_t object_uniform_binding_size = 208;
 constexpr std::size_t initial_uniform_slots = 128;
 constexpr std::size_t kept_depth_buffers = 4;
@@ -58,6 +58,8 @@ struct SceneLightUniforms {
     float point_color[4][4];
     float spot_dir[4][4];
     float spot_params[4][4];
+    float fog_color[4];
+    float fog_params[4];
 };
 static_assert(sizeof(SceneLightUniforms) == scene_uniform_binding_size);
 
@@ -85,6 +87,8 @@ struct SceneLights {
     point_color: array<vec4f, 4>,
     spot_dir: array<vec4f, 4>,
     spot_params: array<vec4f, 4>,
+    fog_color: vec4f,
+    fog_params: vec4f,
 }
 
 struct ObjectData {
@@ -97,6 +101,17 @@ struct ObjectData {
 
 @group(0) @binding(0) var<uniform> scene: SceneLights;
 @group(1) @binding(0) var<uniform> obj: ObjectData;
+
+fn apply_fog_and_exposure(rgb: vec3f, world_pos: vec3f) -> vec3f {
+    var out_rgb = rgb;
+    if (scene.fog_color.w > 0.5) {
+        let dist = length(world_pos - scene.camera_eye.xyz);
+        let span = max(scene.fog_params.y - scene.fog_params.x, 1e-4);
+        let factor = clamp((dist - scene.fog_params.x) / span, 0.0, 1.0);
+        out_rgb = mix(out_rgb, scene.fog_color.rgb, factor);
+    }
+    return out_rgb * max(scene.fog_params.z, 0.0);
+}
 
 struct MeshVaryings {
     @builtin(position) position: vec4f,
@@ -128,7 +143,7 @@ fn mesh_fragment_main(input: MeshVaryings, @builtin(front_facing) front_facing: 
     let base_rgb = obj.color.rgb * vert_col.rgb;
     let out_alpha = obj.color.a * vert_col.a;
     if (obj.params.y > 0.5) {
-        return vec4f(base_rgb, out_alpha);
+        return vec4f(apply_fog_and_exposure(base_rgb, input.world_pos), out_alpha);
     }
     let hemi = 0.5 * clamp(n.y, -1.0, 1.0) + 0.5;
     var accum = mix(scene.ambient_ground.rgb, scene.ambient_sky.rgb, hemi);
@@ -161,18 +176,20 @@ fn mesh_fragment_main(input: MeshVaryings, @builtin(front_facing) front_facing: 
             }
         }
     }
-    return vec4f(base_rgb * accum, out_alpha);
+    return vec4f(apply_fog_and_exposure(base_rgb * accum, input.world_pos), out_alpha);
 }
 
 struct LineVaryings {
     @builtin(position) position: vec4f,
     @location(0) color: vec4f,
+    @location(1) world_pos: vec3f,
 }
 
 @vertex
 fn line_vertex_main(@location(0) position: vec3f, @location(1) color: vec4f) -> LineVaryings {
     var out: LineVaryings;
     out.position = obj.clip * vec4f(position, 1.0);
+    out.world_pos = (obj.model * vec4f(position, 1.0)).xyz;
     let vert_col = select(color, vec4f(1.0, 1.0, 1.0, 1.0), obj.params.x > 0.5);
     out.color = vec4f(obj.color.rgb * vert_col.rgb, obj.color.a * vert_col.a);
     return out;
@@ -180,13 +197,14 @@ fn line_vertex_main(@location(0) position: vec3f, @location(1) color: vec4f) -> 
 
 @fragment
 fn line_fragment_main(input: LineVaryings) -> @location(0) vec4f {
-    return input.color;
+    return vec4f(apply_fog_and_exposure(input.color.rgb, input.world_pos), input.color.a);
 }
 
 struct PointVaryings {
     @builtin(position) position: vec4f,
     @location(0) color: vec4f,
     @location(1) quad_uv: vec2f,
+    @location(2) world_pos: vec3f,
 }
 
 @vertex
@@ -201,6 +219,7 @@ fn point_vertex_main(
     let world_pos = world_center + scene.camera_right.xyz * (quad_xy.x * size) +
         scene.camera_up.xyz * (quad_xy.y * size);
     out.position = scene.view_proj * vec4f(world_pos, 1.0);
+    out.world_pos = world_pos;
     let vert_col = select(inst_color, vec4f(1.0, 1.0, 1.0, 1.0), obj.params.x > 0.5);
     out.color = vec4f(obj.color.rgb * vert_col.rgb, obj.color.a * vert_col.a);
     out.quad_uv = quad_xy * 2.0;
@@ -216,7 +235,7 @@ fn point_fragment_main(input: PointVaryings) -> @location(0) vec4f {
         let d = abs(input.quad_uv);
         if (d.x + d.y > 1.0) { discard; }
     }
-    return input.color;
+    return vec4f(apply_fog_and_exposure(input.color.rgb, input.world_pos), input.color.a);
 }
 
 @vertex
@@ -231,6 +250,7 @@ fn splat_vertex_main(
     let world_pos = inst_pos + scene.camera_right.xyz * (quad_xy.x * 2.0 * r) +
         scene.camera_up.xyz * (quad_xy.y * 2.0 * r);
     out.position = scene.view_proj * vec4f(world_pos, 1.0);
+    out.world_pos = world_pos;
     out.color = inst_color;
     out.quad_uv = quad_xy * 2.0;
     return out;
@@ -242,7 +262,7 @@ fn splat_fragment_main(input: PointVaryings) -> @location(0) vec4f {
     if (r2 > 1.0) { discard; }
     let alpha = input.color.a * exp(-3.125 * r2);
     if (alpha < 0.005) { discard; }
-    return vec4f(input.color.rgb, alpha);
+    return vec4f(apply_fog_and_exposure(input.color.rgb, input.world_pos), alpha);
 }
 )wgsl";
 
@@ -261,6 +281,8 @@ struct SceneLights {
     point_color: array<vec4f, 4>,
     spot_dir: array<vec4f, 4>,
     spot_params: array<vec4f, 4>,
+    fog_color: vec4f,
+    fog_params: vec4f,
 }
 
 struct ObjectData {
@@ -480,7 +502,7 @@ bool is_light_type(std::string_view type) {
 }
 
 bool is_non_drawable_type(std::string_view type) {
-    if (type == group_object_type || is_light_type(type)) return true;
+    if (type == group_object_type || type == scene_camera_type || is_light_type(type)) return true;
     const auto* schema = find_scene_type_schema(type);
     return schema && !schema->spatial;
 }
@@ -882,6 +904,7 @@ struct TestSceneRenderer::Impl {
     std::uint64_t drawn_stream_revision = 0;
     bool drawn_valid = false;
     std::array<double, 4> clear_color;
+    std::array<double, 4> active_clear_color;
 
     wgpu::BindGroupLayout scene_layout;
     wgpu::BindGroupLayout object_layout;
@@ -926,7 +949,7 @@ struct TestSceneRenderer::Impl {
 
     Impl(GpuDevice& gpu, const EvaluatedView& scene, const Selection& selected, const std::array<double, 4>& clear)
         : device(gpu.device()), queue(gpu.queue()), view(&scene), worlds(std::make_unique<WorldMatrices>(scene)),
-        selection(selected), clear_color(clear) {
+        selection(selected), clear_color(clear), active_clear_color(clear) {
         {
             wgpu::BindGroupLayoutEntry entry;
             entry.binding = 0;
@@ -1478,6 +1501,16 @@ struct TestSceneRenderer::Impl {
         scene_u.camera_eye[2] = static_cast<float>(eye.z);
         scene_u.camera_eye[3] = static_cast<float>(std::tan(camera.fov_y_degrees * pi / 360.0));
 
+        active_clear_color = clear_color;
+
+        bool enable_default_lights = true;
+        double environment_intensity = 1.0;
+        double exposure = 1.0;
+        bool fog_enabled = false;
+        std::array<float, 4> fog_col{0.5f, 0.5f, 0.5f, 0.0f};
+        double fog_near = 10.0;
+        double fog_far = 50.0;
+
         int visible_lights = 0;
         int dir_count = 0;
         int point_count = 0;
@@ -1485,6 +1518,32 @@ struct TestSceneRenderer::Impl {
             const auto vis_it = visible_map.find(id);
             if (vis_it != visible_map.end() && !vis_it->second) continue;
             const auto type = document.type(id);
+            if (type == scene_environment_type) {
+                enable_default_lights = get_bool(effective_get(id, "enable_default_lights"), true);
+                environment_intensity = std::max(0.0, get_real(effective_get(id, "environment_intensity"), 1.0));
+                if (get_bool(effective_get(id, "background"), false)) {
+                    const auto bg = get_color(effective_get(id, "background_color"),
+                        {0.12f, 0.12f, 0.12f, 1.f});
+                    active_clear_color = {bg[0], bg[1], bg[2], 1.0};
+                }
+                continue;
+            }
+            if (type == scene_fog_type) {
+                fog_enabled = get_bool(effective_get(id, "enabled"), false);
+                if (fog_enabled) {
+                    const auto fc = get_color(effective_get(id, object_color_property), {0.5f, 0.5f, 0.5f, 1.f});
+                    fog_col = {fc[0], fc[1], fc[2], 1.0f};
+                    fog_near = get_real(effective_get(id, "near"), 10.0);
+                    fog_far = get_real(effective_get(id, "far"), 50.0);
+                } else {
+                    fog_col[3] = 0.0f;
+                }
+                continue;
+            }
+            if (type == viewport_post_fx_type) {
+                exposure = std::max(0.0, get_real(effective_get(id, "exposure"), 1.0));
+                continue;
+            }
             if (!is_light_type(type)) continue;
             ++visible_lights;
             const double intensity = std::max(0.0, get_real(effective_get(id, "intensity"), 1.0));
@@ -1569,18 +1628,30 @@ struct TestSceneRenderer::Impl {
             }
         }
 
-        if (visible_lights == 0) {
-            scene_u.ambient_sky[0] = scene_u.ambient_sky[1] = scene_u.ambient_sky[2] = 0.35f;
-            scene_u.ambient_ground[0] = scene_u.ambient_ground[1] = scene_u.ambient_ground[2] = 0.35f;
+        if (visible_lights == 0 && enable_default_lights) {
+            scene_u.ambient_sky[0] = scene_u.ambient_sky[1] = scene_u.ambient_sky[2] =
+                static_cast<float>(0.35 * environment_intensity);
+            scene_u.ambient_ground[0] = scene_u.ambient_ground[1] = scene_u.ambient_ground[2] =
+                static_cast<float>(0.35 * environment_intensity);
             const double len = std::sqrt(0.3 * 0.3 + 0.8 * 0.8 + 0.5 * 0.5);
             scene_u.dir_dir[0][0] = static_cast<float>(0.3 / len);
             scene_u.dir_dir[0][1] = static_cast<float>(0.8 / len);
             scene_u.dir_dir[0][2] = static_cast<float>(0.5 / len);
             scene_u.dir_color[0][0] = scene_u.dir_color[0][1] = scene_u.dir_color[0][2] = 0.65f;
             dir_count = 1;
+        } else if (visible_lights > 0 && environment_intensity != 1.0) {
+            for (int k = 0; k < 3; ++k) {
+                scene_u.ambient_sky[k] = static_cast<float>(scene_u.ambient_sky[k] * environment_intensity);
+                scene_u.ambient_ground[k] = static_cast<float>(scene_u.ambient_ground[k] * environment_intensity);
+            }
         }
         scene_u.counts[0] = static_cast<float>(dir_count);
         scene_u.counts[1] = static_cast<float>(point_count);
+        for (int k = 0; k < 4; ++k) scene_u.fog_color[k] = fog_col[k];
+        scene_u.fog_params[0] = static_cast<float>(fog_near);
+        scene_u.fog_params[1] = static_cast<float>(fog_far);
+        scene_u.fog_params[2] = static_cast<float>(exposure);
+        scene_u.fog_params[3] = 0.0f;
         queue.WriteBuffer(scene_uniform_buffer, 0, &scene_u, sizeof(scene_u));
 
         // 2. Collect drawables in document pre-order.
@@ -1968,7 +2039,7 @@ void TestSceneRenderer::render(WGPUTexture target, const ViewportCamera& camera,
     color.view = wgpu::Texture(target).CreateView();
     color.loadOp = wgpu::LoadOp::Clear;
     color.storeOp = wgpu::StoreOp::Store;
-    const auto& clear = impl.clear_color;
+    const auto& clear = impl.active_clear_color;
     color.clearValue = {clear[0], clear[1], clear[2], clear[3]};
 
     wgpu::RenderPassDepthStencilAttachment depth;

@@ -156,6 +156,26 @@ class GuiHandle:
     def disabled(self, val: bool) -> None:
         self._client.scene.set_property(self.id, "disabled", bool(val))
 
+    @property
+    def clicks(self) -> int:
+        val = _decode_value(self._client.effective_property(self.id, "clicks"))
+        return 0 if val is None else int(val)
+
+    def click(self) -> int:
+        next_clicks = self.clicks + 1
+        self._client.scene.set_property(self.id, "clicks", {"$type": "int", "value": next_clicks})
+        return next_clicks
+
+    def get_property(self, name: str) -> Any:
+        return _decode_value(self._client.effective_property(self.id, name))
+
+    def get_array(self, name: str) -> np.ndarray | bytes | None:
+        meta = self._client.effective_property(self.id, name)
+        raw = self._client.get_property_blob(self.id, name)
+        if raw is None or not isinstance(meta, dict):
+            return None
+        return blob_bytes_to_numpy(raw, str(meta.get("dtype", "bytes")), meta.get("shape", ()))
+
     def set_property(self, name: str, value: Any) -> None:
         self._client.scene.set_property(self.id, name, value)
 
@@ -597,6 +617,92 @@ class SceneApi:
             **kwargs,
         )
 
+    def add_environment(
+        self,
+        name: str | None = None,
+        *,
+        hdri: str = "",
+        background: bool = False,
+        background_color: str | Sequence[float] | None = None,
+        background_blurriness: float = 0.0,
+        background_intensity: float = 1.0,
+        environment_intensity: float = 1.0,
+        enable_default_lights: bool = True,
+        background_image: Any = None,
+        **kwargs: Any,
+    ) -> ObjectHandle:
+        extra: dict[str, Any] = {
+            "hdri": str(hdri),
+            "background": bool(background),
+            "background_blurriness": float(background_blurriness),
+            "background_intensity": float(background_intensity),
+            "environment_intensity": float(environment_intensity),
+            "enable_default_lights": bool(enable_default_lights),
+        }
+        if background_color is not None:
+            extra["background_color"] = _to_color(background_color)
+        if background_image is not None:
+            extra["background_image"] = _encode_blob(background_image)
+        return self._add("scene_environment", name, extra=extra, **kwargs)
+
+    def add_fog(
+        self,
+        name: str | None = None,
+        *,
+        enabled: bool = False,
+        color: str | Sequence[float] | None = None,
+        near: float = 10.0,
+        far: float = 50.0,
+        **kwargs: Any,
+    ) -> ObjectHandle:
+        extra: dict[str, Any] = {
+            "enabled": bool(enabled),
+            "near": float(near),
+            "far": float(far),
+        }
+        if color is not None:
+            extra["color"] = _to_color(color)
+        return self._add("scene_fog", name, extra=extra, **kwargs)
+
+    def add_post_fx(
+        self,
+        name: str | None = None,
+        *,
+        exposure: float = 1.0,
+        bloom_intensity: float = 0.0,
+        **kwargs: Any,
+    ) -> ObjectHandle:
+        return self._add(
+            "viewport_post_fx",
+            name,
+            extra={"exposure": float(exposure), "bloom_intensity": float(bloom_intensity)},
+            **kwargs,
+        )
+
+    def add_camera(
+        self,
+        name: str | None = None,
+        *,
+        target: Sequence[float] | np.ndarray = (0.0, 0.0, 0.0),
+        fov: float = 50.0,
+        near: float = 0.1,
+        far: float = 1000.0,
+        active: bool = False,
+        **kwargs: Any,
+    ) -> ObjectHandle:
+        return self._add(
+            "scene_camera",
+            name,
+            extra={
+                "target": _to_vec3(target),
+                "fov": float(fov),
+                "near": float(near),
+                "far": float(far),
+                "active": bool(active),
+            },
+            **kwargs,
+        )
+
     def remove(self, object_or_id: str | ObjectHandle | GuiHandle) -> None:
         obj_id = object_or_id.id if hasattr(object_or_id, "id") else str(object_or_id)
         self._client._require_op("object.delete", {"object": obj_id})
@@ -759,6 +865,58 @@ class GuiApi:
 
     def add_markdown(self, content: str = "", label: str = "Markdown", **kwargs: Any) -> GuiHandle:
         return self._add("gui_markdown", label, extra={"content": str(content)}, **kwargs)
+
+    def add_plot(
+        self,
+        label: str = "Plot",
+        x: Any = None,
+        y: Any = None,
+        *,
+        series_labels: str | Sequence[str] = "",
+        x_label: str = "",
+        y_label: str = "",
+        height: float = 180.0,
+        **kwargs: Any,
+    ) -> GuiHandle:
+        labels_str = (
+            series_labels if isinstance(series_labels, str) else ", ".join(str(s) for s in series_labels)
+        )
+        return self._add(
+            "gui_plot",
+            label,
+            extra={
+                "x": _encode_blob(np.asarray(x, dtype=np.float32)),
+                "y": _encode_blob(np.asarray(y, dtype=np.float32)),
+                "series_labels": labels_str,
+                "x_label": str(x_label),
+                "y_label": str(y_label),
+                "height": float(height),
+            },
+            **kwargs,
+        )
+
+    def add_image(
+        self,
+        label: str = "Image",
+        data: Any = b"",
+        *,
+        format: str = "png",
+        caption: str = "",
+        max_height: float = 240.0,
+        **kwargs: Any,
+    ) -> GuiHandle:
+        mime = f"image/{format}" if isinstance(data, (bytes, bytearray, memoryview)) else ""
+        return self._add(
+            "gui_image",
+            label,
+            extra={
+                "data": _encode_blob(data, mime=mime),
+                "format": str(format),
+                "caption": str(caption),
+                "max_height": float(max_height),
+            },
+            **kwargs,
+        )
 
 
 class SessionClient:

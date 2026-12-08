@@ -1,4 +1,5 @@
 import {
+  assertAlmostEquals,
   assertEquals,
   assertExists,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
@@ -75,7 +76,8 @@ Deno.test("createLayer1ObjectEntry builds and updates primitives, helpers, and l
     makeProjected("cam-1", "camera_frustum", { fov: 1.0, aspect: 1.5 }),
     null,
   );
-  assertEquals(frustum.object instanceof THREE.LineSegments, true);
+  assertEquals(frustum.object instanceof THREE.Group, true);
+  assertEquals(frustum.object.children[0] instanceof THREE.LineSegments, true);
   frustum.dispose();
 
   const light = createLayer1ObjectEntry(
@@ -92,11 +94,15 @@ Deno.test("createLayer1ObjectEntry loads async mesh with UInt32 faces, point_clo
   const hFaces = "2".repeat(64);
   const hPoints = "3".repeat(64);
   const hColors = "4".repeat(64);
+  const hOps = "5".repeat(64);
+  const hCovs = "6".repeat(64);
 
   const verts = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
   const faces = new Uint32Array([0, 1, 2]);
   const pts = new Float32Array([0, 0, 0, 2, 0, 0, 4, 1, 0]);
   const cols = new Uint8Array([255, 0, 0, 0, 255, 0, 0, 0, 255]);
+  const ops = new Float32Array([0.8, 0.5, 0.9]);
+  const covs = new Float32Array(18).fill(0.04);
 
   const cache = makeMockBlobCache(
     new Map([
@@ -104,6 +110,8 @@ Deno.test("createLayer1ObjectEntry loads async mesh with UInt32 faces, point_clo
       [hFaces, new Uint8Array(faces.buffer)],
       [hPoints, new Uint8Array(pts.buffer)],
       [hColors, cols],
+      [hOps, new Uint8Array(ops.buffer)],
+      [hCovs, new Uint8Array(covs.buffer)],
     ]),
   );
 
@@ -177,6 +185,20 @@ Deno.test("createLayer1ObjectEntry loads async mesh with UInt32 faces, point_clo
         shape: [3, 3],
         byteSize: cols.byteLength,
       },
+      opacities: {
+        $type: "blob",
+        hash: hOps,
+        dtype: "float32",
+        shape: [3],
+        byteSize: ops.byteLength,
+      },
+      covariances: {
+        $type: "blob",
+        hash: hCovs,
+        dtype: "float32",
+        shape: [3, 6],
+        byteSize: covs.byteLength,
+      },
     }),
     cache,
   );
@@ -199,6 +221,10 @@ Deno.test("createLayer1ObjectEntry loads async mesh with UInt32 faces, point_clo
 
   const builtSplat = splatEntry.object.children[0] as THREE.Points;
   assertEquals(builtSplat instanceof THREE.Points, true);
+  assertEquals(builtSplat.material instanceof THREE.ShaderMaterial, true);
+  assertEquals(builtSplat.geometry.getAttribute("aOpacity").count, 3);
+  assertEquals(builtSplat.geometry.getAttribute("aRadius").count, 3);
+  assertAlmostEquals(builtSplat.geometry.getAttribute("aRadius").getX(0), 0.5, 1e-4);
 
   meshEntry.dispose();
   cloudEntry.dispose();

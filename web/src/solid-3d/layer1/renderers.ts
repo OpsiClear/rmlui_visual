@@ -305,45 +305,119 @@ function createGridEntry(initial: ProjectedDocumentObject): Layer1ObjectEntry {
 
 function createCameraFrustumEntry(
   initial: ProjectedDocumentObject,
+  blobCache: BlobCache | null,
 ): Layer1ObjectEntry {
+  const group = new THREE.Group();
+  group.matrixAutoUpdate = false;
   const geom = new THREE.BufferGeometry();
   const mat = new THREE.LineBasicMaterial({ color: initial.color });
   const lines = new THREE.LineSegments(geom, mat);
-  lines.matrixAutoUpdate = false;
-  tagTree(lines, initial.id);
+  group.add(lines);
+  tagTree(group, initial.id);
+
   let signature = "";
+  let imageHash = "";
+  let imageGen = 0;
+  let disposed = false;
+  let previewMesh: THREE.Mesh | null = null;
+
+  const removePreview = () => {
+    if (!previewMesh) return;
+    group.remove(previewMesh);
+    disposeTree(previewMesh);
+    previewMesh = null;
+  };
 
   const update = (item: ProjectedDocumentObject) => {
     const fov = Math.max(0.05, Math.min(3.0, asNumber(item.properties.fov, 1.04719755)));
     const aspect = Math.max(0.1, asNumber(item.properties.aspect, 1.77777778));
     const scale = Math.max(0.01, asNumber(item.properties.scale, 0.3));
     mat.color.set(item.selected ? SELECTION_TINT : item.color);
-    const nextSig = `${fov}:${aspect}:${scale}`;
-    if (nextSig === signature) return;
-    signature = nextSig;
 
     const halfH = Math.tan(fov * 0.5) * scale;
     const halfW = halfH * aspect;
     const z = -scale;
-    const pts = [
-      0, 0, 0, -halfW, halfH, z,
-      0, 0, 0, halfW, halfH, z,
-      0, 0, 0, halfW, -halfH, z,
-      0, 0, 0, -halfW, -halfH, z,
-      -halfW, halfH, z, halfW, halfH, z,
-      halfW, halfH, z, halfW, -halfH, z,
-      halfW, -halfH, z, -halfW, -halfH, z,
-      -halfW, -halfH, z, -halfW, halfH, z,
-    ];
-    geom.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+
+    const nextSig = `${fov}:${aspect}:${scale}`;
+    if (nextSig !== signature) {
+      signature = nextSig;
+      const pts = [
+        0, 0, 0, -halfW, halfH, z,
+        0, 0, 0, halfW, halfH, z,
+        0, 0, 0, halfW, -halfH, z,
+        0, 0, 0, -halfW, -halfH, z,
+        -halfW, halfH, z, halfW, halfH, z,
+        halfW, halfH, z, halfW, -halfH, z,
+        halfW, -halfH, z, -halfW, -halfH, z,
+        -halfW, -halfH, z, -halfW, halfH, z,
+      ];
+      geom.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+      if (previewMesh) {
+        previewMesh.geometry.dispose();
+        previewMesh.geometry = new THREE.PlaneGeometry(2 * halfW, 2 * halfH);
+        previewMesh.position.set(0, 0, z);
+      }
+    }
+
+    const imgBlob = asBlob(item.properties.image);
+    const nextHash = imgBlob?.hash ?? "";
+    if (nextHash !== imageHash) {
+      imageHash = nextHash;
+      const gen = ++imageGen;
+      if (!imgBlob || !blobCache) {
+        removePreview();
+        return;
+      }
+      void blobCache.getBytes(imgBlob.hash).then(async (bytes) => {
+        if (disposed || gen !== imageGen) return;
+        const format = asString(item.properties.format, "png");
+        let texture: THREE.Texture | null = null;
+        if (typeof createImageBitmap === "function") {
+          const copied = new Uint8Array(bytes.byteLength);
+          copied.set(bytes);
+          const bitmap = await createImageBitmap(
+            new Blob([copied], { type: `image/${format}` }),
+          );
+          if (disposed || gen !== imageGen) {
+            bitmap.close();
+            return;
+          }
+          texture = new THREE.Texture(bitmap);
+          texture.needsUpdate = true;
+        }
+        if (disposed || gen !== imageGen) {
+          texture?.dispose();
+          return;
+        }
+        removePreview();
+        const planeGeom = new THREE.PlaneGeometry(2 * halfW, 2 * halfH);
+        const planeMat = new THREE.MeshBasicMaterial({
+          side: THREE.DoubleSide,
+          map: texture,
+          transparent: true,
+        });
+        previewMesh = new THREE.Mesh(planeGeom, planeMat);
+        previewMesh.position.set(0, 0, z);
+        group.add(previewMesh);
+        tagTree(group, item.id);
+      }).catch((err) => {
+        if (!disposed && gen === imageGen) {
+          console.error("[Layer1Renderer] Failed loading frustum preview:", err);
+        }
+      });
+    }
   };
 
   update(initial);
   return {
     type: initial.type,
-    object: lines,
+    object: group,
     update,
-    dispose: () => disposeTree(lines),
+    dispose: () => {
+      disposed = true;
+      ++imageGen;
+      disposeTree(group);
+    },
   };
 }
 
@@ -811,31 +885,99 @@ function createGaussianSplatsEntry(
       const centersBlob = asBlob(item.properties.centers);
       const rgbsBlob = asBlob(item.properties.rgbs);
       if (!centersBlob || !rgbsBlob) return;
-      const [centersBytes, rgbsBytes] = await Promise.all([
+      const opacitiesBlob = asBlob(item.properties.opacities);
+      const covsBlob = asBlob(item.properties.covariances);
+      const [centersBytes, rgbsBytes, opBytes, covBytes] = await Promise.all([
         cache.getBytes(centersBlob.hash),
         cache.getBytes(rgbsBlob.hash),
+        opacitiesBlob ? cache.getBytes(opacitiesBlob.hash) : Promise.resolve(null),
+        covsBlob ? cache.getBytes(covsBlob.hash) : Promise.resolve(null),
       ]);
       if (isStale()) return;
 
+      const positions = toTypedFloat32(centersBytes);
+      const count = Math.floor(positions.length / 3);
+      const colors = normalizeColorFloat32(rgbsBytes, rgbsBlob.dtype);
+      const opacityArr = new Float32Array(count);
+      const rawOpacity = opBytes ? toTypedFloat32(opBytes) : null;
+      const radiusArr = new Float32Array(count);
+      const rawCov = covBytes ? toTypedFloat32(covBytes) : null;
+      const covStride = rawCov
+        ? rawCov.length >= count * 9 ? 9 : rawCov.length >= count * 6 ? 6 : 0
+        : 0;
+
+      for (let i = 0; i < count; i++) {
+        const a = rawOpacity && i < rawOpacity.length ? rawOpacity[i] : 1;
+        opacityArr[i] = Number.isFinite(a) ? Math.max(0, Math.min(1, a)) : 1;
+        let sigma = 0.05;
+        if (rawCov && covStride === 6) {
+          const dmax = Math.max(rawCov[i * 6], rawCov[i * 6 + 3], rawCov[i * 6 + 5]);
+          sigma = Math.sqrt(Math.max(dmax, 1e-6));
+        } else if (rawCov && covStride === 9) {
+          const dmax = Math.max(rawCov[i * 9], rawCov[i * 9 + 4], rawCov[i * 9 + 8]);
+          sigma = Math.sqrt(Math.max(dmax, 1e-6));
+        }
+        radiusArr[i] = Math.max(0.005, Math.min(50, Number.isFinite(sigma) ? sigma : 0.05)) * 2.5;
+      }
+
       const geom = new THREE.BufferGeometry();
-      geom.setAttribute(
-        "position",
-        new THREE.BufferAttribute(toTypedFloat32(centersBytes), 3),
-      );
-      geom.setAttribute(
-        "color",
-        new THREE.BufferAttribute(
-          normalizeColorFloat32(rgbsBytes, rgbsBlob.dtype),
-          3,
-        ),
-      );
-      const mat = new THREE.PointsMaterial({ size: 0.04, vertexColors: true });
+      geom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      geom.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      geom.setAttribute("aOpacity", new THREE.BufferAttribute(opacityArr, 1));
+      geom.setAttribute("aRadius", new THREE.BufferAttribute(radiusArr, 1));
+
+      const mat = new THREE.ShaderMaterial({
+        vertexColors: true,
+        transparent: true,
+        depthWrite: false,
+        uniforms: {
+          uViewportHeight: {
+            value: typeof globalThis.innerHeight === "number" ? globalThis.innerHeight : 720,
+          },
+          uSelected: { value: item.selected ? 1.0 : 0.0 },
+        },
+        vertexShader: `
+          attribute float aOpacity;
+          attribute float aRadius;
+          varying vec3 vColor;
+          varying float vOpacity;
+          uniform float uViewportHeight;
+          uniform float uSelected;
+          void main() {
+            vColor = mix(color, vec3(0.447, 0.643, 0.863), uSelected * 0.45);
+            vOpacity = aOpacity;
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            float dist = max(0.05, -mvPosition.z);
+            gl_PointSize = clamp((aRadius * 2.0 * uViewportHeight) / dist, 2.0, 256.0);
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        `,
+        fragmentShader: `
+          varying vec3 vColor;
+          varying float vOpacity;
+          void main() {
+            vec2 uv = gl_PointCoord * 2.0 - 1.0;
+            float r2 = dot(uv, uv);
+            if (r2 > 1.0) discard;
+            float alpha = vOpacity * exp(-3.125 * r2);
+            if (alpha < 0.005) discard;
+            gl_FragColor = vec4(vColor, alpha);
+          }
+        `,
+      });
       replaceChild(group, new THREE.Points(geom, mat));
     },
-    undefined,
+    (item, group) => {
+      const child = group.children[0];
+      if (child instanceof THREE.Points && child.material instanceof THREE.ShaderMaterial) {
+        child.material.uniforms.uSelected.value = item.selected ? 1.0 : 0.0;
+      }
+    },
     (item) =>
       `${asBlob(item.properties.centers)?.hash ?? ""}:${
         asBlob(item.properties.rgbs)?.hash ?? ""
+      }:${asBlob(item.properties.opacities)?.hash ?? ""}:${
+        asBlob(item.properties.covariances)?.hash ?? ""
       }`,
   );
 }
@@ -934,7 +1076,7 @@ export function createLayer1ObjectEntry(
     case "grid":
       return createGridEntry(initial);
     case "camera_frustum":
-      return createCameraFrustumEntry(initial);
+      return createCameraFrustumEntry(initial, blobCache);
     case "label":
       return createLabelEntry(initial);
     case "light_directional":

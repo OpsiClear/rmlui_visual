@@ -910,7 +910,15 @@
       "defaults": {
         "label": "Button"
       },
-      "properties": []
+      "properties": [
+        {
+          "name": "clicks",
+          "type": "int",
+          "required": false,
+          "default": 0,
+          "description": "Button click counter."
+        }
+      ]
     },
     {
       "id": "gui_checkbox",
@@ -1135,6 +1143,310 @@
           "required": false,
           "default": "",
           "description": "Markdown content."
+        }
+      ]
+    },
+    {
+      "id": "scene_environment",
+      "label": "Environment",
+      "category": "helper",
+      "outliner": true,
+      "spatial": false,
+      "groups": [],
+      "properties": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": false,
+          "description": "Display name."
+        },
+        {
+          "name": "visible",
+          "type": "bool",
+          "required": false,
+          "default": true,
+          "description": "Visibility."
+        },
+        {
+          "name": "hdri",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "HDRI preset name."
+        },
+        {
+          "name": "background",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Show environment or solid color in viewport background."
+        },
+        {
+          "name": "background_color",
+          "type": "color",
+          "required": false,
+          "default": [0.12, 0.12, 0.12, 1.0],
+          "description": "Viewport background color."
+        },
+        {
+          "name": "background_blurriness",
+          "type": "real",
+          "required": false,
+          "default": 0.0,
+          "description": "Background blurriness factor."
+        },
+        {
+          "name": "background_intensity",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Background intensity scale."
+        },
+        {
+          "name": "environment_intensity",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Environment light intensity scale."
+        },
+        {
+          "name": "enable_default_lights",
+          "type": "bool",
+          "required": false,
+          "default": true,
+          "description": "Enable default fallback lighting when no scene lights exist."
+        },
+        {
+          "name": "background_image",
+          "type": "blob",
+          "required": false,
+          "description": "Optional encoded background image."
+        }
+      ]
+    },
+    {
+      "id": "scene_fog",
+      "label": "Fog",
+      "category": "helper",
+      "outliner": true,
+      "spatial": false,
+      "groups": [],
+      "properties": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": false,
+          "description": "Display name."
+        },
+        {
+          "name": "visible",
+          "type": "bool",
+          "required": false,
+          "default": true,
+          "description": "Visibility."
+        },
+        {
+          "name": "enabled",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Enable distance fog."
+        },
+        {
+          "name": "color",
+          "type": "color",
+          "required": false,
+          "default": [0.5, 0.5, 0.5, 1.0],
+          "description": "Fog color."
+        },
+        {
+          "name": "near",
+          "type": "real",
+          "required": false,
+          "default": 10.0,
+          "description": "Fog start distance."
+        },
+        {
+          "name": "far",
+          "type": "real",
+          "required": false,
+          "default": 50.0,
+          "description": "Fog full distance."
+        }
+      ]
+    },
+    {
+      "id": "viewport_post_fx",
+      "label": "Post Effects",
+      "category": "helper",
+      "outliner": true,
+      "spatial": false,
+      "groups": [],
+      "properties": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": false,
+          "description": "Display name."
+        },
+        {
+          "name": "visible",
+          "type": "bool",
+          "required": false,
+          "default": true,
+          "description": "Visibility."
+        },
+        {
+          "name": "exposure",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Viewport tone exposure multiplier."
+        },
+        {
+          "name": "bloom_intensity",
+          "type": "real",
+          "required": false,
+          "default": 0.0,
+          "description": "Bloom strength."
+        }
+      ]
+    },
+    {
+      "id": "scene_camera",
+      "label": "Scene Camera",
+      "category": "camera",
+      "outliner": true,
+      "spatial": true,
+      "groups": ["spatial_base"],
+      "properties": [
+        {
+          "name": "target",
+          "type": "vec3",
+          "required": false,
+          "default": [0.0, 0.0, 0.0],
+          "description": "Camera look-at target."
+        },
+        {
+          "name": "fov",
+          "type": "real",
+          "required": false,
+          "default": 50.0,
+          "description": "Vertical field of view in degrees."
+        },
+        {
+          "name": "near",
+          "type": "real",
+          "required": false,
+          "default": 0.1,
+          "description": "Near clipping distance."
+        },
+        {
+          "name": "far",
+          "type": "real",
+          "required": false,
+          "default": 1000.0,
+          "description": "Far clipping distance."
+        },
+        {
+          "name": "active",
+          "type": "bool",
+          "required": false,
+          "default": false,
+          "description": "Whether this camera drives the active viewport."
+        }
+      ]
+    },
+    {
+      "id": "gui_plot",
+      "label": "GUI Plot",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "Plot"
+      },
+      "properties": [
+        {
+          "name": "x",
+          "type": "blob",
+          "required": true,
+          "description": "X axis sample coordinates."
+        },
+        {
+          "name": "y",
+          "type": "blob",
+          "required": true,
+          "description": "Y axis sample series."
+        },
+        {
+          "name": "series_labels",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Comma-separated series labels."
+        },
+        {
+          "name": "x_label",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "X axis label."
+        },
+        {
+          "name": "y_label",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Y axis label."
+        },
+        {
+          "name": "height",
+          "type": "real",
+          "required": false,
+          "default": 180.0,
+          "description": "Plot height in pixels."
+        }
+      ]
+    },
+    {
+      "id": "gui_image",
+      "label": "GUI Image",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "Image"
+      },
+      "properties": [
+        {
+          "name": "data",
+          "type": "blob",
+          "required": true,
+          "description": "Encoded image bytes or RGB/RGBA array."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "required": false,
+          "default": "png",
+          "description": "Image encoding format."
+        },
+        {
+          "name": "caption",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Optional image caption."
+        },
+        {
+          "name": "max_height",
+          "type": "real",
+          "required": false,
+          "default": 240.0,
+          "description": "Maximum display height in pixels."
         }
       ]
     }

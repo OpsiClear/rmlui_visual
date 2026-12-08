@@ -3,13 +3,16 @@ import {
   assertEquals,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import * as THREE from "three";
+import type { DocumentObjectJson } from "../workbench/protocol/layer1Messages.ts";
 import {
   buildLayer1TransformInvoke,
   decomposeLocalTransform,
   localTransformMatrix,
   parseDocumentColor,
   projectDocumentGuiFields,
+  projectDocumentGuiTree,
   projectDocumentScene,
+  projectDocumentViewportSettings,
 } from "./documentSceneProjection.ts";
 
 Deno.test("parseDocumentColor defaults to #c7c7c7 and parses 6-digit and 8-digit hex colors", () => {
@@ -339,4 +342,136 @@ Deno.test("projectDocumentGuiFields projects visible typed GUI controls sorted b
     min: 0,
     max: 4,
   });
+});
+
+Deno.test("projectDocumentViewportSettings resolves environment, fog, postFx, activeCamera, and excludes camera from scene meshes", () => {
+  const objects: Record<string, DocumentObjectJson> = {
+    env: {
+      id: "env",
+      type: "scene_environment",
+      parent: "",
+      children: [],
+      properties: {
+        hdri: "studio",
+        background: true,
+        background_color: "#223344ff",
+        enable_default_lights: false,
+      },
+    },
+    fog: {
+      id: "fog",
+      type: "scene_fog",
+      parent: "",
+      children: [],
+      properties: { enabled: true, color: "#112233ff", near: 2, far: 25 },
+    },
+    fx: {
+      id: "fx",
+      type: "viewport_post_fx",
+      parent: "",
+      children: [],
+      properties: { exposure: 1.5, bloom_intensity: 0.4 },
+    },
+    cam: {
+      id: "cam",
+      type: "scene_camera",
+      parent: "",
+      children: [],
+      properties: {
+        active: true,
+        target: [1, 2, 3],
+        fov: 60,
+        transform: {
+          $type: "transform",
+          translation: [4, 5, 6],
+          rotation: [0, 0, 0],
+          scale: [1, 1, 1],
+        },
+      },
+    },
+    sun: {
+      id: "sun",
+      type: "light_directional",
+      parent: "",
+      children: [],
+      properties: { intensity: 2 },
+    },
+  };
+  const roots = Object.keys(objects);
+  assertEquals(
+    projectDocumentScene({
+      roots,
+      objects,
+      evaluatedValues: {},
+      selectedIds: new Set(),
+      primaryId: null,
+    }).map((item) => item.id),
+    ["sun"],
+  );
+
+  const settings = projectDocumentViewportSettings({
+    roots,
+    objects,
+    evaluatedValues: {},
+  });
+  assertEquals(settings.hasSceneLights, true);
+  assertEquals(settings.environment?.hdri, "studio");
+  assertEquals(settings.environment?.enableDefaultLights, false);
+  assertEquals(settings.fog, {
+    enabled: true,
+    color: "#112233",
+    near: 2,
+    far: 25,
+  });
+  assertEquals(settings.postFx, { exposure: 1.5, bloomIntensity: 0.4 });
+  assertEquals(settings.activeCamera?.id, "cam");
+  assertEquals(settings.activeCamera?.position, [4, 5, 6]);
+  assertEquals(settings.activeCamera?.target, [1, 2, 3]);
+  assertEquals(settings.activeCamera?.fov, 60);
+});
+
+Deno.test("projectDocumentGuiTree preserves folder nesting and filters hidden subtrees", () => {
+  const tree = projectDocumentGuiTree(
+    ["folder", "hidden-folder"],
+    {
+      folder: {
+        id: "folder",
+        type: "gui_folder",
+        parent: "",
+        children: ["btn", "slider"],
+        properties: { label: "Controls", expand_by_default: true },
+      },
+      btn: {
+        id: "btn",
+        type: "gui_button",
+        parent: "folder",
+        children: [],
+        properties: { label: "Step", order: 1, clicks: { $type: "int", value: 3 } },
+      },
+      slider: {
+        id: "slider",
+        type: "gui_slider",
+        parent: "folder",
+        children: [],
+        properties: { label: "Gain", order: 2, value: 0.5 },
+      },
+      "hidden-folder": {
+        id: "hidden-folder",
+        type: "gui_folder",
+        parent: "",
+        children: ["secret"],
+        properties: { visible: false },
+      },
+      secret: {
+        id: "secret",
+        type: "gui_text",
+        parent: "hidden-folder",
+        children: [],
+        properties: { label: "Secret" },
+      },
+    },
+  );
+  assertEquals(tree.length, 1);
+  assertEquals(tree[0].id, "folder");
+  assertEquals(tree[0].children.map((c) => c.id), ["btn", "slider"]);
 });

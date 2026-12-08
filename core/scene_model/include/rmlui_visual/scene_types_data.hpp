@@ -20,7 +20,7 @@ inline ScenePropertySpec make_schema_prop(std::string name, ParameterType type, 
 
 inline std::vector<SceneTypeSchema> build_generated_canonical_schemas() {
     std::vector<SceneTypeSchema> schemas;
-    schemas.reserve(32);
+    schemas.reserve(38);
     {
         std::vector<ScenePropertySpec> props;
         props.reserve(4);
@@ -321,12 +321,13 @@ inline std::vector<SceneTypeSchema> build_generated_canonical_schemas() {
     }
     {
         std::vector<ScenePropertySpec> props;
-        props.reserve(5);
+        props.reserve(6);
         props.push_back(make_schema_prop("label", ParameterType::String, false, std::string("Button"), "Control label."));
         props.push_back(make_schema_prop("hint", ParameterType::String, false, std::string(), "Optional tooltip text."));
         props.push_back(make_schema_prop("order", ParameterType::Real, false, 0.0, "Display sort order."));
         props.push_back(make_schema_prop("visible", ParameterType::Bool, false, true, "Control visibility."));
         props.push_back(make_schema_prop("disabled", ParameterType::Bool, false, false, "Whether user edits are disabled."));
+        props.push_back(make_schema_prop("clicks", ParameterType::Integer, false, std::int64_t{0}, "Button click counter."));
         schemas.push_back({"gui_button", "GUI Button", SceneTypeCategory::Gui, false, false, std::move(props)});
     }
     {
@@ -426,6 +427,84 @@ inline std::vector<SceneTypeSchema> build_generated_canonical_schemas() {
         props.push_back(make_schema_prop("disabled", ParameterType::Bool, false, false, "Whether user edits are disabled."));
         props.push_back(make_schema_prop("content", ParameterType::String, false, std::string(), "Markdown content."));
         schemas.push_back({"gui_markdown", "GUI Markdown", SceneTypeCategory::Gui, false, false, std::move(props)});
+    }
+    {
+        std::vector<ScenePropertySpec> props;
+        props.reserve(10);
+        props.push_back(make_schema_prop("name", ParameterType::String, false, std::nullopt, "Display name."));
+        props.push_back(make_schema_prop("visible", ParameterType::Bool, false, true, "Visibility."));
+        props.push_back(make_schema_prop("hdri", ParameterType::String, false, std::string(), "HDRI preset name."));
+        props.push_back(make_schema_prop("background", ParameterType::Bool, false, false, "Show environment or solid color in viewport background."));
+        props.push_back(make_schema_prop("background_color", ParameterType::Color, false, DocumentColor{0.12, 0.12, 0.12, 1.0}, "Viewport background color."));
+        props.push_back(make_schema_prop("background_blurriness", ParameterType::Real, false, 0.0, "Background blurriness factor."));
+        props.push_back(make_schema_prop("background_intensity", ParameterType::Real, false, 1.0, "Background intensity scale."));
+        props.push_back(make_schema_prop("environment_intensity", ParameterType::Real, false, 1.0, "Environment light intensity scale."));
+        props.push_back(make_schema_prop("enable_default_lights", ParameterType::Bool, false, true, "Enable default fallback lighting when no scene lights exist."));
+        props.push_back(make_schema_prop("background_image", ParameterType::Blob, false, std::nullopt, "Optional encoded background image."));
+        schemas.push_back({"scene_environment", "Environment", SceneTypeCategory::Helper, true, false, std::move(props)});
+    }
+    {
+        std::vector<ScenePropertySpec> props;
+        props.reserve(6);
+        props.push_back(make_schema_prop("name", ParameterType::String, false, std::nullopt, "Display name."));
+        props.push_back(make_schema_prop("visible", ParameterType::Bool, false, true, "Visibility."));
+        props.push_back(make_schema_prop("enabled", ParameterType::Bool, false, false, "Enable distance fog."));
+        props.push_back(make_schema_prop("color", ParameterType::Color, false, DocumentColor{0.5, 0.5, 0.5, 1.0}, "Fog color."));
+        props.push_back(make_schema_prop("near", ParameterType::Real, false, 10.0, "Fog start distance."));
+        props.push_back(make_schema_prop("far", ParameterType::Real, false, 50.0, "Fog full distance."));
+        schemas.push_back({"scene_fog", "Fog", SceneTypeCategory::Helper, true, false, std::move(props)});
+    }
+    {
+        std::vector<ScenePropertySpec> props;
+        props.reserve(4);
+        props.push_back(make_schema_prop("name", ParameterType::String, false, std::nullopt, "Display name."));
+        props.push_back(make_schema_prop("visible", ParameterType::Bool, false, true, "Visibility."));
+        props.push_back(make_schema_prop("exposure", ParameterType::Real, false, 1.0, "Viewport tone exposure multiplier."));
+        props.push_back(make_schema_prop("bloom_intensity", ParameterType::Real, false, 0.0, "Bloom strength."));
+        schemas.push_back({"viewport_post_fx", "Post Effects", SceneTypeCategory::Helper, true, false, std::move(props)});
+    }
+    {
+        std::vector<ScenePropertySpec> props;
+        props.reserve(8);
+        props.push_back(make_schema_prop("name", ParameterType::String, false, std::nullopt, "Display name."));
+        props.push_back(make_schema_prop("transform", ParameterType::Transform, false, Transform{{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}}, "Local transform relative to parent."));
+        props.push_back(make_schema_prop("visible", ParameterType::Bool, false, true, "Whether the object is visible."));
+        props.push_back(make_schema_prop("target", ParameterType::Vec3, false, Vec3{0.0, 0.0, 0.0}, "Camera look-at target."));
+        props.push_back(make_schema_prop("fov", ParameterType::Real, false, 50.0, "Vertical field of view in degrees."));
+        props.push_back(make_schema_prop("near", ParameterType::Real, false, 0.1, "Near clipping distance."));
+        props.push_back(make_schema_prop("far", ParameterType::Real, false, 1000.0, "Far clipping distance."));
+        props.push_back(make_schema_prop("active", ParameterType::Bool, false, false, "Whether this camera drives the active viewport."));
+        schemas.push_back({"scene_camera", "Scene Camera", SceneTypeCategory::Camera, true, true, std::move(props)});
+    }
+    {
+        std::vector<ScenePropertySpec> props;
+        props.reserve(11);
+        props.push_back(make_schema_prop("label", ParameterType::String, false, std::string("Plot"), "Control label."));
+        props.push_back(make_schema_prop("hint", ParameterType::String, false, std::string(), "Optional tooltip text."));
+        props.push_back(make_schema_prop("order", ParameterType::Real, false, 0.0, "Display sort order."));
+        props.push_back(make_schema_prop("visible", ParameterType::Bool, false, true, "Control visibility."));
+        props.push_back(make_schema_prop("disabled", ParameterType::Bool, false, false, "Whether user edits are disabled."));
+        props.push_back(make_schema_prop("x", ParameterType::Blob, true, std::nullopt, "X axis sample coordinates."));
+        props.push_back(make_schema_prop("y", ParameterType::Blob, true, std::nullopt, "Y axis sample series."));
+        props.push_back(make_schema_prop("series_labels", ParameterType::String, false, std::string(), "Comma-separated series labels."));
+        props.push_back(make_schema_prop("x_label", ParameterType::String, false, std::string(), "X axis label."));
+        props.push_back(make_schema_prop("y_label", ParameterType::String, false, std::string(), "Y axis label."));
+        props.push_back(make_schema_prop("height", ParameterType::Real, false, 180.0, "Plot height in pixels."));
+        schemas.push_back({"gui_plot", "GUI Plot", SceneTypeCategory::Gui, false, false, std::move(props)});
+    }
+    {
+        std::vector<ScenePropertySpec> props;
+        props.reserve(9);
+        props.push_back(make_schema_prop("label", ParameterType::String, false, std::string("Image"), "Control label."));
+        props.push_back(make_schema_prop("hint", ParameterType::String, false, std::string(), "Optional tooltip text."));
+        props.push_back(make_schema_prop("order", ParameterType::Real, false, 0.0, "Display sort order."));
+        props.push_back(make_schema_prop("visible", ParameterType::Bool, false, true, "Control visibility."));
+        props.push_back(make_schema_prop("disabled", ParameterType::Bool, false, false, "Whether user edits are disabled."));
+        props.push_back(make_schema_prop("data", ParameterType::Blob, true, std::nullopt, "Encoded image bytes or RGB/RGBA array."));
+        props.push_back(make_schema_prop("format", ParameterType::String, false, std::string("png"), "Image encoding format."));
+        props.push_back(make_schema_prop("caption", ParameterType::String, false, std::string(), "Optional image caption."));
+        props.push_back(make_schema_prop("max_height", ParameterType::Real, false, 240.0, "Maximum display height in pixels."));
+        schemas.push_back({"gui_image", "GUI Image", SceneTypeCategory::Gui, false, false, std::move(props)});
     }
     return schemas;
 }

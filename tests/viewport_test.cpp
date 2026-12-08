@@ -2879,5 +2879,52 @@ int main() {
             check(shows_lit_front_face(s.center()), "Clearing stream overrides did not restore stored position");
             check_no_device_errors();
         }},
+        {"renders_scene_environment_fog_and_exposure", [] {
+            CanonicalScene s;
+            s.add("cube-1", cube_object_type);
+            s.add("env-1", scene_environment_type, {
+                {"background", true},
+                {"background_color", DocumentColor{0.9, 0.1, 0.1, 1.0}},
+                {"enable_default_lights", false},
+            });
+            s.render_face_on();
+            const Pixel bg_Corner = s.target.at({2, 2});
+            check(bg_Corner[0] > 200 && bg_Corner[1] < 40 && bg_Corner[2] < 40,
+                "Environment background_color did not change clear color");
+            const Pixel unlit = s.center();
+            check(unlit[0] < 5 && unlit[1] < 5 && unlit[2] < 5,
+                "Disabling default lights with no light objects did not darken cube");
+
+            // Re-enable default lights, remove red background, and enable cyan distance fog (camera at z=8).
+            s.document.apply(Change().set("env-1", "enable_default_lights", true));
+            s.document.apply(Change().set("env-1", "background", false));
+            s.add("fog-1", scene_fog_type, {
+                {"enabled", true},
+                {object_color_property, DocumentColor{0.0, 0.9, 0.9, 1.0}},
+                {"near", 1.0},
+                {"far", 6.0},
+            });
+            s.render_face_on();
+            const Pixel fogged = s.center();
+            check(fogged[1] > 200 && fogged[2] > 200 && fogged[0] < 20,
+                "Linear distance fog did not blend cube toward cyan fog color");
+
+            // Disable fog and verify exposure scales brightness down proportionally.
+            s.document.apply(Change().set("fog-1", "enabled", false));
+            s.add("post-1", viewport_post_fx_type, {{"exposure", 0.25}});
+            s.render_face_on();
+            const Pixel dim = s.center();
+            check(dim[0] > 20 && dim[0] < 45 && dim[1] > 20 && dim[1] < 45,
+                "Post-fx exposure=0.25 did not scale lit cube brightness down");
+
+            // Removing settings restores exact shows_lit_front_face baseline.
+            s.document.apply(Change().remove("post-1"));
+            s.document.apply(Change().remove("fog-1"));
+            s.document.apply(Change().remove("env-1"));
+            s.render_face_on();
+            check(shows_lit_front_face(s.center()),
+                "Removing environment/fog/post_fx did not restore exact default shows_lit_front_face");
+            check_no_device_errors();
+        }},
     });
 }

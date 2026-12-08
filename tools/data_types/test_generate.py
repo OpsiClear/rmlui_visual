@@ -21,10 +21,12 @@ class DataTypesGeneratorTest(unittest.TestCase):
             import _generated_types as generated
         finally:
             sys.path.pop(0)
-        self.assertGreaterEqual(len(generated.CANONICAL_TYPE_IDS), 32)
+        self.assertEqual(len(generated.CANONICAL_TYPE_IDS), 38)
         for expected in ("cube", "box", "mesh", "glb", "point_cloud", "gaussian_splats",
                          "line_segments", "frame", "grid", "image", "label",
-                         "camera_frustum", "light_directional", "gui_folder", "gui_slider"):
+                         "camera_frustum", "light_directional", "gui_folder", "gui_slider",
+                         "scene_environment", "scene_fog", "viewport_post_fx",
+                         "scene_camera", "gui_plot", "gui_image"):
             self.assertIn(expected, generated.SCENE_TYPES)
 
 

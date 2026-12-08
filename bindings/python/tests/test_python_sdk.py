@@ -11,8 +11,22 @@ import rmlui_visual as rv
 
 def _exercise_shared_api(client: rv.SessionClient, server_view: rv.Server) -> None:
     schema = client.schema()
+    assert len(schema["types"]) == 38
     type_ids = {t["id"] for t in schema["types"]}
-    assert {"cube", "box", "mesh", "point_cloud", "gaussian_splats", "gui_slider"}.issubset(type_ids)
+    assert {
+        "cube",
+        "box",
+        "mesh",
+        "point_cloud",
+        "gaussian_splats",
+        "gui_slider",
+        "scene_environment",
+        "scene_fog",
+        "viewport_post_fx",
+        "scene_camera",
+        "gui_plot",
+        "gui_image",
+    }.issubset(type_ids)
 
     cube = client.scene.add_cube("Hero", position=(1.0, 2.0, 3.0), color="#ff5500")
     box = client.scene.add_box("Crate", dimensions=(2.0, 3.0, 4.0), parent=cube)
@@ -50,6 +64,23 @@ def _exercise_shared_api(client: rv.SessionClient, server_view: rv.Server) -> No
 
     folder = client.gui.add_folder("Controls")
     slider = client.gui.add_slider("Exposure", min=0.0, max=4.0, step=0.1, initial_value=1.5, parent=folder)
+    btn = client.gui.add_button("Step", parent=folder)
+    assert btn.clicks == 0
+    assert btn.click() == 1
+    assert btn.clicks == 1
+    env = client.scene.add_environment("StudioEnv", hdri="studio", background=True)
+    fog = client.scene.add_fog("Mist", enabled=True, near=2.0, far=20.0)
+    post_fx = client.scene.add_post_fx("Post", exposure=1.2, bloom_intensity=0.25)
+    cam = client.scene.add_camera("HeroCam", position=(3.0, 4.0, 5.0), target=(0.0, 0.0, 0.0), active=True)
+    plot_x = np.array([0.0, 1.0, 2.0], dtype=np.float32)
+    plot_y = np.array([0.2, 0.5, 0.9], dtype=np.float32)
+    plot = client.gui.add_plot("Loss", x=plot_x, y=plot_y, series_labels=["loss"], parent=folder)
+    assert np.array_equal(plot.get_array("x"), plot_x)
+    assert np.array_equal(plot.get_array("y"), plot_y)
+    thumb = np.zeros((2, 2, 3), dtype=np.uint8)
+    gui_img = client.gui.add_image("Thumb", data=thumb, caption="preview", parent=folder)
+    assert np.array_equal(gui_img.get_array("data"), thumb)
+    assert all(client.contains(h.id) for h in (env, fog, post_fx, cam, plot, gui_img))
     assert float(slider.value) == pytest.approx(1.5)
     slider.value = 2.75
     assert float(slider.value) == pytest.approx(2.75)
@@ -138,7 +169,7 @@ def test_remote_python_client_against_live_dawn_studio() -> None:
 
         with rv.connect(f"http://127.0.0.1:{port}", token="studio-py") as remote:
             schema = remote.schema()
-            assert len(schema["types"]) == 32
+            assert len(schema["types"]) == 38
 
             box = remote.scene.add_box("LiveBox", dimensions=(1.5, 1.0, 1.0), color="#ee4444")
             verts = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)

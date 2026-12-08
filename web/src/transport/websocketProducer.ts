@@ -126,7 +126,8 @@ export function attachWebsocketProducer(
           // their MessagePack tags. Tagged int/time values use the default encoder.
           const forceIntegerToFloat =
             message.type === "WorkbenchOperatorInvokeMessage" &&
-            message.id === "doc.setProperty" &&
+            (message.id === "doc.setProperty" ||
+              message.id === "scene.set_property") &&
             typeof message.params?.value === "number";
           sendBytes(
             encode(value, { ignoreUndefined: true, forceIntegerToFloat }),

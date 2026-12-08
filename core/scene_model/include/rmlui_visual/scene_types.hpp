@@ -47,6 +47,12 @@ inline constexpr auto gui_text_type = "gui_text";
 inline constexpr auto gui_dropdown_type = "gui_dropdown";
 inline constexpr auto gui_color_type = "gui_color";
 inline constexpr auto gui_markdown_type = "gui_markdown";
+inline constexpr auto scene_environment_type = "scene_environment";
+inline constexpr auto scene_fog_type = "scene_fog";
+inline constexpr auto viewport_post_fx_type = "viewport_post_fx";
+inline constexpr auto scene_camera_type = "scene_camera";
+inline constexpr auto gui_plot_type = "gui_plot";
+inline constexpr auto gui_image_type = "gui_image";
 
 inline constexpr auto scene_add_object_operator = "scene.add_object";
 inline constexpr auto scene_set_property_operator = "scene.set_property";
