@@ -73,7 +73,7 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
     const status = theme.appearanceStatus();
     const subject = viewer.messageSource === "websocket"
       ? "Active server theme"
-      : "Playback theme";
+      : "Standalone theme";
 
     if (status.usesLocalThemeOverride) {
       return {

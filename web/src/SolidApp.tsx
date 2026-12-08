@@ -1,11 +1,8 @@
 /// <reference path="./vite-env.d.ts" />
 /**
- * SolidApp - Comprehensive SolidJS application for viser client
- *
- * Main SolidJS application shell for the viser client.
+ * SolidApp - Main SolidJS application shell for the rmlui_visual Layer 1 web viewer.
  */
 
-// Component styles: Kobalte overrides, VS Code menu styles, form elements
 import "./component-styles.css";
 import HoverTooltip from "./solid-components/HoverTooltip.tsx";
 import { useUiDebugLabel } from "./solid-components/uiDebugLabel.ts";
@@ -24,8 +21,6 @@ import {
   Show,
 } from "solid-js";
 
-import { GlobalCodeEditor } from "./app/GlobalCodeEditor.tsx";
-import { GlobalImageViewer } from "./app/GlobalImageViewer.tsx";
 import {
   getDefaultServerFromUrl,
   getInitialViewerUrlState,
@@ -47,54 +42,24 @@ import {
   createLayer1ViewInteractions,
 } from "./workbench/protocol/index.ts";
 
-// Theme system
 import { ThemeProvider, useTheme } from "./theme/index.ts";
 import { createViewerAppearanceStorageScope } from "./theme/appearanceScope.ts";
 
-// Context and stores
-import {
-  useMessageSender,
-  useViewer,
-  ViewerProvider,
-} from "./context/ViewerContext.tsx";
-import { NotificationProvider } from "./stores/NotificationProvider.tsx";
+import { useViewer, ViewerProvider } from "./context/ViewerContext.tsx";
+import { NotificationProvider } from "./stores/index.ts";
 
-// WebSocket and message handling
 import { WebsocketMessageProducer } from "./transport/SolidWebsocketInterface.tsx";
-import { FrameSynchronizedMessageHandler } from "./transport/SolidMessageHandler.tsx";
 
-// UI Components
-import LeftPanel, {
-  useLeftPanelActivityTitle,
-} from "./solid-control-panel/LeftPanel.tsx";
+import LeftPanel from "./solid-control-panel/LeftPanel.tsx";
 import RightPanel from "./solid-control-panel/RightPanel.tsx";
 import { TopPanel } from "./solid-control-panel/TopPanel.tsx";
-import { ToolbarPanel } from "./solid-control-panel/ToolbarPanel.tsx";
 import { StatusPanel } from "./solid-control-panel/StatusPanel.tsx";
 import { NotificationContainer } from "./solid-components/NotificationContainer.tsx";
 import { MacWindowWrapper } from "./MacWindowWrapper.tsx";
 
-import {
-  useControlPanelClientActions,
-  useControlPanelClientState,
-  useControlPanelServerState,
-} from "./apps/hooks/index.ts";
-
-// Layout system
 import { AppShell, useShellLayoutState } from "./layout/index.ts";
-
-// 3D Components
-import { PlaybackFromFile } from "./solid-3d/FilePlayback.tsx";
-import { createLiveTimelineController } from "./solid-3d/timeline/createLiveTimelineController.ts";
-import ContextMenu from "./solid-3d/ContextMenu.tsx";
-import { ViserModal } from "./solid-3d/Modal.tsx";
 import { Viewer3DViewport } from "./solid-3d/Viewer3DViewport.tsx";
-
-// Utilities
-import { shouldRenderApp } from "./apps/utils.ts";
 import { LogCategory, logger } from "./utils/logger.ts";
-
-// Icons
 import { WorkbenchIcon } from "./icons/WorkbenchIcon.tsx";
 import {
   WorkbenchActivityBar,
@@ -102,26 +67,18 @@ import {
   WorkbenchPanelArea,
   WorkbenchQuickPick,
 } from "./workbench/components/index.ts";
-import GeneratedGuiContainer from "./solid-control-panel/Generated.tsx";
 import { ACTIVITY_BAR_WIDTH_PX } from "./layout/responsiveLayout.ts";
 
-// Styles
 import "./App.css.ts";
 import "./index.css";
 
-// ======= Main component tree =======
-
-/**
- * Root application component - handles dummy window wrapper if needed.
- * Wraps everything in a single ThemeProvider for centralized style management.
- */
 export const Root: Component = () => {
   const initialViewerUrlState = getInitialViewerUrlState();
   const searchParams = new URLSearchParams(globalThis.location.search);
   const dummyWindowParam = searchParams.get("dummyWindowDimensions");
   const dummyWindowTitle = searchParams.get("dummyWindowTitle") ??
     "localhost:8080";
-  const initialThemeMode = initialViewerUrlState.embeddedDarkMode ?? "dark";
+  const initialThemeMode = "dark";
   const boot = initialViewerUrlState.bootConfig;
   const immediateConfig = boot.inlineConfig?.theme?.path
     ? undefined
@@ -148,7 +105,6 @@ export const Root: Component = () => {
     );
   });
 
-  // Inner content component (ViewerRoot wrapped in layout)
   const ViewerContent: Component = () => (
     <div
       style={{
@@ -166,14 +122,11 @@ export const Root: Component = () => {
     </div>
   );
 
-  // Determine what to render inside the single ThemeProvider
   const renderContent = (): JSXElement => {
-    // No dummy window - render content directly
     if (!dummyWindowParam) {
       return <ViewerContent />;
     }
 
-    // Handle "fill" flag to make window full size
     if (dummyWindowParam === "fill") {
       return (
         <MacWindowWrapper
@@ -187,7 +140,6 @@ export const Root: Component = () => {
       );
     }
 
-    // Parse custom dimensions
     const [width, height] = dummyWindowParam.split("x").map(Number);
     if (isNaN(width) || isNaN(height)) {
       return <ViewerContent />;
@@ -200,7 +152,6 @@ export const Root: Component = () => {
     );
   };
 
-  // Single ThemeProvider wrapping all content
   return (
     <Show when={!boot.standalone || standaloneConfig()}>
       <ThemeProvider
@@ -216,9 +167,6 @@ export const Root: Component = () => {
   );
 };
 
-/**
- * Main viewer context provider component.
- */
 const ViewerRoot: Component<{
   initialUrlState: ReturnType<typeof getInitialViewerUrlState>;
   config?: UiConfig;
@@ -231,18 +179,9 @@ const ViewerRoot: Component<{
       messageSource={initial.messageSource}
     >
       <NotificationProvider>
-        <ViewerContents
-          playbackPath={initial.playbackPath}
-          config={props.config}
-        >
+        <ViewerContents config={props.config}>
           <Show when={initial.messageSource === "websocket"}>
             <WebsocketMessageProducer />
-          </Show>
-          <Show when={initial.messageSource === "file_playback"}>
-            <PlaybackFromFile
-              fileUrl={initial.playbackPath}
-              embeddedData={initial.embeddedPlaybackData}
-            />
           </Show>
         </ViewerContents>
       </NotificationProvider>
@@ -250,66 +189,13 @@ const ViewerRoot: Component<{
   );
 };
 
-/**
- * Main content wrapper with theme and layout.
- *
- * Uses CSS Grid-based AppShell for robust, predictable panel layout.
- */
 const ViewerContents: Component<{
   children?: JSX.Element;
-  playbackPath: string | null;
   config?: UiConfig;
 }> = (props) => {
   const viewer = useViewer();
-  const sendMessage = useMessageSender();
   const theme = useTheme();
-  const controlPanelServerState = useControlPanelServerState();
-  const controlPanelClientState = useControlPanelClientState();
-  const controlPanelClientActions = useControlPanelClientActions();
   const debug = useUiDebugLabel();
-  const [contextMenu, setContextMenu] = createSignal({
-    visible: false,
-    x: 0,
-    y: 0,
-  });
-  const [timelineRecordArmed, setTimelineRecordArmed] = createSignal(false);
-
-  // =========================================================================
-  // Panel visibility and sizing from store
-  // =========================================================================
-
-  const rightPanelLayout = () =>
-    controlPanelServerState()?.chrome.rightPanelLayout ?? "collapsible";
-  const leftPanelVisibleFromStore = () =>
-    controlPanelServerState()?.chrome.leftPanelVisible ?? true;
-
-  // Left panel has content if activity bar has items OR left_panel container has items.
-  const leftPanelHasContent = createMemo(() => {
-    const state = controlPanelServerState();
-    if (!state) return false;
-    // Check activity bar
-    const _abVersion = state.containerVersion["activity_bar"] ?? 0;
-    const abSet = state.guiUuidSetFromContainerUuid["activity_bar"];
-    if (abSet && Object.keys(abSet).length > 0) return true;
-    // Check left_panel container
-    const _lpVersion = state.containerVersion["left_panel"] ?? 0;
-    const lpSet = state.guiUuidSetFromContainerUuid["left_panel"];
-    if (lpSet && Object.keys(lpSet).length > 0) return true;
-    // Check if any mini-apps target the left panel
-    const leftApps = viewer.miniAppRegistry.getAppsForTarget("left-panel");
-    if (leftApps.length > 0) return true;
-    return false;
-  });
-  const rightPanelVisibleFromStore = () =>
-    controlPanelServerState()?.chrome.rightPanelVisible ?? true;
-  const leftPanelWidthString = () =>
-    controlPanelServerState()?.chrome.leftPanelWidth ?? "large";
-  const rightPanelWidthString = () =>
-    controlPanelServerState()?.chrome.rightPanelWidth ?? "large";
-
-  // =========================================================================
-  // Panel expanded state
-  // =========================================================================
 
   const workbench = viewer.workbenchStore;
   const standalone = viewer.messageSource === "standalone";
@@ -349,69 +235,51 @@ const ViewerContents: Component<{
     });
     reportUiConfigDiagnostics(diagnostics);
   }
+
   const showPanel = () =>
     workbench.containersInArea("Panel").length > 0 &&
-    !workbench.panelCollapsed() &&
-    viewer.messageSource !== "file_playback";
-  const leftPanelTitle = useLeftPanelActivityTitle();
+    !workbench.panelCollapsed();
   const primaryViews = createMemo(() =>
     workbench.containersInArea("PrimarySideBar").length > 0
   );
   const secondaryViews = createMemo(() =>
-    workbench.containersInArea("SecondarySideBar").length > 0
+    workbench.containersInArea("SecondarySideBar").length > 0 ||
+    viewer.layer1SessionActive()
   );
-  const hasViserActivity = createMemo(() => {
-    const state = controlPanelServerState();
-    if (
-      !state || viewer.messageSource !== "websocket" ||
-      !leftPanelVisibleFromStore()
-    ) return false;
-    // Read the container version so adding or removing Python items updates the rail.
-    const _version = state.containerVersion["activity_bar"] ?? 0;
-    const idSet = state.guiUuidSetFromContainerUuid["activity_bar"];
-    return idSet !== undefined && Object.keys(idSet).length > 0;
-  });
   const hasWorkbenchActivity = () =>
     workbench.activityDestinations().length > 0 || primaryViews() ||
     secondaryViews();
   const hasSideRail = () =>
-    workbench.activityBarPosition() === "Side" &&
-    (hasViserActivity() || hasWorkbenchActivity());
-  const showViserLeft = () =>
-    viewer.messageSource === "websocket" && leftPanelVisibleFromStore() &&
-    leftPanelHasContent();
+    workbench.activityBarPosition() === "Side" && hasWorkbenchActivity();
+
   const leftPanelExpanded = () =>
     !workbench.primarySideBarCollapsed() &&
-    (!!workbench.selectedContainer("PrimarySideBar") ||
-      (showViserLeft() &&
-        (controlPanelClientState()?.leftPanelVisible ?? true)));
+    !!workbench.selectedContainer("PrimarySideBar");
   const setLeftPanelExpanded = (visible: boolean) => {
     if (primaryViews() || (visible && workbench.primarySideBarCollapsed())) {
       workbench.setAreaCollapsed("PrimarySideBar", !visible);
     }
-    controlPanelClientActions.setLeftPanelVisible(visible);
   };
 
   const shellLayout = useShellLayoutState({
     messageSource: () => viewer.messageSource,
     leftPanelVisibleFromTheme: () =>
       hasSideRail() ||
-      (!workbench.primarySideBarCollapsed() &&
-        (primaryViews() || showViserLeft())),
+      (!workbench.primarySideBarCollapsed() && primaryViews()),
     leftPanelExpanded,
     setLeftPanelExpanded,
-    leftPanelWidth: leftPanelWidthString,
+    leftPanelWidth: () => "large",
     hasActivityBar: hasSideRail,
     rightPanelVisibleFromTheme: () =>
-      !workbench.secondarySideBarCollapsed() && (secondaryViews() ||
-        (viewer.messageSource === "websocket" && rightPanelVisibleFromStore())),
-    rightPanelLayout,
-    rightPanelWidth: rightPanelWidthString,
+      !workbench.secondarySideBarCollapsed() && secondaryViews(),
+    rightPanelLayout: () => "collapsible",
+    rightPanelWidth: () => "large",
   });
+
   const showActivityBar = () => {
     const position = workbench.activityBarPosition();
-    return viewer.messageSource !== "file_playback" && position !== "Hidden" &&
-      (hasViserActivity() || hasWorkbenchActivity()) &&
+    return position !== "Hidden" &&
+      hasWorkbenchActivity() &&
       (position === "Top" || shellLayout.showLeftPanel());
   };
   const showLeftPanel = () =>
@@ -429,31 +297,7 @@ const ViewerContents: Component<{
     );
   const showStatus = () =>
     standalone || workbench.statusBarItems().length > 0 ||
-    shouldRenderApp(
-      viewer.appRegistry.getApp("core.status-bar"),
-      viewer.websocketConnected(),
-    );
-
-  // Check if toolbar panel has items (for positioning the expand button)
-  const hasToolbarPanelItems = createMemo(() => {
-    const state = controlPanelServerState();
-    if (!state) return false;
-    // Track container version for reactivity
-    const _version = state.containerVersion["toolbar_panel"] ?? 0;
-    const idSet = state.guiUuidSetFromContainerUuid["toolbar_panel"];
-    return idSet !== undefined && Object.keys(idSet).length > 0;
-  });
-
-  // =========================================================================
-  // Theme sync
-  // =========================================================================
-
-  createEffect(() => {
-    if (standalone || viewer.layer1SessionActive()) return;
-    const vscodeThemeJson =
-      controlPanelServerState()?.appearanceDefaults.vscodeThemeJson ?? null;
-    theme.setServerDefaultVSCodeTheme(vscodeThemeJson);
-  });
+    viewer.messageSource === "websocket";
 
   createEffect(() => {
     const source = viewer.messageSource;
@@ -462,31 +306,11 @@ const ViewerContents: Component<{
       createViewerAppearanceStorageScope({
         path: globalThis.location.pathname,
         messageSource: source,
-        server: viewer.messageSource === "websocket"
-          ? viewer.serverUrl()
-          : null,
-        playbackPath: props.playbackPath,
+        server: viewer.serverUrl(),
         defaultServer: getDefaultServerFromUrl(),
       }),
     );
   });
-
-  // =========================================================================
-  // Context menu
-  // =========================================================================
-
-  const handleContextMenu = (event: MouseEvent) => {
-    event.preventDefault();
-    setContextMenu({ visible: true, x: event.clientX, y: event.clientY });
-  };
-
-  const closeContextMenu = () => {
-    setContextMenu({ ...contextMenu(), visible: false });
-  };
-
-  // =========================================================================
-  // Canvas content (extracted for clarity)
-  // =========================================================================
 
   const canvasContent = (
     <ErrorBoundary
@@ -499,18 +323,9 @@ const ViewerContents: Component<{
         return <ViewerRuntimeFallback error={error} />;
       }}
     >
-      <Viewer3DViewport>
-        <FrameSynchronizedMessageHandler />
-      </Viewer3DViewport>
+      <Viewer3DViewport />
     </ErrorBoundary>
   );
-
-  const liveTimelineController = createLiveTimelineController({
-    viewer,
-    sendMessage,
-    timelineRecordArmed,
-    setTimelineRecordArmed,
-  });
 
   const layer1TimelineController = createLayer1TimelineController({
     documentStore: viewer.documentStore,
@@ -519,30 +334,19 @@ const ViewerContents: Component<{
     websocketConnected: viewer.websocketConnected,
   });
 
-  const activeTimelineController = createMemo(() =>
-    layer1TimelineController() ?? liveTimelineController()
-  );
-
   if (viewer.messageSource === "websocket") {
-    viewer.setTimelineOverlayControllerSource(activeTimelineController);
+    viewer.setTimelineOverlayControllerSource(layer1TimelineController);
     onCleanup(() => viewer.setTimelineOverlayControllerSource(null));
   }
-
-  // =========================================================================
-  // Render
-  // =========================================================================
 
   return (
     <>
       {props.children}
 
-      {/* CSS Grid-based app layout */}
       <AppShell
         leftPanelWidth={leftPanelWidth()}
         rightPanelWidth={shellLayout.rightPanelWidth()}
-        toolbarPanelHeight={viewer.messageSource === "websocket"
-          ? "auto"
-          : "0px"}
+        toolbarPanelHeight="0px"
         statusBarHeight={showStatus() ? "var(--size-row)" : "0px"}
         topBar={<TopPanel />}
         activityBarPosition={workbench.activityBarPosition()}
@@ -560,27 +364,7 @@ const ViewerContents: Component<{
                   shellLayout.closeRightPanel();
                 }
               }}
-            >
-              <Show when={hasViserActivity()}>
-                <GeneratedGuiContainer
-                  containerUuid="activity_bar"
-                  orientation={workbench.activityBarPosition() === "Top"
-                    ? "horizontal"
-                    : "vertical"}
-                  activityBar={{
-                    isPanelVisible: shellLayout.leftPanelDocked,
-                    setPanelVisible: (visible) => {
-                      if (
-                        visible &&
-                        shellLayout.state().presentation.viewportMode ===
-                          "mobile"
-                      ) shellLayout.closeRightPanel();
-                      setLeftPanelExpanded(visible);
-                    },
-                  }}
-                />
-              </Show>
-            </WorkbenchActivityBar>
+            />
           </Show>
         }
         panel={
@@ -594,17 +378,13 @@ const ViewerContents: Component<{
         panelPosition={workbench.panelPosition()}
         panelAlignment={workbench.panelAlignment()}
         panelMaximized={workbench.panelExtent().maximized}
-        toolbarPanel={
-          <Show when={viewer.messageSource === "websocket"}>
-            <ToolbarPanel />
-          </Show>
-        }
+        toolbarPanel={null}
         leftPanel={
           <Show when={showLeftPanel()}>
             <LeftPanel
               expanded={shellLayout.leftPanelDocked()}
               onToggle={shellLayout.toggleLeftPanel}
-              title={leftPanelTitle()}
+              title="Explorer"
               onResize={resizeLeftPanel}
               renderView={renderView}
             />
@@ -615,7 +395,6 @@ const ViewerContents: Component<{
             store={workbench}
             viewport={canvasContent}
             renderTab={(tab) => renderView(tab.viewId ?? tab.id)}
-            onViewportContextMenu={handleContextMenu}
           />
         }
         rightPanel={
@@ -623,8 +402,11 @@ const ViewerContents: Component<{
             <RightPanel
               width={shellLayout.rightPanelBaseWidth()}
               onToggle={() => {
-                if (secondaryViews()) workbench.toggleArea("SecondarySideBar");
-                else shellLayout.toggleRightPanel();
+                if (workbench.containersInArea("SecondarySideBar").length > 0) {
+                  workbench.toggleArea("SecondarySideBar");
+                } else {
+                  shellLayout.toggleRightPanel();
+                }
               }}
               onResize={shellLayout.resizeRightPanel}
               renderView={renderView}
@@ -639,7 +421,6 @@ const ViewerContents: Component<{
         canvasBackground="var(--vscode-editor-background)"
       />
 
-      {/* Expand button for collapsed right panel */}
       <Show when={shellLayout.showRightPanelExpandButton()}>
         <HoverTooltip text={debug.appendClientSuffix("Expand panel")} popup>
           <button
@@ -649,9 +430,7 @@ const ViewerContents: Component<{
             class="workbench-icon-button"
             style={{
               position: "fixed",
-              top: hasToolbarPanelItems()
-                ? "calc(var(--size-header) + var(--viser-component-toolbarPanel-height) + var(--viser-spacing-sm))"
-                : "calc(var(--size-header) + var(--viser-spacing-sm))",
+              top: "calc(var(--size-header) + var(--viser-spacing-sm))",
               [workbench.sideBarPosition() === "Left" ? "right" : "left"]:
                 "var(--space-3)",
               "z-index": "100",
@@ -662,30 +441,9 @@ const ViewerContents: Component<{
         </HoverTooltip>
       </Show>
 
-      {/* Context menu */}
-      <ContextMenu
-        visible={contextMenu().visible}
-        x={contextMenu().x}
-        y={contextMenu().y}
-        onClose={closeContextMenu}
-      />
-
       <WorkbenchQuickPick store={workbench} />
-
-      {/* Notification container */}
       <NotificationContainer />
-
-      {/* Modal container */}
-      <ViserModal />
-
-      {/* Mini-app modal host (Settings, Theme, Share) */}
       <MiniAppModalHost />
-
-      {/* Global code editor dialog */}
-      <GlobalCodeEditor />
-
-      {/* Global image viewer panel */}
-      <GlobalImageViewer />
     </>
   );
 };

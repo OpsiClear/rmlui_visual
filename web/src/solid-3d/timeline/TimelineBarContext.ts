@@ -20,7 +20,7 @@ import type {
   TimelineKeyframeValue,
 } from "./timelineValueEditor.ts";
 import type { TimelineDisplayMode } from "./timelineDisplay.ts";
-import type { TimelineEditorMode } from "../../stores/timelineStore.ts";
+import type { TimelineEditorMode } from "./TimelineBar.tsx";
 import type {
   TimelineLaneEditMode,
   TimelineLaneEditResult,

@@ -182,7 +182,7 @@ Deno.test("gizmo rejects synthetic pointer handlers in either arbitration file",
       `${lifecycle}\nconst handlers = { "onPointerDown": syncHovered };`,
     ),
     "gizmoUtils.ts: synthetic onPointerDown",
-    "sceneNodeGizmoLifecycle.ts: synthetic onPointerDown",
+    "DocumentSceneLayer.tsx: synthetic onPointerDown",
   );
   expectErrors(
     checkGizmoArbitration(

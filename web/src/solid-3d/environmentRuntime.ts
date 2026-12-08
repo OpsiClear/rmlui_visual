@@ -2,12 +2,33 @@ import * as THREE from "three";
 import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
 
 import { quaternionFromWxyz } from "../utils/coordinateTransforms.ts";
-import type {
-  BackgroundImageMessage,
-  EnvironmentMapMessage,
-} from "../WebsocketMessages.ts";
 
-type HdriPreset = NonNullable<EnvironmentMapMessage["hdri"]>;
+export type HdriPreset =
+  | "apartment"
+  | "city"
+  | "dawn"
+  | "forest"
+  | "lobby"
+  | "night"
+  | "park"
+  | "studio"
+  | "sunset"
+  | "warehouse";
+
+export interface EnvironmentMapConfig {
+  environment_intensity: number;
+  environment_wxyz: [number, number, number, number];
+  background: boolean;
+  background_blurriness: number;
+  background_intensity: number;
+  background_wxyz: [number, number, number, number];
+  hdri: HdriPreset | null;
+}
+
+export interface BackgroundImageInput {
+  rgb_data: Uint8Array | null;
+  depth_data: Uint8Array | null;
+}
 
 const HDRI_ASSET_PATHS: Record<HdriPreset, string> = {
   apartment: "/hdri/lebombo_1k.hdr",
@@ -36,7 +57,7 @@ function isTextureLike(
 }
 
 export function resolveHdriAssetPath(
-  hdri: EnvironmentMapMessage["hdri"],
+  hdri: HdriPreset | null,
 ): string | null {
   if (hdri === null) {
     return null;
@@ -52,7 +73,7 @@ export function eulerFromWxyz(
 
 export function applyEnvironmentMapState(
   scene: THREE.Scene,
-  environmentMap: EnvironmentMapMessage,
+  environmentMap: EnvironmentMapConfig,
   texture: THREE.Texture | null,
 ): void {
   if (texture === null) {
@@ -89,7 +110,7 @@ export function applyEnvironmentMapState(
 
 export function loadEnvironmentMapTexture(
   renderer: THREE.WebGLRenderer,
-  hdri: EnvironmentMapMessage["hdri"],
+  hdri: HdriPreset | null,
 ): Promise<THREE.Texture | null> {
   const assetPath = resolveHdriAssetPath(hdri);
   if (assetPath === null) {
@@ -128,7 +149,7 @@ export function disposeTextureValue(textureValue: unknown): void {
 
 export function applyBackgroundImageFlags(
   material: THREE.ShaderMaterial,
-  message: BackgroundImageMessage | null,
+  message: BackgroundImageInput | null,
 ): void {
   const hasColor = message?.rgb_data !== null && message !== null;
   const hasDepth = message?.depth_data !== null && message !== null;
@@ -151,7 +172,7 @@ export function replaceBackgroundTexture(
 export async function loadImageTexture(
   loader: TextureLoaderLike,
   data: Uint8Array<ArrayBuffer> | null,
-  format: BackgroundImageMessage["format"],
+  format: string,
   options: {
     colorSpace?: THREE.ColorSpace;
   } = {},

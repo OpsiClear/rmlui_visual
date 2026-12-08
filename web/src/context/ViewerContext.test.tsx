@@ -91,7 +91,7 @@ function makeController(label: string, time: number): TimelineController {
   };
 }
 
-Deno.test("ViewerProvider bridges a registered timeline overlay source through a stable controller object", async () => {
+Deno.test("ViewerProvider exposes Layer 1 stores and bridges timeline overlay controller", async () => {
   await withMockBrowserGlobals(async () => {
     const viewerRef: { current: ViewerContextValue | null } = { current: null };
     const CaptureViewer = () => {
@@ -116,14 +116,9 @@ Deno.test("ViewerProvider bridges a registered timeline overlay source through a
         throw new Error("Expected ViewerProvider to expose a viewer context");
       }
 
-      assertStrictEquals(
-        viewerContext.sceneRuntime.sceneManager,
-        viewerContext.sceneManager,
-      );
-      assertStrictEquals(
-        viewerContext.sceneRuntime.sceneTreeStore,
-        viewerContext.sceneTreeStore,
-      );
+      assertEquals(viewerContext.showGrid(), true);
+      assertEquals(viewerContext.showAxes(), true);
+      assertEquals(viewerContext.layer1SessionActive(), false);
 
       const [controller, setController] = createSignal<
         TimelineController | null
@@ -157,50 +152,6 @@ Deno.test("ViewerProvider bridges a registered timeline overlay source through a
       viewerContext.setTimelineOverlayControllerSource(null);
       await flushEffects();
       assertEquals(viewerContext.timelineOverlayController(), null);
-    } finally {
-      dispose();
-    }
-  });
-});
-
-Deno.test("ViewerProvider wires transport.sharedStates to the reactive shared-state store as a compatibility alias", async () => {
-  await withMockBrowserGlobals(async () => {
-    const viewerRef: { current: ViewerContextValue | null } = { current: null };
-    const CaptureViewer = () => {
-      viewerRef.current = useViewer();
-      return null;
-    };
-
-    const dispose = createRoot((rootDispose: () => void) => {
-      createComponent(ViewerProvider, {
-        get children() {
-          return createComponent(CaptureViewer, {});
-        },
-      });
-
-      return rootDispose;
-    });
-
-    try {
-      await flushEffects();
-      const viewerContext = viewerRef.current;
-      if (viewerContext === null) {
-        throw new Error("Expected ViewerProvider to expose a viewer context");
-      }
-
-      assertStrictEquals(
-        viewerContext.mutable.transport.sharedStates,
-        viewerContext.sharedStateStore.state,
-      );
-
-      viewerContext.sharedStateStore.actions.setSnapshot("selection", {
-        active: true,
-      });
-      await flushEffects();
-
-      assertEquals(viewerContext.mutable.transport.sharedStates, {
-        selection: { active: true },
-      });
     } finally {
       dispose();
     }

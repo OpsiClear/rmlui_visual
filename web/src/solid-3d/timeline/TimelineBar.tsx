@@ -26,7 +26,7 @@ import {
   PLAYBACK,
   SIZES,
 } from "../../solid-components/StyleConstants.ts";
-import type { TimelineEditorMode } from "../../stores/timelineStore.ts";
+export type TimelineEditorMode = "advanced" | "camera";
 import type { TimelineDisplayMode } from "./timelineDisplay.ts";
 import type {
   TimelineRangeAssetOption,

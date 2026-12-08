@@ -1,10 +1,11 @@
-import type { ControlPanelChromeConfig } from "../apps/core/controlPanelModel.ts";
 import type {
   ActivityBarPosition,
   PanelAlignment,
   PanelPosition,
   SideBarPosition,
 } from "../workbench/types.ts";
+
+export type RightPanelLayout = "fixed" | "collapsible" | "floating";
 import {
   resolveResponsiveShellLayout,
   resolveThemePanelWidthPx,
@@ -99,13 +100,13 @@ export type RightPanelOpenPreference = "auto" | "open" | "closed";
 
 export interface ShellLayoutStateInput {
   viewportMetrics: ViewportLayoutMetrics;
-  messageSource: "websocket" | "file_playback" | "standalone";
+  messageSource: "websocket" | "standalone";
   leftPanelVisibleFromTheme: boolean;
   leftPanelExpanded: boolean;
   leftPanelWidth: string;
   hasActivityBar: boolean;
   rightPanelVisibleFromTheme: boolean;
-  rightPanelLayout: ControlPanelChromeConfig["rightPanelLayout"];
+  rightPanelLayout: RightPanelLayout;
   rightPanelWidth: string;
   rightPanelOpenPreference: RightPanelOpenPreference;
 }

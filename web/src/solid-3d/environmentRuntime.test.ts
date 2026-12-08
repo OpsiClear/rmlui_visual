@@ -33,7 +33,6 @@ Deno.test("applyEnvironmentMapState applies environment and optional background"
   applyEnvironmentMapState(
     scene,
     {
-      type: "EnvironmentMapMessage",
       hdri: "city",
       background: true,
       background_blurriness: 0.35,
@@ -60,7 +59,6 @@ Deno.test("applyEnvironmentMapState clears scene environment when no texture is 
   applyEnvironmentMapState(
     scene,
     {
-      type: "EnvironmentMapMessage",
       hdri: null,
       background: false,
       background_blurriness: 0,
@@ -87,8 +85,6 @@ Deno.test("applyBackgroundImageFlags keeps pending background messages explicit"
   });
 
   applyBackgroundImageFlags(material, {
-    type: "BackgroundImageMessage",
-    format: "png",
     rgb_data: new Uint8Array([1]),
     depth_data: new Uint8Array([2]),
   });

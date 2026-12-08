@@ -1,10 +1,4 @@
-import {
-  useViewer,
-  useViewerInteractionMutable,
-  useViewerMessageSenderMutable,
-  useViewerTransportRuntimeMutable,
-  useViewerViewportMutable,
-} from "../context/ViewerContext.tsx";
+import { useViewer } from "../context/ViewerContext.tsx";
 import { syncSearchParamServer } from "../SearchParamsUtils.tsx";
 import { attachWebsocketProducer } from "./websocketProducer.ts";
 import { useTheme } from "../theme/index.ts";
@@ -16,14 +10,10 @@ import {
 } from "../workbench/protocol/index.ts";
 
 /**
- * Component for handling websocket connections.
+ * Component for handling Layer 1 websocket connections.
  */
 export function WebsocketMessageProducer() {
   const viewer = useViewer();
-  const sender = useViewerMessageSenderMutable();
-  const transport = useViewerTransportRuntimeMutable();
-  const interaction = useViewerInteractionMutable();
-  const viewport = useViewerViewportMutable();
   const theme = useTheme();
   const layer1: Layer1HandlerDeps = {
     state: viewer.layer1State,
@@ -34,6 +24,7 @@ export function WebsocketMessageProducer() {
     onDiagnostic: (message) =>
       logger.warn(LogCategory.HANDLER, "[Web bridge] " + message),
   };
+
   attachWebsocketProducer({
     server: viewer.serverUrl,
     syncSearchParamServer,
@@ -47,24 +38,9 @@ export function WebsocketMessageProducer() {
     },
     setLayer1Transport: viewer.setLayer1Transport,
     onLayer1Message: (message) => handleLayer1Message(message, layer1),
-    setShareUrl: viewer.setShareUrl,
-    setUploadsInProgress: viewer.setUploadsInProgress as (
-      uploads: Record<string, unknown>,
-    ) => void,
     resetProtocolState: () => {
       resetLayer1Session(layer1);
-      viewer.animationStore.actions.reset();
-      viewer.animationEditorStore.actions.reset();
-      viewer.timelineStore.actions.reset();
     },
-    clearSharedStates: () => {
-      viewer.sharedStateStore.actions.clear();
-    },
-    sender,
-    transport,
-    scenePointerInfo: interaction.scenePointerInfo,
-    viewport,
-    appRegistry: viewer.appRegistry,
   });
 
   return null;

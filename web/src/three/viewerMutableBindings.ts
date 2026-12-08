@@ -11,13 +11,12 @@ type ThreeViewerMutable = {
 type CameraControlViewerMutable = {
   viewport: Pick<
     ViewerMutable["viewport"],
-    "cameraControl" | "sendCamera" | "resetCameraView"
+    "cameraControl" | "resetCameraView"
   >;
 };
 
 export interface ViewerCameraControlBindings {
   cameraControl: ViewerMutable["viewport"]["cameraControl"];
-  sendCamera: NonNullable<ViewerMutable["viewport"]["sendCamera"]>;
   resetCameraView: NonNullable<ViewerMutable["viewport"]["resetCameraView"]>;
 }
 
@@ -54,7 +53,6 @@ export function bindCameraControlToViewerMutable(
   bindings: ViewerCameraControlBindings,
 ) {
   mutable.viewport.cameraControl = bindings.cameraControl;
-  mutable.viewport.sendCamera = bindings.sendCamera;
   mutable.viewport.resetCameraView = bindings.resetCameraView;
 }
 
@@ -64,9 +62,6 @@ export function clearCameraControlFromViewerMutable(
 ) {
   if (mutable.viewport.cameraControl === bindings.cameraControl) {
     mutable.viewport.cameraControl = null;
-  }
-  if (mutable.viewport.sendCamera === bindings.sendCamera) {
-    mutable.viewport.sendCamera = null;
   }
   if (mutable.viewport.resetCameraView === bindings.resetCameraView) {
     mutable.viewport.resetCameraView = null;

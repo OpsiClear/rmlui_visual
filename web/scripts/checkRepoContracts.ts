@@ -239,17 +239,17 @@ function hasCaptureListener(source: Node): boolean {
 
 export function checkGizmoArbitration(
   utils: string,
-  lifecycle: string,
+  layer: string,
 ): string[] {
   const utilsPath = "src/solid-3d/gizmoUtils.ts";
-  const lifecyclePath = "src/solid-3d/sceneNodeGizmoLifecycle.ts";
+  const layerPath = "src/solid-3d/DocumentSceneLayer.tsx";
   const utilsProgram = parseSource(utilsPath, utils);
-  const lifecycleProgram = parseSource(lifecyclePath, lifecycle);
+  const layerProgram = parseSource(layerPath, layer);
   const errors: string[] = [];
   for (
     const [filename, program] of [[utilsPath, utilsProgram], [
-      lifecyclePath,
-      lifecycleProgram,
+      layerPath,
+      layerProgram,
     ]] as const
   ) {
     for (const node of nodes(program)) {
@@ -266,7 +266,7 @@ export function checkGizmoArbitration(
     }
   }
 
-  const usesHoverBridge = [...nodes(lifecycleProgram)].some((node) =>
+  const usesHoverBridge = [...nodes(layerProgram)].some((node) =>
     node.type === "CallExpression" &&
     named(node.callee, "installTransformControlsHoverBridge")
   );
@@ -279,11 +279,11 @@ export function checkGizmoArbitration(
     named(statement.id, "installTransformControlsHoverBridge")
   );
   if (
-    !hasCaptureListener(lifecycleProgram) &&
+    !hasCaptureListener(layerProgram) &&
     !(usesHoverBridge && hoverBridge && hasCaptureListener(hoverBridge))
   ) {
     errors.push(
-      `${lifecyclePath}: gizmo arbitration needs a capture-phase pointerdown listener`,
+      `${layerPath}: gizmo arbitration needs a capture-phase pointerdown listener`,
     );
   }
   return errors;
@@ -336,7 +336,7 @@ if (import.meta.main) {
     ...checkCameraGuards(await read("src/solid-3d/CameraControls.tsx")),
     ...checkGizmoArbitration(
       await read("src/solid-3d/gizmoUtils.ts"),
-      await read("src/solid-3d/sceneNodeGizmoLifecycle.ts"),
+      await read("src/solid-3d/DocumentSceneLayer.tsx"),
     ),
     ...checkStrictSheets(STRICT_WORKBENCH_SHEETS),
   );

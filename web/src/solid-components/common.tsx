@@ -1,12 +1,7 @@
-import { Component, JSX, useContext } from "solid-js";
-import { GuiComponentContext } from "../solid-control-panel/GuiComponentContext.tsx";
+import { type JSX } from "solid-js";
+import type { Component } from "solid-js";
 
-/**
- * Shared input styling constants for consistent appearance across all input components.
- * Used by TextInput, PropertyInput, NumberInput, etc.
- */
 export const INPUT_STYLES = {
-  /** Standard text input style */
   base: {
     height: "var(--viser-component-input-height)",
     "min-height": "var(--viser-component-input-height)",
@@ -21,101 +16,15 @@ export const INPUT_STYLES = {
     "box-sizing": "border-box" as const,
   } as JSX.CSSProperties,
 
-  /** Monospace font style for code/JSON inputs */
   mono: {
     "font-family": "var(--viser-typography-fontFamily-mono)",
   } as JSX.CSSProperties,
 
-  /** Error state border */
   error: {
     "border-color": "var(--vscode-inputValidation-errorBorder)",
   } as JSX.CSSProperties,
 } as const;
 
-export const ViserInputComponent: Component<{
-  uuid: string;
-  children: JSX.Element;
-  label?: string;
-  hint?: string | null;
-  control_layout?: "horizontal" | "vertical" | "none";
-}> = (props) => {
-  const guiContext = useContext(GuiComponentContext)!;
-
-  // Apply label wrapper if label is provided
-  const labeledContent = () => {
-    if (props.label && props.control_layout !== "none") {
-      if (props.control_layout === "vertical") {
-        return (
-          <div>
-            <div
-              style={{
-                "font-size": "var(--viser-typography-fontSize-sm)",
-                "font-weight": "var(--viser-typography-fontWeight-normal)",
-                "margin-bottom": "var(--viser-spacing-xs)",
-                "letter-spacing":
-                  "var(--viser-component-typography-letterSpacingTight)",
-                color: "var(--vscode-foreground)",
-              }}
-            >
-              {props.label}
-            </div>
-            {props.children}
-          </div>
-        );
-      } else {
-        return (
-          <LabeledInput
-            label={props.label}
-            input={props.children}
-            folderDepth={guiContext.folderDepth}
-          />
-        );
-      }
-    }
-    return props.children;
-  };
-
-  // Tooltip is handled at the dispatch level in Generated.tsx
-  return (
-    <div
-      style={{
-        "padding-top": "var(--viser-spacing-xs)",
-        "padding-bottom": "var(--viser-spacing-xs)",
-        "padding-left": "var(--viser-spacing-sm)",
-        "padding-right": "var(--viser-spacing-sm)",
-        "min-width": "0",
-        overflow: "hidden",
-      }}
-    >
-      {labeledContent()}
-    </div>
-  );
-};
-
-/**
- * Wrapper for display-only GUI components (Label, Image, Markdown, Log, etc.)
- * that need consistent padding but no label/input layout.
- */
-export const ViserDisplayComponent: Component<{
-  children: JSX.Element;
-}> = (props) => {
-  return (
-    <div
-      style={{
-        "padding-top": "var(--viser-spacing-xs)",
-        "padding-bottom": "var(--viser-spacing-xs)",
-        "padding-left": "var(--viser-spacing-sm)",
-        "padding-right": "var(--viser-spacing-sm)",
-        "min-width": "0",
-        overflow: "hidden",
-      }}
-    >
-      {props.children}
-    </div>
-  );
-};
-
-/** GUI input with a label horizontally placed to the left of it. */
 export const LabeledInput: Component<{
   label: string;
   input: JSX.Element;

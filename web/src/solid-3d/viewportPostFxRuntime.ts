@@ -4,7 +4,10 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 
-import type { ViewportPostFxMessage } from "../WebsocketMessages.ts";
+export interface ViewportPostFxConfig {
+  exposure: number;
+  bloom_intensity: number;
+}
 
 const EXPOSURE_SHADER = {
   uniforms: {
@@ -39,7 +42,7 @@ export interface ViewportPostFxComposer {
 }
 
 export function isViewportPostFxActive(
-  postFx: ViewportPostFxMessage,
+  postFx: ViewportPostFxConfig,
 ): boolean {
   return Math.abs(postFx.exposure - 1.0) > 1e-6 ||
     postFx.bloom_intensity > 1e-6;
@@ -83,7 +86,7 @@ export function applyViewportPostFxState(
   handle: ViewportPostFxComposer,
   scene: THREE.Scene,
   camera: THREE.Camera,
-  postFx: ViewportPostFxMessage,
+  postFx: ViewportPostFxConfig,
   width: number,
   height: number,
 ): boolean {

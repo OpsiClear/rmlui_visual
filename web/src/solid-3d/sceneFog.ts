@@ -1,9 +1,15 @@
 import * as THREE from "three";
-import type { SceneFogMessage } from "../WebsocketMessages.ts";
+
+export interface SceneFogConfig {
+  enabled: boolean;
+  color: [number, number, number];
+  near: number;
+  far: number;
+}
 
 export function applySceneFog(
   scene: THREE.Scene,
-  fog: SceneFogMessage | null,
+  fog: SceneFogConfig | null,
 ): void {
   if (!fog || !fog.enabled) {
     scene.fog = null;

@@ -50,18 +50,15 @@ Deno.test("clearThreeStateFromViewerMutable only clears matching canvas bindings
 Deno.test("clearCameraControlFromViewerMutable only clears matching control bindings", () => {
   const firstBindings: ViewerCameraControlBindings = {
     cameraControl: { id: "first-control" },
-    sendCamera: () => {},
     resetCameraView: () => {},
   };
   const secondBindings: ViewerCameraControlBindings = {
     cameraControl: { id: "second-control" },
-    sendCamera: () => {},
     resetCameraView: () => {},
   };
   const mutable = {
     viewport: {
       cameraControl: null,
-      sendCamera: null,
       resetCameraView: null,
     },
   };
@@ -74,7 +71,6 @@ Deno.test("clearCameraControlFromViewerMutable only clears matching control bind
     mutable.viewport.cameraControl,
     secondBindings.cameraControl,
   );
-  assertEquals(mutable.viewport.sendCamera, secondBindings.sendCamera);
   assertEquals(
     mutable.viewport.resetCameraView,
     secondBindings.resetCameraView,
@@ -83,6 +79,5 @@ Deno.test("clearCameraControlFromViewerMutable only clears matching control bind
   clearCameraControlFromViewerMutable(mutable, secondBindings);
 
   assertEquals(mutable.viewport.cameraControl, null);
-  assertEquals(mutable.viewport.sendCamera, null);
   assertEquals(mutable.viewport.resetCameraView, null);
 });

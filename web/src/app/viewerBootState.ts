@@ -1,10 +1,6 @@
 import { detectStandaloneBootConfig } from "../config/index.ts";
 import { searchParamKey } from "../SearchParamsUtils.tsx";
 import { createViewerAppearanceStorageScope } from "../theme/appearanceScope.ts";
-import {
-  getEmbeddedPlaybackData,
-  getEmbeddedPlaybackDefaultMode,
-} from "../utils/embeddedPlayback.ts";
 import { LogCategory, logger } from "../utils/logger.ts";
 
 /**
@@ -29,9 +25,6 @@ export const getDefaultServerFromUrl = (): string => {
 
 export function getInitialViewerUrlState() {
   const searchParams = new URLSearchParams(globalThis.location.search);
-  const playbackPath = searchParams.get("playbackPath");
-  const embeddedPlaybackData = getEmbeddedPlaybackData();
-  const embeddedDarkMode = getEmbeddedPlaybackDefaultMode();
   const servers = searchParams.getAll(searchParamKey);
   const initialServer = servers.length >= 1
     ? servers[0]
@@ -49,16 +42,10 @@ export function getInitialViewerUrlState() {
   });
   const messageSource = bootConfig.standalone
     ? "standalone" as const
-    : playbackPath === null && embeddedPlaybackData === null
-    ? "websocket" as const
-    : "file_playback" as const;
-  const effectivePlaybackPath = playbackPath ?? "__embedded__";
+    : "websocket" as const;
 
   return {
     initialServer,
-    playbackPath,
-    embeddedPlaybackData,
-    embeddedDarkMode,
     messageSource,
     bootConfig,
     appearanceStorageScope: messageSource === "standalone"
@@ -67,9 +54,6 @@ export function getInitialViewerUrlState() {
         path: globalThis.location.pathname,
         messageSource,
         server: initialServer,
-        playbackPath: messageSource === "file_playback"
-          ? effectivePlaybackPath
-          : null,
         defaultServer: getDefaultServerFromUrl(),
       }),
   };

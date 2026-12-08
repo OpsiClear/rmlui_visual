@@ -302,7 +302,6 @@ export const DocumentSceneLayer: Component = () => {
 
     if (
       !additive &&
-      !viewer.mutable.interaction.hoveredNodeName &&
       viewer.documentStore.selectedObjectIds().length > 0
     ) {
       viewer.documentStore.setSelection(null, []);

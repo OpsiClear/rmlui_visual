@@ -16,13 +16,13 @@ import {
   type BlobCache,
   createBlobCache,
 } from "../workbench/protocol/blobCache.ts";
-import type { EnvironmentMapMessage } from "../WebsocketMessages.ts";
 import {
   projectDocumentViewportSettings,
 } from "./documentSceneProjection.ts";
 import {
   applyBackgroundImageFlags,
   applyEnvironmentMapState,
+  type HdriPreset,
   loadEnvironmentMapTexture,
   replaceBackgroundTexture,
 } from "./environmentRuntime.ts";
@@ -39,8 +39,6 @@ export interface DocumentViewportSettingsSyncProps {
     callback: ((state: ThreeState) => boolean) | undefined,
   ) => void;
 }
-
-type HdriPreset = NonNullable<EnvironmentMapMessage["hdri"]>;
 
 const HDRI_PRESETS: ReadonlySet<string> = new Set<HdriPreset>([
   "apartment",
@@ -150,7 +148,6 @@ export const DocumentViewportSettingsSync: Component<
       return;
     }
     applySceneFog(three.scene, {
-      type: "SceneFogMessage",
       enabled: fog.enabled,
       color: hexToRgb255(fog.color),
       near: fog.near,
@@ -209,7 +206,6 @@ export const DocumentViewportSettingsSync: Component<
     applyEnvironmentMapState(
       three.scene,
       {
-        type: "EnvironmentMapMessage",
         environment_intensity: env.environmentIntensity,
         environment_wxyz: [1, 0, 0, 0],
         background: env.background,
@@ -297,7 +293,6 @@ export const DocumentViewportSettingsSync: Component<
         return false;
       }
       const msg = {
-        type: "ViewportPostFxMessage" as const,
         exposure: postFx.exposure,
         bloom_intensity: postFx.bloomIntensity,
       };

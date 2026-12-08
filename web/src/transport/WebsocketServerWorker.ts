@@ -1,4 +1,4 @@
-import { decode, encode } from "@msgpack/msgpack";
+import { decode } from "@msgpack/msgpack";
 import { VISER_VERSION } from "../VersionInfo.ts";
 import type {
   WsWorkerIncoming,
@@ -424,22 +424,7 @@ export function registerWebsocketServerWorker(
   workerSelf.onmessage = (e) => {
     const data: WsWorkerIncoming = e.data;
 
-    if (data.type === "send") {
-      // Legacy path: message object sent from main thread (may fail with proxies).
-      if (ws === null || ws.readyState !== runtimeDeps.WebSocketImpl.OPEN) {
-        console.warn("[WebsocketWorker] Dropping message (ws not open)");
-        return;
-      }
-      try {
-        ws.send(encode(data.message));
-      } catch (err) {
-        console.error(
-          "[WebsocketWorker] ws.send failed; dropping message:",
-          data.message.type,
-          err,
-        );
-      }
-    } else if (data.type === "send_bytes") {
+    if (data.type === "send_bytes") {
       // Pre-serialized path: bytes encoded on main thread (proxy-safe).
       if (ws === null || ws.readyState !== runtimeDeps.WebSocketImpl.OPEN) {
         console.warn(

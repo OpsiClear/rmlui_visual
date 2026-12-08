@@ -68,20 +68,15 @@ Deno.test("the shell skips the workbench panel and its grid space when empty or 
   assertMatch(app, /panelSize=\{showPanel\(\)\s*\?[^:]+:\s*"0px"\}/);
 });
 
-Deno.test("playback starts without titlebar content and reserves the row for configured workbench chrome", () => {
-  const context = read("../context/ViewerContext.tsx");
-  assertMatch(
-    context,
-    /if \(props\.messageSource === "file_playback"\) \{\s*workbenchStore\.setTitleBar\(\{\s*visible: true,\s*appIcon: "",\s*title: "",\s*commandCenter: false,\s*layoutControls: false,\s*menus: \[\],/,
-  );
+Deno.test("standalone skips websocket titlebar controls unless configured by workbench", () => {
   const topPanel = read("../solid-control-panel/TopPanel.tsx");
   assertMatch(
     topPanel,
-    /return tb\.visible &&\s*\(tb\.commandCenter \|\| tb\.layoutControls \|\| tb\.menus\.length > 0 \|\|\s*tb\.appIcon\.length > 0 \|\| tb\.title\.length > 0\)/,
+    /const showControls = \(\) => viewer\.messageSource === "websocket";/,
   );
   assertMatch(
     topPanel,
-    /when=\{\(showViserChrome\(\) &&\s*\(content\(\) != null \|\| topPanelVisible\(\) \|\| showShareButton\(\)\)\) \|\|\s*hasWorkbenchTitleBar\(\)\}/,
+    /when=\{showControls\(\) \|\| hasWorkbenchTitleBar\(\)\}/,
   );
 });
 

@@ -4,7 +4,6 @@ import { IconLabel } from "../icons/WorkbenchIcon.tsx";
 import type { StatusBarItem } from "../workbench/types.ts";
 import type { WorkbenchStore } from "../workbench/workbenchStore.ts";
 import { ConnectionStatus } from "./ConnectionStatus.tsx";
-import GeneratedGuiContainer from "./Generated.tsx";
 import HoverTooltip, {
   useHoverText,
 } from "../solid-components/HoverTooltip.tsx";
@@ -58,18 +57,7 @@ export function StatusPanel() {
     <footer class="workbench-status-bar">
       <Show
         when={viewer.messageSource === "standalone"}
-        fallback={
-          <>
-            <ConnectionStatus />
-            <GeneratedGuiContainer
-              containerUuid="status_bar"
-              orientation="horizontal"
-              controlSize="compact-sm"
-              controlVariant="subtle"
-              controlColor="white"
-            />
-          </>
-        }
+        fallback={<ConnectionStatus />}
       >
         <span class="workbench-status-item">
           <IconLabel text="$(layers) Standalone" />

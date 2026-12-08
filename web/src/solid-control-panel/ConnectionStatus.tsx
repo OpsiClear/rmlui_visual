@@ -5,7 +5,6 @@ import {
   onCleanup,
   Show,
 } from "solid-js";
-import { useControlPanelServerState } from "../apps/hooks/index.ts";
 import { useViewer } from "../context/ViewerContext.tsx";
 import { TYPOGRAPHY } from "../solid-components/StyleConstants.ts";
 import HoverTooltip from "../solid-components/HoverTooltip.tsx";
@@ -19,7 +18,6 @@ import {
 
 export function ConnectionStatus() {
   const viewer = useViewer();
-  const controlPanelState = useControlPanelServerState();
   const debug = useUiDebugLabel();
   const notifications = useNotifications();
 
@@ -29,7 +27,7 @@ export function ConnectionStatus() {
   const [hasEverConnected, setHasEverConnected] = createSignal(false);
 
   const connected = () => viewer.websocketConnected();
-  const sceneLabel = () => controlPanelState()?.label ?? "";
+  const sceneLabel = () => viewer.workbenchStore.titleBar().title;
   const serverUrl = () => viewer.serverUrl();
 
   // Reactive view-model produced by the pure helper.

@@ -135,12 +135,9 @@ export default defineConfig({
             "three",
             "three-stdlib",
             "camera-controls",
-            "troika-three-text",
           ],
           // UI component libraries
           "ui": ["@kobalte/core"],
-          // Plotting and visualization libraries
-          "plotting": ["uplot"],
           // Icon packs
           "icons": ["lucide"],
           // Core framework and utilities

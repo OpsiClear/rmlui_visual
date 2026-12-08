@@ -1,11 +1,9 @@
 {
   "$schema": "https://typedoc.org/schema.json",
   "entryPoints": [
-    "src/apps/index.ts",
-    "src/apps/types.ts",
-    "src/apps/state-types.ts",
-    "src/apps/registry.ts",
-    "src/stores/index.ts",
+    "src/sdk/index.ts",
+    "src/workbench/index.ts",
+    "src/workbench/protocol/index.ts",
     "src/context/ViewerContext.tsx"
   ],
   "out": "typedoc-output",
@@ -16,5 +14,5 @@
   "excludeInternal": true,
   "excludeExternals": true,
   "readme": "none",
-  "name": "Viser Client API"
+  "name": "rmlui_visual Client API"
 }

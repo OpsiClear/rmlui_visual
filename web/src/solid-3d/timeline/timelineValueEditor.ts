@@ -1,16 +1,25 @@
-import type {
-  AnimationRegistryMessage,
-  AnimationSetKeyframeInterpolationMessage,
-  AnimationSetKeyframeMessage,
-} from "../../WebsocketMessages.ts";
-
 export type TimelineBindingValueType =
-  AnimationRegistryMessage["specs"][number]["value_type"];
+  | "float"
+  | "bool"
+  | "string"
+  | "vec3"
+  | "color"
+  | "quat";
 export type TimelineBindingEditorKind =
-  AnimationRegistryMessage["specs"][number]["editor_kind"];
-export type TimelineKeyframeValue = AnimationSetKeyframeMessage["value"];
-export type TimelineInterpolation =
-  AnimationSetKeyframeInterpolationMessage["interpolation"];
+  | "number"
+  | "boolean"
+  | "enum"
+  | "string"
+  | "vec3"
+  | "color"
+  | "quat";
+export type TimelineKeyframeValue =
+  | number
+  | boolean
+  | string
+  | [number, number, number]
+  | [number, number, number, number];
+export type TimelineInterpolation = "step" | "linear" | "slerp" | "cubic";
 
 export function formatValueNumber(value: number) {
   if (!Number.isFinite(value)) {
@@ -171,10 +180,7 @@ export function valueEditorInputWidth(
 
 export function interpolationOptionsForSpec(
   spec:
-    | Pick<
-      AnimationRegistryMessage["specs"][number],
-      "allowed_interpolations"
-    >
+    | { allowed_interpolations: readonly TimelineInterpolation[] }
     | null,
 ): TimelineInterpolation[] {
   return spec?.allowed_interpolations.slice() ?? [];

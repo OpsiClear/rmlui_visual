@@ -6,9 +6,9 @@ import {
   onMount,
 } from "solid-js";
 
-import type { ControlPanelChromeConfig } from "../apps/core/controlPanelModel.ts";
 import {
   resolveShellLayoutState,
+  type RightPanelLayout,
   type RightPanelOpenPreference,
   type ViewportLayoutMetrics,
 } from "./shellLayoutState.ts";
@@ -33,14 +33,14 @@ function getViewportLayoutMetrics(): ViewportLayoutMetrics {
 }
 
 export interface UseShellLayoutStateOptions {
-  messageSource: Accessor<"websocket" | "file_playback" | "standalone">;
+  messageSource: Accessor<"websocket" | "standalone">;
   leftPanelVisibleFromTheme: Accessor<boolean>;
   leftPanelExpanded: Accessor<boolean>;
   setLeftPanelExpanded: (value: boolean) => void;
   leftPanelWidth: Accessor<string>;
   hasActivityBar: Accessor<boolean>;
   rightPanelVisibleFromTheme: Accessor<boolean>;
-  rightPanelLayout: Accessor<ControlPanelChromeConfig["rightPanelLayout"]>;
+  rightPanelLayout: Accessor<RightPanelLayout>;
   rightPanelWidth: Accessor<string>;
 }
 

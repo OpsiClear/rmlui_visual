@@ -13,10 +13,6 @@
 import * as THREE from "three";
 import type { TransformControls } from "three-stdlib";
 import { asTransformControlsInternal } from "./gizmoTypes.ts";
-import {
-  computeT_threeworld_world,
-  type WorldTransformViewerContext,
-} from "../SolidWorldTransformUtils.ts";
 import type { ViewerInteractionMutable } from "../context/viewerMutable.ts";
 
 /**
@@ -55,11 +51,6 @@ export interface TransformControlsRuntime {
   ): void;
 }
 
-// Re-usable temporaries for coordinate conversion (avoid per-frame allocation)
-const _pos = new THREE.Vector3();
-const _quat = new THREE.Quaternion();
-const _invQuat = new THREE.Quaternion();
-
 /**
  * Create a RAF-throttled callback that skips if a previous frame is still pending.
  * Returns { trigger, cancel } where trigger() is called on every change event
@@ -90,42 +81,6 @@ export function createRafThrottledCallback(
   };
 }
 
-/**
- * Convert a Three.js world-space position and quaternion to viser coordinates.
- * This is the shared coordinate conversion pattern used by TransformControls,
- * PivotControls, and InstanceGizmo.
- *
- * @param obj - Object3D whose world transform to read (calls updateMatrixWorld)
- * @param viewer - The viewer context value (for computeT_threeworld_world)
- * @returns { position, wxyz } in viser coordinates
- */
-export function worldToViserCoords(
-  obj: THREE.Object3D,
-  viewer: WorldTransformViewerContext,
-): {
-  position: [number, number, number];
-  wxyz: [number, number, number, number];
-} {
-  obj.updateMatrixWorld(true);
-  obj.getWorldPosition(_pos);
-  obj.getWorldQuaternion(_quat);
-
-  const T_threeworld_world = computeT_threeworld_world(viewer);
-  const T_world_threeworld = T_threeworld_world.clone().invert();
-
-  _pos.applyMatrix4(T_world_threeworld);
-  _invQuat.setFromRotationMatrix(T_world_threeworld);
-  _quat.premultiply(_invQuat);
-
-  return {
-    position: [_pos.x, _pos.y, _pos.z],
-    wxyz: [_quat.w, _quat.x, _quat.y, _quat.z],
-  };
-}
-
-/**
- * Options for setupGizmoDragHandlers.
- */
 /**
  * Minimal shape of the camera-control object we touch in gizmo drag handlers.
  * We avoid pulling in the full `camera-controls` type here because not every

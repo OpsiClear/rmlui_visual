@@ -10,7 +10,6 @@ Deno.test("applySceneFog installs linear fog with the requested color and range"
   const scene = new THREE.Scene();
 
   applySceneFog(scene, {
-    type: "SceneFogMessage",
     enabled: true,
     color: [64, 128, 255],
     near: 3,
@@ -29,7 +28,6 @@ Deno.test("applySceneFog clears fog when disabled", () => {
   scene.fog = new THREE.Fog(new THREE.Color("#ffffff"), 1, 10);
 
   applySceneFog(scene, {
-    type: "SceneFogMessage",
     enabled: false,
     color: [255, 255, 255],
     near: 1,

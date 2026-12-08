@@ -8,8 +8,6 @@
     "npm:@iconify-json/tabler@^1.2.25": "1.2.33",
     "npm:@kobalte/core@~0.13.11": "0.13.11_solid-js@1.9.10__seroval@1.3.2",
     "npm:@msgpack/msgpack@^3.1.2": "3.1.2",
-    "npm:@sparkjsdev/spark@^2.1.0": "2.1.0_three@0.182.0",
-    "npm:@three.ez/instanced-mesh@~0.3.11": "0.3.13_three@0.182.0",
     "npm:@types/three@0.182": "0.182.0",
     "npm:@vanilla-extract/css@^1.17.5": "1.17.5",
     "npm:@vanilla-extract/dynamic@^2.1.5": "2.1.5",
@@ -18,21 +16,16 @@
     "npm:browserslist@^4.24.4": "4.28.1",
     "npm:camera-controls@^3.1.2": "3.1.2_three@0.182.0",
     "npm:eslint@*": "9.39.1",
-    "npm:fflate@~0.8.2": "0.8.2",
     "npm:happy-dom@*": "20.8.9",
     "npm:lucide@0.561": "0.561.0",
-    "npm:meshoptimizer@0.25": "0.25.0",
-    "npm:qrcode-generator@^2.0.4": "2.0.4",
     "npm:rollup-plugin-visualizer@^6.0.5": "6.0.5",
     "npm:solid-js@*": "1.9.10_seroval@1.3.2",
     "npm:solid-js@^1.9.10": "1.9.10_seroval@1.3.2",
     "npm:three-stdlib@^2.36.1": "2.36.1_three@0.182.0",
     "npm:three@0.182": "0.182.0",
-    "npm:troika-three-text@~0.52.4": "0.52.4_three@0.182.0",
     "npm:ts-node@*": "10.9.2_@types+node@24.2.0_typescript@5.9.3",
     "npm:tsc@*": "2.0.4",
     "npm:typescript@^5.0.4": "5.9.3",
-    "npm:uplot@^1.6.32": "1.6.32",
     "npm:vite-plugin-compression@~0.5.1": "0.5.1_vite@5.4.21",
     "npm:vite-plugin-solid@^2.11.0": "2.11.10_solid-js@1.9.10__seroval@1.3.2_vite@5.4.21_@babel+core@7.28.5",
     "npm:vite@*": "5.4.21",
@@ -695,24 +688,10 @@
         "solid-js"
       ]
     },
-    "@sparkjsdev/spark@2.1.0_three@0.182.0": {
-      "integrity": "sha512-BRw+MuMzx0B3K8fDLQygt2OHEhYUV+41RX7btq9pZ3rCVrq42o57jW34VAIvC7JO/84DJh/1AutACV9ym6BfVg==",
-      "dependencies": [
-        "fflate@0.8.2",
-        "three"
-      ]
-    },
     "@swc/helpers@0.5.17": {
       "integrity": "sha512-5IKx/Y13RsYd+sauPb2x+U/xZikHjolzfuDgTAl/Tdf3Q8rslRvC19NKDLgAJQ6wsqADk10ntlv08nPFw/gO/A==",
       "dependencies": [
         "tslib"
-      ]
-    },
-    "@three.ez/instanced-mesh@0.3.13_three@0.182.0": {
-      "integrity": "sha512-gYG88+ttNbbMlFAScNtN3KLuLGdq3uA387PqaLBmPaq6lBFcQihnhILBDq4aW3CPHF7/c4Usf4yYDjF3E+SjWA==",
-      "dependencies": [
-        "bvh.js",
-        "three"
       ]
     },
     "@tsconfig/node10@1.0.12": {
@@ -789,7 +768,7 @@
         "@types/webxr",
         "@webgpu/types",
         "fflate@0.8.2",
-        "meshoptimizer@0.22.0"
+        "meshoptimizer"
       ]
     },
     "@types/webxr@0.5.24": {
@@ -940,12 +919,6 @@
       "integrity": "sha512-k9xFKplee6KIio3IDbwj+uaCLpqzOwakOgmqzPezM0sFJlFKcg30vk2wOiAJtkTSfx0SSQDSe8q+mWA/fSH5Zg==",
       "bin": true
     },
-    "bidi-js@1.0.3": {
-      "integrity": "sha512-RKshQI1R3YQ+n9YJz2QQ147P66ELpa1FQEg20Dk8oW9t2KgLbpDLLp9aGZ7y8WHSshDknG0bknqGw5/tyCs5tw==",
-      "dependencies": [
-        "require-from-string"
-      ]
-    },
     "brace-expansion@1.1.12": {
       "integrity": "sha512-9T9UjW3r0UW5c1Q7GTwllptXwhvYmEzFhzMfZ9H7FQWt+uZePjZPjBP/W1ZEyZ1twGWom5/56TF4lPcqjnDHcg==",
       "dependencies": [
@@ -971,9 +944,6 @@
         "update-browserslist-db"
       ],
       "bin": true
-    },
-    "bvh.js@0.0.13": {
-      "integrity": "sha512-7jVxKGyyATOwEoqFvghXoStJXkkmqf7JIXYEG44eMtMXQoeCwZL2n1z5/kZogFKvCaN7XweS2TKnqdyDrd0DJA=="
     },
     "cac@6.7.14": {
       "integrity": "sha512-b6Ilus+c3RrdDk+JhLKUAQfzzgLEPy6wcXqS7f/xe1EETvsDP6GORG7SFuOs6cID5YkqchW/LXZbX5bc8j7ZcQ=="
@@ -1430,9 +1400,6 @@
     "meshoptimizer@0.22.0": {
       "integrity": "sha512-IebiK79sqIy+E4EgOr+CAw+Ke8hAspXKzBd0JdgEmPHiAwmvEj2S4h1rfvo+o/BnfEYd/jAOg5IeeIjzlzSnDg=="
     },
-    "meshoptimizer@0.25.0": {
-      "integrity": "sha512-ewwuAo3ujPZ7T3Y2oTkEoLlXvNOqnr0cjyAxfv5djXJqwD9QlxDDO0qGtsqB4Z9QUVvhruKXg9q/xfK9I5S1xQ=="
-    },
     "minimatch@3.1.2": {
       "integrity": "sha512-J7p63hRiAjw1NDEww1W7i37+ByIrOWO5XQQAzZ3VOcL0PNybwpfmV/N05zFAzwQ9USyEcX6t3UO+K5aqBQOIHw==",
       "dependencies": [
@@ -1547,14 +1514,8 @@
     "punycode@2.3.1": {
       "integrity": "sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg=="
     },
-    "qrcode-generator@2.0.4": {
-      "integrity": "sha512-mZSiP6RnbHl4xL2Ap5HfkjLnmxfKcPWpWe/c+5XxCuetEenqmNFf1FH/ftXPCtFG5/TDobjsjz6sSNL0Sr8Z9g=="
-    },
     "require-directory@2.1.1": {
       "integrity": "sha512-fGxEI7+wsG9xrvdjsrlmL22OMTTiHRwAMroiEeMgq8gzoLC/PQr7RsRDSTLUg/bZAZtF+TVIkHc6/4RIKrui+Q=="
-    },
-    "require-from-string@2.0.2": {
-      "integrity": "sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw=="
     },
     "require-like@0.1.2": {
       "integrity": "sha512-oyrU88skkMtDdauHDuKVrgR+zuItqr6/c//FXzvmxRGMexSDc6hNvJInGW3LL46n+8b50RykrvwSUIIQH2LQ5A=="
@@ -1701,25 +1662,6 @@
     "three@0.182.0": {
       "integrity": "sha512-GbHabT+Irv+ihI1/f5kIIsZ+Ef9Sl5A1Y7imvS5RQjWgtTPfPnZ43JmlYI7NtCRDK9zir20lQpfg8/9Yd02OvQ=="
     },
-    "troika-three-text@0.52.4_three@0.182.0": {
-      "integrity": "sha512-V50EwcYGruV5rUZ9F4aNsrytGdKcXKALjEtQXIOBfhVoZU9VAqZNIoGQ3TMiooVqFAbR1w15T+f+8gkzoFzawg==",
-      "dependencies": [
-        "bidi-js",
-        "three",
-        "troika-three-utils",
-        "troika-worker-utils",
-        "webgl-sdf-generator"
-      ]
-    },
-    "troika-three-utils@0.52.4_three@0.182.0": {
-      "integrity": "sha512-NORAStSVa/BDiG52Mfudk4j1FG4jC4ILutB3foPnfGbOeIs9+G5vZLa0pnmnaftZUGm4UwSoqEpWdqvC7zms3A==",
-      "dependencies": [
-        "three"
-      ]
-    },
-    "troika-worker-utils@0.52.0": {
-      "integrity": "sha512-W1CpvTHykaPH5brv5VHLfQo9D1OYuo0cSBEUQFFT/nBUzM8iD6Lq2/tgG/f1OelbAS1WtaTPQzE5uM49egnngw=="
-    },
     "ts-node@10.9.2_@types+node@24.2.0_typescript@5.9.3": {
       "integrity": "sha512-f0FFpIdcHgn8zcPSbf1dRevwt047YMnaiJM3u2w2RewrB+fob/zePZcrOyQoLMMO7aBIddLcQIEK5dYjkLnGrQ==",
       "dependencies": [
@@ -1776,9 +1718,6 @@
         "picocolors"
       ],
       "bin": true
-    },
-    "uplot@1.6.32": {
-      "integrity": "sha512-KIMVnG68zvu5XXUbC4LQEPnhwOxBuLyW1AHtpm6IKTXImkbLgkMy+jabjLgSLMasNuGGzQm/ep3tOkyTxpiQIw=="
     },
     "uri-js@4.4.1": {
       "integrity": "sha512-7rKUyy33Q1yc98pQ1DAmLtwX109F7TIfWlW1Ydo8Wl1ii1SeHieeh0HHfPeL2fMXK6z0s8ecKs9frCuLJvndBg==",
@@ -1842,9 +1781,6 @@
       "optionalPeers": [
         "vite"
       ]
-    },
-    "webgl-sdf-generator@1.1.1": {
-      "integrity": "sha512-9Z0JcMTFxeE+b2x1LJTdnaT8rT8aEp7MVxkNwoycNmJWwPdzoXzMh0BjJSh/AEFP+KPYZUli814h8bJZFIZ2jA=="
     },
     "whatwg-mimetype@3.0.0": {
       "integrity": "sha512-nt+N2dzIutVRxARx1nghPKGv1xHikU7HKdfafKkLNLindmPU/ch3U31NOCGGA/dmPcmb1VlofO0vnKAcsm0o/Q=="
@@ -1938,18 +1874,11 @@
       "npm:@iconify-json/tabler@^1.2.25",
       "npm:@kobalte/core@~0.13.11",
       "npm:@msgpack/msgpack@^3.1.2",
-      "npm:@sparkjsdev/spark@^2.1.0",
-      "npm:@three.ez/instanced-mesh@~0.3.11",
       "npm:camera-controls@^3.1.2",
-      "npm:fflate@~0.8.2",
       "npm:lucide@0.561",
-      "npm:meshoptimizer@0.25",
-      "npm:qrcode-generator@^2.0.4",
       "npm:solid-js@^1.9.10",
       "npm:three-stdlib@^2.36.1",
-      "npm:three@0.182",
-      "npm:troika-three-text@~0.52.4",
-      "npm:uplot@^1.6.32"
+      "npm:three@0.182"
     ],
     "packageJson": {
       "dependencies": [
@@ -1958,8 +1887,6 @@
         "npm:@iconify-json/tabler@^1.2.25",
         "npm:@kobalte/core@~0.13.11",
         "npm:@msgpack/msgpack@^3.1.2",
-        "npm:@sparkjsdev/spark@^2.1.0",
-        "npm:@three.ez/instanced-mesh@~0.3.11",
         "npm:@types/three@0.182",
         "npm:@vanilla-extract/css@^1.17.5",
         "npm:@vanilla-extract/dynamic@^2.1.5",
@@ -1967,17 +1894,12 @@
         "npm:browserslist-to-esbuild@^2.1.1",
         "npm:browserslist@^4.24.4",
         "npm:camera-controls@^3.1.2",
-        "npm:fflate@~0.8.2",
         "npm:lucide@0.561",
-        "npm:meshoptimizer@0.25",
-        "npm:qrcode-generator@^2.0.4",
         "npm:rollup-plugin-visualizer@^6.0.5",
         "npm:solid-js@^1.9.10",
         "npm:three-stdlib@^2.36.1",
         "npm:three@0.182",
-        "npm:troika-three-text@~0.52.4",
         "npm:typescript@^5.0.4",
-        "npm:uplot@^1.6.32",
         "npm:vite-plugin-compression@~0.5.1",
         "npm:vite-plugin-solid@^2.11.0",
         "npm:vite@^5.4.21"

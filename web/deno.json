@@ -15,19 +15,12 @@
   "imports": {
     "@kobalte/core": "npm:@kobalte/core@^0.13.11",
     "@msgpack/msgpack": "npm:@msgpack/msgpack@^3.1.2",
-    "@sparkjsdev/spark": "npm:@sparkjsdev/spark@^2.1.0",
-    "@three.ez/instanced-mesh": "npm:@three.ez/instanced-mesh@^0.3.11",
     "camera-controls": "npm:camera-controls@^3.1.2",
-    "fflate": "npm:fflate@^0.8.2",
     "@iconify-json/tabler": "npm:@iconify-json/tabler@^1.2.25",
     "lucide": "npm:lucide@^0.561.0",
-    "meshoptimizer": "npm:meshoptimizer@^0.25.0",
-    "qrcode-generator": "npm:qrcode-generator@^2.0.4",
     "solid-js": "npm:solid-js@^1.9.10",
     "three": "npm:three@^0.182.0",
-    "three-stdlib": "npm:three-stdlib@^2.36.1",
-    "troika-three-text": "npm:troika-three-text@^0.52.4",
-    "uplot": "npm:uplot@^1.6.32"
+    "three-stdlib": "npm:three-stdlib@^2.36.1"
   },
   "tasks": {
     "dev": "deno run -A npm:vite --host",

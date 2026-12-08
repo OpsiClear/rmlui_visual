@@ -1,8 +1,4 @@
-import type { Message } from "../WebsocketMessages.ts";
-import type { Layer1InboundMessage } from "../workbench/protocol/layer1Messages.ts";
-
 export type WsWorkerIncoming =
-  | { type: "send"; message: Message }
   | { type: "send_bytes"; bytes: Uint8Array }
   | { type: "set_server"; server: string }
   | { type: "close" };
@@ -20,4 +16,4 @@ export type WsWorkerOutgoing =
     clientVersion?: string;
     closeReason?: string;
   }
-  | { type: "message_batch"; messages: (Message | Layer1InboundMessage)[] };
+  | { type: "message_batch"; messages: unknown[] };

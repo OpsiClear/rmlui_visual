@@ -1,19 +1,10 @@
 import { type Accessor, createRenderEffect, onCleanup } from "solid-js";
 import { encode } from "@msgpack/msgpack";
 
-import type { Message } from "../WebsocketMessages.ts";
 import type {
   WsWorkerIncoming,
   WsWorkerOutgoing,
 } from "./websocketWorkerTypes.ts";
-import type { AppConnectionInfo, AppDisconnectInfo } from "../apps/types.ts";
-import type {
-  ViewerInteractionMutable,
-  ViewerMessageSenderMutable,
-  ViewerTransportRuntimeMutable,
-  ViewerViewportMutable,
-} from "../context/ViewerContext.tsx";
-import { resetScenePointerOverlayState } from "../solid-3d/viewportInteractionUtils.ts";
 import {
   isLayer1Message,
   type Layer1InboundMessage,
@@ -28,43 +19,14 @@ export interface WebsocketWorkerLike {
   ): void;
 }
 
-type WebsocketProducerSender = Pick<ViewerMessageSenderMutable, "sendMessage">;
-type WebsocketProducerTransport = Pick<
-  ViewerTransportRuntimeMutable,
-  "messageQueue"
->;
-type WebsocketProducerScenePointerInfo =
-  ViewerInteractionMutable["scenePointerInfo"];
-type WebsocketProducerViewportOverlay = Pick<
-  ViewerViewportMutable,
-  "canvas2d" | "cameraControl"
->;
-
-interface WebsocketProducerAppRegistry {
-  handleConnectionChange: (
-    connected: boolean,
-    details?: AppConnectionInfo | AppDisconnectInfo,
-  ) => void;
-}
-
-interface WebsocketProducerParams {
+export interface WebsocketProducerParams {
   server: Accessor<string>;
   syncSearchParamServer: (server: string) => void;
   createWorker: () => WebsocketWorkerLike;
   setWebsocketConnected: (connected: boolean) => void;
-  setShareUrl: (url: string | null) => void;
-  setUploadsInProgress: (uploads: Record<string, unknown>) => void;
+  setLayer1Transport: (send: ((message: unknown) => void) | null) => void;
+  onLayer1Message: (msg: Layer1InboundMessage) => void;
   resetProtocolState: () => void;
-  // Shared-state clearing is injected separately so the producer does not need
-  // to depend on the legacy transport compatibility alias.
-  clearSharedStates: () => void;
-  sender: WebsocketProducerSender;
-  setLayer1Transport?: (send: ((message: unknown) => void) | null) => void;
-  onLayer1Message?: (msg: Layer1InboundMessage) => void;
-  transport: WebsocketProducerTransport;
-  scenePointerInfo: WebsocketProducerScenePointerInfo;
-  viewport: WebsocketProducerViewportOverlay;
-  appRegistry: WebsocketProducerAppRegistry;
   logger?: Pick<Console, "error" | "log" | "warn">;
 }
 
@@ -100,23 +62,11 @@ export function attachWebsocketProducer(
       }
       const data: WsWorkerOutgoing = event.data;
       if (data.type === "connected") {
-        params.setShareUrl(null);
-        params.setUploadsInProgress({});
         if (data.replayBroadcast) {
           params.resetProtocolState();
-          // Scene tree reset is handled by Viewer3D app's onServerConnect lifecycle.
-          // Clear shared state because the server will replay current state from buffer.
-          params.clearSharedStates();
         }
         params.setWebsocketConnected(true);
-        params.sender.sendMessage = (message) => {
-          // Encode to msgpack on the main thread where SolidJS proxies are
-          // accessible, then transfer the raw bytes to the Worker zero-copy.
-          // This avoids Worker.postMessage's structured clone failing on
-          // SolidJS store proxy objects.
-          sendBytes(encode(message));
-        };
-        params.setLayer1Transport?.((value) => {
+        params.setLayer1Transport((value) => {
           const message = value as {
             type?: string;
             id?: string;
@@ -133,39 +83,17 @@ export function attachWebsocketProducer(
             encode(value, { ignoreUndefined: true, forceIntegerToFloat }),
           );
         });
-
-        // Reset pointer/selection state so stale drags and modes don't
-        // persist across reconnections.
-        resetScenePointerOverlayState(params.scenePointerInfo, params.viewport);
-
-        params.appRegistry.handleConnectionChange(true, {
-          replayBroadcast: data.replayBroadcast,
-          broadcastGeneration: data.broadcastGeneration,
-        });
       } else if (data.type === "closed") {
-        params.appRegistry.handleConnectionChange(false, {
-          preserveServerState: true,
-        });
-        params.setShareUrl(null);
-        params.setUploadsInProgress({});
         params.setWebsocketConnected(false);
-        params.setLayer1Transport?.(null);
-        params.sender.sendMessage = (message) => {
-          logger.warn(`Websocket not connected, dropping: ${message.type}`);
-        };
-
+        params.setLayer1Transport(null);
         if (data.versionMismatch) {
           logger.error(`[Connection rejected] ${data.closeReason}`);
         }
       } else if (data.type === "message_batch") {
-        if (!params.onLayer1Message) {
-          // Preserve the legacy queue contract for consumers without a Layer 1 handler.
-          params.transport.messageQueue.push(...data.messages as Message[]);
-          return;
-        }
         for (const message of data.messages) {
-          if (isLayer1Message(message)) params.onLayer1Message(message);
-          else params.transport.messageQueue.push(message as Message);
+          if (isLayer1Message(message)) {
+            params.onLayer1Message(message);
+          }
         }
       }
     };
@@ -176,12 +104,8 @@ export function attachWebsocketProducer(
       disposed = true;
       worker.onmessage = null;
       params.resetProtocolState();
-      params.sender.sendMessage = (message) =>
-        logger.log(
-          `Tried to send ${message.type} but websocket is not connected!`,
-        );
       params.setWebsocketConnected(false);
-      params.setLayer1Transport?.(null);
+      params.setLayer1Transport(null);
       postToWorker({ type: "close" });
     });
   });
