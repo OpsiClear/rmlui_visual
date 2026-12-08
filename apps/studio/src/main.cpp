@@ -215,6 +215,11 @@ std::optional<CliOptions> parse_cli(int argc, Char** argv) {
             if (!arg) return std::nullopt;
             if (!cli.web_bridge) cli.web_bridge.emplace();
             cli.web_bridge->host = ascii_flag(*arg);
+        } else if (flag == "--web-token") {
+            const auto arg = next_raw();
+            if (!arg) return std::nullopt;
+            if (!cli.web_bridge) cli.web_bridge.emplace();
+            cli.web_bridge->auth_token = ascii_flag(*arg);
         } else if (flag == "--web-static") {
             const auto arg = next_raw();
             if (!arg) return std::nullopt;
@@ -235,7 +240,7 @@ std::optional<CliOptions> parse_cli(int argc, Char** argv) {
 void print_usage() {
     std::fprintf(stderr, "Usage: rmlui_visual_studio font-file [--check] [--offscreen] [--max-seconds n]"
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
-        " [--web-bridge port] [--web-host host] [--web-static dir] [--print-port]"
+        " [--web-bridge port] [--web-host host] [--web-token token] [--web-static dir] [--print-port]"
 #endif
         "\n");
 }

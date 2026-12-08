@@ -7,6 +7,8 @@
 #include <rmlui_visual/inspector.hpp>
 #include <rmlui_visual/property_panel.hpp>
 #include <rmlui_visual/scene.hpp>
+#include <rmlui_visual/scene_types.hpp>
+#include <rmlui_visual/session.hpp>
 #include <rmlui_visual/timeline.hpp>
 #include <rmlui_visual/ui_config.hpp>
 #include <rmlui_visual/web_bridge.hpp>
@@ -316,6 +318,7 @@ StudioWebBridge::StudioWebBridge(Studio& studio, const StudioWebBridgeOptions& o
     bridge_options.host = options.host;
     bridge_options.port = options.port;
     bridge_options.static_dir = options.static_dir;
+    bridge_options.auth_token = options.auth_token;
     bridge_options.ui_config = build_studio_ui_config(studio);
 
     WebBridgeHost host;
@@ -348,6 +351,30 @@ StudioWebBridge::StudioWebBridge(Studio& studio, const StudioWebBridgeOptions& o
     };
     host.on_timeline_command = [&studio](const WebTimelineCommand& command) {
         handle_timeline_command(studio, command);
+    };
+    host.on_http_request = [](const WebHttpRequest& req) -> std::optional<WebHttpResponse> {
+        if ((req.method == "GET" || req.method == "HEAD") && req.path == "/schema.json") {
+            WebHttpResponse res;
+            res.status = 200;
+            res.content_type = "application/json; charset=utf-8";
+            res.headers["Cache-Control"] = "no-store";
+            const std::string body = canonical_scene_schema_json();
+            res.body.assign(body.begin(), body.end());
+            return res;
+        }
+        return std::nullopt;
+    };
+    host.on_stream_override = [&studio](std::string_view object, std::string_view property,
+            std::optional<DocumentValue> value) {
+        if (!value) {
+            if (object.empty()) studio.clear_all_stream_overrides();
+            else if (property.empty()) studio.clear_stream_overrides(object);
+            else studio.clear_stream_override(object, property);
+        } else {
+            studio.set_stream_override(object, property, std::move(*value));
+        }
+        studio.woken = true;
+        glfwPostEmptyEvent();
     };
 
     bridge_ = std::make_unique<WebBridge>(std::move(bridge_options), std::move(host));
@@ -399,6 +426,11 @@ void StudioWebBridge::sync() {
     if (const auto rev = studio_.evaluated.revision(); rev != evaluated_revision_) {
         bridge_->publish_evaluated();
         evaluated_revision_ = rev;
+    }
+
+    if (studio_.stream_revision != stream_revision_) {
+        bridge_->publish_stream_frame(studio_.stream_revision, studio_.stream_overrides);
+        stream_revision_ = studio_.stream_revision;
     }
 
     const auto sel_rev = studio_.selection.revision();

@@ -13,7 +13,7 @@ target_link_libraries(rmlui_visual_studio PRIVATE rmlui_visual::viewport rmlui_v
   rmlui_visual::animation rmlui_visual::canvas glfw RmlUi::Core)
 if(RMLUI_VISUAL_BUILD_WEB_BRIDGE)
   target_sources(rmlui_visual_studio PRIVATE src/studio_web_bridge.cpp)
-  target_link_libraries(rmlui_visual_studio PRIVATE rmlui_visual::web_bridge)
+  target_link_libraries(rmlui_visual_studio PRIVATE rmlui_visual::session rmlui_visual::web_bridge)
   target_compile_definitions(rmlui_visual_studio PRIVATE RMLUI_VISUAL_WITH_WEB_BRIDGE=1)
 endif()
 if(MSVC)

@@ -233,6 +233,7 @@ StudioShown shown_now(const Studio& studio) {
     shown.selection_revision = studio.selection.revision();
     shown.types = studio.context.types ? studio.context.types->revision() : 0;
     shown.evaluated = studio.context.evaluated ? studio.context.evaluated->revision() : 0;
+    shown.stream_revision = studio.stream_revision;
     shown.alert = studio.alert;
     shown.layout = studio.layout.serialize();
     shown.pending_focus = studio.controller.pending_focus();
@@ -252,7 +253,8 @@ StudioShown shown_now(const Studio& studio) {
 bool same(const StudioShown& a, const StudioShown& b) {
     return a.revision == b.revision && a.undo_state == b.undo_state && a.keys == b.keys && a.reports == b.reports &&
         a.quick_pick == b.quick_pick && a.selection_revision == b.selection_revision && a.types == b.types &&
-        a.evaluated == b.evaluated && a.alert == b.alert && a.layout == b.layout &&
+        a.evaluated == b.evaluated && a.stream_revision == b.stream_revision && a.alert == b.alert &&
+        a.layout == b.layout &&
         a.pending_focus == b.pending_focus && a.light == b.light && a.scale == b.scale && a.contrast == b.contrast &&
         a.title == b.title && a.file_operation == b.file_operation && a.tools == b.tools && a.editors == b.editors &&
         a.focused_editor == b.focused_editor;
@@ -282,6 +284,11 @@ void shut_down(Studio& studio) {
     studio.operators.set_prompt({});
     studio.document.unsubscribe(studio.replace_subscription);
     while (!studio.attached.empty()) studio.detach(*studio.attached.back());
+    for (const auto& id : studio.canonical_operators) studio.operators.remove(id);
+    for (const auto& id : studio.canonical_types) studio.types.remove(id);
+    studio.canonical_operators.clear();
+    studio.canonical_types.clear();
+    studio.stream_overrides.clear();
     studio.content_return.reset();
     studio.content_parked.reset();
     if (studio.context.content)
@@ -1035,11 +1042,22 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
     add_file_actions(*this);
     operators.set_prompt([this](std::string_view id, const ActionContext& at) { begin_prompt(*this, id, at); });
     replace_subscription = document.subscribe([this](const DocumentChange& change) {
-        if (!change.replaced) return;
-        ++generation;
-        if (!offered.empty()) workbench.close_quick_pick();
-        offered.clear();
-        menu.reset();
+        if (change.replaced) {
+            if (!stream_overrides.empty()) {
+                stream_overrides.clear();
+                ++stream_revision;
+            }
+            ++generation;
+            if (!offered.empty()) workbench.close_quick_pick();
+            offered.clear();
+            menu.reset();
+            return;
+        }
+        bool erased = false;
+        for (const auto& entry : change.changes) {
+            if (entry.removed && stream_overrides.erase(entry.id) > 0) erased = true;
+        }
+        if (erased) ++stream_revision;
     });
     content = Rml::CreateContext(content_name, {1, 1});
     if (!content) throw std::runtime_error("The studio content context was not created");
@@ -1053,6 +1071,8 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
         install_window_wakes(*this);
         use_theme_type(*body, workbench.theme_type());
         attach(scene);
+        canonical_types = register_canonical_scene_types(types, context.translate);
+        canonical_operators = register_scene_type_operators(operators, &types, context.translate);
         attach(inspector);
         attach(timeline);
         attach(viewport);
@@ -1091,6 +1111,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
     if (web_bridge) web_bridge->poll();
 #endif
+    viewport.set_stream_overrides(&stream_overrides, stream_revision);
     if (width <= 0 || height <= 0 || framebuffer_width <= 0 || framebuffer_height <= 0) return false;
     if (!gpu.begin_frame(framebuffer_width, framebuffer_height)) return false;
     delay_was_invalid = !(update_delay(*this) >= 0);
@@ -1371,6 +1392,50 @@ void Studio::open_palette() {
     menu.reset();
     offered = actions.capture_actions(palette_surface, target);
     workbench.open_quick_pick({"Search commands", "No matching commands."});
+}
+
+bool Studio::set_stream_override(std::string_view object, std::string_view property, DocumentValue value) {
+    if (object.empty() || property.empty() || !document.contains(object)) return false;
+    auto obj_it = stream_overrides.find(object);
+    if (obj_it == stream_overrides.end()) {
+        obj_it = stream_overrides.emplace(std::string(object), Properties{}).first;
+    }
+    auto prop_it = obj_it->second.find(property);
+    if (prop_it == obj_it->second.end()) {
+        obj_it->second.emplace(std::string(property), std::move(value));
+    } else {
+        prop_it->second = std::move(value);
+    }
+    ++stream_revision;
+    viewport.set_stream_overrides(&stream_overrides, stream_revision);
+    return true;
+}
+
+bool Studio::clear_stream_override(std::string_view object, std::string_view property) {
+    const auto obj_it = stream_overrides.find(object);
+    if (obj_it == stream_overrides.end()) return false;
+    const auto prop_it = obj_it->second.find(property);
+    if (prop_it == obj_it->second.end()) return false;
+    obj_it->second.erase(prop_it);
+    if (obj_it->second.empty()) stream_overrides.erase(obj_it);
+    ++stream_revision;
+    viewport.set_stream_overrides(&stream_overrides, stream_revision);
+    return true;
+}
+
+void Studio::clear_stream_overrides(std::string_view object) {
+    const auto obj_it = stream_overrides.find(object);
+    if (obj_it == stream_overrides.end()) return;
+    stream_overrides.erase(obj_it);
+    ++stream_revision;
+    viewport.set_stream_overrides(&stream_overrides, stream_revision);
+}
+
+void Studio::clear_all_stream_overrides() {
+    if (stream_overrides.empty()) return;
+    stream_overrides.clear();
+    ++stream_revision;
+    viewport.set_stream_overrides(&stream_overrides, stream_revision);
 }
 
 }

@@ -46,6 +46,7 @@ void ViewportModule::attach(ModuleContext& context) {
     view_ = &view;
     seen_revision_ = view.revision();
     seen_selection_revision_ = context.selection.revision();
+    seen_stream_revision_ = 0;
     if (!context.gpu || !context.renderer || !context.content) return;
     renderer_ = std::make_unique<TestSceneRenderer>(*context.gpu, view, context.selection, clear_color_);
     // A replaced document ends the drag in progress in every view, and one still inside the click slop, so no later
@@ -74,6 +75,7 @@ void ViewportModule::detach(ModuleContext&) {
     fallback_view_.reset();
     end_drag();
     refusals_.clear();
+    seen_stream_revision_ = 0;
     context_ = nullptr;
 }
 
@@ -210,6 +212,14 @@ void ViewportModule::set_clear_color(const std::array<double, 4>& color) {
     if (color == clear_color_) return;
     clear_color_ = color;
     if (renderer_) renderer_->set_clear_color(color);
+    for (const auto& entry : views_) entry.view->invalidate();
+}
+
+void ViewportModule::set_stream_overrides(const std::map<std::string, Properties, std::less<>>* overrides,
+        std::uint64_t revision) {
+    if (renderer_) renderer_->set_stream_overrides(overrides, revision);
+    if (revision == seen_stream_revision_) return;
+    seen_stream_revision_ = revision;
     for (const auto& entry : views_) entry.view->invalidate();
 }
 

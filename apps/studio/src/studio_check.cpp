@@ -11,6 +11,7 @@
 #include <rmlui_visual/project.hpp>
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/scene.hpp>
+#include <rmlui_visual/scene_types.hpp>
 #include <rmlui_visual/status_bar.hpp>
 #include <rmlui_visual/test_scene_renderer.hpp>
 #include <rmlui_visual/timeline.hpp>
@@ -39,6 +40,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -6041,6 +6043,92 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     check_timeline_view(studio, window, seconds);
     check_strip_drafts(studio, window);
     check_timeline_menus(studio, window);
+
+    // Canonical types & ephemeral live stream rendering inside Studio's Dawn viewport.
+    {
+        auto* view = studio.viewport.view();
+        check(view && view->element(), "Canonical: viewport view missing");
+        const auto saved_camera = view->camera();
+        ViewportCamera cam;
+        cam.target = {100.0, 0.0, 0.0};
+        cam.yaw_degrees = 0.0;
+        cam.pitch_degrees = 0.0;
+        cam.distance = 8.0;
+        view->camera() = cam;
+
+        const auto make_blob = [](const auto& vec, BlobDType dtype, std::vector<std::uint64_t> shape) {
+            std::vector<std::uint8_t> bytes(vec.size() * sizeof(vec[0]));
+            if (!bytes.empty()) std::memcpy(bytes.data(), vec.data(), bytes.size());
+            return Blob::from_bytes(std::move(bytes), dtype, std::move(shape));
+        };
+
+        const auto verts = make_blob(std::vector<float>{
+            -1.f, -1.f, 0.f,  1.f, -1.f, 0.f,  1.f, 1.f, 0.f,  -1.f, 1.f, 0.f,
+        }, BlobDType::Float32, {4, 3});
+        const auto faces = make_blob(std::vector<std::uint32_t>{0, 1, 2, 0, 2, 3}, BlobDType::UInt32, {2, 3});
+        const auto pc_pts = make_blob(std::vector<float>{2.5f, 0.f, 0.f}, BlobDType::Float32, {1, 3});
+        const auto sp_center = make_blob(std::vector<float>{-2.5f, 0.f, 0.f}, BlobDType::Float32, {1, 3});
+        const auto sp_rgb = make_blob(std::vector<float>{0.1f, 0.9f, 0.2f}, BlobDType::Float32, {1, 3});
+        const auto sp_op = make_blob(std::vector<float>{0.9f}, BlobDType::Float32, {1});
+        const auto sp_cov = make_blob(std::vector<float>{0.1f, 0.f, 0.f, 0.1f, 0.f, 0.1f},
+            BlobDType::Float32, {1, 6});
+
+        check(bool(studio.operators.run(scene_add_object_operator, {
+            {"id", std::string("check-mesh")},
+            {"type", std::string(mesh_object_type)},
+            {"transform", Transform{{100.0, 0.0, 0.0}, {0, 0, 0}, {1, 1, 1}}},
+            {"vertices", verts},
+            {"faces", faces},
+            {object_color_property, DocumentColor{0.9, 0.2, 0.2, 1.0}},
+        })), "Canonical: scene.add_object failed for mesh");
+        check(bool(studio.operators.run(scene_add_object_operator, {
+            {"id", std::string("check-pc")},
+            {"type", std::string(point_cloud_object_type)},
+            {"transform", Transform{{100.0, 0.0, 0.0}, {0, 0, 0}, {1, 1, 1}}},
+            {"points", pc_pts},
+            {"point_size", 0.5},
+        })), "Canonical: scene.add_object failed for point_cloud");
+        check(bool(studio.operators.run(scene_add_object_operator, {
+            {"id", std::string("check-splat")},
+            {"type", std::string(gaussian_splats_object_type)},
+            {"transform", Transform{{100.0, 0.0, 0.0}, {0, 0, 0}, {1, 1, 1}}},
+            {"centers", sp_center},
+            {"rgbs", sp_rgb},
+            {"opacities", sp_op},
+            {"covariances", sp_cov},
+        })), "Canonical: scene.add_object failed for gaussian_splats");
+        check(bool(studio.operators.run(scene_add_object_operator, {
+            {"id", std::string("check-light")},
+            {"type", std::string(light_directional_type)},
+            {"transform", Transform{{0.0, 0.0, 5.0}, {0, 0, 0}, {1, 1, 1}}},
+            {object_color_property, DocumentColor{1.0, 1.0, 1.0, 1.0}},
+            {"intensity", 1.0},
+        })), "Canonical: scene.add_object failed for light_directional");
+
+        draw(studio);
+        const Position mesh_px = project(*view, {100.0, 0.0, 0.0});
+        const Pixel before = read(studio, view->texture(), mesh_px);
+        check(before[0] > before[1] + 50, "Canonical: red mesh did not render in Studio viewport");
+
+        const auto undo_before = studio.undo.state();
+        check(studio.set_stream_override("check-mesh", object_transform_property,
+            Transform{{103.0, 0.0, 0.0}, {0, 0, 0}, {1, 1, 1}}), "Canonical: stream override failed");
+        draw(studio);
+        const Position moved_px = project(*view, {103.0, 0.0, 0.0});
+        check(background(studio, read(studio, view->texture(), mesh_px)),
+            "Canonical: streamed transform did not move mesh away from old center");
+        const Pixel after = read(studio, view->texture(), moved_px);
+        check(after[0] > after[1] + 50, "Canonical: streamed mesh did not render at new position");
+        check(studio.undo.state() == undo_before, "Canonical: stream override touched UndoStack");
+
+        studio.clear_all_stream_overrides();
+        for (const char* oid : {"check-light", "check-splat", "check-pc", "check-mesh"}) {
+            check(bool(studio.operators.run(delete_object_operator, {{"object", std::string(oid)}})),
+                "Canonical: cleanup delete failed");
+        }
+        view->camera() = saved_camera;
+        draw(studio);
+    }
 
     // 16. Errors.
     const auto errors = studio.gpu.take_errors();

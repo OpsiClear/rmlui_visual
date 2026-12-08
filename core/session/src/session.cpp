@@ -423,7 +423,7 @@ const DocumentValue* Session::effective_property(std::string_view object, std::s
     return evaluated_.get(object, property);
 }
 
-std::string Session::scene_schema_json() const {
+std::string canonical_scene_schema_json() {
     nlohmann::json types = nlohmann::json::array();
     for (const auto& schema : canonical_scene_types()) {
         nlohmann::json props = nlohmann::json::array();
@@ -453,6 +453,8 @@ std::string Session::scene_schema_json() const {
     };
     return doc.dump();
 }
+
+std::string Session::scene_schema_json() const { return canonical_scene_schema_json(); }
 
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
 bool Session::start_web(WebBridgeOptions options, std::string* error) {

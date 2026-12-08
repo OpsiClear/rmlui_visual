@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -96,3 +97,89 @@ def test_remote_client_parity_with_auth_and_streams() -> None:
     with rv.Server(host="127.0.0.1", port=0, auth_token="py-token", serve=True) as server:
         with rv.connect(server.web_url, token="py-token") as remote:
             _exercise_shared_api(remote, server)
+
+
+def test_remote_python_client_against_live_dawn_studio() -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    studio_exe = repo_root / "build-dawn" / "Release" / "rmlui_visual_studio.exe"
+    font_path = repo_root / "examples" / "notes" / "resources" / "IBMPlexSans-Regular.ttf"
+    if not studio_exe.exists() or not font_path.exists():
+        pytest.skip("Dawn Studio executable not built")
+
+    proc = subprocess.Popen(
+        [
+            str(studio_exe),
+            str(font_path),
+            "--offscreen",
+            "--web-bridge",
+            "0",
+            "--web-token",
+            "studio-py",
+            "--print-port",
+            "--max-seconds",
+            "20",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        port: int | None = None
+        assert proc.stdout is not None
+        for _ in range(50):
+            line = proc.stdout.readline()
+            if not line:
+                break
+            if line.startswith("WEB_BRIDGE_PORT="):
+                port = int(line.split("=", 1)[1].strip())
+                break
+        assert port is not None and port > 0, f"Studio did not print port (rc={proc.poll()})"
+
+        with rv.connect(f"http://127.0.0.1:{port}", token="studio-py") as remote:
+            schema = remote.schema()
+            assert len(schema["types"]) == 32
+
+            box = remote.scene.add_box("LiveBox", dimensions=(1.5, 1.0, 1.0), color="#ee4444")
+            verts = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)
+            faces = np.array([[0, 1, 2]], dtype=np.uint32)
+            mesh = remote.scene.add_mesh("LiveMesh", vertices=verts, faces=faces, color="#44ee44")
+            pts = np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]], dtype=np.float32)
+            cloud = remote.scene.add_point_cloud("LiveCloud", points=pts, point_size=0.2)
+            splats = remote.scene.add_gaussian_splats(
+                "LiveSplats",
+                centers=pts,
+                rgbs=np.ones((2, 3), dtype=np.float32),
+                opacities=np.ones((2, 1), dtype=np.float32),
+                covariances=np.ones((2, 6), dtype=np.float32) * 0.1,
+            )
+            light = remote.scene.add_directional_light("LiveSun", intensity=1.2, position=(1.0, 2.0, 3.0))
+            assert all(remote.contains(h.id) for h in (box, mesh, cloud, splats, light))
+
+            # Stream transform & points without adding undo steps (undo still undoes add_directional_light).
+            box.stream(
+                "transform",
+                {
+                    "$type": "transform",
+                    "translation": [2.0, 0.5, 0.0],
+                    "rotation": [0.0, 0.0, 0.0],
+                    "scale": [1.0, 1.0, 1.0],
+                },
+            )
+            live_pts = np.array([[3.0, 0.0, 0.0], [4.0, 1.0, 0.0]], dtype=np.float32)
+            cloud.stream("points", live_pts)
+            assert np.array_equal(cloud.get_array("points"), live_pts)
+
+            # Verify undo removes the last committed operator (light), proving streams bypassed UndoStack.
+            assert remote.undo()
+            assert not remote.contains(light.id)
+            assert proc.poll() is None
+
+        if proc.stdin is not None:
+            proc.stdin.close()
+        rc = proc.wait(timeout=10)
+        assert rc == 0, f"Studio exited with {rc}: stderr={proc.stderr.read() if proc.stderr else ''}"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)

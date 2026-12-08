@@ -174,4 +174,7 @@ public:
 #endif
 };
 
+// Serializes the canonical scene & GUI object schema document served at GET /schema.json.
+std::string canonical_scene_schema_json();
+
 } // namespace rmlui_visual

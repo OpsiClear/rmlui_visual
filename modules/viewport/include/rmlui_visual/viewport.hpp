@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -225,9 +226,10 @@ class ViewportModule final : public Module {
     std::size_t subscription_ = 0;
     // The refused or failed drag commits and copies, until each is taken.
     RefusalQueue refusals_;
-    // The revisions of view_ and of the selection that the views were last invalidated for.
+    // The revisions of view_, of the selection, and of ephemeral streams that the views were last invalidated for.
     std::uint64_t seen_revision_ = 0;
     std::uint64_t seen_selection_revision_ = 0;
+    std::uint64_t seen_stream_revision_ = 0;
 
     // The context's view, which the renderer then draws through. A view other than the last one invalidates the views.
     const EvaluatedView& bound_view();
@@ -267,6 +269,9 @@ public:
     // The renderer's clear color, kept across detach and attach. A host passes its editor.background so the views
     // match the editor area.
     void set_clear_color(const std::array<double, 4>& color);
+    // Binds ephemeral stream overrides into the scene renderer and invalidates views when revision advances.
+    void set_stream_overrides(const std::map<std::string, Properties, std::less<>>* overrides,
+        std::uint64_t revision);
 };
 
 }

@@ -34,6 +34,7 @@ private:
     bool selection_synced_ = false;
     std::uint64_t selection_revision_ = 0;
     std::uint64_t evaluated_revision_ = 0;
+    std::uint64_t stream_revision_ = 0;
     bool properties_synced_ = false;
     std::uint64_t property_selection_revision_ = 0;
     std::uint64_t property_evaluated_revision_ = 0;

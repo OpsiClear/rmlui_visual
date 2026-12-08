@@ -12,6 +12,7 @@
 #include <rmlui_visual/operators.hpp>
 #include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/scene.hpp>
+#include <rmlui_visual/scene_types.hpp>
 #include <rmlui_visual/timeline.hpp>
 #include <rmlui_visual/viewport.hpp>
 #include <rmlui_visual/views.hpp>
@@ -26,6 +27,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -57,6 +59,7 @@ struct StudioWebBridgeOptions {
     std::string host = "127.0.0.1";
     std::uint16_t port = 8080;
     std::filesystem::path static_dir;
+    std::string auth_token;
 };
 
 struct StudioOptions {
@@ -84,6 +87,7 @@ struct StudioShown {
     // The revision of the view lent to the modules, or 0 without one. Revisions are unique across views, so a time
     // change and another view lent both change it.
     std::uint64_t evaluated = 0;
+    std::uint64_t stream_revision = 0;
     std::string alert, layout, pending_focus;
     bool light = false;
     float scale = 1;
@@ -242,6 +246,11 @@ struct Studio {
     StudioShown shown;
     // Whether the RmlUi update delay was NaN or negative when the last frame started.
     bool delay_was_invalid = false;
+    // Ephemeral non-undoable stream overrides rendered directly by the Dawn viewport and mirrored via WebBridge.
+    std::map<std::string, Properties, std::less<>> stream_overrides;
+    std::uint64_t stream_revision = 0;
+    std::vector<std::string> canonical_types;
+    std::vector<std::string> canonical_operators;
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
     std::unique_ptr<StudioWebBridge> web_bridge;
 #endif
@@ -296,6 +305,11 @@ struct Studio {
     // and returns whether a control handled it. A request that moves focus to the rows moves keyboard input to the
     // content, as a click there does.
     bool route_accessibility(const AccessibilityRequest& request);
+    // Ephemeral non-undoable overrides forwarded to ViewportModule and StudioWebBridge.
+    bool set_stream_override(std::string_view object, std::string_view property, DocumentValue value);
+    bool clear_stream_override(std::string_view object, std::string_view property);
+    void clear_stream_overrides(std::string_view object);
+    void clear_all_stream_overrides();
 };
 
 // Runs the studio's --check scenario in the window, drawing offscreen. Returns 0 when it passes, 1 when it fails and

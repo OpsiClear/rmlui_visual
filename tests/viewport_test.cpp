@@ -2,6 +2,7 @@
 #include <rmlui_visual/dawn_backend.hpp>
 #include <rmlui_visual/gpu_device.hpp>
 #include <rmlui_visual/scene.hpp>
+#include <rmlui_visual/scene_types.hpp>
 #include <rmlui_visual/test_scene_renderer.hpp>
 #include <rmlui_visual/viewport.hpp>
 
@@ -21,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <functional>
 #include <iostream>
@@ -461,6 +463,136 @@ std::optional<std::array<double, 2>> tint_centre(const Target& target) {
 double distance(const std::array<double, 2>& point, const Position& pixel) {
     return std::hypot(point[0] - pixel[0], point[1] - pixel[1]);
 }
+
+template <typename T>
+Blob make_blob(const std::vector<T>& values, BlobDType dtype, std::vector<std::uint64_t> shape = {}) {
+    std::vector<std::uint8_t> bytes(values.size() * sizeof(T));
+    if (!bytes.empty()) std::memcpy(bytes.data(), values.data(), bytes.size());
+    return Blob::from_bytes(std::move(bytes), dtype, std::move(shape));
+}
+
+Blob make_solid_png_1x1(std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a) {
+    const auto put_be32 = [](std::vector<std::uint8_t>& out, std::uint32_t v) {
+        out.push_back(static_cast<std::uint8_t>((v >> 24) & 0xFF));
+        out.push_back(static_cast<std::uint8_t>((v >> 16) & 0xFF));
+        out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
+        out.push_back(static_cast<std::uint8_t>(v & 0xFF));
+    };
+    const auto crc32 = [](const std::uint8_t* data, std::size_t len) {
+        std::uint32_t c = 0xFFFFFFFFu;
+        for (std::size_t i = 0; i < len; ++i) {
+            c ^= data[i];
+            for (int bit = 0; bit < 8; ++bit) c = (c & 1u) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+        }
+        return c ^ 0xFFFFFFFFu;
+    };
+    const auto append_chunk = [&](std::vector<std::uint8_t>& out, const char tag[4],
+                                  const std::vector<std::uint8_t>& payload) {
+        put_be32(out, static_cast<std::uint32_t>(payload.size()));
+        const std::size_t tag_pos = out.size();
+        out.insert(out.end(), tag, tag + 4);
+        out.insert(out.end(), payload.begin(), payload.end());
+        put_be32(out, crc32(out.data() + tag_pos, 4 + payload.size()));
+    };
+
+    std::vector<std::uint8_t> png = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    std::vector<std::uint8_t> ihdr;
+    put_be32(ihdr, 1);
+    put_be32(ihdr, 1);
+    ihdr.push_back(8);  // bit depth
+    ihdr.push_back(6);  // RGBA
+    ihdr.push_back(0);
+    ihdr.push_back(0);
+    ihdr.push_back(0);
+    append_chunk(png, "IHDR", ihdr);
+
+    const std::uint8_t raw[5] = {0, r, g, b, a};
+    std::uint32_t s1 = 1, s2 = 0;
+    for (std::uint8_t byte : raw) {
+        s1 = (s1 + byte) % 65521u;
+        s2 = (s2 + s1) % 65521u;
+    }
+    const std::uint32_t adler = (s2 << 16) | s1;
+    std::vector<std::uint8_t> idat = {0x78, 0x01, 0x01, 0x05, 0x00, 0xFA, 0xFF, raw[0], raw[1], raw[2], raw[3], raw[4]};
+    put_be32(idat, adler);
+    append_chunk(png, "IDAT", idat);
+    append_chunk(png, "IEND", {});
+    return Blob::from_bytes(std::move(png), BlobDType::Bytes, {}, "image/png");
+}
+
+Blob make_minimal_glb(const std::array<float, 4>& base_color) {
+    const float verts[12] = {
+        -1.f, -1.f, 0.f,
+         1.f, -1.f, 0.f,
+         1.f,  1.f, 0.f,
+        -1.f,  1.f, 0.f,
+    };
+    const std::uint16_t indices[6] = {0, 1, 2, 0, 2, 3};
+    std::vector<std::uint8_t> bin(60, 0);  // 48 bytes pos + 12 bytes uint16 indices
+    std::memcpy(bin.data(), verts, sizeof(verts));
+    std::memcpy(bin.data() + 48, indices, sizeof(indices));
+
+    std::string json =
+        "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+        "\"nodes\":[{\"mesh\":0}],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":[" +
+        std::to_string(base_color[0]) + "," + std::to_string(base_color[1]) + "," +
+        std::to_string(base_color[2]) + "," + std::to_string(base_color[3]) + "]}}],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1,\"material\":0}]}],"
+        "\"buffers\":[{\"byteLength\":60}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48},"
+        "{\"buffer\":0,\"byteOffset\":48,\"byteLength\":12}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
+        "{\"bufferView\":1,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}]}";
+    while (json.size() % 4 != 0) json.push_back(' ');
+
+    const auto push_u32 = [](std::vector<std::uint8_t>& out, std::uint32_t v) {
+        const std::size_t pos = out.size();
+        out.resize(pos + 4);
+        std::memcpy(out.data() + pos, &v, 4);
+    };
+    const std::uint32_t total = static_cast<std::uint32_t>(12 + 8 + json.size() + 8 + bin.size());
+    std::vector<std::uint8_t> glb;
+    push_u32(glb, 0x46546C67u);
+    push_u32(glb, 2u);
+    push_u32(glb, total);
+    push_u32(glb, static_cast<std::uint32_t>(json.size()));
+    push_u32(glb, 0x4E4F534Au);
+    glb.insert(glb.end(), json.begin(), json.end());
+    push_u32(glb, static_cast<std::uint32_t>(bin.size()));
+    push_u32(glb, 0x004E4942u);
+    glb.insert(glb.end(), bin.begin(), bin.end());
+    return Blob::from_bytes(std::move(glb), BlobDType::Bytes, {}, "model/gltf-binary");
+}
+
+struct CanonicalScene {
+    Document document;
+    ObjectTypes types;
+    Selection selection;
+    EvaluatedView view{document};
+    TestSceneRenderer renderer{gpu(), view, selection};
+    Target target;
+
+    CanonicalScene() { register_canonical_scene_types(types); }
+
+    void add(std::string id, std::string type, Properties props = {}, std::string parent = {}) {
+        Change c;
+        if (parent.empty()) c.create(std::move(id), std::move(type), std::move(props));
+        else c.create_child(std::move(parent), std::move(id), std::move(type), std::move(props));
+        document.apply(c);
+    }
+
+    void render_face_on() { renderer.render(target.texture, face_on(), target_width, target_height); }
+
+    Pixel center() const { return target.at({target_width / 2, target_height / 2}); }
+
+    bool any_matching(const std::function<bool(const Pixel&)>& pred) const {
+        const auto pixels = gpu().read_pixels(target.texture, 0, 0, target_width, target_height);
+        for (std::size_t i = 0; i + 3 < pixels.size(); i += 4) {
+            if (pred({pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]})) return true;
+        }
+        return false;
+    }
+};
 
 }
 
@@ -2454,6 +2586,298 @@ int main() {
             viewport.detach(f.context);
             check_no_device_errors();
             check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"renders_box_with_dimensions_alpha_and_wireframe", [] {
+            CanonicalScene s;
+            s.add("box-1", box_object_type, {
+                {"dimensions", Vec3{3.0, 2.0, 1.0}},
+                {object_color_property, DocumentColor{0.9, 0.2, 0.2, 1.0}},
+            });
+            s.render_face_on();
+            const Pixel c = s.center();
+            check(c[0] > c[1] + 50 && c[0] > c[2] + 50, "Red box did not render red at center");
+            // Half-width 1.5 projects wide horizontally: pixel offset 20 px right still hits box-1.
+            check(s.renderer.pick(face_on(), target_width, target_height, target_width / 2 + 12.f,
+                target_height / 2.f) == std::optional<std::string>{"box-1"}, "Wide box pick missed");
+
+            // Translucent box blends over opaque cube behind it.
+            s.add("back-cube", cube_object_type, {
+                {object_transform_property, Transform{{0, 0, -2.0}, {0, 0, 0}, {1, 1, 1}}},
+                {object_color_property, DocumentColor{0.1, 0.2, 0.9, 1.0}},
+            });
+            s.document.apply(Change().set("box-1", "opacity", 0.5));
+            s.render_face_on();
+            const Pixel blended = s.center();
+            check(blended[0] > 45 && blended[2] > 45, "Translucent box did not blend over blue cube");
+
+            // Wireframe mode leaves face interior clear (away from triangle diagonal) and renders red edges.
+            s.document.apply(Change().set("box-1", "wireframe", true));
+            s.document.apply(Change().remove("back-cube"));
+            s.render_face_on();
+            check(background(s.target.at({target_width / 2 - 6, target_height / 2 + 2})),
+                "Wireframe box face interior should show background");
+            check(s.any_matching([](const Pixel& p) { return p[0] > p[1] + 50; }),
+                "Wireframe box edges were not drawn");
+            check_no_device_errors();
+        }},
+        {"renders_icosphere_and_cylinder_with_picking", [] {
+            CanonicalScene s;
+            s.add("ico-1", icosphere_object_type, {
+                {"radius", 1.2},
+                {"subdivisions", std::int64_t(2)},
+                {"flat_shading", true},
+                {object_color_property, DocumentColor{0.2, 0.85, 0.3, 1.0}},
+            });
+            s.render_face_on();
+            check(s.center()[1] > s.center()[0] + 40, "Green icosphere did not render at center");
+            check(s.renderer.pick(face_on(), target_width, target_height, target_width / 2.f,
+                target_height / 2.f) == std::optional<std::string>{"ico-1"}, "Icosphere pick missed");
+
+            s.add("cyl-1", cylinder_object_type, {
+                {object_transform_property, Transform{{2.2, 0, 0}, {0, 0, 0}, {1, 1, 1}}},
+                {"radius", 0.7},
+                {"height", 1.8},
+                {"radial_segments", std::int64_t(16)},
+                {object_color_property, DocumentColor{0.2, 0.4, 0.95, 1.0}},
+            });
+            s.render_face_on();
+            const auto cyl_px = project(face_on(), {2.2, 0, 0});
+            const Pixel p = s.target.at(cyl_px);
+            check(p[2] > p[0] + 50, "Blue cylinder did not render at its projected center");
+            check(s.renderer.pick(face_on(), target_width, target_height, static_cast<float>(cyl_px[0]),
+                static_cast<float>(cyl_px[1])) == std::optional<std::string>{"cyl-1"}, "Cylinder pick missed");
+            check_no_device_errors();
+        }},
+        {"renders_user_mesh_with_indices_normals_and_vertex_colors", [] {
+            CanonicalScene s;
+            const auto verts = make_blob<float>({
+                -1.f, -1.f, 0.f,
+                 1.f, -1.f, 0.f,
+                 1.f,  1.f, 0.f,
+                -1.f,  1.f, 0.f,
+            }, BlobDType::Float32, {4, 3});
+            const auto faces = make_blob<std::uint16_t>({0, 1, 2, 0, 2, 3}, BlobDType::UInt16, {2, 3});
+            const auto colors = make_blob<std::uint8_t>({
+                0, 255, 0, 255,
+                0, 255, 0, 255,
+                0, 255, 0, 255,
+                0, 255, 0, 255,
+            }, BlobDType::UInt8, {4, 4});
+            s.add("mesh-1", mesh_object_type, {
+                {"vertices", verts},
+                {"faces", faces},
+                {"colors", colors},
+                {object_color_property, DocumentColor{1.0, 1.0, 1.0, 1.0}},
+            });
+            s.render_face_on();
+            const Pixel c = s.center();
+            check(c[1] > c[0] + 60 && c[1] > c[2] + 60, "Vertex-colored mesh did not render green");
+            check(s.renderer.pick(face_on(), target_width, target_height, target_width / 2.f,
+                target_height / 2.f) == std::optional<std::string>{"mesh-1"}, "User mesh pick missed");
+            check_no_device_errors();
+        }},
+        {"renders_native_glb_v2_asset", [] {
+            CanonicalScene s;
+            s.add("glb-1", glb_object_type, {
+                {"data", make_minimal_glb({0.95f, 0.5f, 0.1f, 1.0f})},
+                {"scale", 1.5},
+            });
+            s.render_face_on();
+            const Pixel c = s.center();
+            check(c[0] > c[1] && c[1] > c[2] && c[0] > 80, "GLB asset did not render warm orange");
+            check(s.renderer.pick(face_on(), target_width, target_height, target_width / 2.f,
+                target_height / 2.f) == std::optional<std::string>{"glb-1"}, "GLB asset pick missed");
+            check_no_device_errors();
+        }},
+        {"renders_point_cloud_shapes_and_colors", [] {
+            CanonicalScene s;
+            const auto pts = make_blob<float>({0.f, 0.f, 0.f, 1.5f, 0.f, 0.f}, BlobDType::Float32, {2, 3});
+            const auto cols = make_blob<std::uint8_t>({255, 40, 40, 40, 255, 40}, BlobDType::UInt8, {2, 3});
+            s.add("pc-1", point_cloud_object_type, {
+                {"points", pts},
+                {"colors", cols},
+                {"point_size", 1.2},
+                {"point_shape", std::string("circle")},
+            });
+            s.render_face_on();
+            const Pixel p0 = s.target.at(project(face_on(), {0, 0, 0}));
+            const Pixel p1 = s.target.at(project(face_on(), {1.5, 0, 0}));
+            check(p0[0] > p0[1] + 100 && p1[1] > p1[0] + 100, "Colored point cloud instances did not match");
+            check(s.renderer.pick(face_on(), target_width, target_height, target_width / 2.f,
+                target_height / 2.f) == std::optional<std::string>{"pc-1"}, "Point cloud pick missed");
+            check_no_device_errors();
+        }},
+        {"renders_depth_sorted_gaussian_splats", [] {
+            CanonicalScene s;
+            const auto centers = make_blob<float>({0.f, 0.f, -0.5f, 0.f, 0.f, 0.5f}, BlobDType::Float32, {2, 3});
+            const auto rgbs = make_blob<float>({0.f, 0.f, 1.f, 1.f, 0.f, 0.f}, BlobDType::Float32, {2, 3});
+            const auto opacities = make_blob<float>({0.9f, 0.5f}, BlobDType::Float32, {2});
+            const auto covs = make_blob<float>({
+                0.25f, 0.f, 0.f, 0.25f, 0.f, 0.25f,
+                0.25f, 0.f, 0.f, 0.25f, 0.f, 0.25f,
+            }, BlobDType::Float32, {2, 6});
+            s.add("splat-1", gaussian_splats_object_type, {
+                {"centers", centers},
+                {"rgbs", rgbs},
+                {"opacities", opacities},
+                {"covariances", covs},
+            });
+            s.render_face_on();
+            const Pixel c = s.center();
+            // Sorted back-to-front: near semi-transparent red composites over far blue -> reddish-violet mix.
+            check(c[0] > 90 && c[2] > 60, "Depth-sorted Gaussian splats did not composite red over blue");
+            check_no_device_errors();
+        }},
+        {"renders_line_segments_and_splines", [] {
+            CanonicalScene s;
+            const auto seg_pts = make_blob<float>({-2.f, 0.f, 0.f, 2.f, 0.f, 0.f}, BlobDType::Float32, {2, 3});
+            s.add("lines-1", line_segments_object_type, {
+                {"points", seg_pts},
+                {object_color_property, DocumentColor{0.1, 0.95, 0.95, 1.0}},
+            });
+            const auto cr_pts = make_blob<float>({-2.f, 0.5f, 0.f, 0.f, 0.5f, 0.f, 2.f, 0.5f, 0.f},
+                BlobDType::Float32, {3, 3});
+            s.add("cr-1", spline_catmull_rom_type, {
+                {"points", cr_pts},
+                {"segments", std::int64_t(16)},
+                {object_color_property, DocumentColor{0.95, 0.95, 0.1, 1.0}},
+            });
+            const auto bz_pts = make_blob<float>({-2.f, -0.5f, 0.f, 2.f, -0.5f, 0.f}, BlobDType::Float32, {2, 3});
+            const auto bz_ctrl = make_blob<float>({-1.f, -0.5f, 0.f, 1.f, -0.5f, 0.f}, BlobDType::Float32, {2, 3});
+            s.add("bz-1", spline_cubic_bezier_type, {
+                {"points", bz_pts},
+                {"control_points", bz_ctrl},
+                {"segments", std::int64_t(16)},
+                {object_color_property, DocumentColor{0.95, 0.2, 0.95, 1.0}},
+            });
+            s.render_face_on();
+            check(s.any_matching([](const Pixel& p) { return p[1] > 150 && p[2] > 150 && p[0] < 80; }),
+                "Cyan line_segments missing");
+            check(s.any_matching([](const Pixel& p) { return p[0] > 150 && p[1] > 150 && p[2] < 80; }),
+                "Yellow spline_catmull_rom missing");
+            check(s.any_matching([](const Pixel& p) { return p[0] > 150 && p[2] > 150 && p[1] < 80; }),
+                "Magenta spline_cubic_bezier missing");
+            check_no_device_errors();
+        }},
+        {"renders_frame_grid_and_camera_frustum", [] {
+            CanonicalScene s;
+            s.add("frame-1", frame_object_type, {
+                {"axes_length", 1.5},
+                {"origin_radius", 0.25},
+                {"origin_color", DocumentColor{0.95, 0.9, 0.1, 1.0}},
+            });
+            s.add("grid-1", grid_object_type, {
+                {"width", 6.0},
+                {"height", 6.0},
+                {"plane", std::string("xy")},
+                {"cell_color", DocumentColor{0.2, 0.8, 0.3, 1.0}},
+                {"section_color", DocumentColor{0.2, 0.8, 0.3, 1.0}},
+            });
+            s.add("cam-1", camera_frustum_type, {
+                {object_transform_property, Transform{{-2.0, 0, 0}, {0, 0, 0}, {1, 1, 1}}},
+                {"scale", 0.8},
+                {object_color_property, DocumentColor{0.9, 0.3, 0.8, 1.0}},
+            });
+            s.render_face_on();
+            check(s.center()[0] > 150 && s.center()[1] > 150, "Frame origin sphere did not render yellow");
+            check(s.any_matching([](const Pixel& p) { return p[1] > 140 && p[0] < 80; }), "Grid lines missing");
+            check(s.any_matching([](const Pixel& p) { return p[0] > 140 && p[2] > 140 && p[1] < 100; }),
+                "Camera frustum lines missing");
+            check_no_device_errors();
+        }},
+        {"renders_image_raw_and_png_plus_label", [] {
+            CanonicalScene s;
+            const auto raw_img = make_blob<std::uint8_t>({255, 20, 20, 255}, BlobDType::UInt8, {1, 1, 4});
+            s.add("img-raw", image_object_type, {
+                {"data", raw_img},
+                {"render_width", 2.0},
+                {"render_height", 2.0},
+            });
+            s.render_face_on();
+            Pixel c = s.center();
+            check(c[0] > 200 && c[1] < 40 && c[2] < 40, "Raw RGBA image quad did not render red");
+
+            s.document.apply(Change().set("img-raw", "data", make_solid_png_1x1(20, 230, 40, 255)));
+            s.render_face_on();
+            c = s.center();
+            check(c[1] > 180 && c[0] < 50 && c[2] < 60, "WIC PNG-decoded image quad did not render green");
+
+            s.add("lbl-1", label_object_type, {
+                {object_transform_property, Transform{{0, 0, 1.0}, {0, 0, 0}, {1, 1, 1}}},
+                {"text", std::string("HI")},
+                {"font_size_mode", std::string("scene")},
+                {"font_size_scene", 1.0},
+                {"depth_test", false},
+            });
+            s.render_face_on();
+            check(s.any_matching([](const Pixel& p) { return p[0] > 200 && p[1] > 200 && p[2] > 200; }),
+                "Rasterized overlay label glyph text missing");
+            check_no_device_errors();
+        }},
+        {"renders_dynamic_scene_lights_and_restores_default_light", [] {
+            CanonicalScene s;
+            s.add("cube-1", cube_object_type, {{object_color_property, DocumentColor{1.0, 1.0, 1.0, 1.0}}});
+            s.add("dir-1", light_directional_type, {
+                {object_transform_property, Transform{{0, 0, 5.0}, {0, 0, 0}, {1, 1, 1}}},
+                {object_color_property, DocumentColor{0.0, 1.0, 0.0, 1.0}},
+                {"intensity", 1.0},
+            });
+            s.render_face_on();
+            const Pixel green_lit = s.center();
+            check(green_lit[1] > 200 && green_lit[0] < 10 && green_lit[2] < 10,
+                "Directional green light did not illuminate white cube green");
+
+            // Hiding the light restores exact default key lighting when no visible lights remain.
+            s.document.apply(Change().set("cube-1", object_color_property, default_object_color));
+            s.document.apply(Change().set("dir-1", object_visible_property, false));
+            s.render_face_on();
+            check(shows_lit_front_face(s.center()),
+                "Removing/hiding all lights did not restore exact default shows_lit_front_face lighting");
+            check_no_device_errors();
+        }},
+        {"hides_subtree_when_ancestor_visible_false", [] {
+            CanonicalScene s;
+            s.add("grp-1", group_object_type, {{object_visible_property, true}});
+            s.add("cube-1", cube_object_type, {}, "grp-1");
+            s.render_face_on();
+            check(shows_lit_front_face(s.center()), "Child cube under visible group missing");
+            check(s.renderer.pick(face_on(), target_width, target_height, target_width / 2.f,
+                target_height / 2.f) == std::optional<std::string>{"cube-1"}, "Visible child pick missed");
+
+            s.document.apply(Change().set("grp-1", object_visible_property, false));
+            s.render_face_on();
+            check(background(s.center()), "Child cube remained visible when parent group visible=false");
+            check(!s.renderer.pick(face_on(), target_width, target_height, target_width / 2.f,
+                target_height / 2.f).has_value(), "Hidden subtree child was still picked");
+            check(s.renderer.pick_rect(face_on(), target_width, target_height,
+                {0, 0, target_width, target_height}).empty(), "Hidden subtree child appeared in pick_rect");
+            check_no_device_errors();
+        }},
+        {"renders_and_picks_ephemeral_stream_overrides_without_undo", [] {
+            CanonicalScene s;
+            UndoStack undo{s.document};
+            s.add("cube-1", cube_object_type);
+            const auto undo_before = undo.state();
+            s.render_face_on();
+            check(shows_lit_front_face(s.center()), "Cube should start at center");
+
+            StreamOverrides streams;
+            streams["cube-1"][object_transform_property] = Transform{{2.5, 0, 0}, {0, 0, 0}, {1, 1, 1}};
+            s.renderer.set_stream_overrides(&streams, 1);
+            s.render_face_on();
+            check(background(s.center()), "Streamed transform did not move cube away from center");
+            const auto shifted_px = project(face_on(), {2.5, 0, 0});
+            check(shows_object(s.target.at(shifted_px)), "Cube missing at streamed position");
+            check(s.renderer.pick(face_on(), target_width, target_height, static_cast<float>(shifted_px[0]),
+                static_cast<float>(shifted_px[1])) == std::optional<std::string>{"cube-1"},
+                "Pick did not follow streamed transform");
+            check(undo.state() == undo_before, "Stream overrides altered UndoStack");
+
+            streams.clear();
+            s.renderer.set_stream_overrides(&streams, 2);
+            s.render_face_on();
+            check(shows_lit_front_face(s.center()), "Clearing stream overrides did not restore stored position");
+            check_no_device_errors();
         }},
     });
 }

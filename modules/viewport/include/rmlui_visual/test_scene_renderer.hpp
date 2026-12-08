@@ -7,6 +7,8 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -16,16 +18,15 @@ namespace rmlui_visual {
 
 class GpuDevice;
 
-// Draws every object of type cube_object_type as a lit unit cube (corners at -0.5 and 0.5) with its transform,
-// composed with the transforms of its ancestors, whatever their type, in its object_color_property, or in
-// default_object_color without one, each as the view shows it at its time. A selected object is drawn in the selection
-// tint instead of its color. Cubes are opaque: a color's alpha is stored but not drawn.
-// pick() casts a ray through the pixel's centre and tests each cube as an oriented box in world space, so it finds
-// the cube the frame shows there. A cube whose world matrix is singular has no volume and is never picked.
-// pick() and pick_rect() read the world matrices of the last frame drawn while the document is unchanged since, so a
-// pick after a time change that no frame shows yet finds what the user sees, and otherwise the view's matrices now.
-// This is a pipeline fixture; the future vispy_vulkan adapter is another renderer.
-// The device, the view, its document and the selection outlive the renderer.
+using StreamOverrides = std::map<std::string, Properties, std::less<>>;
+
+// Draws canonical spatial scene objects (primitives, meshes, GLB assets, point clouds, gaussian splats, lines,
+// splines, grids, frames, frustums, images, labels) with hierarchical transforms, hierarchical visibility, and dynamic
+// scene lights (falling back to the default key light when no visible light exists). A selected object is tinted in
+// selected_color. Cubes remain opaque and back-face culled.
+// Optional ephemeral stream overrides overlay properties at render and pick time without touching Document.
+// pick() and pick_rect() test against the visible scene using the last drawn state while unchanged since.
+// The device, the view, its document, the selection, and any active stream override map outlive the renderer.
 class TestSceneRenderer final : public ViewportRenderer {
     struct Impl;
     std::unique_ptr<Impl> impl_;
@@ -44,6 +45,8 @@ public:
     // Draws and picks through another view from now on, as when the host lends another one. The view outlives the
     // renderer or the next use_view().
     void use_view(const EvaluatedView& view);
+    // Applies optional ephemeral stream overrides (the pointed map must outlive render/pick calls or be cleared first).
+    void set_stream_overrides(const StreamOverrides* overrides, std::uint64_t revision = 0);
     // How many frames render() has drawn.
     std::uint64_t render_count() const;
     // The color each frame clears to, as opaque straight-alpha RGBA with channels from 0 to 1.
