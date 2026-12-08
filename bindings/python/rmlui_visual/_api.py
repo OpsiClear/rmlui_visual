@@ -330,6 +330,9 @@ class SessionClient:
             raise RuntimeError(msg)
         return result
 
+    def run_operator(self, operator_id: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._backend.run_operator(operator_id, params or {})
+
     def contains(self, object_id: str) -> bool:
         return self._backend.contains(object_id)
 

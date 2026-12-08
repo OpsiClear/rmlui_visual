@@ -1,8 +1,10 @@
 #include <rmlui_visual/ui_config.hpp>
 
 #include <rmlui_visual/color_theme_loader.hpp>
+#include <rmlui_visual/ui_config_contract.hpp>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cstdint>
 #include <fstream>
 #include <limits>
@@ -16,21 +18,21 @@ namespace {
 
 using Json = nlohmann::json;
 
-constexpr std::string_view modes[] = {"native", "web", "headless", "hybrid"};
-constexpr std::string_view builtins[] = {"Dark2026", "Light2026", "HighContrastDark", "HighContrastLight"};
-constexpr std::string_view theme_types[] = {"dark", "light", "hc", "hcLight"};
-constexpr std::string_view activity_positions[] = {"Side", "Top", "Hidden"};
-constexpr std::string_view side_positions[] = {"Left", "Right"};
-constexpr std::string_view panel_positions[] = {"Bottom", "Left", "Right"};
-constexpr std::string_view panel_alignments[] = {"FullWidth", "EditorWidth", "Left", "Right"};
-constexpr std::string_view view_areas[] = {"PrimarySideBar", "SecondarySideBar", "Panel", "Editor", "Floating"};
-constexpr std::string_view view_kinds[] = {"collection", "propertyPanel", "log", "viewport3d", "custom"};
-constexpr std::string_view collection_states[] = {"Ready", "Loading", "Empty", "Error"};
-constexpr std::string_view property_kinds[] = {"Text", "Integer", "Real", "Boolean", "Choice", "Vector", "Color", "Time"};
-constexpr std::string_view key_states[] = {"None", "Unkeyed", "Animated", "Keyed"};
+inline constexpr const auto& modes = contract::deployment_modes;
+inline constexpr const auto& builtins = contract::builtin_themes;
+inline constexpr const auto& theme_types = contract::theme_types;
+inline constexpr const auto& activity_positions = contract::activity_bar_positions;
+inline constexpr const auto& side_positions = contract::side_bar_positions;
+inline constexpr const auto& panel_positions = contract::panel_positions;
+inline constexpr const auto& panel_alignments = contract::panel_alignments;
+inline constexpr const auto& view_areas = contract::view_areas;
+inline constexpr const auto& view_kinds = contract::view_kinds;
+inline constexpr const auto& collection_states = contract::collection_states;
+inline constexpr const auto& property_kinds = contract::property_kinds;
+inline constexpr const auto& key_states = contract::property_key_states;
 
 template<class Enum, std::size_t N>
-Enum read_enum(const Json& value, const char* key, const std::string_view (&names)[N]) {
+Enum read_enum(const Json& value, const char* key, const std::array<std::string_view, N>& names) {
     const auto name = value.get<std::string>();
     for (std::size_t i = 0; i < N; ++i)
         if (names[i] == name) return static_cast<Enum>(i);
@@ -38,13 +40,13 @@ Enum read_enum(const Json& value, const char* key, const std::string_view (&name
 }
 
 template<class Enum, std::size_t N>
-Enum optional_enum(const Json& object, const char* key, const std::string_view (&names)[N], Enum fallback) {
+Enum optional_enum(const Json& object, const char* key, const std::array<std::string_view, N>& names, Enum fallback) {
     const auto value = object.find(key);
     return value == object.end() ? fallback : read_enum<Enum>(*value, key, names);
 }
 
 template<class Enum, std::size_t N>
-std::string_view enum_name(Enum value, const std::string_view (&names)[N]) {
+std::string_view enum_name(Enum value, const std::array<std::string_view, N>& names) {
     const auto index = static_cast<std::size_t>(value);
     if (index >= N) throw std::invalid_argument("Invalid UI config enum value.");
     return names[index];
@@ -133,8 +135,13 @@ UiThemeConfig read_theme(const Json& json, const std::filesystem::path& base_dir
         if (const auto color = read_color(value, "theme.themeJson.colors." + id, diagnostics))
             theme.inline_colors.emplace(id, *color);
     }
+    for (const auto& [id, value] : optional_object(json, "inlineColors").items()) {
+        if (const auto color = read_color(value, "theme.inlineColors." + id, diagnostics))
+            theme.inline_colors[id] = *color;
+    }
     for (const auto& [id, value] : optional_object(json, "colorCustomizations").items()) {
-        if (value.is_null()) theme.customizations.emplace(id, std::nullopt);
+        if (value.is_null() || (value.is_string() && value.get<std::string_view>() == "default"))
+            theme.customizations.emplace(id, std::nullopt);
         else if (const auto color = read_color(value, "theme.colorCustomizations." + id, diagnostics))
             theme.customizations.emplace(id, *color);
     }
@@ -243,12 +250,16 @@ Json write_action(const ActionDefinition& action) {
 }
 
 UiStatusBarItemConfig read_status_item(const Json& json) {
-    const auto alignment = json.value("alignment", std::string("left"));
-    if (alignment != "left" && alignment != "right")
+    const auto alignment = json.value("alignment", std::string(contract::status_bar_alignments[0]));
+    bool known_alignment = false;
+    for (const auto allowed : contract::status_bar_alignments) {
+        if (allowed == alignment) { known_alignment = true; break; }
+    }
+    if (!known_alignment)
         throw std::invalid_argument("Status bar alignment must be left or right.");
     return {json.at("id").get<std::string>(), json.at("text").get<std::string>(), string_or_empty(json, "tooltip"),
-        string_or_empty(json, "command"), integer_or_zero<int>(json, "priority"), alignment == "right",
-        json.value("warning", false)};
+        string_or_empty(json, "command"), integer_or_zero<int>(json, "priority"),
+        alignment == contract::status_bar_alignments[1], json.value("warning", false)};
 }
 
 Json write_status_item(const UiStatusBarItemConfig& item) {
@@ -450,7 +461,7 @@ UiConfigLoadResult load_ui_config_json(std::string_view json_text, const std::fi
         const auto json = Json::parse(json_text.begin(), json_text.end());
         require_object(json, "UI config root");
         const auto version = json.find("schemaVersion");
-        if (version == json.end() || !version->is_number_integer() || *version != 1)
+        if (version == json.end() || !version->is_number_integer() || *version != contract::ui_config_schema_version)
             throw std::invalid_argument("schemaVersion must be the integer 1.");
         UiConfig config;
         config.title = string_or_empty(json, "title");

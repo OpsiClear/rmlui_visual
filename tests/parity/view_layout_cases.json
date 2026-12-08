@@ -1,0 +1,44 @@
+{
+  "views": [
+    { "id": "files", "defaultArea": "PrimarySideBar", "openByDefault": true },
+    { "id": "outline", "defaultArea": "PrimarySideBar", "openByDefault": true },
+    { "id": "inspector", "defaultArea": "SecondarySideBar", "openByDefault": false },
+    { "id": "console", "defaultArea": "Panel", "openByDefault": true },
+    { "id": "tasks", "defaultArea": "Panel", "openByDefault": true }
+  ],
+  "containers": [
+    { "id": "explorer", "defaultArea": "PrimarySideBar", "views": ["files", "outline"], "stacked": true },
+    { "id": "output", "defaultArea": "Panel", "views": ["console", "tasks"], "stacked": false }
+  ],
+  "operations": [
+    { "op": "setActivityBarPosition", "value": "Top" },
+    { "op": "setSideBarPosition", "value": "Right" },
+    { "op": "setPanelPosition", "value": "Left" },
+    { "op": "setPanelAlignment", "value": "EditorWidth" },
+    { "op": "resizePanel", "height": 200, "available": 500 },
+    { "op": "setPanelMaximized", "value": true },
+    { "op": "revealView", "id": "tasks" },
+    { "op": "setViewCollapsed", "id": "console", "value": true },
+    { "op": "setAreaCollapsed", "area": "PrimarySideBar", "value": true },
+    { "op": "revealView", "id": "inspector" }
+  ],
+  "expectedSnapshot": "rmlui-visual-layout/4 left editor top right 1 0.300000012 0 - 0 0.300000012 0 696e73706563746f72 0 0.400000006 1 6f7574707574 0 0.300000012 0 - 0 0.300000012 0 - 3 0 6578706c6f726572 - 1 2 66696c6573 6f75746c696e65 1 696e73706563746f72 696e73706563746f72 0 1 696e73706563746f72 2 6f7574707574 7461736b73 0 2 636f6e736f6c65 7461736b73 5 66696c6573 1 0 1 6f75746c696e65 1 0 1 696e73706563746f72 1 0 1 636f6e736f6c65 1 1 1 7461736b73 1 0 1",
+  "expectedChecks": {
+    "activityBarPosition": "Top",
+    "sideBarPosition": "Right",
+    "panelPosition": "Left",
+    "panelAlignment": "EditorWidth",
+    "panelMaximized": true,
+    "panelFractionApprox": 0.4,
+    "primarySideBarCollapsed": true,
+    "preferredOutputView": "tasks",
+    "consoleCollapsed": true,
+    "inspectorVisible": true
+  },
+  "invalidSnapshots": [
+    "",
+    "rmlui-visual-layout/99",
+    "rmlui-visual-layout/4 invalid",
+    "rmlui-visual-layout/4 bottom full side left 0 0.3 0"
+  ]
+}

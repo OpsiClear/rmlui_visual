@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "deploymentModes": [
+    "native",
+    "web",
+    "headless",
+    "hybrid"
+  ],
+  "builtinThemes": [
+    "Dark2026",
+    "Light2026",
+    "HighContrastDark",
+    "HighContrastLight"
+  ],
+  "themeTypes": [
+    "dark",
+    "light",
+    "hc",
+    "hcLight"
+  ],
+  "activityBarPositions": [
+    "Side",
+    "Top",
+    "Hidden"
+  ],
+  "sideBarPositions": [
+    "Left",
+    "Right"
+  ],
+  "panelPositions": [
+    "Bottom",
+    "Left",
+    "Right"
+  ],
+  "panelAlignments": [
+    "FullWidth",
+    "EditorWidth",
+    "Left",
+    "Right"
+  ],
+  "viewAreas": [
+    "PrimarySideBar",
+    "SecondarySideBar",
+    "Panel",
+    "Editor",
+    "Floating"
+  ],
+  "viewKinds": [
+    "collection",
+    "propertyPanel",
+    "log",
+    "viewport3d",
+    "custom"
+  ],
+  "collectionStates": [
+    "Ready",
+    "Loading",
+    "Empty",
+    "Error"
+  ],
+  "propertyKinds": [
+    "Text",
+    "Integer",
+    "Real",
+    "Boolean",
+    "Choice",
+    "Vector",
+    "Color",
+    "Time"
+  ],
+  "propertyKeyStates": [
+    "None",
+    "Unkeyed",
+    "Animated",
+    "Keyed"
+  ],
+  "statusBarAlignments": [
+    "left",
+    "right"
+  ],
+  "contextKeys": [
+    "sideBarVisible",
+    "auxiliaryBarVisible",
+    "panelVisible",
+    "panelMaximized",
+    "panelPosition",
+    "panelAlignment",
+    "activityBarPosition",
+    "sideBarPosition",
+    "focusedView",
+    "activeViewlet",
+    "activePanel",
+    "activeAuxiliary",
+    "editorGroupCount",
+    "multipleEditorGroups",
+    "editorHasDocument",
+    "inQuickOpen",
+    "modalOpen"
+  ],
+  "builtinWorkbenchActions": [
+    "workbench.action.toggleSidebarVisibility",
+    "workbench.action.toggleAuxiliaryBar",
+    "workbench.action.togglePanel",
+    "workbench.action.toggleActivityBarVisibility",
+    "workbench.action.positionPanelBottom",
+    "workbench.action.positionPanelLeft",
+    "workbench.action.positionPanelRight",
+    "workbench.action.splitEditorRight",
+    "workbench.action.splitEditorDown",
+    "workbench.action.resetLayout",
+    "workbench.action.showCommands"
+  ]
+}

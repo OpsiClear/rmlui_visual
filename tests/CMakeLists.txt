@@ -176,3 +176,17 @@ if(TARGET rmlui_visual::web_bridge)
     set_tests_properties(web_bridge_headless_start PROPERTIES TIMEOUT 10 PASS_REGULAR_EXPRESSION "WEB_BRIDGE_PORT=[1-9][0-9]*")
   endif()
 endif()
+
+if(TARGET rmlui_visual::extensions)
+  add_executable(parity_test parity_test.cpp)
+  target_link_libraries(parity_test PRIVATE rmlui_visual::model rmlui_visual::extensions rmlui_visual::scene_model
+    rmlui_visual::inspector_model nlohmann_json::nlohmann_json)
+  target_include_directories(parity_test PRIVATE "${PROJECT_SOURCE_DIR}/core/web_bridge/include")
+  add_test(NAME parity COMMAND parity_test "${PROJECT_SOURCE_DIR}")
+endif()
+
+if(TARGET rmlui_visual::scene_model)
+  add_executable(image_decode_test image_decode_test.cpp)
+  target_link_libraries(image_decode_test PRIVATE rmlui_visual::scene_model)
+  add_test(NAME image_decode COMMAND image_decode_test)
+endif()

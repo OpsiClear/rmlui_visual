@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import json
+import socket
 import subprocess
+import threading
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 import rmlui_visual as rv
+from rmlui_visual._backend import RemoteBackend, _WsClient, _wire_values_equal
 
 
 def _exercise_shared_api(client: rv.SessionClient, server_view: rv.Server) -> None:
@@ -125,9 +129,16 @@ def test_embedded_server_parity_and_rvis_v3(tmp_path: Path) -> None:
 
 
 def test_remote_client_parity_with_auth_and_streams() -> None:
+    import time
+
     with rv.Server(host="127.0.0.1", port=0, auth_token="py-token", serve=True) as server:
         with rv.connect(server.web_url, token="py-token") as remote:
             _exercise_shared_api(remote, server)
+            t0 = time.monotonic()
+            refused = remote.run_operator("object.delete", {"object": "missing-object"})
+            assert not refused["done"] and (refused["reason"] or refused["error"])
+            assert not remote.redo()
+            assert (time.monotonic() - t0) < 1.0
 
 
 def test_remote_python_client_against_live_dawn_studio() -> None:
@@ -214,3 +225,72 @@ def test_remote_python_client_against_live_dawn_studio() -> None:
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+
+
+def test_shared_protocol_parity_fixtures() -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    proto_cases = json.loads((repo_root / "tests" / "parity" / "protocol_cases.json").read_text(encoding="utf-8"))
+
+    backend = RemoteBackend.__new__(RemoteBackend)
+    backend._cv = threading.Condition()
+    backend._stopped = False
+    backend._has_snapshot = False
+    backend._doc_revision = 0
+    backend._roots = []
+    backend._objects = {}
+    backend._evaluated = {}
+    backend._stream_seq = 0
+    backend._stream = {}
+    backend._uploaded_hashes = set()
+    backend._pending_results = {}
+
+    for msg in proto_cases["inbound"]:
+        backend._apply_message(msg)
+
+    assert backend._pending_results["req-1"]["done"] is True
+    assert backend._doc_revision == 2
+    assert backend.roots() == ["cube-1"]
+    assert backend.get_property("cube-1", "size") == 2.5
+    assert backend.effective_property("cube-1", "size") == 3.0
+    assert backend.effective_property("cube-1", "vec") == {"$type": "vec3", "value": [9, 8, 7]}
+
+
+def test_ws_fragmentation_wire_equality_and_evaluated_reset() -> None:
+    assert not _wire_values_equal(False, 0)
+    assert not _wire_values_equal(0, False)
+    assert _wire_values_equal({"$type": "int", "value": 3}, {"$type": "int", "value": 3})
+    assert not _wire_values_equal({"$type": "vec3", "value": [1, 2, 3]}, {"$type": "vec3", "value": [1, 2, 4]})
+
+    left, right = socket.socketpair()
+    try:
+        ws = _WsClient.__new__(_WsClient)
+        ws._sock = right
+        ws._rx_buf = bytearray()
+        ws._closed = False
+        ws._send_lock = threading.Lock()
+        # Send fragmented binary message: FIN=0 op=0x2 ("hel"), interleaved Ping op=0x9 ("p"), FIN=1 op=0x0 ("lo").
+        left.sendall(bytes([0x02, 3]) + b"hel")
+        left.sendall(bytes([0x89, 1]) + b"p")
+        left.sendall(bytes([0x80, 2]) + b"lo")
+        op, payload = ws.recv_frame()
+        assert op == 0x2 and payload == b"hello"
+        # Verify interleaved Ping elicited Pong frame back from right -> left.
+        pong = left.recv(64)
+        assert (pong[0] & 0x0F) == 0xA
+
+        backend = RemoteBackend.__new__(RemoteBackend)
+        backend._cv = threading.Condition()
+        backend._stopped = False
+        backend._has_snapshot = False
+        backend._doc_revision = 0
+        backend._roots = []
+        backend._objects = {}
+        backend._evaluated = {"x": {"scale": 5}}
+        backend._stream_seq = 0
+        backend._stream = {}
+        backend._uploaded_hashes = set()
+        backend._apply_message({"type": "DocumentPatchMessage", "revision": 1, "replaced": True, "roots": [], "objects": {}})
+        assert backend._evaluated == {}
+    finally:
+        left.close()
+        right.close()

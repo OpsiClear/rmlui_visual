@@ -1,0 +1,117 @@
+{
+  "valid": [
+    {
+      "name": "minimal hybrid",
+      "input": { "schemaVersion": 1, "title": "Minimal", "mode": "hybrid" },
+      "expectTitle": "Minimal",
+      "expectMode": "hybrid"
+    },
+    {
+      "name": "full contributions and bindings",
+      "input": {
+        "schemaVersion": 1,
+        "title": "Parity Host",
+        "mode": "web",
+        "theme": {
+          "builtin": "Light2026",
+          "type": "light",
+          "inlineColors": { "editor.background": "#FFFFFF" },
+          "colorCustomizations": { "panel.border": "#123456", "sideBar.border": null, "activityBar.border": "default" }
+        },
+        "workbench": {
+          "titleBar": { "visible": true, "appIcon": "$(view_in_ar)", "title": "Parity Host", "commandCenter": false, "layoutControls": true },
+          "activityBarPosition": "Top",
+          "sideBarPosition": "Right",
+          "panelPosition": "Left",
+          "panelAlignment": "EditorWidth"
+        },
+        "contributions": {
+          "containers": [
+            { "id": "scene", "defaultArea": "PrimarySideBar", "title": "Scene", "activityIcon": "layers", "stacked": true, "views": ["scene.tree"] }
+          ],
+          "views": [
+            { "id": "scene.tree", "defaultArea": "PrimarySideBar", "title": "Hierarchy", "openByDefault": true },
+            { "id": "viewport.main", "defaultArea": "Editor", "title": "Viewport", "openByDefault": true }
+          ],
+          "actions": [
+            { "id": "host.ping", "title": "Ping", "category": "Host", "shortcut": "P", "placements": [{ "surface": "palette", "group": 1, "order": 0 }] }
+          ],
+          "statusBar": [
+            { "id": "host.state", "text": "$(check) OK", "alignment": "right", "priority": 10 }
+          ]
+        },
+        "views": {
+          "scene.tree": {
+            "kind": "collection",
+            "collection": {
+              "id": "scene.tree",
+              "label": "Hierarchy",
+              "state": "Ready",
+              "tree": true,
+              "rows": [{ "id": "root", "title": "Root", "color": "#abc" }]
+            }
+          },
+          "viewport.main": { "kind": "viewport3d", "title": "Viewport" }
+        }
+      },
+      "expectTitle": "Parity Host",
+      "expectMode": "web",
+      "expectRowColor": "#aabbcc"
+    }
+  ],
+  "diagnosticCases": [
+    {
+      "name": "invalid inline color produces diagnostic",
+      "input": {
+        "schemaVersion": 1,
+        "theme": { "inlineColors": { "editor.background": "not-a-hex" } }
+      },
+      "expectSuccess": true
+    },
+    {
+      "name": "invalid themeJson color produces diagnostic",
+      "input": {
+        "schemaVersion": 1,
+        "theme": { "themeJson": { "colors": { "editor.background": "bad-hex" } } }
+      },
+      "expectSuccess": true
+    }
+  ],
+  "invalidCases": [
+    {
+      "name": "wrong schemaVersion",
+      "input": { "schemaVersion": 2 }
+    },
+    {
+      "name": "duplicate view ID",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": {
+          "views": [
+            { "id": "dup", "defaultArea": "Panel" },
+            { "id": "dup", "defaultArea": "Panel" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "conflicting container membership",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": {
+          "containers": [
+            { "id": "a", "defaultArea": "Panel", "views": ["v"] },
+            { "id": "b", "defaultArea": "Panel" }
+          ],
+          "views": [
+            { "id": "v", "defaultArea": "Panel", "container": "b" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "unknown deployment mode",
+      "input": { "schemaVersion": 1, "mode": "bogus" }
+    }
+  ]
+}

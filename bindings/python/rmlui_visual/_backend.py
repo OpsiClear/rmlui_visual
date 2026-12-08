@@ -17,6 +17,17 @@ import urllib.request
 import msgpack
 import numpy as np
 
+from ._generated_contracts import (
+    MSG_DOCUMENT_PATCH,
+    MSG_DOCUMENT_SNAPSHOT,
+    MSG_EVALUATED_VALUES,
+    MSG_STREAM_FRAME,
+    MSG_WORKBENCH_OPERATOR_INVOKE,
+    MSG_WORKBENCH_OPERATOR_RESULT,
+    MSG_WORKBENCH_STREAM_OVERRIDE,
+    MSG_WORKBENCH_UNDO_REDO,
+)
+
 
 _DTYPE_NAMES: dict[np.dtype[Any], str] = {
     np.dtype(np.float32): "float32",
@@ -320,8 +331,9 @@ class _WsClient:
             if not self._closed:
                 self._sock.sendall(bytes(header) + masked)
 
-    def recv_frame(self) -> tuple[int, bytes]:
+    def _recv_single_frame(self) -> tuple[bool, int, bytes]:
         b0, b1 = self._read_exact(2)
+        fin = bool(b0 & 0x80)
         opcode = b0 & 0x0F
         masked = bool(b1 & 0x80)
         length = b1 & 0x7F
@@ -333,7 +345,31 @@ class _WsClient:
         payload = self._read_exact(length) if length else b""
         if masked:
             payload = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
-        return opcode, payload
+        return fin, opcode, payload
+
+    def recv_frame(self) -> tuple[int, bytes]:
+        while True:
+            fin, opcode, payload = self._recv_single_frame()
+            if fin or opcode >= 0x8:
+                return opcode, payload
+            fragments = [payload]
+            while True:
+                cont_fin, cont_opcode, cont_payload = self._recv_single_frame()
+                if cont_opcode == 0x8:
+                    return 0x8, cont_payload
+                if cont_opcode == 0x9:
+                    try:
+                        self.send_frame(0xA, cont_payload)
+                    except OSError:
+                        return 0x8, b""
+                    continue
+                if cont_opcode == 0xA:
+                    continue
+                if cont_opcode != 0x0:
+                    raise EOFError(f"Unexpected continuation frame opcode {cont_opcode:#x}")
+                fragments.append(cont_payload)
+                if cont_fin:
+                    return opcode, b"".join(fragments)
 
     def close(self) -> None:
         if self._closed:
@@ -347,6 +383,18 @@ class _WsClient:
             self._sock.close()
         except OSError:
             pass
+
+
+def _wire_values_equal(a: Any, b: Any) -> bool:
+    if (type(a) is bool) != (type(b) is bool):
+        return False
+    if isinstance(a, dict) and isinstance(b, dict):
+        if a.keys() != b.keys():
+            return False
+        return all(_wire_values_equal(a[k], b[k]) for k in a)
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(_wire_values_equal(x, y) for x, y in zip(a, b))
+    return a == b
 
 
 class RemoteBackend:
@@ -376,6 +424,8 @@ class RemoteBackend:
         self._stream_seq = 0
         self._stream: dict[str, dict[str, Any]] = {}
         self._uploaded_hashes: set[str] = set()
+        self._next_req_id = 0
+        self._pending_results: dict[str, dict[str, Any]] = {}
 
         self._ws = _WsClient(self._ws_url, timeout=timeout)
         self._reader = threading.Thread(target=self._read_loop, name="rmlui-ws-reader", daemon=True)
@@ -428,7 +478,10 @@ class RemoteBackend:
                 continue
             if opcode != 0x2:
                 continue
-            batch = msgpack.unpackb(payload, raw=False)
+            try:
+                batch = msgpack.unpackb(payload, raw=False)
+            except (ValueError, msgpack.UnpackException):
+                continue
             messages = batch.get("messages", []) if isinstance(batch, dict) else []
             with self._cv:
                 for msg in messages:
@@ -440,25 +493,29 @@ class RemoteBackend:
 
     def _apply_message(self, msg: dict[str, Any]) -> None:
         mtype = msg.get("type")
-        if mtype == "DocumentSnapshotMessage":
+        if mtype == MSG_DOCUMENT_SNAPSHOT:
             self._doc_revision = int(msg.get("revision", 0))
             self._roots = list(msg.get("roots", []))
             self._objects = {k: dict(v) for k, v in msg.get("objects", {}).items()}
+            self._evaluated.clear()
             self._stream_seq = 0
             self._stream.clear()
             self._has_snapshot = True
-        elif mtype == "DocumentPatchMessage":
+        elif mtype == MSG_DOCUMENT_PATCH:
             self._doc_revision = int(msg.get("revision", self._doc_revision))
             self._roots = list(msg.get("roots", self._roots))
             if msg.get("replaced"):
                 self._objects = {k: dict(v) for k, v in msg.get("objects", {}).items()}
+                self._evaluated.clear()
                 self._stream_seq = 0
                 self._stream.clear()
                 return
             for ch in msg.get("changes", []):
                 cid = ch.get("id")
-                if ch.get("removed") and cid in self._objects:
-                    del self._objects[cid]
+                if ch.get("removed"):
+                    if cid in self._objects:
+                        del self._objects[cid]
+                    self._evaluated.pop(cid, None)
                     self._stream.pop(cid, None)
             for oid, obj in msg.get("objects", {}).items():
                 self._objects[oid] = dict(obj)
@@ -473,11 +530,15 @@ class RemoteBackend:
                     else:
                         props[pname] = pval
                 existing["properties"] = props
-        elif mtype == "EvaluatedValuesMessage":
+        elif mtype == MSG_EVALUATED_VALUES:
             self._evaluated = dict(msg.get("values", {}))
-        elif mtype == "StreamFrameMessage":
+        elif mtype == MSG_STREAM_FRAME:
             self._stream_seq = int(msg.get("sequence", self._stream_seq))
             self._stream = dict(msg.get("overrides", {}))
+        elif mtype == MSG_WORKBENCH_OPERATOR_RESULT:
+            req_id = msg.get("requestId")
+            if req_id:
+                self._pending_results[str(req_id)] = dict(msg)
 
     def _encode_wire_value(self, value: Any) -> Any:
         if isinstance(value, np.ndarray) or isinstance(value, (bytes, bytearray, memoryview)):
@@ -503,52 +564,47 @@ class RemoteBackend:
     def _send_msg(self, payload: dict[str, Any]) -> None:
         self._ws.send_frame(0x2, msgpack.packb(payload, use_bin_type=True))
 
+    def _send_with_ack(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._cv:
+            self._next_req_id += 1
+            req_id = f"py-{self._next_req_id}"
+            payload = dict(payload, requestId=req_id)
+        self._send_msg(payload)
+        with self._cv:
+            deadline = time.monotonic() + self._timeout
+            while req_id not in self._pending_results and not self._stopped:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not self._cv.wait(remaining):
+                    break
+            res = self._pending_results.pop(req_id, None)
+            if res is None:
+                return {
+                    "done": False,
+                    "reason": "Timed out waiting for operator confirmation",
+                    "error": "",
+                    "created": [],
+                }
+            return {
+                "done": bool(res.get("done")),
+                "reason": str(res.get("reason", "")),
+                "error": str(res.get("error", "")),
+                "created": list(res.get("created", [])),
+            }
+
     def run_operator(self, operator_id: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         encoded = {k: self._encode_wire_value(v) for k, v in (params or {}).items()}
-        with self._cv:
-            prev_rev = self._doc_revision
-            before_ids = set(self._objects.keys())
-            target_id = encoded.get("id")
-            if operator_id == "scene.add_object" and isinstance(target_id, str) and target_id in self._objects:
-                return {"done": False, "reason": "The object already exists.", "error": "", "created": []}
-            if operator_id == "object.delete":
-                del_id = encoded.get("object")
-                if isinstance(del_id, str) and del_id not in self._objects:
-                    return {"done": False, "reason": "Nothing to delete.", "error": "", "created": []}
-
-        self._send_msg({"type": "WorkbenchOperatorInvokeMessage", "id": operator_id, "params": encoded})
-
-        expect_revision_bump = True
-        if operator_id == "scene.set_visible":
-            with self._cv:
-                cur = self._objects.get(str(encoded.get("object", "")), {}).get("properties", {}).get("visible")
-                if cur is encoded.get("visible"):
-                    expect_revision_bump = False
-        elif operator_id == "scene.set_property":
-            with self._cv:
-                cur = self._objects.get(str(encoded.get("object", "")), {}).get("properties", {}).get(
-                    str(encoded.get("property", ""))
-                )
-                if cur == encoded.get("value"):
-                    expect_revision_bump = False
-
-        if expect_revision_bump:
-            with self._cv:
-                deadline = time.monotonic() + self._timeout
-                while self._doc_revision == prev_rev and not self._stopped:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0 or not self._cv.wait(remaining):
-                        break
-                created = sorted(set(self._objects.keys()) - before_ids)
-                return {"done": self._doc_revision > prev_rev, "reason": "", "error": "", "created": created}
-        return {"done": True, "reason": "", "error": "", "created": []}
+        return self._send_with_ack({
+            "type": MSG_WORKBENCH_OPERATOR_INVOKE,
+            "id": operator_id,
+            "params": encoded,
+        })
 
     def set_stream_override(self, object_id: str, property_name: str, value: Any) -> None:
         encoded = self._encode_wire_value(value)
         with self._cv:
             prev_seq = self._stream_seq
         self._send_msg({
-            "type": "WorkbenchStreamOverrideMessage",
+            "type": MSG_WORKBENCH_STREAM_OVERRIDE,
             "object": object_id,
             "property": property_name,
             "value": encoded,
@@ -566,7 +622,7 @@ class RemoteBackend:
             if property_name not in self._stream.get(object_id, {}):
                 return False
         self._send_msg({
-            "type": "WorkbenchStreamOverrideMessage",
+            "type": MSG_WORKBENCH_STREAM_OVERRIDE,
             "object": object_id,
             "property": property_name,
             "clear": True,
@@ -584,7 +640,7 @@ class RemoteBackend:
             prev_seq = self._stream_seq
             if object_id not in self._stream:
                 return
-        self._send_msg({"type": "WorkbenchStreamOverrideMessage", "object": object_id, "clear": True})
+        self._send_msg({"type": MSG_WORKBENCH_STREAM_OVERRIDE, "object": object_id, "clear": True})
         with self._cv:
             deadline = time.monotonic() + self._timeout
             while self._stream_seq == prev_seq and not self._stopped:
@@ -597,7 +653,7 @@ class RemoteBackend:
             prev_seq = self._stream_seq
             if not self._stream:
                 return
-        self._send_msg({"type": "WorkbenchStreamOverrideMessage", "object": "", "clear": True})
+        self._send_msg({"type": MSG_WORKBENCH_STREAM_OVERRIDE, "object": "", "clear": True})
         with self._cv:
             deadline = time.monotonic() + self._timeout
             while self._stream_seq == prev_seq and not self._stopped:
@@ -643,28 +699,10 @@ class RemoteBackend:
         return self._http_get("/schema.json").decode("utf-8")
 
     def undo(self) -> bool:
-        with self._cv:
-            prev_rev = self._doc_revision
-        self._send_msg({"type": "WorkbenchUndoRedoMessage", "operation": "undo"})
-        with self._cv:
-            deadline = time.monotonic() + self._timeout
-            while self._doc_revision == prev_rev and not self._stopped:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0 or not self._cv.wait(remaining):
-                    break
-            return self._doc_revision != prev_rev
+        return bool(self._send_with_ack({"type": MSG_WORKBENCH_UNDO_REDO, "operation": "undo"}).get("done"))
 
     def redo(self) -> bool:
-        with self._cv:
-            prev_rev = self._doc_revision
-        self._send_msg({"type": "WorkbenchUndoRedoMessage", "operation": "redo"})
-        with self._cv:
-            deadline = time.monotonic() + self._timeout
-            while self._doc_revision == prev_rev and not self._stopped:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0 or not self._cv.wait(remaining):
-                    break
-            return self._doc_revision != prev_rev
+        return bool(self._send_with_ack({"type": MSG_WORKBENCH_UNDO_REDO, "operation": "redo"}).get("done"))
 
     def web_url(self) -> str:
         return self._http_base + "/"

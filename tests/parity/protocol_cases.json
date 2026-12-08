@@ -1,0 +1,126 @@
+{
+  "inbound": [
+    {
+      "type": "WorkbenchConfigMessage",
+      "config": { "schemaVersion": 1, "title": "Parity", "mode": "hybrid" }
+    },
+    {
+      "type": "ThemeTokensMessage",
+      "theme": { "name": "Dark2026", "type": "dark", "colors": { "editor.background": "#1f1f1f" } },
+      "customizations": { "panel.border": "#333333", "sideBar.border": null }
+    },
+    {
+      "type": "LayoutSnapshotMessage",
+      "snapshot": "rmlui-visual-layout/4 bottom full side left 0 0.3 0 - 0 0.3 0 - 0 0.3 0 - 0 0.3 0 - 0 0.3 0 - 0 0"
+    },
+    {
+      "type": "DocumentSnapshotMessage",
+      "revision": 1,
+      "roots": ["cube-1"],
+      "objects": {
+        "cube-1": {
+          "id": "cube-1",
+          "type": "cube",
+          "parent": "",
+          "children": [],
+          "properties": {
+            "label": "Hero",
+            "visible": true,
+            "size": 1.5,
+            "color": { "$type": "color", "value": "#FF5500FF" },
+            "transform": { "$type": "transform", "translation": [1, 2, 3], "rotation": [0, 45, 0], "scale": [1, 1, 1] },
+            "tag": { "$type": "int", "value": 7 },
+            "target": { "$type": "ref", "id": "cube-1" },
+            "stamp": { "$type": "time", "flicks": 141120000 },
+            "payload": {
+              "$type": "blob",
+              "hash": "0000000000000000000000000000000000000000000000000000000000000001",
+              "dtype": "float32",
+              "shape": [1, 3],
+              "byteSize": 12
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "DocumentPatchMessage",
+      "revision": 2,
+      "replaced": false,
+      "roots": ["cube-1"],
+      "changes": [
+        { "id": "cube-1", "created": false, "removed": false, "moved": false, "properties": ["size"] }
+      ],
+      "objects": {},
+      "propertyPatches": {
+        "cube-1": { "size": 2.5 }
+      }
+    },
+    {
+      "type": "CollectionSnapshotMessage",
+      "viewId": "scene.tree",
+      "snapshot": { "id": "scene.tree", "label": "Scene", "state": "Empty", "rows": [] }
+    },
+    {
+      "type": "PropertyPanelMessage",
+      "viewId": "inspector.properties",
+      "fields": []
+    },
+    {
+      "type": "SelectionSnapshotMessage",
+      "primary": "cube-1",
+      "objects": ["cube-1"]
+    },
+    {
+      "type": "TimelineStateMessage",
+      "sequenceId": "seq-1",
+      "timeFlicks": 141120000,
+      "startFlicks": 0,
+      "durationFlicks": 705600000,
+      "rateNumerator": 24,
+      "rateDenominator": 1,
+      "playing": false,
+      "loop": true,
+      "keyTimesFlicks": [0, 141120000]
+    },
+    {
+      "type": "EvaluatedValuesMessage",
+      "revision": 2,
+      "timeFlicks": 141120000,
+      "values": {
+        "cube-1": { "size": 3.0 }
+      }
+    },
+    {
+      "type": "StatusBarSnapshotMessage",
+      "items": [{ "id": "status.ready", "text": "Ready", "alignment": "left" }]
+    },
+    {
+      "type": "StreamFrameMessage",
+      "sequence": 4,
+      "overrides": {
+        "cube-1": { "vec": { "$type": "vec3", "value": [9, 8, 7] } }
+      }
+    },
+    {
+      "type": "WorkbenchOperatorResultMessage",
+      "requestId": "req-1",
+      "id": "scene.set_property",
+      "done": true,
+      "reason": "",
+      "error": "",
+      "created": []
+    }
+  ],
+  "outbound": [
+    { "type": "WorkbenchActionInvokeMessage", "id": "workbench.action.togglePanel" },
+    { "type": "WorkbenchOperatorInvokeMessage", "id": "scene.set_property", "params": { "object": "cube-1", "property": "size", "value": 2.0 } },
+    { "type": "WorkbenchLayoutUpdateMessage", "snapshot": "rmlui-visual-layout/4 bottom full side left 0 0.3 0 - 0 0.3 0 - 0 0.3 0 - 0 0.3 0 - 0 0.3 0 - 0 0" },
+    { "type": "WorkbenchUndoRedoMessage", "operation": "undo" },
+    { "type": "WorkbenchPropertyChangeMessage", "viewId": "inspector.properties", "fieldId": "name", "value": "Hero", "draft": "Hero" },
+    { "type": "WorkbenchCollectionInteractionMessage", "viewId": "scene.tree", "rowId": "cube-1", "expandToggle": false },
+    { "type": "WorkbenchSelectionUpdateMessage", "primary": "cube-1", "objects": ["cube-1"] },
+    { "type": "WorkbenchTimelineCommandMessage", "command": "seek", "timeFlicks": 141120000 },
+    { "type": "WorkbenchStreamOverrideMessage", "object": "cube-1", "property": "size", "value": 4.0 }
+  ]
+}

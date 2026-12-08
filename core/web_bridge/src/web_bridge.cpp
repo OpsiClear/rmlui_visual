@@ -4,6 +4,7 @@
 
 #include <rmlui_visual/evaluated_view.hpp>
 #include <rmlui_visual/operators.hpp>
+#include <rmlui_visual/protocol_contract.hpp>
 #include <rmlui_visual/sha256.hpp>
 #include <nlohmann/json.hpp>
 
@@ -379,12 +380,12 @@ Json objects_json(const Document& document, BlobStore* store = nullptr) {
 }
 
 Json document_snapshot(const Document& document, BlobStore* store = nullptr) {
-    return {{"type", "DocumentSnapshotMessage"}, {"revision", document.revision()}, {"roots", document.roots()},
+    return {{"type", protocol::msg_document_snapshot}, {"revision", document.revision()}, {"roots", document.roots()},
         {"objects", objects_json(document, store)}};
 }
 
 Json layout_snapshot(const ViewLayout& layout) {
-    return {{"type", "LayoutSnapshotMessage"}, {"snapshot", layout.serialize()}};
+    return {{"type", protocol::msg_layout_snapshot}, {"snapshot", layout.serialize()}};
 }
 
 const char* theme_type(ColorThemeType type) {
@@ -401,7 +402,7 @@ Json theme_tokens(const ColorTheme& theme, const ColorCustomizations& customizat
     auto overrides = Json::object();
     for (const auto& [id, color] : theme.colors) colors[id] = css_color(color);
     for (const auto& [id, color] : customizations) overrides[id] = color ? Json(css_color(*color)) : Json(nullptr);
-    return {{"type", "ThemeTokensMessage"},
+    return {{"type", protocol::msg_theme_tokens},
         {"theme", {{"name", theme.label}, {"type", theme_type(theme.type)}, {"colors", std::move(colors)}}},
         {"customizations", std::move(overrides)}};
 }
@@ -414,11 +415,11 @@ Json binding_json(UiViewBinding binding) {
 }
 
 Json selection_json(const WebSelectionState& selection) {
-    return {{"type", "SelectionSnapshotMessage"}, {"primary", selection.primary}, {"objects", selection.objects}};
+    return {{"type", protocol::msg_selection_snapshot}, {"primary", selection.primary}, {"objects", selection.objects}};
 }
 
 Json timeline_json(const WebTimelineState& timeline) {
-    return {{"type", "TimelineStateMessage"}, {"sequenceId", timeline.sequence_id},
+    return {{"type", protocol::msg_timeline_state}, {"sequenceId", timeline.sequence_id},
         {"timeFlicks", timeline.time_flicks}, {"startFlicks", timeline.start_flicks},
         {"durationFlicks", timeline.duration_flicks}, {"rateNumerator", timeline.rate_numerator},
         {"rateDenominator", timeline.rate_denominator}, {"playing", timeline.playing}, {"loop", timeline.loop},
@@ -428,7 +429,7 @@ Json timeline_json(const WebTimelineState& timeline) {
 Json status_bar_json(const std::vector<UiStatusBarItemConfig>& items) {
     UiConfig config;
     config.status_bar = items;
-    return {{"type", "StatusBarSnapshotMessage"},
+    return {{"type", protocol::msg_status_bar_snapshot},
         {"items", Json::parse(serialize_ui_config_json(config)).at("contributions").at("statusBar")}};
 }
 
@@ -443,7 +444,7 @@ Json evaluated_json(const Document& document, const EvaluatedView& view, BlobSto
         }
         if (!driven.empty()) values[id] = std::move(driven);
     }
-    return {{"type", "EvaluatedValuesMessage"}, {"revision", view.revision()}, {"timeFlicks", view.time().flicks},
+    return {{"type", protocol::msg_evaluated_values}, {"revision", view.revision()}, {"timeFlicks", view.time().flicks},
         {"values", std::move(values)}};
 }
 
@@ -458,7 +459,7 @@ public:
 
     Impl(WebBridgeOptions options, WebBridgeHost host, std::optional<std::string> config_text)
         : host(std::move(host)),
-          config_message(config_text ? Json{{"type", "WorkbenchConfigMessage"}, {"config", Json::parse(*config_text)}} :
+          config_message(config_text ? Json{{"type", protocol::msg_workbench_config}, {"config", Json::parse(*config_text)}} :
               Json()),
           default_theme(options.ui_config ? resolve_ui_config_theme(*options.ui_config) :
               builtin_color_theme(BuiltinTheme::Dark2026)),
@@ -503,6 +504,8 @@ public:
     void record_history(std::uint64_t batch_generation, const Bytes& bytes);
     void broadcast(Json messages);
     void publish(Json message);
+    void send_operator_result(std::uint64_t client, std::string_view request_id, std::string_view id, bool done,
+        std::string_view reason, std::string_view error, const std::vector<std::string>& created);
     void layout_changed();
 };
 
@@ -601,7 +604,7 @@ void WebBridge::Impl::record_patch(const DocumentChange& report) {
         }
     }
     if (track) {
-        Json msg = {{"type", "DocumentPatchMessage"}, {"revision", report.revision}, {"replaced", report.replaced},
+        Json msg = {{"type", protocol::msg_document_patch}, {"revision", report.revision}, {"replaced", report.replaced},
             {"roots", document.roots()}, {"changes", std::move(changes)}, {"objects", std::move(objects)}};
         if (!property_patches.empty()) msg["propertyPatches"] = std::move(property_patches);
         patches.push_back(std::move(msg));
@@ -653,6 +656,22 @@ void WebBridge::Impl::publish(Json message) {
     broadcast(std::move(messages));
 }
 
+void WebBridge::Impl::send_operator_result(std::uint64_t client, std::string_view request_id, std::string_view id,
+        bool done, std::string_view reason, std::string_view error, const std::vector<std::string>& created) {
+    flush_patches();
+    auto messages = Json::array();
+    messages.push_back({
+        {"type", protocol::msg_workbench_operator_result},
+        {"requestId", request_id},
+        {"id", id},
+        {"done", done},
+        {"reason", reason},
+        {"error", error},
+        {"created", created},
+    });
+    server.send_binary(client, pack(std::move(messages), generation));
+}
+
 void WebBridge::Impl::replay(std::uint64_t client) {
     auto messages = Json::array();
     if (!config_message.is_null()) messages.push_back(config_message);
@@ -700,32 +719,65 @@ void WebBridge::Impl::dispatch(const WsEvent& event) {
     const auto message = decode(event.payload);
     if (!message.is_object()) return;
     const auto type = message.value("type", "");
-    if (type == "WorkbenchActionInvokeMessage") {
+    const auto read_request_id = [](const Json& msg) -> std::string {
+        const auto it = msg.find("requestId");
+        return (it != msg.end() && it->is_string()) ? it->get<std::string>() : std::string();
+    };
+    if (type == protocol::msg_workbench_action_invoke) {
         if (!host.actions) return;
         const auto before = host.layout ? host.layout->serialize() : std::string();
         host.actions->invoke(message.at("id").get<std::string>(), read_context(message));
         if (host.layout && before != host.layout->serialize()) layout_changed();
-    } else if (type == "WorkbenchOperatorInvokeMessage") {
-        if (!host.operators) return;
+    } else if (type == protocol::msg_workbench_operator_invoke) {
+        const auto request_id = read_request_id(message);
         const auto id = message.at("id").get<std::string>();
-        host.operators->run(id, read_params(message, host.operators->describe(id), blobs.get()),
-            read_context(message));
-    } else if (type == "WorkbenchLayoutUpdateMessage") {
+        if (!host.operators) {
+            if (!request_id.empty()) {
+                send_operator_result(event.client_id, request_id, id, false, "No operator registry.", "", {});
+            }
+            return;
+        }
+        try {
+            const auto result = host.operators->run(id, read_params(message, host.operators->describe(id), blobs.get()),
+                read_context(message));
+            if (!request_id.empty()) {
+                send_operator_result(event.client_id, request_id, id, bool(result), result.reason, result.error,
+                    result.created);
+            }
+        } catch (const std::exception& e) {
+            if (request_id.empty()) throw;
+            send_operator_result(event.client_id, request_id, id, false, "", e.what(), {});
+        }
+    } else if (type == protocol::msg_workbench_layout_update) {
         if (host.layout && host.layout->restore(message.at("snapshot").get<std::string>())) layout_changed();
-    } else if (type == "WorkbenchUndoRedoMessage") {
-        if (!host.undo) return;
+    } else if (type == protocol::msg_workbench_undo_redo) {
+        const auto request_id = read_request_id(message);
         const auto operation = message.value("operation", message.value("action", ""));
-        if (operation == "undo") host.undo->undo();
-        if (operation == "redo") host.undo->redo();
-    } else if (type == "WorkbenchPropertyChangeMessage") {
+        if (!host.undo) {
+            if (!request_id.empty()) {
+                send_operator_result(event.client_id, request_id, operation, false, "No undo stack.", "", {});
+            }
+            return;
+        }
+        bool ok = false;
+        if (operation == "undo") ok = host.undo->undo();
+        else if (operation == "redo") ok = host.undo->redo();
+        if (!request_id.empty()) {
+            const std::string_view reason = ok ? std::string_view()
+                : (operation == "undo" ? std::string_view("Nothing to undo.")
+                    : (operation == "redo" ? std::string_view("Nothing to redo.")
+                        : std::string_view("Unknown undo operation.")));
+            send_operator_result(event.client_id, request_id, operation, ok, reason, "", {});
+        }
+    } else if (type == protocol::msg_workbench_property_change) {
         if (host.on_property_change)
             host.on_property_change(message.at("viewId").get<std::string>(), message.at("fieldId").get<std::string>(),
                 message.value("value", Json()).dump(), message.value("draft", ""));
-    } else if (type == "WorkbenchCollectionInteractionMessage") {
+    } else if (type == protocol::msg_workbench_collection_interaction) {
         if (host.on_collection_interaction)
             host.on_collection_interaction(message.at("viewId").get<std::string>(), message.at("rowId").get<std::string>(),
                 message.value("expandToggle", false));
-    } else if (type == "WorkbenchSelectionUpdateMessage") {
+    } else if (type == protocol::msg_workbench_selection_update) {
         if (host.on_selection_change) {
             WebSelectionState selection;
             selection.primary = message.value("primary", "");
@@ -735,7 +787,7 @@ void WebBridge::Impl::dispatch(const WsEvent& event) {
             }
             host.on_selection_change(selection);
         }
-    } else if (type == "WorkbenchTimelineCommandMessage") {
+    } else if (type == protocol::msg_workbench_timeline_command) {
         if (host.on_timeline_command) {
             WebTimelineCommand command;
             command.command = message.at("command").get<std::string>();
@@ -745,7 +797,7 @@ void WebBridge::Impl::dispatch(const WsEvent& event) {
                 command.frames = read_integer(*frames);
             host.on_timeline_command(command);
         }
-    } else if (type == "WorkbenchStreamOverrideMessage") {
+    } else if (type == protocol::msg_workbench_stream_override) {
         if (host.on_stream_override) {
             const auto object = message.value("object", "");
             const auto property = message.value("property", "");
@@ -806,7 +858,7 @@ void WebBridge::publish_collection(const CollectionSnapshot& snapshot) {
     binding.kind = UiViewKind::Collection;
     binding.collection = snapshot;
     auto& message = impl_->collections[snapshot.id];
-    message = {{"type", "CollectionSnapshotMessage"}, {"viewId", snapshot.id},
+    message = {{"type", protocol::msg_collection_snapshot}, {"viewId", snapshot.id},
         {"snapshot", binding_json(std::move(binding)).at("collection")}};
     impl_->publish(message);
 }
@@ -816,7 +868,7 @@ void WebBridge::publish_property_panel(std::string_view view_id, const std::vect
     binding.kind = UiViewKind::PropertyPanel;
     binding.fields = fields;
     auto& message = impl_->panels[std::string(view_id)];
-    message = {{"type", "PropertyPanelMessage"}, {"viewId", view_id},
+    message = {{"type", protocol::msg_property_panel}, {"viewId", view_id},
         {"fields", binding_json(std::move(binding)).value("fields", Json::array())}};
     impl_->publish(message);
 }
@@ -857,7 +909,7 @@ void WebBridge::publish_stream_frame(std::uint64_t sequence,
         objects[id] = std::move(obj_props);
     }
     impl_->stream_state = {
-        {"type", "StreamFrameMessage"},
+        {"type", protocol::msg_stream_frame},
         {"sequence", sequence},
         {"overrides", std::move(objects)},
     };

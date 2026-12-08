@@ -188,12 +188,13 @@ public:
         return Json::from_msgpack(frame.payload);
     }
 
-    Json batch(bool replay = false) {
+    Json batch(bool replay = false, bool allow_same_generation = false) {
         const auto data = raw_batch();
         check(data.at("messages").is_array() && data.at("timestampSec").is_number_float(), "invalid batch");
         check(replay ? data.at("replayBroadcast") == true : !data.contains("replayBroadcast"), "invalid replay flag");
         const auto generation = data.at("broadcastGeneration").get<std::uint64_t>();
-        check(generation > generation_, "broadcast generation did not advance");
+        check(allow_same_generation ? generation >= generation_ : generation > generation_,
+            "broadcast generation did not advance");
         generation_ = generation;
         return data.at("messages");
     }
@@ -960,6 +961,67 @@ void test_stream_channel(const std::filesystem::path& config_path) {
     }
 }
 
+void test_operator_result_acks(const std::filesystem::path& config_path) {
+    Sockets sockets;
+    StaticFiles files;
+    auto loaded = load_ui_config_file(config_path);
+    check(bool(loaded), loaded.error);
+    Document document;
+    document.apply(Change().create("world", "scene"));
+    UndoStack undo(document);
+    ActionRegistry actions;
+    OperatorRegistry operators(document, undo, actions);
+    operators.add({"doc.createObject", "Create", "Document"},
+        [](const Document& doc, const OperatorParams& params, const ActionContext&) {
+            const auto id = std::get<std::string>(params.at("id"));
+            if (doc.contains(id)) throw std::invalid_argument("Already exists.");
+            return Change().create_child("world", id, "mesh");
+        });
+
+    WebBridgeOptions options;
+    options.port = 0;
+    options.static_dir = files.root / "static";
+    options.ui_config = std::move(loaded.config);
+    WebBridgeHost host;
+    host.document = &document;
+    host.undo = &undo;
+    host.actions = &actions;
+    host.operators = &operators;
+
+    WebBridge bridge(std::move(options), std::move(host));
+    check(bridge.start(), "start failed");
+    Client ws(bridge);
+    ws.upgrade("/");
+    (void)ws.batch(true);
+
+    // 1. Successful operator with requestId sends patch first, then ack with done=true and created list.
+    ws.send_message({{"type", "WorkbenchOperatorInvokeMessage"}, {"id", "doc.createObject"},
+        {"requestId", "r-ok"}, {"params", {{"id", "box-1"}}}});
+    const auto patch = message(ws.batch(), "DocumentPatchMessage");
+    check(patch.at("objects").contains("box-1"), "patch arrived before result ack");
+    const auto ack_ok = message(ws.batch(false, true), "WorkbenchOperatorResultMessage");
+    check(ack_ok.at("requestId") == "r-ok" && ack_ok.at("done") == true &&
+        ack_ok.at("created") == Json::array({"box-1"}), "operator ok ack mismatch");
+
+    // 2. Refused operator with requestId returns immediate done=false ack without hanging.
+    ws.send_message({{"type", "WorkbenchOperatorInvokeMessage"}, {"id", "doc.createObject"},
+        {"requestId", "r-refuse"}, {"params", {{"id", "box-1"}}}});
+    const auto ack_refuse = message(ws.batch(false, true), "WorkbenchOperatorResultMessage");
+    check(ack_refuse.at("requestId") == "r-refuse" && ack_refuse.at("done") == false &&
+        !ack_refuse.at("error").get<std::string>().empty(), "operator refusal ack mismatch");
+
+    // 3. Undo succeeds and redo returns done=false on empty redo stack immediately.
+    ws.send_message({{"type", "WorkbenchUndoRedoMessage"}, {"operation", "undo"}, {"requestId", "r-undo"}});
+    (void)message(ws.batch(), "DocumentPatchMessage");
+    const auto ack_undo = message(ws.batch(false, true), "WorkbenchOperatorResultMessage");
+    check(ack_undo.at("requestId") == "r-undo" && ack_undo.at("done") == true, "undo ok ack mismatch");
+
+    ws.send_message({{"type", "WorkbenchUndoRedoMessage"}, {"operation", "undo"}, {"requestId", "r-empty"}});
+    const auto ack_empty = message(ws.batch(false, true), "WorkbenchOperatorResultMessage");
+    check(ack_empty.at("requestId") == "r-empty" && ack_empty.at("done") == false &&
+        ack_empty.at("reason") == "Nothing to undo.", "empty undo ack mismatch");
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -970,6 +1032,7 @@ int main(int argc, char** argv) {
         test_http_and_resume(config_path);
         test_blobs(config_path);
         test_stream_channel(config_path);
+        test_operator_result_acks(config_path);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
