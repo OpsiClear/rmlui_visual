@@ -863,7 +863,7 @@ def generate_py_sdk(schema: dict) -> str:
 def outputs(schema: dict) -> dict[Path, str]:
     return {
         ROOT / "core/scene_model/include/rmlui_visual/scene_types_data.hpp": generate_cpp(schema),
-        ROOT / "web/src/workbench/protocol/generated/sceneTypes.ts": generate_ts(schema),
+        ROOT / "web/src/protocol/generated/sceneTypes.ts": generate_ts(schema),
         ROOT / "bindings/python/rmlui_visual/_generated_types.py": generate_python(schema),
         ROOT / "web/src/sdk/generatedBuilders.ts": generate_ts_sdk(schema),
         ROOT / "bindings/python/rmlui_visual/_generated_api.py": generate_py_sdk(schema),

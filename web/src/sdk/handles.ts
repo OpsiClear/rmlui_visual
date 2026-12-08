@@ -1,4 +1,4 @@
-import type { DocumentValueJson } from "../workbench/protocol/layer1Messages.ts";
+import type { DocumentValueJson } from "../protocol/layer1Messages.ts";
 import type { RmluiVisualClient } from "./client.ts";
 import type { BlobInput, ColorInput, Vec3 } from "./types.ts";
 

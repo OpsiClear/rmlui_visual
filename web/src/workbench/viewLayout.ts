@@ -1,3 +1,4 @@
+import { VIEW_AREAS } from "../protocol/generated/contracts.ts";
 import type {
   ActivityBarPosition,
   ContainerContribution,
@@ -10,13 +11,7 @@ import type {
   ViewContribution,
 } from "./types.ts";
 
-export const VIEW_AREAS = [
-  "PrimarySideBar",
-  "SecondarySideBar",
-  "Panel",
-  "Editor",
-  "Floating",
-] as const;
+export { VIEW_AREAS };
 const PANEL_POSITIONS = {
   bottom: "Bottom",
   left: "Left",

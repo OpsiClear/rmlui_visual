@@ -2,8 +2,8 @@ import type {
   BlobDType,
   DocumentObjectJson,
   DocumentValueJson,
-} from "../workbench/protocol/layer1Messages.ts";
-import type { SceneTypeSchema } from "../workbench/protocol/generated/sceneTypes.ts";
+} from "../protocol/layer1Messages.ts";
+import type { SceneTypeSchema } from "../protocol/generated/sceneTypes.ts";
 
 export type Vec3 = readonly [number, number, number];
 

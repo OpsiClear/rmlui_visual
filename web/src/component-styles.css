@@ -4,6 +4,44 @@
  * VS Code theme colors are applied via ThemeProvider at runtime.
  */
 
+:root {
+  --viser-spacing-xxs: 0.125rem;
+  --viser-spacing-xs: 0.25rem;
+  --viser-spacing-sm: 0.5rem;
+  --viser-spacing-md: 1rem;
+  --viser-spacing-lg: 1.5rem;
+  --viser-typography-fontFamily-mono: "JetBrains Mono", "Fira Code", "SF Mono", Consolas, monospace;
+  --viser-typography-fontSize-sm: 0.6875rem;
+  --viser-typography-fontSize-md: 0.75rem;
+  --viser-typography-fontWeight-normal: 400;
+  --viser-typography-fontWeight-medium: 500;
+  --viser-typography-lineHeight-normal: 1.35;
+  --viser-typography-lineHeight-relaxed: 1.5;
+  --viser-radius-xs: 0.125rem;
+  --viser-radius-sm: 0.25rem;
+  --viser-shadow-panel: 0.1em 0 1em 0 rgba(0, 0, 0, 0.1);
+  --viser-overlay-dark: rgba(0, 0, 0, 0.6);
+  --viser-overlay-medium: rgba(0, 0, 0, 0.4);
+  --viser-overlay-light: rgba(255, 255, 255, 0.1);
+  --viser-error-background: rgba(255, 0, 0, 0.1);
+  --viser-opacity-disabled: 0.5;
+  --viser-opacity-dimmed: 0.5;
+  --viser-opacity-subtle: 0.7;
+  --viser-zIndex-dropdown: 1000;
+  --viser-zIndex-modal: 2000;
+  --viser-zIndex-popover: 3000;
+  --viser-zIndex-notification: 9000;
+  --viser-component-toolbar-iconSize: 16px;
+  --viser-component-toolbar-buttonSize: 24px;
+  --viser-component-toolbar-buttonPadding: 4px;
+  --viser-component-input-height: 1.375rem;
+  --viser-component-input-fontSize: var(--viser-typography-fontSize-sm);
+  --viser-component-input-padding: 0 0.375rem;
+  --viser-component-checkbox-size: 13px;
+  --viser-component-playback-thumbSize: 12px;
+  --viser-component-typography-letterSpacingTight: -0.5px;
+}
+
 /* ================================================
    GLOBAL RESET
    ================================================ */
@@ -199,7 +237,7 @@ ul.viser-dropdown-listbox-reset > li,
    KOBALTE PORTAL/Z-INDEX
    Aligned with the design-token z-index scale:
      dropdown  1000  context menus, selects
-     modal     2000  dialogs (ViserDialog, CodeEditorDialog)
+     modal     2000  dialogs (WorkbenchDialog, CodeEditorDialog)
      popover   3000  popovers inside dialogs (color, date)
      tooltip   9500  always topmost
    ================================================ */

@@ -75,6 +75,7 @@ class MockWebSocket implements WebSocketLike {
     const raw = decode(data as Uint8Array) as {
       type: string;
       id?: string;
+      requestId?: string;
       params?: Record<string, unknown>;
       operation?: "undo" | "redo";
       object?: string;
@@ -84,13 +85,37 @@ class MockWebSocket implements WebSocketLike {
     };
 
     if (raw.type === "WorkbenchOperatorInvokeMessage") {
-      this.history.splice(this.historyIndex + 1);
-      this.history.push(this.cloneObjects());
-      this.historyIndex = this.history.length - 1;
-
       const params = raw.params ?? {};
+      const emitAck = (
+        done: boolean,
+        reason = "",
+        error = "",
+        created: string[] = [],
+      ) => {
+        if (!raw.requestId) return;
+        this.emitBatch([
+          {
+            type: "WorkbenchOperatorResultMessage",
+            requestId: raw.requestId,
+            id: raw.id ?? "",
+            done,
+            reason,
+            error,
+            created,
+          },
+        ]);
+      };
+
       if (raw.id === "scene.add_object") {
         const id = String(params.id);
+        if (Object.hasOwn(this.objects, id)) {
+          emitAck(false, "The object already exists.");
+          return;
+        }
+        this.history.splice(this.historyIndex + 1);
+        this.history.push(this.cloneObjects());
+        this.historyIndex = this.history.length - 1;
+
         const type = String(params.type);
         const parent = typeof params.parent === "string" ? params.parent : "";
         const props = { ...params };
@@ -120,8 +145,17 @@ class MockWebSocket implements WebSocketLike {
             objects: { [id]: this.objects[id] },
           },
         ]);
+        emitAck(true, "", "", [id]);
       } else if (raw.id === "scene.set_property") {
         const obj = this.objects[String(params.object)];
+        if (!obj) {
+          emitAck(false, "Object not found.");
+          return;
+        }
+        this.history.splice(this.historyIndex + 1);
+        this.history.push(this.cloneObjects());
+        this.historyIndex = this.history.length - 1;
+
         const prop = String(params.property);
         obj.properties[prop] = params.value;
         this.revision++;
@@ -142,6 +176,34 @@ class MockWebSocket implements WebSocketLike {
             propertyPatches: { [obj.id]: { [prop]: params.value } },
           },
         ]);
+        emitAck(true);
+      } else if (raw.id === "object.delete") {
+        const id = String(params.object ?? "");
+        if (!Object.hasOwn(this.objects, id)) {
+          emitAck(false, "Nothing to delete.");
+          return;
+        }
+        delete this.objects[id];
+        this.revision++;
+        this.emitBatch([
+          {
+            type: "DocumentPatchMessage",
+            revision: this.revision,
+            replaced: false,
+            roots: this.roots.filter((r) => r !== id),
+            changes: [{
+              id,
+              created: false,
+              removed: true,
+              moved: false,
+              properties: [],
+            }],
+            objects: {},
+          },
+        ]);
+        emitAck(true);
+      } else {
+        emitAck(false, `Unknown operator ${raw.id ?? ""}`);
       }
     } else if (raw.type === "WorkbenchUndoRedoMessage") {
       if (raw.operation === "undo" && this.historyIndex >= 0) {
@@ -157,7 +219,20 @@ class MockWebSocket implements WebSocketLike {
             objects: snap,
           },
         ]);
-      } else if (raw.operation === "redo") {
+        if (raw.requestId) {
+          this.emitBatch([
+            {
+              type: "WorkbenchOperatorResultMessage",
+              requestId: raw.requestId,
+              id: "undo",
+              done: true,
+              reason: "",
+              error: "",
+              created: [],
+            },
+          ]);
+        }
+      } else if (raw.operation === "redo" && this.historyIndex >= 0) {
         this.revision++;
         this.emitBatch([
           {
@@ -167,6 +242,33 @@ class MockWebSocket implements WebSocketLike {
             roots: [...this.roots],
             changes: [],
             objects: this.cloneObjects(),
+          },
+        ]);
+        if (raw.requestId) {
+          this.emitBatch([
+            {
+              type: "WorkbenchOperatorResultMessage",
+              requestId: raw.requestId,
+              id: "redo",
+              done: true,
+              reason: "",
+              error: "",
+              created: [],
+            },
+          ]);
+        }
+      } else if (raw.requestId) {
+        this.emitBatch([
+          {
+            type: "WorkbenchOperatorResultMessage",
+            requestId: raw.requestId,
+            id: raw.operation ?? "",
+            done: false,
+            reason: raw.operation === "undo"
+              ? "Nothing to undo."
+              : "Nothing to redo.",
+            error: "",
+            created: [],
           },
         ]);
       }
@@ -280,6 +382,22 @@ Deno.test("RmluiVisualClient handles schema, blob upload dedup, button click, st
     assertEquals(await client.undo(), true);
     assertEquals(btn.clicks(), 0);
     assertEquals(await client.redo(), true);
+
+    const refused = await client.runOperator("object.delete", {
+      object: "missing-id",
+    });
+    assertEquals(refused.done, false);
+    assertEquals(refused.reason, "Nothing to delete.");
+    const c2 = await connect("http://127.0.0.1:7777", {
+      token: "tok",
+      fetchFn: fetchMock,
+      webSocketFactory: () => new MockWebSocket(),
+    });
+    try {
+      assertEquals(await c2.undo(), false);
+    } finally {
+      c2.close();
+    }
   } finally {
     client.close();
   }
@@ -292,5 +410,71 @@ Deno.test("web/src/sdk has zero SolidJS or Three.js dependencies", async () => {
     const text = await Deno.readTextFile(new URL(entry.name, sdkDir));
     assert(!text.includes("from \"solid-js\""), `${entry.name} imports solid-js`);
     assert(!text.includes("from \"three\""), `${entry.name} imports three`);
+  }
+});
+
+Deno.test("SceneClient clears evaluatedMap on snapshot, replaced patch, and removed object", async () => {
+  const client = await connect("ws://127.0.0.1:1", {
+    webSocketFactory: () => new MockWebSocket(),
+  });
+  const apply = (msg: Record<string, unknown>) =>
+    (client as unknown as { applyMessage(m: Record<string, unknown>): boolean })
+      .applyMessage(msg);
+  try {
+    apply({
+      type: "DocumentSnapshotMessage",
+      revision: 1,
+      roots: ["a"],
+      objects: {
+        a: { id: "a", type: "cube", parent: "", children: [], properties: { scale: 1 } },
+      },
+    });
+    apply({
+      type: "EvaluatedValuesMessage",
+      timeFlicks: 0,
+      values: { a: { scale: 99 } },
+    });
+    assertEquals(client.snapshot().evaluatedValues.a?.scale, 99);
+
+    apply({
+      type: "DocumentPatchMessage",
+      revision: 2,
+      roots: [],
+      changes: [{ id: "a", removed: true }],
+      objects: {},
+    });
+    assertEquals(client.snapshot().evaluatedValues.a, undefined);
+
+    apply({
+      type: "EvaluatedValuesMessage",
+      timeFlicks: 1,
+      values: { a: { scale: 50 } },
+    });
+    apply({
+      type: "DocumentPatchMessage",
+      revision: 3,
+      replaced: true,
+      roots: ["b"],
+      changes: [],
+      objects: {
+        b: { id: "b", type: "cube", parent: "", children: [], properties: { scale: 2 } },
+      },
+    });
+    assertEquals(client.snapshot().evaluatedValues, {});
+
+    apply({
+      type: "EvaluatedValuesMessage",
+      timeFlicks: 2,
+      values: { b: { scale: 75 } },
+    });
+    apply({
+      type: "DocumentSnapshotMessage",
+      revision: 4,
+      roots: [],
+      objects: {},
+    });
+    assertEquals(client.snapshot().evaluatedValues, {});
+  } finally {
+    client.close();
   }
 });

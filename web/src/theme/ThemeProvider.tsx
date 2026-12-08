@@ -12,7 +12,6 @@ import {
   createSignal,
   on,
   onCleanup,
-  onMount,
   type ParentComponent,
   useContext,
 } from "solid-js";
@@ -30,14 +29,10 @@ import {
 } from "./colorResolver.ts";
 import { VSCODE_COLOR_REGISTRY } from "./generated/vscodeColorRegistry.generated.ts";
 import { getDefaultVSCodeTheme } from "./themes/vscode/index.ts";
-import { componentTokens } from "./tokens/componentTokens.ts";
-import { layoutTokens } from "./tokens/layoutTokens.ts";
 import type {
-  DeepPartial,
   ThemeAppearanceStatus,
   ThemeContextValue,
   ThemeMode,
-  VisualizationTokens,
 } from "./types.ts";
 import {
   createAppearancePreferencesStorageKey,
@@ -66,30 +61,6 @@ export function useTheme(): ThemeContextValue {
   return context;
 }
 
-type TokenTree = {
-  readonly [key: string]: string | TokenTree | undefined;
-};
-
-function isTokenTree(
-  value: TokenTree[string],
-): value is TokenTree {
-  return typeof value === "object" && value !== null;
-}
-
-function applyTokenVars(
-  obj: TokenTree,
-  prefix: string,
-  root: HTMLElement,
-): void {
-  for (const [key, value] of Object.entries(obj)) {
-    if (isTokenTree(value)) {
-      applyTokenVars(value, `${prefix}-${key}`, root);
-    } else if (typeof value === "string") {
-      root.style.setProperty(`${prefix}-${key}`, value);
-    }
-  }
-}
-
 // =============================================================================
 // Theme Provider Component
 // =============================================================================
@@ -97,8 +68,6 @@ function applyTokenVars(
 export interface ThemeProviderProps {
   /** Initial theme mode (default: "dark") */
   defaultMode?: ThemeMode;
-  /** Initial custom visualization token overrides */
-  initialVizTokens?: DeepPartial<VisualizationTokens>;
   /** Initial backend-provided default VS Code theme JSON (optional) */
   initialVSCodeTheme?: string;
   persistAppearance?: boolean;
@@ -292,39 +261,6 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
   });
 
   // ==========================================================================
-  // onMount: Apply static tokens (component and layout tokens)
-  // These are static values that only need to be applied once on mount
-  // ==========================================================================
-  onMount(() => {
-    if (typeof document === "undefined") return;
-    const root = document.documentElement;
-
-    // Apply static component tokens (fixed sizing, not mode-dependent)
-    applyTokenVars(
-      componentTokens,
-      "--viser-component",
-      root,
-    );
-
-    // Apply static layout tokens (fixed spacing/typography, not mode-dependent)
-    applyTokenVars(layoutTokens, "--viser", root);
-
-    // Apply shorthand font size aliases for backwards compatibility
-    root.style.setProperty(
-      "--font-size-sm",
-      layoutTokens.typography.fontSize.sm,
-    );
-    root.style.setProperty(
-      "--font-size-md",
-      layoutTokens.typography.fontSize.md,
-    );
-    root.style.setProperty(
-      "--font-size-lg",
-      layoutTokens.typography.fontSize.lg,
-    );
-  });
-
-  // ==========================================================================
   // Effect 4: Apply data attributes and classes (theme mode indicators)
   // Dependencies: resolvedMode(), resolvedVSCodeTheme().type
   // ==========================================================================
@@ -478,7 +414,6 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
     appearanceStatus,
     setMode,
     setAppearanceStorageScope,
-    setVizTokens: () => {},
     setServerDefaultVSCodeTheme,
     loadVSCodeTheme,
     setVSCodeTheme,
@@ -493,31 +428,6 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
     </ThemeContext.Provider>
   );
 };
-
-// =============================================================================
-// Utility Functions for External Theme Updates
-// =============================================================================
-
-/**
- * Apply theme configuration from external source (e.g., WebSocket message).
- * This can be called from outside component context.
- */
-export function applyThemeFromMessage(config: {
-  mode?: ThemeMode;
-  vizTokens?: DeepPartial<VisualizationTokens>;
-}): void {
-  // This will be connected to the theme store/context
-  // For now, apply directly to document
-  if (typeof document === "undefined") return;
-
-  if (config.mode) {
-    document.documentElement.dataset.theme = config.mode;
-  }
-
-  if (config.vizTokens) {
-    applyTokenVars(config.vizTokens, "--viser-viz", document.documentElement);
-  }
-}
 
 // =============================================================================
 // Default Export

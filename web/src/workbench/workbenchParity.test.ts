@@ -59,7 +59,7 @@ const containers: ContainerContribution[] = [
 const action = "workbench.action.";
 
 Deno.test("the shell skips the workbench panel and its grid space when empty or collapsed", () => {
-  const app = read("../SolidApp.tsx");
+  const app = read("../app/StudioApp.tsx");
   assertMatch(
     app,
     /const showPanel = \(\) =>\s*workbench\.containersInArea\("Panel"\)\.length > 0 &&\s*!workbench\.panelCollapsed\(\)/,
@@ -69,7 +69,7 @@ Deno.test("the shell skips the workbench panel and its grid space when empty or 
 });
 
 Deno.test("standalone skips websocket titlebar controls unless configured by workbench", () => {
-  const topPanel = read("../solid-control-panel/TopPanel.tsx");
+  const topPanel = read("../app/chrome/TopPanel.tsx");
   assertMatch(
     topPanel,
     /const showControls = \(\) => viewer\.messageSource === "websocket";/,
@@ -104,7 +104,7 @@ Deno.test("workbench chrome and high contrast sheets enforce strict design token
 });
 
 Deno.test("notification chrome uses Material Symbols and a uniform tokenized border", () => {
-  const notifications = read("../solid-components/NotificationContainer.tsx");
+  const notifications = read("../app/chrome/NotificationContainer.tsx");
   assertMatch(notifications, /class="workbench-toast-stack"/);
   assertMatch(notifications, /class="workbench-toast"/);
   assertMatch(notifications, /<WorkbenchIcon\b[^>]+size="toast"/);

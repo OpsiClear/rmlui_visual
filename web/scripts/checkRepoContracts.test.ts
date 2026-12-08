@@ -3,8 +3,13 @@ import {
   checkGizmoArbitration,
   checkLegacyImports,
   checkManifestParity,
+  checkSdkPurity,
   checkStrictSheets,
+  checkStudioWorkbenchConfigParity,
   checkTypeDocEntries,
+  checkWebLayerBoundaries,
+  classifyWebLayer,
+  WEB_LAYER_ALLOWED,
 } from "./checkRepoContracts.ts";
 
 function expectErrors(actual: string[], ...expected: string[]) {
@@ -214,4 +219,131 @@ Deno.test("strict token sheet list requires each of the three workbench sheets",
       `STRICT_WORKBENCH_SHEETS is missing ${sheet}`,
     );
   }
+});
+
+Deno.test("studio_workbench.json parity detects drift and ignores CRLF differences", () => {
+  expectErrors(checkStudioWorkbenchConfigParity('{"a": 1}\n', '{"a": 1}\r\n'));
+  expectErrors(
+    checkStudioWorkbenchConfigParity('{"a": 1}\n', '{"a": 2}\n'),
+    "must stay byte-identical",
+  );
+});
+
+Deno.test("web layer boundary check allows downward DAG imports and rejects upward or forbidden imports", () => {
+  if (classifyWebLayer("src/protocol/generated/contracts.ts") !== "contracts") {
+    throw new Error("Expected protocol/generated to classify as contracts");
+  }
+  if (classifyWebLayer("src/session/ViewerContext.test.tsx") !== null) {
+    throw new Error("Expected test files to be exempt");
+  }
+  if (!Object.hasOwn(WEB_LAYER_ALLOWED, "session")) {
+    throw new Error("Expected session layer in WEB_LAYER_ALLOWED");
+  }
+
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/protocol/layer1Handler.ts",
+      'import type { WorkbenchStore } from "../workbench/workbenchStore.ts";',
+    ),
+  );
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/workbench/viewLayout.ts",
+      'import { VIEW_AREAS } from "../protocol/generated/contracts.ts";',
+    ),
+  );
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/modules/viewport/CameraControls.tsx",
+      'import { useViewer } from "../../session/ViewerContext.tsx";',
+    ),
+  );
+
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/workbench/chromeLike.tsx",
+      'import { useViewer } from "../session/ViewerContext.tsx";',
+    ),
+    "workbench must not import session",
+  );
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/protocol/bad.ts",
+      'import { StudioApp } from "../app/StudioApp.tsx";',
+    ),
+    "protocol must not import app",
+  );
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/session/bad.ts",
+      'import { TimelineBar } from "../modules/timeline/index.ts";',
+    ),
+    "session must not import modules/timeline",
+  );
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/modules/scene/bad.ts",
+      'import { ViewerToolbar } from "../viewport/ViewerToolbar.tsx";',
+    ),
+    "modules/scene must not import modules/viewport",
+  );
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/sdk/bad.ts",
+      'import { createSignal } from "solid-js";\nimport * as THREE from "three";',
+    ),
+    "sdk must not import solid-js",
+    "sdk must not import three",
+  );
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/workbench/parity.test.ts",
+      'import { TopPanel } from "../app/chrome/TopPanel.tsx";',
+    ),
+  );
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/workbench/badUrl.ts",
+      'new Worker(new URL("../app/Worker.ts", import.meta.url));',
+    ),
+    "workbench must not import app",
+  );
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/workbench/badEscape.ts",
+      'import { StudioApp } from "../../../web/src/app/StudioApp.tsx";',
+    ),
+    "relative import escapes src/",
+  );
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/workbench/badTestImport.ts",
+      'import { x } from "./viewLayout.test.ts";',
+    ),
+    "production code must not import test file",
+  );
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/workbench/badExtless.ts",
+      'import { useViewer } from "../session";',
+    ),
+    "workbench must not import session",
+  );
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/sdk/badThreeStdlib.ts",
+      'import { OrbitControls } from "three-stdlib";',
+    ),
+    "sdk must not import three-stdlib",
+  );
+
+  const sdkFiles: Record<string, string> = {
+    "src/sdk/index.ts": 'export * from "./client.ts";',
+    "src/sdk/client.ts": 'import { foo } from "../protocol/index.ts";',
+    "src/protocol/index.ts": 'import { createSignal } from "solid-js";',
+  };
+  expectErrors(
+    checkSdkPurity("src/sdk/index.ts", (p) => sdkFiles[p]),
+    "sdk graph must not transitively import solid-js",
+  );
 });

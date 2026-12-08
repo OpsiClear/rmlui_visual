@@ -3,8 +3,8 @@
   "entryPoints": [
     "src/sdk/index.ts",
     "src/workbench/index.ts",
-    "src/workbench/protocol/index.ts",
-    "src/context/ViewerContext.tsx"
+    "src/protocol/index.ts",
+    "src/session/ViewerContext.tsx"
   ],
   "out": "typedoc-output",
   "json": "typedoc-output/typedoc.json",

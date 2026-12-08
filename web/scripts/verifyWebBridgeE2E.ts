@@ -5,8 +5,8 @@ import {
   createRoot,
   createSignal,
 } from "npm:solid-js@^1.9.10/dist/solid.js";
-import { parseUiConfig } from "../src/config/index.ts";
-import { VISER_VERSION } from "../src/VersionInfo.ts";
+import { parseUiConfig } from "../src/protocol/config/index.ts";
+import { VISER_VERSION } from "../src/protocol/version.ts";
 import { createWorkbenchStore } from "../src/workbench/index.ts";
 import {
   createDocumentStore,
@@ -15,7 +15,7 @@ import {
   isLayer1Message,
   type Layer1HandlerDeps,
   type Layer1InboundMessage,
-} from "../src/workbench/protocol/index.ts";
+} from "../src/protocol/index.ts";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);

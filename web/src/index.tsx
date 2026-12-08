@@ -5,8 +5,8 @@
  */
 
 import { render } from "solid-js/web";
-import { Root } from "./SolidApp.tsx";
-import { VISER_VERSION } from "./VersionInfo.ts";
+import { Root } from "./app/StudioApp.tsx";
+import { VISER_VERSION } from "./protocol/version.ts";
 
 // Per-build identifier injected by Vite (see vite.config.mts).
 // Side-effect logging keeps the constant alive through tree-shaking, so the

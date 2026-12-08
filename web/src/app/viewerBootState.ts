@@ -1,5 +1,5 @@
-import { detectStandaloneBootConfig } from "../config/index.ts";
-import { searchParamKey } from "../SearchParamsUtils.tsx";
+import { detectStandaloneBootConfig } from "../protocol/config/index.ts";
+import { searchParamKey } from "./SearchParamsUtils.tsx";
 import { createViewerAppearanceStorageScope } from "../theme/appearanceScope.ts";
 import { LogCategory, logger } from "../utils/logger.ts";
 

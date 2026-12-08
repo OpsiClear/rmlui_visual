@@ -1,12 +1,13 @@
 import { decode, encode } from "@msgpack/msgpack";
-import { VISER_VERSION } from "../VersionInfo.ts";
+import { VISER_VERSION } from "../protocol/version.ts";
 import type {
   BlobDType,
   DocumentBlobValueJson,
   DocumentObjectJson,
   DocumentValueJson,
   Layer1InboundMessage,
-} from "../workbench/protocol/layer1Messages.ts";
+  WorkbenchOperatorResultMessage,
+} from "../protocol/layer1Messages.ts";
 import { GuiApi, SceneApi } from "./sceneApi.ts";
 import type {
   BlobInput,
@@ -116,32 +117,6 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return hex;
 }
 
-function deepEqualJson(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== typeof b || a === null || b === null) return false;
-  if (typeof a !== "object") return false;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-      return false;
-    }
-    for (let i = 0; i < a.length; i++) {
-      if (!deepEqualJson(a[i], b[i])) return false;
-    }
-    return true;
-  }
-  const objA = a as Record<string, unknown>;
-  const objB = b as Record<string, unknown>;
-  const keysA = Object.keys(objA);
-  const keysB = Object.keys(objB);
-  if (keysA.length !== keysB.length) return false;
-  for (const key of keysA) {
-    if (!Object.hasOwn(objB, key) || !deepEqualJson(objA[key], objB[key])) {
-      return false;
-    }
-  }
-  return true;
-}
-
 export function resolveEndpointUrls(
   rawUrl: string,
   explicitToken?: string,
@@ -190,7 +165,12 @@ export class RmluiVisualClient {
   private readonly inFlightUploads = new Map<string, Promise<string>>();
   private readonly waiters = new Set<Waiter>();
   private readonly listeners = new Set<DocumentListener>();
+  private readonly pendingResults = new Map<
+    string,
+    WorkbenchOperatorResultMessage
+  >();
   private idCounter = 0;
+  private nextRequestId = 0;
 
   private constructor(
     url: string,
@@ -304,6 +284,7 @@ export class RmluiVisualClient {
         this.objectMap = Object.fromEntries(
           Object.entries(msg.objects).map(([k, v]) => [k, { ...v }]),
         );
+        this.evaluatedMap = {};
         this.streamSeq = 0;
         this.streamMap = {};
         this.hasSnapshot = true;
@@ -315,13 +296,15 @@ export class RmluiVisualClient {
           this.objectMap = Object.fromEntries(
             Object.entries(msg.objects).map(([k, v]) => [k, { ...v }]),
           );
+          this.evaluatedMap = {};
           this.streamSeq = 0;
           this.streamMap = {};
           return true;
         }
         for (const ch of msg.changes) {
-          if (ch.removed && Object.hasOwn(this.objectMap, ch.id)) {
+          if (ch.removed) {
             delete this.objectMap[ch.id];
+            delete this.evaluatedMap[ch.id];
             delete this.streamMap[ch.id];
           }
         }
@@ -350,6 +333,11 @@ export class RmluiVisualClient {
       case "StreamFrameMessage":
         this.streamSeq = Number(msg.sequence ?? this.streamSeq);
         this.streamMap = { ...msg.overrides };
+        return true;
+      case "WorkbenchOperatorResultMessage":
+        if (msg.requestId) {
+          this.pendingResults.set(msg.requestId, msg);
+        }
         return true;
       default:
         return false;
@@ -469,6 +457,36 @@ export class RmluiVisualClient {
     return blobRef;
   }
 
+  private async sendWithAck(
+    payload: Record<string, unknown>,
+    label: string,
+  ): Promise<OperatorResult> {
+    const reqId = `js-${++this.nextRequestId}`;
+    this.sendPayload({ ...payload, requestId: reqId });
+    try {
+      await this.waitForCondition(
+        () => this.pendingResults.has(reqId),
+        label,
+      );
+    } catch {
+      this.pendingResults.delete(reqId);
+      return {
+        done: false,
+        reason: "Timed out waiting for operator confirmation",
+        error: "",
+        created: [],
+      };
+    }
+    const res = this.pendingResults.get(reqId)!;
+    this.pendingResults.delete(reqId);
+    return {
+      done: Boolean(res.done),
+      reason: res.reason ?? "",
+      error: res.error ?? "",
+      created: [...(res.created ?? [])],
+    };
+  }
+
   async runOperator(
     operatorId: string,
     params: Record<string, unknown> = {},
@@ -479,83 +497,14 @@ export class RmluiVisualClient {
       ) => [k, await this.encodeWireValue(v)] as const),
     );
     const encoded = Object.fromEntries(encodedEntries);
-
-    const prevRev = this.docRevision;
-    const beforeIds = new Set(Object.keys(this.objectMap));
-
-    if (
-      operatorId === "scene.add_object" &&
-      typeof encoded.id === "string" &&
-      Object.hasOwn(this.objectMap, encoded.id)
-    ) {
-      return {
-        done: false,
-        reason: "The object already exists.",
-        error: "",
-        created: [],
-      };
-    }
-
-    if (
-      operatorId === "object.delete" &&
-      typeof encoded.object === "string" &&
-      !Object.hasOwn(this.objectMap, encoded.object)
-    ) {
-      return {
-        done: false,
-        reason: "Nothing to delete.",
-        error: "",
-        created: [],
-      };
-    }
-
-    let expectRevisionBump = true;
-    if (operatorId === "scene.set_visible") {
-      const obj = this.objectMap[String(encoded.object ?? "")];
-      if (obj && obj.properties.visible === encoded.visible) {
-        expectRevisionBump = false;
-      }
-    } else if (operatorId === "scene.set_property") {
-      const obj = this.objectMap[String(encoded.object ?? "")];
-      const prop = String(encoded.property ?? "");
-      if (obj && deepEqualJson(obj.properties[prop], encoded.value)) {
-        expectRevisionBump = false;
-      }
-    }
-
-    this.sendPayload({
-      type: "WorkbenchOperatorInvokeMessage",
-      id: operatorId,
-      params: encoded,
-    });
-
-    if (!expectRevisionBump) {
-      return { done: true, reason: "", error: "", created: [] };
-    }
-
-    try {
-      await this.waitForCondition(
-        () => this.docRevision > prevRev,
-        `revision bump for ${operatorId}`,
-      );
-    } catch {
-      return {
-        done: this.docRevision > prevRev,
-        reason: "Timed out waiting for operator confirmation",
-        error: "",
-        created: [],
-      };
-    }
-
-    const created = Object.keys(this.objectMap)
-      .filter((id) => !beforeIds.has(id))
-      .sort();
-    return {
-      done: this.docRevision > prevRev,
-      reason: "",
-      error: "",
-      created,
-    };
+    return await this.sendWithAck(
+      {
+        type: "WorkbenchOperatorInvokeMessage",
+        id: operatorId,
+        params: encoded,
+      },
+      `result ack for ${operatorId}`,
+    );
   }
 
   async requireOperator(
@@ -723,37 +672,19 @@ export class RmluiVisualClient {
   }
 
   async undo(): Promise<boolean> {
-    const prevRev = this.docRevision;
-    this.sendPayload({
-      type: "WorkbenchUndoRedoMessage",
-      operation: "undo",
-    });
-    try {
-      await this.waitForCondition(
-        () => this.docRevision !== prevRev,
-        "undo revision change",
-      );
-    } catch {
-      return false;
-    }
-    return this.docRevision !== prevRev;
+    const res = await this.sendWithAck(
+      { type: "WorkbenchUndoRedoMessage", operation: "undo" },
+      "undo ack",
+    );
+    return res.done;
   }
 
   async redo(): Promise<boolean> {
-    const prevRev = this.docRevision;
-    this.sendPayload({
-      type: "WorkbenchUndoRedoMessage",
-      operation: "redo",
-    });
-    try {
-      await this.waitForCondition(
-        () => this.docRevision !== prevRev,
-        "redo revision change",
-      );
-    } catch {
-      return false;
-    }
-    return this.docRevision !== prevRev;
+    const res = await this.sendWithAck(
+      { type: "WorkbenchUndoRedoMessage", operation: "redo" },
+      "redo ack",
+    );
+    return res.done;
   }
 
   snapshot(): ClientStateSnapshot {

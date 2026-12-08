@@ -226,6 +226,23 @@ async function verify(executable: string) {
         btn.clicks() === 1,
         `Expected clicks 1 after redo, got ${btn.clicks()}`,
       );
+
+      // Verify immediate WorkbenchOperatorResultMessage acks for refusals and empty redo stack.
+      const ackStart = performance.now();
+      const refused = await client.runOperator("object.delete", {
+        object: "does-not-exist",
+      });
+      assert(
+        !refused.done &&
+          (refused.reason.length > 0 || refused.error.length > 0) &&
+          performance.now() - ackStart < 1_000,
+        `Expected immediate refusal ack, got ${JSON.stringify(refused)}`,
+      );
+      const redoEmpty = await client.redo();
+      assert(
+        !redoEmpty && performance.now() - ackStart < 1_000,
+        "Expected empty redo() to return false immediately via ack",
+      );
     } finally {
       client.close();
     }

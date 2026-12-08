@@ -375,6 +375,41 @@ async function runSmoke(studioExecutable: string) {
       `Boolean(document.querySelector(".viser-timeline-root [aria-label='Play']"))`,
     );
 
+    // Switch SecondarySideBar tab to Controls, verify inspector.controls renders, then switch back to Properties.
+    await cdp.evalValue(
+      `Array.from(document.querySelectorAll("[aria-label='Secondary Side Bar'] [role='tab']")).find((el) => el.textContent?.trim() === "Controls")?.click()`,
+    );
+    await cdp.waitForCondition(
+      "SecondarySideBar Controls tab active and inspector.controls mounted",
+      `document.querySelector("[aria-label='Secondary Side Bar'] .workbench-panel-tab.active")?.textContent?.trim() === "Controls" &&
+       Boolean(document.querySelector("[data-testid='document-gui-empty'], [data-testid='document-gui-panel']"))`,
+    );
+    await cdp.evalValue(
+      `Array.from(document.querySelectorAll("[aria-label='Secondary Side Bar'] [role='tab']")).find((el) => el.textContent?.trim() === "Properties")?.click()`,
+    );
+    await cdp.waitForCondition(
+      "SecondarySideBar Properties tab restored",
+      `document.querySelectorAll(".workbench-property-input").length >= 3`,
+    );
+
+    // Collapse RightPanel and re-open it via the floating Expand button.
+    await cdp.evalValue(
+      `document.querySelector(".workbench-sidebar:has([aria-label='Secondary Side Bar']) [aria-label='Collapse']")?.click()`,
+    );
+    await cdp.waitForCondition(
+      "RightPanel collapsed and Expand panel button shown",
+      `document.querySelectorAll(".workbench-property-input").length === 0 &&
+       Boolean(document.querySelector("[aria-label='Expand panel']"))`,
+    );
+    await cdp.evalValue(
+      `document.querySelector("[aria-label='Expand panel']")?.click()`,
+    );
+    await cdp.waitForCondition(
+      "RightPanel restored via Expand panel button",
+      `document.querySelectorAll(".workbench-property-input").length >= 3 &&
+       !document.querySelector("[aria-label='Expand panel']")`,
+    );
+
     assert(
       cdp.exceptions.length === 0,
       `Uncaught browser exceptions: ${cdp.exceptions.join(" | ")}`,

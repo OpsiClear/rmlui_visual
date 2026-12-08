@@ -6,22 +6,24 @@ import {
   createSignal,
 } from "npm:solid-js@^1.9.10/dist/solid.js";
 import * as THREE from "three";
-import { parseUiConfig } from "../src/config/index.ts";
-import { VISER_VERSION } from "../src/VersionInfo.ts";
+import { parseUiConfig } from "../src/protocol/config/index.ts";
+import { VISER_VERSION } from "../src/protocol/version.ts";
 import { createWorkbenchStore } from "../src/workbench/index.ts";
 import {
   createDocumentStore,
   createLayer1BridgeState,
   createLayer1Sender,
-  createLayer1TimelineController,
   createLayer1ViewInteractions,
-  FLICKS_PER_SECOND,
   handleLayer1Message,
   isLayer1Message,
   type Layer1HandlerDeps,
   type Layer1InboundMessage,
-} from "../src/workbench/protocol/index.ts";
-import { projectDocumentScene } from "../src/solid-3d/documentSceneProjection.ts";
+} from "../src/protocol/index.ts";
+import {
+  createLayer1TimelineController,
+  FLICKS_PER_SECOND,
+} from "../src/modules/timeline/layer1TimelineController.ts";
+import { projectDocumentScene } from "../src/modules/scene/documentSceneProjection.ts";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -234,6 +236,26 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
       assert(
         views.isExplicitPanel("inspector.properties"),
         "Studio replay did not register inspector.properties panel",
+      );
+      assert(
+        workbenchStore.containersInArea("SecondarySideBar").includes(
+          "inspector.controls",
+        ) &&
+          workbenchStore.viewLayout().hasView("inspector.controls"),
+        "Studio replay did not register inspector.controls in SecondarySideBar",
+      );
+
+      // Verify invoking studio.controls switches SecondarySideBar to inspector.controls via Studio LayoutSnapshot.
+      sender.invokeAction("studio.controls");
+      await waitUntil(
+        "Studio studio.controls action reveals inspector.controls",
+        () =>
+          workbenchStore.selectedContainer("SecondarySideBar") ===
+            "inspector.controls",
+      );
+      workbenchStore.revealContainer(
+        "SecondarySideBar",
+        "inspector.properties",
       );
 
       // Add a cube, wait for document + outliner sync, then select it via the outliner interaction.
@@ -544,6 +566,7 @@ async function verify(executable: string) {
     assert(
       Object.hasOwn(config.views ?? {}, "inspector.outliner") &&
         Object.hasOwn(config.views ?? {}, "inspector.properties") &&
+        Object.hasOwn(config.views ?? {}, "inspector.controls") &&
         Object.hasOwn(config.views ?? {}, "viewport"),
       "Studio UiConfig is missing expected views",
     );

@@ -64,8 +64,19 @@ const bannedPackages = new Set([
   "uuid",
 ]);
 
-export function checkLegacyImports(filename: string, source: string): string[] {
-  const errors: string[] = [];
+function isImportMetaUrl(node: Node | null | undefined): boolean {
+  return node?.type === "MemberExpression" &&
+    node.object.type === "MetaProperty" &&
+    named(node.object.meta, "import") &&
+    named(node.object.property, "meta") &&
+    named(node.property, "url");
+}
+
+function extractModuleSpecifiers(
+  filename: string,
+  source: string,
+): { text: string; line: number | undefined }[] {
+  const result: { text: string; line: number | undefined }[] = [];
   for (const node of nodes(parseSource(filename, source))) {
     let specifier: Node | null | undefined;
     switch (node.type) {
@@ -86,6 +97,11 @@ export function checkLegacyImports(filename: string, source: string): string[] {
       case "CallExpression":
         if (node.callee.type === "Import") specifier = node.arguments[0];
         break;
+      case "NewExpression":
+        if (named(node.callee, "URL") && isImportMetaUrl(node.arguments[1])) {
+          specifier = node.arguments[0];
+        }
+        break;
     }
     const text = specifier?.type === "StringLiteral"
       ? specifier.value
@@ -93,12 +109,242 @@ export function checkLegacyImports(filename: string, source: string): string[] {
           specifier.expressions.length === 0
       ? specifier.quasis[0].value.cooked
       : undefined;
-    if (!text) continue;
+    if (text) {
+      result.push({ text, line: specifier?.loc?.start.line });
+    }
+  }
+  return result;
+}
+
+export function checkLegacyImports(filename: string, source: string): string[] {
+  const errors: string[] = [];
+  for (const { text, line } of extractModuleSpecifiers(filename, source)) {
     const name = /^(?:npm:)?((?:@[^/@]+\/)?[^/@]+)/.exec(text)?.[1];
     if (name && bannedPackages.has(name)) {
       errors.push(
-        `${filename}:${specifier?.loc?.start.line}: banned import ${text}`,
+        `${filename}:${line}: banned import ${text}`,
       );
+    }
+  }
+  return errors;
+}
+
+export const WEB_LAYER_ALLOWED: Readonly<Record<string, readonly string[]>> = {
+  contracts: ["contracts"],
+  utils: ["utils"],
+  icons: ["icons", "utils"],
+  theme: ["theme", "icons", "utils"],
+  workbench: ["workbench", "contracts", "icons", "theme", "utils"],
+  protocol: ["protocol", "contracts", "icons", "theme", "utils", "workbench"],
+  sdk: ["sdk", "protocol", "contracts"],
+  session: [
+    "session",
+    "contracts",
+    "icons",
+    "theme",
+    "utils",
+    "workbench",
+    "protocol",
+  ],
+  "modules/scene": [
+    "modules/scene",
+    "contracts",
+    "icons",
+    "theme",
+    "utils",
+    "workbench",
+    "protocol",
+    "session",
+  ],
+  "modules/inspector": [
+    "modules/inspector",
+    "modules/scene",
+    "contracts",
+    "icons",
+    "theme",
+    "utils",
+    "workbench",
+    "protocol",
+    "session",
+  ],
+  "modules/timeline": [
+    "modules/timeline",
+    "contracts",
+    "icons",
+    "theme",
+    "utils",
+    "workbench",
+    "protocol",
+    "session",
+  ],
+  "modules/viewport": [
+    "modules/viewport",
+    "modules/scene",
+    "modules/timeline",
+    "contracts",
+    "icons",
+    "theme",
+    "utils",
+    "workbench",
+    "protocol",
+    "session",
+  ],
+  app: [
+    "app",
+    "modules/scene",
+    "modules/inspector",
+    "modules/timeline",
+    "modules/viewport",
+    "session",
+    "sdk",
+    "protocol",
+    "workbench",
+    "theme",
+    "icons",
+    "utils",
+    "contracts",
+  ],
+};
+
+export function classifyWebLayer(path: string): string | null {
+  const normalized = path.replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "");
+  if (
+    /\.test\.[cm]?[jt]sx?$/.test(normalized) ||
+    normalized.endsWith(".d.ts")
+  ) {
+    return null;
+  }
+  if (!normalized.startsWith("src/")) return null;
+  const rel = normalized.slice("src/".length);
+  if (rel === "protocol/generated/contracts.ts") return "contracts";
+  if (rel.startsWith("modules/")) {
+    const parts = rel.split("/");
+    return parts.length >= 2 && parts[1] ? `modules/${parts[1]}` : null;
+  }
+  if (!rel.includes("/")) {
+    if (rel === "index.tsx") return "app";
+    return Object.hasOwn(WEB_LAYER_ALLOWED, rel) ? rel : null;
+  }
+  const top = rel.slice(0, rel.indexOf("/"));
+  return Object.hasOwn(WEB_LAYER_ALLOWED, top) ? top : null;
+}
+
+const sdkForbiddenPackages =
+  /^(?:solid-js|three|three-stdlib|camera-controls|@kobalte\/core)(?:$|\/|@)/;
+const assetSpecifierPattern =
+  /\.(?:css|svg|png|jpe?g|gif|webp|woff2?|ttf|otf|json|hdr)$/i;
+
+export function checkWebLayerBoundaries(
+  filename: string,
+  source: string,
+): string[] {
+  const fromLayer = classifyWebLayer(filename);
+  if (!fromLayer) return [];
+  const allowed = new Set(WEB_LAYER_ALLOWED[fromLayer] ?? []);
+  const normalizedBase = filename.replace(/\\/g, "/").replace(
+    /^(?:\.\/|\/)+/,
+    "",
+  );
+  const errors: string[] = [];
+  for (const { text, line } of extractModuleSpecifiers(filename, source)) {
+    const loc = line !== undefined ? `:${line}` : "";
+    if (fromLayer === "sdk") {
+      const stripped = text.replace(/^npm:/, "");
+      if (
+        sdkForbiddenPackages.test(stripped) ||
+        text.includes("node_modules/")
+      ) {
+        errors.push(`${filename}${loc}: sdk must not import ${text}`);
+        continue;
+      }
+    }
+    if (!text.startsWith(".")) continue;
+    const pathPart = text.split(/[?#]/)[0];
+    if (assetSpecifierPattern.test(pathPart)) continue;
+    const resolved = new URL(pathPart, `file:///repo/${normalizedBase}`)
+      .pathname;
+    if (!resolved.startsWith("/repo/src/")) {
+      errors.push(
+        `${filename}${loc}: relative import escapes src/ (${text})`,
+      );
+      continue;
+    }
+    const relPath = resolved.slice("/repo/".length);
+    if (/\.test\.[cm]?[jt]sx?$/.test(relPath)) {
+      errors.push(
+        `${filename}${loc}: production code must not import test file (${text})`,
+      );
+      continue;
+    }
+    const targetLayer = classifyWebLayer(relPath);
+    if (!targetLayer) {
+      errors.push(
+        `${filename}${loc}: ${fromLayer} imports unclassified target (${text})`,
+      );
+      continue;
+    }
+    if (!allowed.has(targetLayer)) {
+      errors.push(
+        `${filename}${loc}: ${fromLayer} must not import ${targetLayer} (${text})`,
+      );
+    }
+  }
+  return errors;
+}
+
+export function checkSdkPurity(
+  entryFile: string,
+  readFile: (path: string) => string | undefined,
+): string[] {
+  const visited = new Set<string>();
+  const queue = [entryFile.replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "")];
+  const errors: string[] = [];
+
+  const resolveModule = (fromFile: string, rel: string): string | undefined => {
+    const pathPart = rel.split(/[?#]/)[0];
+    if (assetSpecifierPattern.test(pathPart)) return undefined;
+    const rawResolved = new URL(pathPart, `file:///repo/${fromFile}`).pathname;
+    if (!rawResolved.startsWith("/repo/")) return undefined;
+    const base = rawResolved.slice("/repo/".length);
+    for (
+      const candidate of [
+        base,
+        `${base}.ts`,
+        `${base}.tsx`,
+        `${base}/index.ts`,
+        `${base}/index.tsx`,
+      ]
+    ) {
+      if (readFile(candidate) !== undefined) return candidate;
+    }
+    return undefined;
+  };
+
+  while (queue.length > 0) {
+    const file = queue.shift()!;
+    if (visited.has(file)) continue;
+    visited.add(file);
+    const source = readFile(file);
+    if (source === undefined) {
+      errors.push(`sdk purity check missing file ${file}`);
+      continue;
+    }
+    for (const { text, line } of extractModuleSpecifiers(file, source)) {
+      const loc = line !== undefined ? `:${line}` : "";
+      const stripped = text.replace(/^npm:/, "");
+      if (
+        sdkForbiddenPackages.test(stripped) ||
+        text.includes("node_modules/")
+      ) {
+        errors.push(
+          `${file}${loc}: sdk graph must not transitively import ${text}`,
+        );
+        continue;
+      }
+      if (text.startsWith(".")) {
+        const next = resolveModule(file, text);
+        if (next && !visited.has(next)) queue.push(next);
+      }
     }
   }
   return errors;
@@ -185,7 +431,7 @@ function dragGuardNames(
 }
 
 export function checkCameraGuards(source: string): string[] {
-  const filename = "src/solid-3d/CameraControls.tsx";
+  const filename = "src/modules/viewport/CameraControls.tsx";
   for (const scope of nodes(parseSource(filename, source))) {
     if (scope.type !== "BlockStatement" && scope.type !== "Program") continue;
     for (const statement of scope.body) {
@@ -241,8 +487,8 @@ export function checkGizmoArbitration(
   utils: string,
   layer: string,
 ): string[] {
-  const utilsPath = "src/solid-3d/gizmoUtils.ts";
-  const layerPath = "src/solid-3d/DocumentSceneLayer.tsx";
+  const utilsPath = "src/modules/viewport/gizmoUtils.ts";
+  const layerPath = "src/modules/viewport/DocumentSceneLayer.tsx";
   const utilsProgram = parseSource(utilsPath, utils);
   const layerProgram = parseSource(layerPath, layer);
   const errors: string[] = [];
@@ -307,6 +553,17 @@ export function checkStrictSheets(sheets: readonly string[]): string[] {
   );
 }
 
+export function checkStudioWorkbenchConfigParity(
+  exampleJson: string,
+  publicJson: string,
+): string[] {
+  const norm = (text: string) => text.replace(/\r\n/g, "\n").trimEnd();
+  if (norm(exampleJson) === norm(publicJson)) return [];
+  return [
+    "examples/ui_config/studio_workbench.json and web/public/configs/studio_workbench.json must stay byte-identical (modulo LF/CRLF)",
+  ];
+}
+
 async function* sourceFiles(root: URL, dir: string): AsyncGenerator<string> {
   const entries = [];
   for await (const entry of Deno.readDir(new URL(`${dir}/`, root))) {
@@ -316,7 +573,7 @@ async function* sourceFiles(root: URL, dir: string): AsyncGenerator<string> {
   for (const entry of entries) {
     const path = `${dir}/${encodeURIComponent(entry.name)}`;
     if (entry.isDirectory) yield* sourceFiles(root, path);
-    else if (entry.isFile && /\.tsx?$/.test(entry.name)) yield path;
+    else if (entry.isFile && /\.(?:[cm]?[jt]sx?)$/.test(entry.name)) yield path;
   }
 }
 
@@ -329,14 +586,21 @@ if (import.meta.main) {
     entryPoints: string[];
   };
   const errors = checkManifestParity(imports, dependencies);
+  const files = new Map<string, string>();
   for await (const path of sourceFiles(root, "src")) {
-    errors.push(...checkLegacyImports(path, await read(path)));
+    const text = await read(path);
+    files.set(path, text);
+    errors.push(
+      ...checkLegacyImports(path, text),
+      ...checkWebLayerBoundaries(path, text),
+    );
   }
   errors.push(
-    ...checkCameraGuards(await read("src/solid-3d/CameraControls.tsx")),
+    ...checkSdkPurity("src/sdk/index.ts", (path) => files.get(path)),
+    ...checkCameraGuards(await read("src/modules/viewport/CameraControls.tsx")),
     ...checkGizmoArbitration(
-      await read("src/solid-3d/gizmoUtils.ts"),
-      await read("src/solid-3d/DocumentSceneLayer.tsx"),
+      await read("src/modules/viewport/gizmoUtils.ts"),
+      await read("src/modules/viewport/DocumentSceneLayer.tsx"),
     ),
     ...checkStrictSheets(STRICT_WORKBENCH_SHEETS),
   );
@@ -351,6 +615,10 @@ if (import.meta.main) {
   }
   errors.push(
     ...checkTypeDocEntries(entryPoints, (entry) => existingEntries.has(entry)),
+    ...checkStudioWorkbenchConfigParity(
+      await read("../examples/ui_config/studio_workbench.json"),
+      await read("public/configs/studio_workbench.json"),
+    ),
   );
   if (errors.length) {
     console.error(errors.join("\n"));
