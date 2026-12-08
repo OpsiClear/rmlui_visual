@@ -1539,7 +1539,7 @@ outlives every attached module:
 
 The module functions that show values read them through a view:
 `property_fields()`, `commit_property()`, `object_world_matrix()`,
-`parent_world_matrix()` and the `TestSceneRenderer` constructor take a
+`parent_world_matrix()` and the `SceneRenderer` constructor take a
 `const EvaluatedView&`, and `outliner_rows()` takes an optional
 `const ObjectTypes*` after the document.
 `property_fields()`, `commit_property()` and `key_property_field()` take an
@@ -1779,17 +1779,22 @@ the contract:
   which commits its edit. A button that appears or goes builds the form again
   and keeps the focused field's edit and caret, and a state change flips the
   button's class in place.
-  `InspectorModule::take_refusal()` gives the refusals of Properties commits
-  and keys and of the Outliner's Add Cube one per call, in the order they
-  happened. Show each reason and log each error. A commit that applies drops
-  the earlier refusals without an error. `ViewportModule::take_refusal()`
-  gives the refusals of Ctrl+drag commits and failed copies the same way.
+  `InspectorModule::take_refusal()` gives the refusals of Properties and
+  Controls commits and keys and of the Outliner's Add Cube one per call, in the
+  order they happened. Show each reason and log each error. A commit that
+  applies drops the earlier refusals without an error. `InspectorModule` also
+  mounts `ControlsPane` (`inspector.controls`, styled by
+  `inspector_stylesheet.hpp` and backed by headless `document_gui_model.hpp`) in
+  `SecondarySideBar` to render all 12 canonical `gui_*` control types (folder,
+  button, checkbox, number, slider, vector3, text, dropdown, color, markdown,
+  plot, and premultiplied RGBA image). `ViewportModule::take_refusal()` gives
+  the refusals of Ctrl+drag commits and failed copies the same way.
 - `ViewportModule` shows the document's cubes in `ViewportView`s, drawn on
-  the shared device by one `TestSceneRenderer` at their world matrices, in
+  the shared device by one `SceneRenderer` at their world matrices, in
   each object's color or `default_object_color`, and in the selection tint
   when selected, each as `ModuleContext::evaluated` shows it at its time, or
   as the module's own pass-through view shows it without one. Clicks and boxes
-  pick through the same view. A `TestSceneRenderer` takes the device, the
+  pick through the same view. A `SceneRenderer` takes the device, the
   `const EvaluatedView&` it draws through, the selection and an optional clear
   color; the device, the view, its document and the selection outlive it.
   `use_view()` makes it draw and pick through another view, as when the host
@@ -1818,7 +1823,7 @@ the contract:
   nothing, and renders what it missed when it shows again.
   A click selects the cube that the frame shows under the pointer,
   Ctrl+click toggles it and Shift+click adds it, and a click on empty space
-  without a modifier clears the selection. `TestSceneRenderer::pick()` casts
+  without a modifier clears the selection. `SceneRenderer::pick()` casts
   a ray against each cube as an oriented box, so a cube whose world matrix
   is singular cannot be picked. A pointer that moves less than 3 dp between
   press and release still clicks, and a drag starts from the press once the
@@ -3067,7 +3072,7 @@ builds the other targets (`operators`, `module`, `scene`, `inspector` and
   view needs it, where it rendered every call: a host that drives a
   `ViewportView` with its own renderer calls `invalidate()` when what the
   renderer draws changes.
-- The `TestSceneRenderer` constructor takes a `const EvaluatedView&` where
+- The `SceneRenderer` constructor takes a `const EvaluatedView&` where
   it took the `Document`.
 - Escape, with or without Ctrl, or a lost focus cancels a `ViewportView`
   Ctrl+drag, where Escape did nothing to it: the view reports the gesture to
@@ -3110,25 +3115,37 @@ The [SolidJS frontend](web/) supports four deployment modes.
 
 The native [`ui_config.hpp`](core/extensions/include/rmlui_visual/ui_config.hpp)
 API and `web/` share a JSON configuration with `"schemaVersion": 1`. See the
-[UI configuration schema](web/src/config/uiConfigSchema.ts) and the
+[UI configuration schema](web/src/protocol/config/uiConfigSchema.ts) and the
 [Studio Workbench fixture](examples/ui_config/studio_workbench.json).
 
 All three frontends (native Studio, the `web/` Layer 1 frontend and JS/TS SDK,
 and the Python SDK in [`bindings/python/`](bindings/python/)) share a single
 38-type canonical schema defined in
-[`tools/data_types/schema.json`](tools/data_types/schema.json), communicating over
+[`tools/data_types/schema.json`](tools/data_types/schema.json) and single-source
+protocol/config contract specs in
+[`specs/protocol.json`](specs/protocol.json) and
+[`specs/ui_config.json`](specs/ui_config.json), communicating over
 Layer 1 MessagePack WebSocket messages, content-addressed `Blob` uploads/fetches,
-and the 60 Hz ephemeral stream channel. Single-source generators also share
-metrics and shadows, VS Code colors and built-in themes, and Material Symbols
-across the native and web frontends. Check the generated outputs from the
-repository root.
+and the 60 Hz ephemeral stream channel. The `web/src/` tree mirrors the C++
+domains 1:1 (`protocol/`, `workbench/`, `session/`, `modules/{scene,inspector,timeline,viewport}/`,
+`app/`, `sdk/`) with layering enforced by `checkWebLayerBoundaries` in
+`web/scripts/checkRepoContracts.ts` (web counterpart to `CheckBoundaries.cmake`),
+while Studio's web bridge exports `inspector.controls` alongside `inspector.properties`
+under `SecondarySideBar` for 1:1 native/web tab parity and shared golden parity fixtures
+in [`tests/parity/`](tests/parity/) verify cross-runtime agreement across C++,
+TypeScript, and Python. Single-source
+generators also share metrics and shadows, VS Code colors and built-in themes,
+and Material Symbols across the native and web frontends. Check the generated
+outputs from the repository root.
 
 ```sh
 uv run tools/design_tokens/generate.py --check
 uv run tools/vscode_themes/generate.py --from-cpp core/model/src --web-output web/src/theme/generated --check
 uv run tools/material_symbols/subset.py --web-only --check
 uv run tools/data_types/generate.py --check
+uv run tools/contracts/generate.py --check
 uv run python -m unittest discover -s tools/data_types -p "test_*.py"
+uv run python -m unittest discover -s tools/contracts -p "test_*.py"
 ```
 
 Run the web checks, contract gates, and bundle build from `web/`.

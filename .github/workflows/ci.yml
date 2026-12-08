@@ -19,6 +19,8 @@ jobs:
           uv run tools/material_symbols/subset.py --web-only --check
           uv run tools/data_types/generate.py --check
           uv run python -m unittest discover -s tools/data_types -p "test_*.py"
+          uv run tools/contracts/generate.py --check
+          uv run python -m unittest discover -s tools/contracts -p "test_*.py"
 
   web:
     runs-on: ubuntu-latest
@@ -57,6 +59,11 @@ jobs:
         run: |
           uv venv --python 3.12 .venv-ci
           uv pip install --python .venv-ci/bin/python nanobind msgpack numpy pytest
+      - name: Run CMake static gates
+        run: |
+          cmake -DROOT="$PWD" -P cmake/CheckBoundaries.cmake
+          cmake -DROOT="$PWD" -P cmake/CheckCodeStyle.cmake
+          cmake -DROOT="$PWD" -P cmake/CheckDesignTokens.cmake
       - name: Configure and build headless + WebBridge + Python
         run: |
           cmake -S . -B build-ci -DCMAKE_BUILD_TYPE=Release -DRMLUI_VISUAL_BUILD_WORKBENCH=OFF -DRMLUI_VISUAL_BUILD_WEB_BRIDGE=ON -DRMLUI_VISUAL_BUILD_PYTHON=ON -DPython_EXECUTABLE="$PWD/.venv-ci/bin/python" -DRMLUI_VISUAL_BUILD_TESTS=ON -DRMLUI_VISUAL_BUILD_EXAMPLE=ON
