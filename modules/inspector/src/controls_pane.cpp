@@ -1,0 +1,1046 @@
+#include "controls_pane.hpp"
+
+#include <rmlui_visual/image_decode.hpp>
+#include <rmlui_visual/media_widgets.hpp>
+#include <rmlui_visual/parameter_prompt.hpp>
+#include <rmlui_visual/property_field.hpp>
+#include <rmlui_visual/scene_types.hpp>
+
+#include <RmlUi/Core/CallbackTexture.h>
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/ElementInstancer.h>
+#include <RmlUi/Core/Elements/ElementFormControl.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
+#include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/Geometry.h>
+#include <RmlUi/Core/Property.h>
+#include <RmlUi/Core/PropertyDictionary.h>
+#include <RmlUi/Core/RenderManager.h>
+#include <RmlUi/Core/StringUtilities.h>
+#include <RmlUi/Core/StyleSheetSpecification.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace rmlui_visual {
+namespace {
+
+constexpr auto pane_id = controls_view;
+constexpr auto empty_text = "No GUI controls in the document. Add a gui_* object to populate this panel.";
+constexpr std::array<const char*, 5> chart_color_vars = {
+    "--vscode-charts-blue",
+    "--vscode-charts-orange",
+    "--vscode-charts-green",
+    "--vscode-charts-purple",
+    "--vscode-charts-red",
+};
+
+std::uint64_t types_revision(const ModuleContext& context) { return context.types ? context.types->revision() : 0; }
+
+std::string format_real_draft(double value) {
+    if (!std::isfinite(value)) return "0";
+    if (std::abs(value) < 1e-9) value = 0.0;
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(6) << value;
+    return out.str();
+}
+
+void add_quad(Rml::Mesh& mesh, float left, float top, float right, float bottom,
+        Rml::ColourbPremultiplied color, float u0 = 0.f, float v0 = 0.f, float u1 = 1.f, float v1 = 1.f) {
+    if (right <= left || bottom <= top) return;
+    const int base = static_cast<int>(mesh.vertices.size());
+    mesh.vertices.insert(mesh.vertices.end(), {
+        {{left, top}, color, {u0, v0}},
+        {{right, top}, color, {u1, v0}},
+        {{right, bottom}, color, {u1, v1}},
+        {{left, bottom}, color, {u0, v1}},
+    });
+    mesh.indices.insert(mesh.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+}
+
+void add_segment(Rml::Mesh& mesh, float x0, float y0, float x1, float y1, float half_width,
+        Rml::ColourbPremultiplied color) {
+    const float dx = x1 - x0;
+    const float dy = y1 - y0;
+    const float len = std::sqrt(dx * dx + dy * dy);
+    if (!(len > 1e-4f)) return;
+    const float nx = (-dy / len) * half_width;
+    const float ny = (dx / len) * half_width;
+    const int base = static_cast<int>(mesh.vertices.size());
+    mesh.vertices.insert(mesh.vertices.end(), {
+        {{x0 + nx, y0 + ny}, color, {0.f, 0.f}},
+        {{x1 + nx, y1 + ny}, color, {1.f, 0.f}},
+        {{x1 - nx, y1 - ny}, color, {1.f, 1.f}},
+        {{x0 - nx, y0 - ny}, color, {0.f, 1.f}},
+    });
+    mesh.indices.insert(mesh.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+}
+
+std::optional<Rml::ColourbPremultiplied> variable_color(Rml::Element& element, const Rml::String& variable) {
+    const Rml::ColourbPremultiplied transparent(0, 0);
+    const auto* property = element.GetProperty(variable);
+    if (!property) return {};
+    Rml::PropertyDictionary dictionary;
+    if (!Rml::StyleSheetSpecification::ParsePropertyDeclaration(dictionary, "color", property->ToString()))
+        return transparent;
+    const auto* color = dictionary.GetProperty(Rml::PropertyId::Color);
+    if (!color || color->unit != Rml::Unit::COLOUR) return transparent;
+    return color->Get<Rml::Colourb>().ToPremultiplied();
+}
+
+// Custom vector plot canvas drawn in OnRender using current --vscode-charts-* theme variables.
+class GuiPlotElement final : public Rml::Element {
+    DecodedPlotSeries series_;
+    Rml::Geometry geometry_;
+    Rml::Vector2f previous_size_{};
+    float previous_scale_ = 0.f;
+    std::vector<Rml::String> missing_;
+    std::vector<Rml::ColourbPremultiplied> previous_colors_;
+    std::string blob_key_;
+    bool dirty_ = true;
+
+    Rml::ColourbPremultiplied color_var(const Rml::String& variable) {
+        const Rml::ColourbPremultiplied transparent(0, 0);
+        if (std::find(missing_.begin(), missing_.end(), variable) != missing_.end()) return transparent;
+        const auto read = variable_color(*this, variable);
+        if (!read) missing_.push_back(variable);
+        return read.value_or(transparent);
+    }
+
+    std::vector<Rml::ColourbPremultiplied> palette_colors() {
+        std::vector<Rml::ColourbPremultiplied> out;
+        out.push_back(color_var("--vscode-panel-border"));
+        for (const char* name : chart_color_vars) out.push_back(color_var(name));
+        return out;
+    }
+
+    float scale() const {
+        const auto* context = GetContext();
+        return context ? context->GetDensityIndependentPixelRatio() : 1.f;
+    }
+
+public:
+    explicit GuiPlotElement(const Rml::String& tag) : Element(tag) {
+        SetClass("gui-plot-canvas", true);
+    }
+
+    void update_plot(const std::optional<Blob>& x_blob, const std::optional<Blob>& y_blob,
+            const std::string& labels, double height) {
+        SetProperty(Rml::PropertyId::Height, Rml::Property(static_cast<float>(height), Rml::Unit::DP));
+        const auto blob_sig = [](const std::optional<Blob>& blob) {
+            if (!blob) return std::string();
+            std::string sig = blob->hash + ":" + std::to_string(blob->byte_size()) + ":" +
+                std::to_string(static_cast<int>(blob->dtype));
+            for (const auto dim : blob->shape) sig += ":" + std::to_string(dim);
+            return sig;
+        };
+        const std::string key = blob_sig(x_blob) + "|" + blob_sig(y_blob) + "|" + labels;
+        if (key == blob_key_) return;
+        blob_key_ = key;
+        if (x_blob && y_blob) series_ = decode_plot_series(*x_blob, *y_blob, labels);
+        else series_ = {};
+        dirty_ = true;
+    }
+
+    void OnPropertyChange(const Rml::PropertyIdSet& changed) override {
+        Element::OnPropertyChange(changed);
+        missing_.clear();
+        dirty_ = true;
+    }
+
+    void OnStyleSheetChange() override {
+        Element::OnStyleSheetChange();
+        missing_.clear();
+        dirty_ = true;
+    }
+
+    void OnRender() override {
+        const auto size = GetBox().GetSize(Rml::BoxArea::Content);
+        if (size.x <= 2.f || size.y <= 2.f) return;
+        const float density = scale();
+        const auto colors = palette_colors();
+        if (dirty_ || size != previous_size_ || density != previous_scale_ || colors != previous_colors_) {
+            Rml::Mesh mesh;
+            const float pad = 8.f * density;
+            const float left = pad;
+            const float top = pad;
+            const float right = std::max(left + 1.f, size.x - pad);
+            const float bottom = std::max(top + 1.f, size.y - pad);
+            const float width = right - left;
+            const float height = bottom - top;
+            const auto grid_col = colors[0];
+            if (grid_col.alpha > 0) {
+                for (int g = 0; g <= 4; ++g) {
+                    const float y = top + (height * static_cast<float>(g)) / 4.f;
+                    add_quad(mesh, left, y, right, y + std::max(1.f, density), grid_col);
+                }
+            }
+            if (!series_.x.empty() && !series_.series.empty()) {
+                auto [x_min_it, x_max_it] = std::minmax_element(series_.x.begin(), series_.x.end());
+                double x_min = *x_min_it, x_max = *x_max_it;
+                if (x_max <= x_min) x_max = x_min + 1.0;
+
+                double y_min = std::numeric_limits<double>::infinity();
+                double y_max = -std::numeric_limits<double>::infinity();
+                for (const auto& item : series_.series) {
+                    for (double v : item.values) {
+                        if (!std::isfinite(v)) continue;
+                        y_min = std::min(y_min, v);
+                        y_max = std::max(y_max, v);
+                    }
+                }
+                if (!std::isfinite(y_min) || !std::isfinite(y_max)) {
+                    y_min = 0.0;
+                    y_max = 1.0;
+                } else if (y_max <= y_min) {
+                    y_max = y_min + 1.0;
+                }
+
+                const float half_stroke = std::max(1.f, 1.25f * density);
+                for (std::size_t s = 0; s < series_.series.size(); ++s) {
+                    const auto col = colors[1 + (s % chart_color_vars.size())];
+                    const auto& vals = series_.series[s].values;
+                    const std::size_t n = std::min(series_.x.size(), vals.size());
+                    if (n < 2) continue;
+                    for (std::size_t i = 1; i < n; ++i) {
+                        const double v0 = vals[i - 1], v1 = vals[i];
+                        if (!std::isfinite(v0) || !std::isfinite(v1)) continue;
+                        const float px0 = left + static_cast<float>((series_.x[i - 1] - x_min) / (x_max - x_min)) * width;
+                        const float px1 = left + static_cast<float>((series_.x[i] - x_min) / (x_max - x_min)) * width;
+                        const float py0 = bottom - static_cast<float>((v0 - y_min) / (y_max - y_min)) * height;
+                        const float py1 = bottom - static_cast<float>((v1 - y_min) / (y_max - y_min)) * height;
+                        add_segment(mesh, px0, py0, px1, py1, half_stroke, col);
+                    }
+                }
+            }
+            if (auto* rm = GetRenderManager()) geometry_ = rm->MakeGeometry(std::move(mesh));
+            previous_size_ = size;
+            previous_scale_ = density;
+            previous_colors_ = colors;
+            dirty_ = false;
+        }
+        if (geometry_) geometry_.Render(GetAbsoluteOffset(Rml::BoxArea::Content).Round());
+    }
+};
+
+// Custom image element decoding RGBA8 blobs, premultiplying alpha for RmlUi backends, and drawing aspect-fitted.
+class GuiImageElement final : public Rml::Element {
+    std::string blob_key_;
+    int img_width_ = 0;
+    int img_height_ = 0;
+    std::shared_ptr<const std::vector<Rml::byte>> premultiplied_rgba_;
+    Rml::CallbackTexture callback_texture_;
+    Rml::Geometry geometry_;
+    Rml::Vector2f previous_size_{};
+    bool dirty_ = true;
+
+public:
+    explicit GuiImageElement(const Rml::String& tag) : Element(tag) {
+        SetClass("gui-image-canvas", true);
+    }
+
+    void update_image(const std::optional<Blob>& blob, double max_height) {
+        std::string next_key;
+        if (blob && !blob->empty()) {
+            next_key = blob->hash + ":" + std::to_string(blob->byte_size()) + ":" +
+                std::to_string(static_cast<int>(blob->dtype));
+            for (const auto dim : blob->shape) next_key += "x" + std::to_string(dim);
+        }
+        if (next_key != blob_key_) {
+            blob_key_ = next_key;
+            premultiplied_rgba_.reset();
+            callback_texture_ = {};
+            img_width_ = img_height_ = 0;
+            if (blob && !blob->empty()) {
+                const DecodedImage decoded = decode_image_rgba8(*blob);
+                if (decoded.width > 0 && decoded.height > 0 &&
+                        decoded.rgba.size() >= static_cast<std::size_t>(decoded.width) * decoded.height * 4) {
+                    const std::size_t pixels = static_cast<std::size_t>(decoded.width) * decoded.height;
+                    auto premult = std::make_shared<std::vector<Rml::byte>>(pixels * 4);
+                    for (std::size_t i = 0; i < pixels; ++i) {
+                        const auto r = decoded.rgba[i * 4 + 0];
+                        const auto g = decoded.rgba[i * 4 + 1];
+                        const auto b = decoded.rgba[i * 4 + 2];
+                        const auto a = decoded.rgba[i * 4 + 3];
+                        (*premult)[i * 4 + 0] = static_cast<Rml::byte>((static_cast<unsigned>(r) * a + 127u) / 255u);
+                        (*premult)[i * 4 + 1] = static_cast<Rml::byte>((static_cast<unsigned>(g) * a + 127u) / 255u);
+                        (*premult)[i * 4 + 2] = static_cast<Rml::byte>((static_cast<unsigned>(b) * a + 127u) / 255u);
+                        (*premult)[i * 4 + 3] = a;
+                    }
+                    img_width_ = static_cast<int>(decoded.width);
+                    img_height_ = static_cast<int>(decoded.height);
+                    premultiplied_rgba_ = std::move(premult);
+                }
+            }
+            dirty_ = true;
+        }
+        const double target_h = img_height_ > 0
+            ? std::max(40.0, std::min(max_height, static_cast<double>(img_height_)))
+            : std::min(max_height, 80.0);
+        SetProperty(Rml::PropertyId::Height, Rml::Property(static_cast<float>(target_h), Rml::Unit::DP));
+    }
+
+    void OnRender() override {
+        const auto size = GetBox().GetSize(Rml::BoxArea::Content);
+        if (size.x <= 1.f || size.y <= 1.f || !premultiplied_rgba_ || img_width_ <= 0 || img_height_ <= 0) return;
+        auto* rm = GetRenderManager();
+        if (!rm) return;
+        if (!callback_texture_) {
+            auto pixels = premultiplied_rgba_;
+            const int w = img_width_, h = img_height_;
+            callback_texture_ = rm->MakeCallbackTexture([pixels, w, h](const Rml::CallbackTextureInterface& iface) {
+                return iface.GenerateTexture({pixels->data(), pixels->size()}, {w, h});
+            });
+        }
+        if (dirty_ || size != previous_size_) {
+            const Rect slot{0.f, 0.f, size.x, size.y};
+            const Rect fitted = aspect_fit(slot, img_width_, img_height_);
+            Rml::Mesh mesh;
+            add_quad(mesh, fitted.x, fitted.y, fitted.x + fitted.width, fitted.y + fitted.height,
+                {255, 255, 255, 255}, 0.f, 0.f, 1.f, 1.f);
+            geometry_ = rm->MakeGeometry(std::move(mesh));
+            previous_size_ = size;
+            dirty_ = false;
+        }
+        if (geometry_ && callback_texture_)
+            geometry_.Render(GetAbsoluteOffset(Rml::BoxArea::Content).Round(), callback_texture_);
+    }
+};
+
+std::string control_id_for(std::string_view id) { return "gui-ctrl-" + std::string(id); }
+
+std::string control_id_for_axis(std::string_view id, std::size_t axis) {
+    const char suffix = axis == 0 ? 'x' : axis == 1 ? 'y' : 'z';
+    return "gui-ctrl-" + std::string(id) + "-" + suffix;
+}
+
+void keep_selection(Rml::ElementFormControlInput& input, const Rml::String& before, int start, int end) {
+    const auto after = input.GetValue();
+    const auto length = static_cast<int>(Rml::StringUtilities::LengthUTF8(before));
+    const auto now = static_cast<int>(Rml::StringUtilities::LengthUTF8(after));
+    if (after != before && length > 0 && start == 0 && end == length) input.SetSelectionRange(0, now);
+    else input.SetSelectionRange(std::min(start, now), std::min(end, now));
+}
+
+std::vector<std::string> dropdown_choices_for(const GuiControlNode& node) {
+    auto choices = node.options;
+    if (!node.text_value.empty() &&
+            std::find(choices.begin(), choices.end(), node.text_value) == choices.end()) {
+        choices.insert(choices.begin(), node.text_value);
+    }
+    return choices;
+}
+
+void append_structure_signature(const std::vector<GuiControlNode>& nodes,
+        const std::unordered_map<std::string, bool>& expanded, std::string& out) {
+    for (const auto& node : nodes) {
+        out += node.id + ":" + node.type + ":" + node.label + ":" + node.hint + ":" +
+            (node.disabled ? "1" : "0");
+        if (node.type == gui_folder_type) {
+            const auto it = expanded.find(node.id);
+            const bool open = it != expanded.end() ? it->second : node.expand_by_default;
+            out += open ? ":open" : ":closed";
+        } else if (node.type == gui_dropdown_type) {
+            for (const auto& opt : dropdown_choices_for(node)) out += "," + opt;
+        } else if (node.type == gui_markdown_type) {
+            out += ":" + std::to_string(node.markdown_content.size()) + ":" + node.markdown_content;
+        } else if (node.type == gui_plot_type) {
+            out += ":" + node.series_labels + ":" + node.x_label + ":" + node.y_label;
+        } else if (node.type == gui_image_type) {
+            out += ":" + node.caption + ":" + node.format;
+        }
+        out += ";";
+        if (!node.children.empty()) {
+            out += "{";
+            append_structure_signature(node.children, expanded, out);
+            out += "}";
+        }
+    }
+}
+
+std::string build_structure_signature(const std::vector<GuiControlNode>& tree,
+        const std::unordered_map<std::string, bool>& expanded) {
+    if (tree.empty()) return "<empty>";
+    std::string sig;
+    append_structure_signature(tree, expanded, sig);
+    return sig;
+}
+
+void append_text_child(Rml::ElementDocument& doc, Rml::Element& parent, std::string_view tag,
+        std::string_view cls, std::string_view text) {
+    auto el = doc.CreateElement(Rml::String(tag));
+    if (!cls.empty()) el->SetClass(Rml::String(cls), true);
+    if (!text.empty()) el->AppendChild(doc.CreateTextNode(Rml::String(text)));
+    parent.AppendChild(std::move(el));
+}
+
+void append_labeled_row(Rml::ElementDocument& doc, const GuiControlNode& node, Rml::ElementPtr& row_out,
+        bool include_label = true) {
+    row_out = doc.CreateElement("div");
+    row_out->SetClass("gui-row", true);
+    if (include_label) append_text_child(doc, *row_out, "div", "gui-label", node.label);
+}
+
+} // namespace
+
+InspectorModule::ControlsPane::ControlsPane(ModuleContext& context, std::unique_ptr<EvaluatedView>& fallback)
+    : context_(context), fallback_(fallback) {
+    element_ = panes_.create(pane_id, *context.content, {}, PaneOverflow::Auto);
+    if (!element_) return;
+    element_->SetClass("controls-pane", true);
+    panes_.set_visible(pane_id, false);
+    element_->AddEventListener("click", this);
+    element_->AddEventListener("change", this, true);
+    element_->AddEventListener("blur", this, true);
+}
+
+InspectorModule::ControlsPane::~ControlsPane() { clear(); }
+
+void InspectorModule::ControlsPane::clear() {
+    panes_.clear();
+    element_ = nullptr;
+    shown_.clear();
+    color_swatches_.clear();
+    plot_elements_.clear();
+    image_elements_.clear();
+    folder_toggles_.clear();
+    folder_bodies_.clear();
+    slider_readouts_.clear();
+    structure_signature_.clear();
+    folder_expanded_.clear();
+    built_ = placed_ = false;
+    shown_view_ = asked_view_ = nullptr;
+}
+
+void InspectorModule::ControlsPane::hide() {
+    panes_.set_visible(pane_id, false);
+    placed_ = false;
+}
+
+void InspectorModule::ControlsPane::set_stream_overrides(const GuiStreamOverrides* overrides,
+        std::uint64_t revision) {
+    if (stream_overrides_ == overrides && stream_revision_ == revision) return;
+    stream_overrides_ = overrides;
+    stream_revision_ = revision;
+    dirty_ = true;
+}
+
+const EvaluatedView& InspectorModule::ControlsPane::view() const { return evaluated_view(context_, fallback_); }
+
+bool InspectorModule::ControlsPane::shows_view() const {
+    const auto& current = view();
+    return &current == shown_view_ && current.revision() == shown_revision_ &&
+        types_revision(context_) == shown_types_ && stream_revision_ == shown_stream_revision_;
+}
+
+void InspectorModule::ControlsPane::remember_view() {
+    const auto& current = view();
+    shown_view_ = &current;
+    shown_revision_ = current.revision();
+    shown_types_ = types_revision(context_);
+    shown_stream_revision_ = stream_revision_;
+}
+
+void InspectorModule::ControlsPane::follow_view() {
+    if (!element_ || !placed_ || !built_ || shows_view()) return;
+    refresh_values();
+}
+
+bool InspectorModule::ControlsPane::take_view_moved() {
+    if (!placed_ || !built_ || shows_view()) return false;
+    const auto& current = view();
+    const auto revision = current.revision();
+    const auto types = types_revision(context_);
+    if (&current == asked_view_ && revision == asked_revision_ && types == asked_types_ &&
+            stream_revision_ == asked_stream_revision_)
+        return false;
+    asked_view_ = &current;
+    asked_revision_ = revision;
+    asked_types_ = types;
+    asked_stream_revision_ = stream_revision_;
+    return true;
+}
+
+void InspectorModule::ControlsPane::place(const Rect& box) {
+    if (!element_) return;
+    panes_.place(pane_id, box, context_.frame ? context_.frame->framebuffer_scale : 1.f);
+    panes_.set_visible(pane_id, true);
+    placed_ = true;
+    if (!built_) {
+        rebuild(project_gui_tree(view(), stream_overrides_));
+    } else if (dirty_ || !shows_view()) {
+        refresh_values();
+    }
+    dirty_ = false;
+}
+
+void InspectorModule::ControlsPane::drop_drafts() {
+    dirty_ = true;
+    folder_expanded_.clear();
+    if (element_ && built_) rebuild(project_gui_tree(view(), stream_overrides_));
+}
+
+void InspectorModule::ControlsPane::rebuild(const std::vector<GuiControlNode>& tree) {
+    if (!element_) return;
+    auto* doc = element_->GetOwnerDocument();
+    if (!doc) return;
+
+    static Rml::ElementInstancerGeneric<GuiPlotElement> plot_instancer;
+    static Rml::ElementInstancerGeneric<GuiImageElement> image_instancer;
+
+    updating_ = true;
+    while (auto* child = element_->GetFirstChild()) element_->RemoveChild(child);
+    shown_.clear();
+    color_swatches_.clear();
+    plot_elements_.clear();
+    image_elements_.clear();
+    folder_toggles_.clear();
+    folder_bodies_.clear();
+    slider_readouts_.clear();
+
+    if (tree.empty()) {
+        append_text_child(*doc, *element_, "div", "controls-empty", empty_text);
+        updating_ = false;
+        structure_signature_ = build_structure_signature(tree, folder_expanded_);
+        built_ = true;
+        remember_view();
+        return;
+    }
+
+    auto build_control = [&](auto& self, const GuiControlNode& node, Rml::Element& parent) -> void {
+        if (node.type == gui_folder_type) {
+            auto folder = doc->CreateElement("div");
+            folder->SetId("gui-folder-" + node.id);
+            folder->SetClass("gui-folder", true);
+
+            const auto exp_it = folder_expanded_.find(node.id);
+            const bool expanded = exp_it != folder_expanded_.end() ? exp_it->second : node.expand_by_default;
+
+            auto header = doc->CreateElement("button");
+            header->SetId("gui-folder-toggle-" + node.id);
+            header->SetClass("gui-folder-header", true);
+            header->SetAttribute("data-gui-id", node.id);
+            header->SetAttribute("data-gui-kind", "folder-toggle");
+            if (!node.hint.empty()) header->SetAttribute("title", node.hint);
+
+            auto arrow = doc->CreateElement("span");
+            arrow->SetClass("gui-folder-arrow", true);
+            arrow->AppendChild(doc->CreateTextNode(expanded ? "v" : ">"));
+            header->AppendChild(std::move(arrow));
+            header->AppendChild(doc->CreateTextNode(node.label));
+            folder_toggles_[node.id] = header.get();
+            folder->AppendChild(std::move(header));
+
+            auto body = doc->CreateElement("div");
+            body->SetId("gui-folder-body-" + node.id);
+            body->SetClass("gui-folder-body", true);
+            if (!expanded) body->SetClass("collapsed", true);
+            auto* body_ptr = body.get();
+            folder_bodies_[node.id] = body_ptr;
+            for (const auto& child : node.children) self(self, child, *body_ptr);
+            folder->AppendChild(std::move(body));
+            parent.AppendChild(std::move(folder));
+            return;
+        }
+
+        Rml::ElementPtr row;
+        const bool show_top_label = node.type != gui_button_type && node.type != gui_checkbox_type &&
+            node.type != gui_markdown_type;
+        append_labeled_row(*doc, node, row, show_top_label);
+        auto* row_ptr = row.get();
+
+        if (node.type == gui_button_type) {
+            auto btn = doc->CreateElement("button");
+            btn->SetId(control_id_for(node.id));
+            btn->SetClass("gui-button", true);
+            btn->SetAttribute("data-gui-id", node.id);
+            btn->SetAttribute("data-gui-kind", "button");
+            if (node.disabled) btn->SetAttribute("disabled", "disabled");
+            btn->AppendChild(doc->CreateTextNode(node.label));
+            row_ptr->AppendChild(std::move(btn));
+        } else if (node.type == gui_checkbox_type) {
+            auto check_row = doc->CreateElement("div");
+            check_row->SetClass("gui-checkbox-row", true);
+            auto input = doc->CreateElement("input");
+            input->SetId(control_id_for(node.id));
+            input->SetClass("gui-checkbox", true);
+            input->SetAttribute("type", "checkbox");
+            input->SetAttribute("data-gui-id", node.id);
+            input->SetAttribute("data-gui-kind", "checkbox");
+            if (node.disabled) input->SetAttribute("disabled", "disabled");
+            if (node.bool_value) input->SetAttribute("checked", "checked");
+            check_row->AppendChild(std::move(input));
+            append_text_child(*doc, *check_row, "div", "gui-label", node.label);
+            shown_[control_id_for(node.id)] = node.bool_value ? "1" : "0";
+            row_ptr->AppendChild(std::move(check_row));
+        } else if (node.type == gui_number_type) {
+            const std::string draft = format_real_draft(node.real_value);
+            auto input = doc->CreateElement("input");
+            input->SetId(control_id_for(node.id));
+            input->SetClass("gui-number", true);
+            input->SetAttribute("type", "text");
+            input->SetAttribute("data-gui-id", node.id);
+            input->SetAttribute("data-gui-kind", "number");
+            if (node.disabled) input->SetAttribute("disabled", "disabled");
+            if (auto* form = dynamic_cast<Rml::ElementFormControl*>(input.get())) form->SetValue(draft);
+            shown_[control_id_for(node.id)] = draft;
+            row_ptr->AppendChild(std::move(input));
+        } else if (node.type == gui_slider_type) {
+            const double min_v = node.min_real.value_or(0.0);
+            const double max_v = node.max_real.value_or(1.0);
+            const std::string val_str = format_real_draft(node.real_value);
+            auto srow = doc->CreateElement("div");
+            srow->SetClass("gui-slider-row", true);
+            auto input = doc->CreateElement("input");
+            input->SetId(control_id_for(node.id));
+            input->SetClass("gui-slider", true);
+            input->SetAttribute("type", "range");
+            input->SetAttribute("orientation", "horizontal");
+            input->SetAttribute("min", format_real_draft(min_v));
+            input->SetAttribute("max", format_real_draft(max_v));
+            input->SetAttribute("step", format_real_draft(node.step));
+            input->SetAttribute("data-gui-id", node.id);
+            input->SetAttribute("data-gui-kind", "slider");
+            if (node.disabled) input->SetAttribute("disabled", "disabled");
+            if (auto* form = dynamic_cast<Rml::ElementFormControl*>(input.get())) form->SetValue(val_str);
+            shown_[control_id_for(node.id)] = val_str;
+            srow->AppendChild(std::move(input));
+
+            auto readout = doc->CreateElement("div");
+            readout->SetId("gui-slider-val-" + node.id);
+            readout->SetClass("gui-slider-value", true);
+            readout->AppendChild(doc->CreateTextNode(val_str));
+            slider_readouts_[node.id] = readout.get();
+            srow->AppendChild(std::move(readout));
+            row_ptr->AppendChild(std::move(srow));
+        } else if (node.type == gui_vector3_type) {
+            auto vrow = doc->CreateElement("div");
+            vrow->SetClass("gui-vec3", true);
+            const std::array<double, 3> comps{node.vec3_value.x, node.vec3_value.y, node.vec3_value.z};
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                const std::string cid = control_id_for_axis(node.id, axis);
+                const std::string draft = format_real_draft(comps[axis]);
+                auto input = doc->CreateElement("input");
+                input->SetId(cid);
+                input->SetClass("gui-text", true);
+                input->SetAttribute("type", "text");
+                input->SetAttribute("data-gui-id", node.id);
+                input->SetAttribute("data-gui-kind", "vec3");
+                input->SetAttribute("data-gui-axis", std::to_string(axis));
+                if (node.disabled) input->SetAttribute("disabled", "disabled");
+                if (auto* form = dynamic_cast<Rml::ElementFormControl*>(input.get())) form->SetValue(draft);
+                shown_[cid] = draft;
+                vrow->AppendChild(std::move(input));
+            }
+            row_ptr->AppendChild(std::move(vrow));
+        } else if (node.type == gui_text_type) {
+            auto input = doc->CreateElement("input");
+            input->SetId(control_id_for(node.id));
+            input->SetClass("gui-text", true);
+            input->SetAttribute("type", "text");
+            input->SetAttribute("data-gui-id", node.id);
+            input->SetAttribute("data-gui-kind", "text");
+            if (node.disabled) input->SetAttribute("disabled", "disabled");
+            if (auto* form = dynamic_cast<Rml::ElementFormControl*>(input.get())) form->SetValue(node.text_value);
+            shown_[control_id_for(node.id)] = node.text_value;
+            row_ptr->AppendChild(std::move(input));
+        } else if (node.type == gui_dropdown_type) {
+            auto select_el = doc->CreateElement("select");
+            select_el->SetId(control_id_for(node.id));
+            select_el->SetClass("gui-dropdown", true);
+            select_el->SetAttribute("data-gui-id", node.id);
+            select_el->SetAttribute("data-gui-kind", "dropdown");
+            if (node.disabled) select_el->SetAttribute("disabled", "disabled");
+            std::string shown_value = node.text_value;
+            if (auto* sel = dynamic_cast<Rml::ElementFormControlSelect*>(select_el.get())) {
+                for (const auto& opt : dropdown_choices_for(node)) {
+                    auto opt_el = doc->CreateElement("option");
+                    opt_el->SetAttribute("value", opt);
+                    opt_el->AppendChild(doc->CreateTextNode(opt));
+                    sel->Add(std::move(opt_el));
+                }
+                sel->SetValue(node.text_value);
+                shown_value = sel->GetValue();
+            }
+            shown_[control_id_for(node.id)] = std::move(shown_value);
+            row_ptr->AppendChild(std::move(select_el));
+        } else if (node.type == gui_color_type) {
+            const std::string hex = format_color(node.color_value);
+            auto crow = doc->CreateElement("div");
+            crow->SetClass("gui-color-row", true);
+            auto swatch = doc->CreateElement("div");
+            swatch->SetId("gui-swatch-" + node.id);
+            swatch->SetClass("gui-color-swatch", true);
+            swatch->SetProperty("background-color", hex);
+            color_swatches_[node.id] = hex;
+            crow->AppendChild(std::move(swatch));
+
+            auto input = doc->CreateElement("input");
+            input->SetId(control_id_for(node.id));
+            input->SetClass("gui-text", true);
+            input->SetAttribute("type", "text");
+            input->SetAttribute("data-gui-id", node.id);
+            input->SetAttribute("data-gui-kind", "color");
+            if (node.disabled) input->SetAttribute("disabled", "disabled");
+            if (auto* form = dynamic_cast<Rml::ElementFormControl*>(input.get())) form->SetValue(hex);
+            shown_[control_id_for(node.id)] = hex;
+            crow->AppendChild(std::move(input));
+            row_ptr->AppendChild(std::move(crow));
+        } else if (node.type == gui_markdown_type) {
+            auto md = doc->CreateElement("div");
+            md->SetId(control_id_for(node.id));
+            md->SetClass("gui-markdown", true);
+            for (const auto& line : parse_markdown_lines(node.markdown_content)) {
+                if (line.kind == MarkdownLine::Kind::Blank) {
+                    append_text_child(*doc, *md, "div", "gui-md-blank", "");
+                } else if (line.kind == MarkdownLine::Kind::Heading12) {
+                    append_text_child(*doc, *md, "div", "gui-md-h12", line.text);
+                } else if (line.kind == MarkdownLine::Kind::Heading3) {
+                    append_text_child(*doc, *md, "div", "gui-md-h3", line.text);
+                } else if (line.kind == MarkdownLine::Kind::Bullet) {
+                    append_text_child(*doc, *md, "div", "gui-md-bullet", "* " + line.text);
+                } else {
+                    append_text_child(*doc, *md, "div", "gui-md-p", line.text);
+                }
+            }
+            row_ptr->AppendChild(std::move(md));
+        } else if (node.type == gui_plot_type) {
+            auto wrap = doc->CreateElement("div");
+            wrap->SetId(control_id_for(node.id));
+            wrap->SetClass("gui-plot-wrap", true);
+            Rml::ElementPtr plot = plot_instancer.InstanceElement(wrap.get(), "gui-plot-canvas", {});
+            plot->SetInstancer(&plot_instancer);
+            plot->SetId("gui-plot-canvas-" + node.id);
+            static_cast<GuiPlotElement&>(*plot).update_plot(node.blob_x, node.blob_y, node.series_labels,
+                node.plot_height);
+            plot_elements_[node.id] = plot.get();
+            wrap->AppendChild(std::move(plot));
+            std::string legend = node.series_labels;
+            if (!node.x_label.empty() || !node.y_label.empty()) {
+                if (!legend.empty()) legend += " | ";
+                legend += node.x_label + (node.y_label.empty() ? "" : (" vs " + node.y_label));
+            }
+            if (!legend.empty()) append_text_child(*doc, *wrap, "div", "gui-plot-legend", legend);
+            row_ptr->AppendChild(std::move(wrap));
+        } else if (node.type == gui_image_type) {
+            auto wrap = doc->CreateElement("div");
+            wrap->SetId(control_id_for(node.id));
+            wrap->SetClass("gui-image-wrap", true);
+            Rml::ElementPtr img = image_instancer.InstanceElement(wrap.get(), "gui-image-canvas", {});
+            img->SetInstancer(&image_instancer);
+            img->SetId("gui-image-canvas-" + node.id);
+            static_cast<GuiImageElement&>(*img).update_image(node.blob_data, node.image_max_height);
+            image_elements_[node.id] = img.get();
+            wrap->AppendChild(std::move(img));
+            if (!node.caption.empty()) append_text_child(*doc, *wrap, "div", "gui-image-caption", node.caption);
+            row_ptr->AppendChild(std::move(wrap));
+        }
+
+        if (!node.hint.empty()) append_text_child(*doc, *row_ptr, "div", "gui-hint", node.hint);
+        parent.AppendChild(std::move(row));
+    };
+
+    for (const auto& root : tree) build_control(build_control, root, *element_);
+
+    updating_ = false;
+    structure_signature_ = build_structure_signature(tree, folder_expanded_);
+    built_ = true;
+    remember_view();
+}
+
+void InspectorModule::ControlsPane::rebuild_keeping_focus(const std::vector<GuiControlNode>& tree) {
+    auto* context = element_ ? element_->GetContext() : nullptr;
+    auto* focused = context ? context->GetFocusElement() : nullptr;
+    auto inside = [this](Rml::Element* el) {
+        for (; el; el = el->GetParentNode())
+            if (el == element_) return true;
+        return false;
+    };
+    if (!focused || focused == element_ || focused->GetId().empty() || !inside(focused)) return rebuild(tree);
+    const std::string id = focused->GetId();
+    const std::string kind = focused->GetAttribute<Rml::String>("data-gui-kind", "");
+    const bool text_kind = kind == "number" || kind == "vec3" || kind == "text" || kind == "color";
+    auto* control = text_kind ? dynamic_cast<Rml::ElementFormControl*>(focused) : nullptr;
+    const auto value = control ? control->GetValue() : Rml::String();
+    const auto shown = shown_.find(id);
+    const bool edited = control && shown != shown_.end() && shown->second != value;
+    int start = 0, end = 0;
+    if (auto* input = dynamic_cast<Rml::ElementFormControlInput*>(control)) input->GetSelection(&start, &end, nullptr);
+    rebuild(tree);
+    auto* replacement = element_->GetElementById(id);
+    if (!replacement || replacement->HasAttribute("disabled")) return;
+    updating_ = true;
+    auto* replaced = text_kind ? dynamic_cast<Rml::ElementFormControl*>(replacement) : nullptr;
+    if (edited && replaced) replaced->SetValue(value);
+    replacement->Focus();
+    if (auto* input = dynamic_cast<Rml::ElementFormControlInput*>(replaced)) keep_selection(*input, value, start, end);
+    updating_ = false;
+}
+
+void InspectorModule::ControlsPane::set_text_control(Rml::ElementFormControl& control, const std::string& key,
+        const std::string& draft, Rml::Element* focused) {
+    if (&control == focused && control.GetValue() != shown_[key]) return;
+    auto* input = (&control == focused) ? dynamic_cast<Rml::ElementFormControlInput*>(&control) : nullptr;
+    int start = 0, end = 0;
+    Rml::String before;
+    if (input) {
+        input->GetSelection(&start, &end, nullptr);
+        before = input->GetValue();
+    }
+    if (control.GetValue() != draft) control.SetValue(draft);
+    shown_[key] = control.GetValue();
+    if (input && input->GetValue() != before) keep_selection(*input, before, start, end);
+}
+
+void InspectorModule::ControlsPane::apply_node_values(const GuiControlNode& node, Rml::Element* focused) {
+    if (node.type == gui_folder_type) {
+        for (const auto& child : node.children) apply_node_values(child, focused);
+        return;
+    }
+    if (node.type == gui_checkbox_type) {
+        const std::string cid = control_id_for(node.id);
+        if (auto* el = element_->GetElementById(cid)) {
+            if (node.bool_value) el->SetAttribute("checked", "checked");
+            else el->RemoveAttribute("checked");
+            shown_[cid] = node.bool_value ? "1" : "0";
+        }
+    } else if (node.type == gui_number_type) {
+        const std::string cid = control_id_for(node.id);
+        if (auto* control = dynamic_cast<Rml::ElementFormControl*>(element_->GetElementById(cid)))
+            set_text_control(*control, cid, format_real_draft(node.real_value), focused);
+    } else if (node.type == gui_slider_type) {
+        const std::string cid = control_id_for(node.id);
+        const std::string val_str = format_real_draft(node.real_value);
+        if (auto* el = element_->GetElementById(cid)) {
+            el->SetAttribute("min", format_real_draft(node.min_real.value_or(0.0)));
+            el->SetAttribute("max", format_real_draft(node.max_real.value_or(1.0)));
+            el->SetAttribute("step", format_real_draft(node.step));
+            if (auto* control = dynamic_cast<Rml::ElementFormControl*>(el)) {
+                if (control->GetValue() != val_str) control->SetValue(val_str);
+            }
+            shown_[cid] = val_str;
+        }
+        if (const auto it = slider_readouts_.find(node.id); it != slider_readouts_.end() && it->second) {
+            if (auto* doc = it->second->GetOwnerDocument()) {
+                while (auto* c = it->second->GetFirstChild()) it->second->RemoveChild(c);
+                it->second->AppendChild(doc->CreateTextNode(val_str));
+            }
+        }
+    } else if (node.type == gui_vector3_type) {
+        const std::array<double, 3> comps{node.vec3_value.x, node.vec3_value.y, node.vec3_value.z};
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            const std::string cid = control_id_for_axis(node.id, axis);
+            if (auto* control = dynamic_cast<Rml::ElementFormControl*>(element_->GetElementById(cid)))
+                set_text_control(*control, cid, format_real_draft(comps[axis]), focused);
+        }
+    } else if (node.type == gui_text_type) {
+        const std::string cid = control_id_for(node.id);
+        if (auto* control = dynamic_cast<Rml::ElementFormControl*>(element_->GetElementById(cid)))
+            set_text_control(*control, cid, node.text_value, focused);
+    } else if (node.type == gui_dropdown_type) {
+        const std::string cid = control_id_for(node.id);
+        if (auto* sel = dynamic_cast<Rml::ElementFormControlSelect*>(element_->GetElementById(cid))) {
+            if (sel->GetValue() != node.text_value) sel->SetValue(node.text_value);
+            shown_[cid] = sel->GetValue();
+        }
+    } else if (node.type == gui_color_type) {
+        const std::string cid = control_id_for(node.id);
+        const std::string hex = format_color(node.color_value);
+        if (auto* control = dynamic_cast<Rml::ElementFormControl*>(element_->GetElementById(cid)))
+            set_text_control(*control, cid, hex, focused);
+        if (color_swatches_[node.id] != hex) {
+            if (auto* swatch = element_->GetElementById("gui-swatch-" + node.id))
+                swatch->SetProperty("background-color", hex);
+            color_swatches_[node.id] = hex;
+        }
+    } else if (node.type == gui_plot_type) {
+        if (const auto it = plot_elements_.find(node.id); it != plot_elements_.end() && it->second)
+            static_cast<GuiPlotElement&>(*it->second).update_plot(
+                node.blob_x, node.blob_y, node.series_labels, node.plot_height);
+    } else if (node.type == gui_image_type) {
+        if (const auto it = image_elements_.find(node.id); it != image_elements_.end() && it->second)
+            static_cast<GuiImageElement&>(*it->second).update_image(node.blob_data, node.image_max_height);
+    }
+}
+
+void InspectorModule::ControlsPane::refresh_values() {
+    if (!element_) return;
+    const auto tree = project_gui_tree(view(), stream_overrides_);
+    const std::string next_sig = build_structure_signature(tree, folder_expanded_);
+    if (next_sig != structure_signature_) {
+        rebuild_keeping_focus(tree);
+        return;
+    }
+    auto* focused = element_->GetContext() ? element_->GetContext()->GetFocusElement() : nullptr;
+    updating_ = true;
+    for (const auto& root : tree) apply_node_values(root, focused);
+    updating_ = false;
+    remember_view();
+}
+
+void InspectorModule::ControlsPane::record_result(const std::string& control_key, const std::string& committed_draft,
+        OperatorResult result) {
+    dirty_ = true;
+    if (result) {
+        if (!control_key.empty()) shown_[control_key] = committed_draft;
+        refusals_.applied();
+    } else {
+        refusals_.push(std::move(result));
+    }
+}
+
+void InspectorModule::ControlsPane::commit_control(Rml::Element& target, std::optional<std::string> explicit_draft) {
+    const std::string id = target.GetAttribute<Rml::String>("data-gui-id", "");
+    const std::string kind = target.GetAttribute<Rml::String>("data-gui-kind", "");
+    if (id.empty() || kind.empty()) return;
+
+    const std::string elem_id = target.GetId();
+    auto* form = dynamic_cast<Rml::ElementFormControl*>(&target);
+    const std::string draft = explicit_draft.has_value() ? *explicit_draft : (form ? form->GetValue() : Rml::String());
+
+    if (kind == "button") {
+        auto res = click_gui_button(context_.operators, view(), id, context_.translate);
+        record_result("", "", std::move(res));
+        return;
+    }
+    if (kind == "checkbox") {
+        const bool checked = target.HasAttribute("checked");
+        const std::string flag = checked ? "1" : "0";
+        if (const auto it = shown_.find(elem_id); it != shown_.end() && it->second == flag) return;
+        auto res = commit_gui_checkbox(context_.operators, context_.document, id, checked, context_.translate);
+        record_result(elem_id, flag, std::move(res));
+        return;
+    }
+    if (kind == "slider") {
+        std::istringstream stream(draft);
+        stream.imbue(std::locale::classic());
+        double value = 0.0;
+        if (!(stream >> value)) return;
+        stream >> std::ws;
+        if (!stream.eof() || !std::isfinite(value)) return;
+        if (const auto it = shown_.find(elem_id); it != shown_.end() && it->second == draft) return;
+        auto res = commit_gui_slider(context_.operators, context_.document, id, value, context_.translate);
+        std::string committed_draft;
+        if (res) {
+            double committed_val = value;
+            if (const auto stored = context_.document.get(id, "value")) {
+                if (const auto* d = std::get_if<double>(&*stored)) committed_val = *d;
+            }
+            committed_draft = format_real_draft(committed_val);
+            if (const auto it = slider_readouts_.find(id); it != slider_readouts_.end() && it->second) {
+                if (auto* doc = it->second->GetOwnerDocument()) {
+                    while (auto* c = it->second->GetFirstChild()) it->second->RemoveChild(c);
+                    it->second->AppendChild(doc->CreateTextNode(committed_draft));
+                }
+            }
+        }
+        record_result(elem_id, committed_draft, std::move(res));
+        return;
+    }
+    if (kind == "dropdown") {
+        if (const auto it = shown_.find(elem_id); it != shown_.end() && it->second == draft) return;
+        auto res = commit_gui_dropdown(context_.operators, context_.document, id, draft, context_.translate);
+        record_result(elem_id, draft, std::move(res));
+        return;
+    }
+    if (kind == "number") {
+        if (const auto it = shown_.find(elem_id); it != shown_.end() && it->second == draft) return;
+        auto res = commit_gui_number(context_.operators, view(), id, draft, context_.translate);
+        record_result(elem_id, draft, std::move(res));
+        return;
+    }
+    if (kind == "vec3") {
+        if (const auto it = shown_.find(elem_id); it != shown_.end() && it->second == draft) return;
+        const std::size_t axis = static_cast<std::size_t>(std::max(0, target.GetAttribute<int>("data-gui-axis", 0)));
+        auto res = commit_gui_vector3_component(context_.operators, view(), id, axis, draft, context_.translate);
+        record_result(elem_id, draft, std::move(res));
+        return;
+    }
+    if (kind == "text") {
+        if (const auto it = shown_.find(elem_id); it != shown_.end() && it->second == draft) return;
+        auto res = commit_gui_text(context_.operators, context_.document, id, draft, context_.translate);
+        record_result(elem_id, draft, std::move(res));
+        return;
+    }
+    if (kind == "color") {
+        if (const auto it = shown_.find(elem_id); it != shown_.end() && it->second == draft) return;
+        auto res = commit_gui_color(context_.operators, context_.document, id, draft, context_.translate);
+        record_result(elem_id, draft, std::move(res));
+        return;
+    }
+}
+
+void InspectorModule::ControlsPane::ProcessEvent(Rml::Event& event) {
+    if (updating_) return;
+    const auto& type = event.GetType();
+    auto* target = event.GetTargetElement();
+    if (!target) return;
+
+    if (type == "click") {
+        for (auto* el = target; el && el != element_; el = el->GetParentNode()) {
+            const std::string kind = el->GetAttribute<Rml::String>("data-gui-kind", "");
+            if (kind.empty()) continue;
+            if (el->HasAttribute("disabled")) return;
+            if (kind == "folder-toggle") {
+                const std::string id = el->GetAttribute<Rml::String>("data-gui-id", "");
+                if (id.empty()) return;
+                const bool currently_collapsed =
+                    folder_bodies_.count(id) && folder_bodies_[id] && folder_bodies_[id]->IsClassSet("collapsed");
+                const bool next_expanded = currently_collapsed;
+                folder_expanded_[id] = next_expanded;
+                if (auto* body = folder_bodies_[id]) body->SetClass("collapsed", !next_expanded);
+                if (auto* arrow = el->GetFirstChild(); arrow && arrow->GetFirstChild()) {
+                    if (auto* doc = el->GetOwnerDocument()) {
+                        while (auto* c = arrow->GetFirstChild()) arrow->RemoveChild(c);
+                        arrow->AppendChild(doc->CreateTextNode(next_expanded ? "v" : ">"));
+                    }
+                }
+                structure_signature_ = build_structure_signature(project_gui_tree(view(), stream_overrides_),
+                    folder_expanded_);
+                dirty_ = true;
+                return;
+            }
+            if (kind == "button") {
+                commit_control(*el);
+                return;
+            }
+            return;
+        }
+        return;
+    }
+
+    const std::string kind = target->GetAttribute<Rml::String>("data-gui-kind", "");
+    if (kind.empty() || target->HasAttribute("disabled")) return;
+    if (kind == "checkbox" || kind == "slider" || kind == "dropdown") {
+        if (type == "change") {
+            const auto explicit_val = (kind == "slider" || kind == "dropdown")
+                ? std::optional<std::string>(event.GetParameter<Rml::String>("value", ""))
+                : std::nullopt;
+            commit_control(*target, explicit_val);
+        }
+        return;
+    }
+    const bool enter = type == "change" && event.GetParameter<bool>("linebreak", false);
+    if (type != "blur" && !enter) return;
+    auto* form = dynamic_cast<Rml::ElementFormControl*>(target);
+    if (!form) return;
+    commit_control(*target, enter ? event.GetParameter<Rml::String>("value", "") : form->GetValue());
+}
+
+} // namespace rmlui_visual

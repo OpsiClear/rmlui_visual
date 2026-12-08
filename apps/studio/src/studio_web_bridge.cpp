@@ -24,7 +24,7 @@
 namespace rmlui_visual {
 namespace {
 
-constexpr std::array<const char*, 24> exported_actions = {
+constexpr std::array<const char*, 25> exported_actions = {
     add_object_operator,
     delete_object_operator,
     rename_object_operator,
@@ -49,6 +49,7 @@ constexpr std::array<const char*, 24> exported_actions = {
     key_color_action,
     new_action,
     dismiss_alert_action,
+    controls_action,
 };
 
 UiConfig build_studio_ui_config(const Studio& studio) {
@@ -75,10 +76,12 @@ UiConfig build_studio_ui_config(const Studio& studio) {
     config.containers = {
         {{outliner_view, ViewArea::PrimarySideBar, {outliner_view}, "Outliner", {}}, {}, true},
         {{properties_view, ViewArea::SecondarySideBar, {properties_view}, "Properties", {}}, {}, true},
+        {{controls_view, ViewArea::SecondarySideBar, {controls_view}, "Controls", {}}, {}, true},
     };
     config.views = {
         {{outliner_view, ViewArea::PrimarySideBar, true, "Outliner"}, outliner_view},
         {{properties_view, ViewArea::SecondarySideBar, true, "Properties"}, properties_view},
+        {{controls_view, ViewArea::SecondarySideBar, true, "Controls"}, controls_view},
         {{viewport_view, ViewArea::Editor, true, "Viewport"}, {}},
     };
     for (const char* id : exported_actions) {
@@ -94,6 +97,11 @@ UiConfig build_studio_ui_config(const Studio& studio) {
     properties.kind = UiViewKind::PropertyPanel;
     properties.title = "Properties";
     config.view_bindings.emplace(properties_view, std::move(properties));
+
+    UiViewBinding controls;
+    controls.kind = UiViewKind::Custom;
+    controls.title = "Controls";
+    config.view_bindings.emplace(controls_view, std::move(controls));
 
     UiViewBinding viewport;
     viewport.kind = UiViewKind::Viewport3D;
@@ -214,6 +222,8 @@ void StudioWebBridge::start() {
     hooks.status_bar = [this] { return build_studio_status_bar(studio_); };
     hooks.on_stream_change = [this] {
         studio_.viewport.set_stream_overrides(
+            &studio_.session.stream_overrides(), studio_.session.stream_revision());
+        studio_.inspector.set_stream_overrides(
             &studio_.session.stream_overrides(), studio_.session.stream_revision());
         studio_.woken = true;
         glfwPostEmptyEvent();

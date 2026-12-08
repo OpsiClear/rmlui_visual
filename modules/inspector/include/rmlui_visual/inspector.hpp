@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rmlui_visual/document_gui_model.hpp>
 #include <rmlui_visual/inspector_model.hpp>
 #include <rmlui_visual/module.hpp>
 #include <rmlui_visual/property_panel.hpp>
@@ -34,9 +35,13 @@ namespace rmlui_visual {
 // sizes and colors the buttons, and gives them a tab index to reach them from the keyboard.
 class InspectorModule final : public Module {
     class PropertiesPane;
+    class ControlsPane;
 
     ModuleContext* context_ = nullptr;
     std::unique_ptr<PropertiesPane> pane_;
+    std::unique_ptr<ControlsPane> controls_pane_;
+    const GuiStreamOverrides* stream_overrides_ = nullptr;
+    std::uint64_t stream_revision_ = 0;
     // The view that Properties reads while the host lends none, created on first use and dropped on detach.
     std::unique_ptr<EvaluatedView> fallback_view_;
     // The Outliner's rows and collapse state. Replacing the rows drops the collapse state of an object that
@@ -85,6 +90,7 @@ public:
     // object created, removed or moved, a rename, a disclosure or a change of ModuleContext::types. Empty while
     // detached.
     std::shared_ptr<const CollectionSnapshot> outliner();
+    void set_stream_overrides(const GuiStreamOverrides* overrides, std::uint64_t revision = 0);
 };
 
 } // namespace rmlui_visual

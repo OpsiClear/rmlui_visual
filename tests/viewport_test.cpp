@@ -3,7 +3,7 @@
 #include <rmlui_visual/gpu_device.hpp>
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/scene_types.hpp>
-#include <rmlui_visual/test_scene_renderer.hpp>
+#include <rmlui_visual/scene_renderer.hpp>
 #include <rmlui_visual/viewport.hpp>
 
 #include "check.hpp"
@@ -569,7 +569,7 @@ struct CanonicalScene {
     ObjectTypes types;
     Selection selection;
     EvaluatedView view{document};
-    TestSceneRenderer renderer{gpu(), view, selection};
+    SceneRenderer renderer{gpu(), view, selection};
     Target target;
 
     CanonicalScene() { register_canonical_scene_types(types); }
@@ -762,7 +762,7 @@ int main() {
         }},
         {"test_scene_draws_cubes_where_they_project", [] {
             Fixture f;
-            TestSceneRenderer renderer(gpu(), f.view, f.selection);
+            SceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             ViewportCamera camera;
             renderer.render(target.texture, camera, target_width, target_height);
@@ -781,7 +781,7 @@ int main() {
             mirrored.scale = {-1, 1, 1};
             check(bool(f.operators.run(set_transform_operator,
                 {{"object", std::string("cube-1")}, {"transform", mirrored}})), "object.set_transform did not run");
-            TestSceneRenderer renderer(gpu(), f.view, f.selection);
+            SceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             const auto front = face_on();
             renderer.render(target.texture, front, target_width, target_height);
@@ -790,7 +790,7 @@ int main() {
         }},
         {"moving_a_cube_moves_its_pixels", [] {
             Fixture f;
-            TestSceneRenderer renderer(gpu(), f.view, f.selection);
+            SceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             ViewportCamera camera;
             const auto old_centre = project(camera, {0, 0, 0});
@@ -802,7 +802,7 @@ int main() {
         }},
         {"selection_tints_the_cube", [] {
             Fixture f;
-            TestSceneRenderer renderer(gpu(), f.view, f.selection);
+            SceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             ViewportCamera camera;
             const auto centre = project(camera, {0, 0, 0});
@@ -821,7 +821,7 @@ int main() {
             const DocumentColor red{1, 0, 0, 1};
             check(bool(f.operators.run(set_color_operator, {{"object", std::string("cube-1")}, {"color", red}})),
                 "object.set_color did not run");
-            TestSceneRenderer renderer(gpu(), f.view, f.selection);
+            SceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             ViewportCamera camera;
             const auto centre = project(camera, {0, 0, 0});
@@ -853,7 +853,7 @@ int main() {
         {"two_selected_objects_are_both_tinted", [] {
             Fixture f;
             check(f.operators.run(add_object_operator) && f.move("cube-2", {2, 0, 0}), "cube-2 was not added");
-            TestSceneRenderer renderer(gpu(), f.view, f.selection);
+            SceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             ViewportCamera camera;
             const auto first = project(camera, {0, 0, 0}), second = project(camera, {2, 0, 0});
@@ -875,7 +875,7 @@ int main() {
             check(f.operators.run(add_object_operator) && f.move("cube-2", {2, 0, 0}), "cube-2 was not added");
             check(bool(f.operators.run(set_parent_operator,
                 {{"object", std::string("cube-2")}, {"parent", std::string("cube-1")}})), "cube-2 was not parented");
-            TestSceneRenderer renderer(gpu(), f.view, f.selection);
+            SceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             ViewportCamera camera;
             check(f.move("cube-1", {-2, 0, 0}), "cube-1 did not move");
@@ -1119,7 +1119,7 @@ int main() {
             // cube-2 lies on the view axis in front of cube-1, then behind it.
             Fixture f;
             check(f.operators.run(add_object_operator) && f.move("cube-2", {0, 0, 3}), "cube-2 was not added");
-            TestSceneRenderer renderer(gpu(), f.view, f.selection);
+            SceneRenderer renderer(gpu(), f.view, f.selection);
             const auto front = face_on();
             const auto centre = project(front, {0, 0, 0});
             const auto pick = [&](const Position& at) {
@@ -1157,7 +1157,7 @@ int main() {
             set("cube-3", {1.5, -1.5, 0}, {0, 0, 0}, {-1, 1, 1});
             check(bool(f.operators.run(set_parent_operator,
                 {{"object", std::string("cube-2")}, {"parent", std::string("cube-1")}})), "cube-2 was not parented");
-            TestSceneRenderer renderer(gpu(), f.view, f.selection);
+            SceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             ViewportCamera camera;
             renderer.render(target.texture, camera, target_width, target_height);
@@ -1188,7 +1188,7 @@ int main() {
                 f.operators.run(add_object_operator) && f.move("cube-3", {0, 2, 0}) &&
                 f.operators.run(set_parent_operator,
                     {{"object", std::string("cube-3")}, {"parent", std::string("cube-2")}}), "the cubes were not set up");
-            TestSceneRenderer renderer(gpu(), f.view, f.selection);
+            SceneRenderer renderer(gpu(), f.view, f.selection);
             const auto front = face_on();
             const auto around = [&](const Vec3& point) {
                 const auto at = project(front, point);
@@ -2087,7 +2087,7 @@ int main() {
             Fixture f;
             double x = 3;
             f.view.add_provider(drive_x("cube-1", &x));
-            TestSceneRenderer renderer(gpu(), f.view, f.selection);
+            SceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             const auto front = face_on();
             f.selection.select("cube-1");
@@ -2105,7 +2105,7 @@ int main() {
             Fixture f;
             double x = 3;
             f.view.add_provider(drive_x("cube-1", &x));
-            TestSceneRenderer renderer(gpu(), f.view, f.selection);
+            SceneRenderer renderer(gpu(), f.view, f.selection);
             Target target;
             const auto front = face_on();
             const auto right = project(front, {3, 0, 0}), left = project(front, {-3, 0, 0});

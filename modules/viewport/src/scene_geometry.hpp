@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rmlui_visual/document.hpp>
+#include <rmlui_visual/image_decode.hpp>
 #include <rmlui_visual/scene.hpp>
 
 #include <array>
@@ -59,12 +60,6 @@ struct GlbMeshPart {
     CpuMesh mesh;
 };
 
-struct DecodedImage {
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
-    std::vector<std::uint8_t> rgba;
-};
-
 CpuMesh build_unit_cube_mesh();
 CpuMesh build_icosphere_mesh(int subdivisions, bool flat_shading);
 CpuMesh build_cylinder_mesh(int radial_segments, bool flat_shading);
@@ -91,7 +86,6 @@ std::vector<SplatInstance> extract_gaussian_splats(const Blob& centers, const Bl
     const Blob& covariances, Aabb& out_bounds);
 
 std::vector<GlbMeshPart> parse_glb_v2(const Blob& blob, Aabb& out_bounds);
-DecodedImage decode_image_rgba8(const Blob& blob);
 DecodedImage rasterize_label_rgba8(std::string_view text);
 
 } // namespace rmlui_visual

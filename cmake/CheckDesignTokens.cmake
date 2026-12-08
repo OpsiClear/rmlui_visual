@@ -12,6 +12,7 @@ set(sheets
   core/workbench/src/quick_pick_view.cpp
   core/workbench/src/contrast_stylesheet.hpp
   apps/studio/src/studio_stylesheet.hpp
+  modules/inspector/include/rmlui_visual/inspector_stylesheet.hpp
   modules/timeline/include/rmlui_visual/timeline_stylesheet.hpp)
 set(hex "[0-9a-fA-F]")
 set(patterns

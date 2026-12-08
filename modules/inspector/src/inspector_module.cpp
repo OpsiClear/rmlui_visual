@@ -2,6 +2,7 @@
 #include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/scene.hpp>
 
+#include "controls_pane.hpp"
 #include "properties_pane.hpp"
 
 #include <algorithm>
@@ -56,7 +57,11 @@ void InspectorModule::attach(ModuleContext& context) {
     anchor_.clear();
     outliner_selection_ = context.selection;
     outliner_changed_ = false;
-    if (context.content) pane_ = std::make_unique<PropertiesPane>(context, fallback_view_);
+    if (context.content) {
+        pane_ = std::make_unique<PropertiesPane>(context, fallback_view_);
+        controls_pane_ = std::make_unique<ControlsPane>(context, fallback_view_);
+        controls_pane_->set_stream_overrides(stream_overrides_, stream_revision_);
+    }
     subscription_ = context.document.subscribe([this](const DocumentChange& change) {
         const auto& document = context_->document;
         if (change.replaced) {
@@ -73,9 +78,14 @@ void InspectorModule::attach(ModuleContext& context) {
         }
         if (!document.contains(anchor_)) anchor_.clear();
         if (removes_objects(change)) outliner_selection_.prune(document, change);
-        if (!pane_) return;
-        if (change.replaced) pane_->drop_drafts();
-        else pane_->mark_dirty();
+        if (pane_) {
+            if (change.replaced) pane_->drop_drafts();
+            else pane_->mark_dirty();
+        }
+        if (controls_pane_) {
+            if (change.replaced) controls_pane_->drop_drafts();
+            else controls_pane_->mark_dirty();
+        }
     });
 
     ViewPaneDescriptor outliner;
@@ -116,17 +126,30 @@ void InspectorModule::attach(ModuleContext& context) {
         if (!visible && pane_) pane_->hide();
     };
     context.views.register_view(std::move(properties));
+
+    if (!controls_pane_) return;
+    ViewPaneDescriptor controls;
+    controls.id = controls_view;
+    controls.title = "Controls";
+    controls.default_area = ViewArea::SecondarySideBar;
+    controls.on_layout = [this](const Rect& box) { controls_pane_->place(box); };
+    controls.on_visibility_changed = [this](bool visible) {
+        if (!visible && controls_pane_) controls_pane_->hide();
+    };
+    context.views.register_view(std::move(controls));
 }
 
 void InspectorModule::detach(ModuleContext& context) {
     if (!context_) return;
     context.document.unsubscribe(subscription_);
-    for (const auto view : {outliner_view, properties_view}) {
+    for (const auto view : {outliner_view, properties_view, controls_view}) {
         context.views.unregister_view(view);
         context.layout.remove_container(view);
     }
     if (pane_) pane_->clear();
     pane_.reset();
+    if (controls_pane_) controls_pane_->clear();
+    controls_pane_.reset();
     fallback_view_.reset();
     outliner_.reset();
     anchor_.clear();
@@ -150,10 +173,14 @@ bool InspectorModule::follow_types() {
 bool InspectorModule::tick(ModuleContext&) {
     if (!context_) return false;
     const bool retyped = follow_types();
-    const bool committed = pane_ && pane_->take_placed_commit();
+    const bool committed = (pane_ && pane_->take_placed_commit()) |
+        (controls_pane_ && controls_pane_->take_placed_commit());
     if (pane_) pane_->follow_view();
-    const bool moved = pane_ && pane_->take_view_moved();
-    const bool refused = (pane_ && pane_->take_refusal_pushed()) | refusals_.take_pushed();
+    if (controls_pane_) controls_pane_->follow_view();
+    const bool moved = (pane_ && pane_->take_view_moved()) |
+        (controls_pane_ && controls_pane_->take_view_moved());
+    const bool refused = (pane_ && pane_->take_refusal_pushed()) |
+        (controls_pane_ && controls_pane_->take_refusal_pushed()) | refusals_.take_pushed();
     return std::exchange(outliner_changed_, false) || retyped || committed || moved || refused;
 }
 
@@ -166,7 +193,14 @@ std::shared_ptr<const CollectionSnapshot> InspectorModule::outliner() {
 
 std::optional<OperatorResult> InspectorModule::take_refusal() {
     if (auto refused = pane_ ? pane_->take_refusal() : std::nullopt) return refused;
+    if (auto refused = controls_pane_ ? controls_pane_->take_refusal() : std::nullopt) return refused;
     return refusals_.take();
+}
+
+void InspectorModule::set_stream_overrides(const GuiStreamOverrides* overrides, std::uint64_t revision) {
+    stream_overrides_ = overrides;
+    stream_revision_ = revision;
+    if (controls_pane_) controls_pane_->set_stream_overrides(overrides, revision);
 }
 
 }

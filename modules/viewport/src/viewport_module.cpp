@@ -1,7 +1,7 @@
 #include <rmlui_visual/viewport.hpp>
 #include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/scene.hpp>
-#include <rmlui_visual/test_scene_renderer.hpp>
+#include <rmlui_visual/scene_renderer.hpp>
 
 #include "viewport_math.hpp"
 
@@ -48,7 +48,7 @@ void ViewportModule::attach(ModuleContext& context) {
     seen_selection_revision_ = context.selection.revision();
     seen_stream_revision_ = 0;
     if (!context.gpu || !context.renderer || !context.content) return;
-    renderer_ = std::make_unique<TestSceneRenderer>(*context.gpu, view, context.selection, clear_color_);
+    renderer_ = std::make_unique<SceneRenderer>(*context.gpu, view, context.selection, clear_color_);
     // A replaced document ends the drag in progress in every view, and one still inside the click slop, so no later
     // event moves an object of the new document that reuses an ID.
     subscription_ = context.document.subscribe([this](const DocumentChange& change) {
@@ -206,7 +206,7 @@ std::vector<ViewportView*> ViewportModule::views() {
     return out;
 }
 
-const TestSceneRenderer* ViewportModule::renderer() const { return renderer_.get(); }
+const SceneRenderer* ViewportModule::renderer() const { return renderer_.get(); }
 
 void ViewportModule::set_clear_color(const std::array<double, 4>& color) {
     if (color == clear_color_) return;

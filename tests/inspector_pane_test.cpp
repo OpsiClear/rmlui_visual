@@ -1,11 +1,20 @@
+#include <rmlui_visual/document_gui_model.hpp>
 #include <rmlui_visual/inspector.hpp>
+#include <rmlui_visual/inspector_stylesheet.hpp>
+#include <rmlui_visual/property_field.hpp>
 #include <rmlui_visual/scene.hpp>
+#include <rmlui_visual/scene_types.hpp>
 
 #include "canvas_harness.hpp"
 #include "check.hpp"
 
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
+
+#include <cmath>
+#include <cstdint>
 #include <functional>
 #include <utility>
+#include <vector>
 
 using namespace rmlui_visual;
 
@@ -128,8 +137,7 @@ void the_pane_follows_the_view_in_its_tick() {
 }
 
 
-// A draft refused by the frame's input asks for one frame through the tick, so a host that waits for events shows the
-// refusal, and asks for none once the frame was drawn, taken or not.
+// A refused draft asks for one frame so the host displays the alert.
 void a_refused_draft_asks_for_a_frame() {
     PaneFixture p;
     p.add_cube();
@@ -149,11 +157,220 @@ void a_refused_draft_asks_for_a_frame() {
     check(!p.requested, "the frame after the refusal asked for another");
 }
 
+std::string text_content_of(Rml::Element* element) {
+    if (!element) return {};
+    std::string out;
+    element->GetInnerRML(out);
+    return out;
+}
+
+void controls_pane_renders_and_commits_all_12_gui_types() {
+    PaneFixture p;
+    p.h.add_content_sheet(inspector_stylesheet);
+    register_scene_type_operators(p.operators);
+
+    const std::vector<float> px{0.f, 1.f, 2.f};
+    const std::vector<float> py{1.f, 2.f, 3.f, 4.f, 5.f, 6.f};
+    const auto bx = Blob::from_bytes(
+        std::vector<std::uint8_t>(reinterpret_cast<const std::uint8_t*>(px.data()),
+            reinterpret_cast<const std::uint8_t*>(px.data() + px.size())),
+        BlobDType::Float32, {3});
+    const auto by = Blob::from_bytes(
+        std::vector<std::uint8_t>(reinterpret_cast<const std::uint8_t*>(py.data()),
+            reinterpret_cast<const std::uint8_t*>(py.data() + py.size())),
+        BlobDType::Float32, {2, 3});
+    const auto img_blob = Blob::from_bytes({255, 0, 0, 128, 0, 255, 0, 255}, BlobDType::UInt8, {1, 2, 4});
+
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-folder")},
+        {"type", std::string(gui_folder_type)}, {"label", std::string("Settings")}, {"order", 1.0}})), "add folder");
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-btn")},
+        {"type", std::string(gui_button_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Run")}, {"order", 1.0}})), "add btn");
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-chk")},
+        {"type", std::string(gui_checkbox_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Enable")}, {"order", 2.0}})), "add chk");
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-num")},
+        {"type", std::string(gui_number_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Count")}, {"min", 0.0}, {"max", 10.0}, {"order", 3.0}})), "add num");
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-sld")},
+        {"type", std::string(gui_slider_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Gain")}, {"min", 0.0}, {"max", 2.0}, {"step", 0.1}, {"order", 4.0}})), "add sld");
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-vec")},
+        {"type", std::string(gui_vector3_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Pos")}, {"order", 5.0}})), "add vec");
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-txt")},
+        {"type", std::string(gui_text_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Tag")}, {"order", 6.0}})), "add txt");
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-dd")},
+        {"type", std::string(gui_dropdown_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Mode")}, {"options", std::string("A, B, C")}, {"order", 7.0}})), "add dd");
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-col")},
+        {"type", std::string(gui_color_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Tint")}, {"order", 8.0}})), "add col");
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-md")},
+        {"type", std::string(gui_markdown_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Doc")}, {"content", std::string("# Title\n### Sub\n- Item\n\nBody")},
+        {"order", 9.0}})), "add md");
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-plot")},
+        {"type", std::string(gui_plot_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Loss")}, {"x", bx}, {"y", by}, {"series_labels", std::string("train, val")},
+        {"order", 10.0}})), "add plot");
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-img")},
+        {"type", std::string(gui_image_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Preview")}, {"data", img_blob}, {"order", 11.0}})), "add img");
+    p.undo.clear();
+
+    p.layout.reveal(controls_view);
+    p.settle();
+
+    auto& doc = *p.h.body().GetOwnerDocument();
+    auto* folder_toggle = doc.GetElementById("gui-folder-toggle-g-folder");
+    auto* folder_body = doc.GetElementById("gui-folder-body-g-folder");
+    auto* btn = doc.GetElementById("gui-ctrl-g-btn");
+    auto* chk = p.input("gui-ctrl-g-chk");
+    auto* num = p.input("gui-ctrl-g-num");
+    auto* sld = p.input("gui-ctrl-g-sld");
+    auto* vec_y = p.input("gui-ctrl-g-vec-y");
+    auto* txt = p.input("gui-ctrl-g-txt");
+    auto* dd = dynamic_cast<Rml::ElementFormControlSelect*>(doc.GetElementById("gui-ctrl-g-dd"));
+    auto* col = p.input("gui-ctrl-g-col");
+    auto* md = doc.GetElementById("gui-ctrl-g-md");
+    auto* plot_canvas = doc.GetElementById("gui-plot-canvas-g-plot");
+    auto* img_canvas = doc.GetElementById("gui-image-canvas-g-img");
+
+    check(folder_toggle && folder_body && btn && chk && num && sld && vec_y && txt && dd && col && md &&
+        plot_canvas && img_canvas, "all 12 gui_* elements should be mounted");
+    check(plot_canvas->GetBox().GetSize().y > 10.f && img_canvas->GetBox().GetSize().y > 10.f,
+        "plot and image custom elements must lay out with non-zero height");
+
+    folder_toggle->Click();
+    p.settle();
+    check(folder_body->IsClassSet("collapsed"), "folder toggle should collapse body");
+    folder_toggle->Click();
+    p.settle();
+    check(!folder_body->IsClassSet("collapsed"), "folder toggle should expand body");
+
+    btn->Click();
+    p.settle();
+    check(std::get<std::int64_t>(*p.document.get("g-btn", "clicks")) == 1, "button click should increment clicks");
+
+    chk->Click();
+    p.settle();
+    check(std::get<bool>(*p.document.get("g-chk", "value")), "checkbox click should set value true");
+
+    check(num->Focus(), "number input failed to focus");
+    num->SetValue("25");
+    num->Blur();
+    p.settle();
+    check(std::get<double>(*p.document.get("g-num", "value")) == 10.0 && num->GetValue() == "10",
+        "number commit should clamp to max and refresh UI");
+
+    check(num->Focus(), "number input failed to re-focus");
+    num->SetValue("nope");
+    num->Blur();
+    p.draw();
+    const auto num_refusal = p.inspector.take_refusal();
+    check(num_refusal && !num_refusal->reason.empty(), "invalid number draft must refuse");
+    p.settle();
+
+    sld->DispatchEvent(Rml::EventId::Change, {{"value", Rml::Variant(Rml::String("0.8"))}});
+    p.settle();
+    check(std::abs(std::get<double>(*p.document.get("g-sld", "value")) - 0.8) < 1e-6,
+        "slider change should commit value");
+
+    check(vec_y->Focus(), "vec3 y failed to focus");
+    vec_y->SetValue("3.5");
+    vec_y->Blur();
+    p.settle();
+    check(std::get<Vec3>(*p.document.get("g-vec", "value")).y == 3.5, "vec3 y commit failed");
+
+    check(txt->Focus(), "text failed to focus");
+    txt->SetValue("hello");
+    txt->Blur();
+    p.settle();
+    check(std::get<std::string>(*p.document.get("g-txt", "value")) == "hello", "text commit failed");
+
+    dd->SetSelection(2);
+    p.settle();
+    check(std::get<std::string>(*p.document.get("g-dd", "value")) == "C", "dropdown selection commit failed");
+
+    check(col->Focus(), "color failed to focus");
+    col->SetValue("#112233");
+    col->Blur();
+    p.settle();
+    check(format_color(std::get<DocumentColor>(*p.document.get("g-col", "value"))) == "#112233FF",
+        "color commit failed");
+
+    GuiStreamOverrides streams;
+    streams["g-sld"]["value"] = 1.75;
+    p.inspector.set_stream_overrides(&streams, 1);
+    p.settle();
+    check(text_content_of(doc.GetElementById("gui-slider-val-g-sld")) == "1.75",
+        "stream override should update slider readout without mutating document");
+    check(std::abs(std::get<double>(*p.document.get("g-sld", "value")) - 0.8) < 1e-6,
+        "stream override must not mutate document value");
+    p.inspector.set_stream_overrides(nullptr, 2);
+    p.settle();
+
+    check(p.undo.undo() && format_color(std::get<DocumentColor>(*p.document.get("g-col", "value"))) != "#112233FF",
+        "undo should revert color commit");
+    p.settle();
+
+    // Regression checks: scrolling overflow, slider clamping, and rebuild_keeping_focus on non-text controls.
+    Rml::ElementList controls_panes;
+    doc.GetElementsByClassName(controls_panes, "controls-pane");
+    auto* controls_pane_el = controls_panes.empty() ? nullptr : controls_panes.front();
+    check(controls_pane_el && controls_pane_el->GetProperty<Rml::Style::Overflow>("overflow-y") == Rml::Style::Overflow::Auto,
+        "ControlsPane must allow vertical scrolling via overflow-y: auto");
+
+    const auto clamped_slider = commit_gui_slider(p.operators, p.document, "g-sld", 99.0);
+    check(bool(clamped_slider) && std::abs(std::get<double>(*p.document.get("g-sld", "value")) - 2.0) < 1e-6,
+        "commit_gui_slider should clamp to max");
+
+    check(chk->Focus(), "checkbox failed to focus for rebuild_keeping_focus");
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-extra-text")},
+        {"type", std::string(gui_text_type)}, {"label", std::string("Extra")}, {"value", std::string("hi")},
+        {"order", 12.0}})), "add extra control to trigger rebuild_keeping_focus");
+    p.settle();
+    auto* chk_after = p.input("gui-ctrl-g-chk");
+    check(chk_after && chk_after->HasAttribute("checked"),
+        "rebuild_keeping_focus must preserve checked attribute on focused checkbox");
+
+    check(dd->Focus(), "dropdown failed to focus for rebuild_keeping_focus");
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-extra-dd")},
+        {"type", std::string(gui_dropdown_type)}, {"label", std::string("EmptyDd")},
+        {"options", std::string("One,Two")}, {"value", std::string("")}, {"order", 13.0}})),
+        "add dropdown with empty initial value");
+    p.settle();
+    auto* empty_dd = dynamic_cast<Rml::ElementFormControlSelect*>(doc.GetElementById("gui-ctrl-g-extra-dd"));
+    check(empty_dd && empty_dd->GetValue() == "One", "empty dropdown auto-selects option 0");
+    check(empty_dd->Focus(), "empty dropdown failed to focus");
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-extra-chk")},
+        {"type", std::string(gui_checkbox_type)}, {"label", std::string("ExtraChk")}, {"order", 14.0}})),
+        "trigger rebuild while unedited dropdown focused");
+    p.settle();
+    empty_dd = dynamic_cast<Rml::ElementFormControlSelect*>(doc.GetElementById("gui-ctrl-g-extra-dd"));
+    check(empty_dd && empty_dd->GetValue() == "One",
+        "unedited dropdown selection must survive rebuild_keeping_focus");
+
+    auto* sld_after = p.input("gui-ctrl-g-sld");
+    check(sld_after && sld_after->Focus(), "slider failed to focus");
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-extra-chk2")},
+        {"type", std::string(gui_checkbox_type)}, {"label", std::string("ExtraChk2")}, {"order", 15.0}})),
+        "trigger rebuild while slider focused");
+    p.settle();
+    check(p.input("gui-ctrl-g-sld") && doc.GetContext()->GetFocusElement() == p.input("gui-ctrl-g-sld"),
+        "rebuild_keeping_focus must preserve slider focus cleanly");
+
+    check(p.h.log.empty(), "ControlsPane should produce zero RmlUi log warnings or errors");
+}
+
 }
 
 int main() {
     return run_cases("inspector_pane_test.cpp", {
         {"the_pane_follows_the_view_in_its_tick", the_pane_follows_the_view_in_its_tick},
         {"a_refused_draft_asks_for_a_frame", a_refused_draft_asks_for_a_frame},
+        {"controls_pane_renders_and_commits_all_12_gui_types", controls_pane_renders_and_commits_all_12_gui_types},
     });
 }

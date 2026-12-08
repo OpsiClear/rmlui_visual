@@ -1,4 +1,6 @@
-add_library(rmlui_visual_inspector_model STATIC src/inspector_model.cpp)
+add_library(rmlui_visual_inspector_model STATIC
+  src/document_gui_model.cpp
+  src/inspector_model.cpp)
 add_library(rmlui_visual::inspector_model ALIAS rmlui_visual_inspector_model)
 set_target_properties(rmlui_visual_inspector_model PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME inspector_model)
 target_compile_features(rmlui_visual_inspector_model PUBLIC cxx_std_17)

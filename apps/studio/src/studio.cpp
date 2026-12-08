@@ -2,6 +2,7 @@
 
 #include <rmlui_visual/collection.hpp>
 #include <rmlui_visual/design_tokens.hpp>
+#include <rmlui_visual/inspector_stylesheet.hpp>
 #include <rmlui_visual/project.hpp>
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/status_bar.hpp>
@@ -95,9 +96,9 @@ std::unique_ptr<RenderBackend> dawn_backend(GpuDevice& gpu, DawnBackend*& raw) {
     return backend;
 }
 
-// The content document's sheet: the workbench's theme sheet, then the studio's and the timeline's.
+// The content document's sheet: the workbench's theme sheet, then the studio's, the inspector's and the timeline's.
 std::string content_sheet(const std::string& theme_sheet) {
-    return theme_sheet + studio_stylesheet + timeline_stylesheet;
+    return theme_sheet + studio_stylesheet + inspector_stylesheet + timeline_stylesheet;
 }
 
 std::string content_markup(const std::string& theme_sheet) {
@@ -342,6 +343,18 @@ void add_studio_actions(Studio& studio) {
             if (studio.layout.has_view(timeline_view)) return status;
             status.enabled = false;
             status.disabled_reason = text("The timeline is not available.");
+            return status;
+        });
+    actions.add({controls_action, text("Controls"), text("View"), "", "", {{"menubar.view", 2, 2}, {"palette", 2, 2}}},
+        [&studio] {
+            studio.layout.reveal(controls_view);
+            studio.controller.request_focus(controls_view);
+        },
+        [&studio, text] {
+            ActionStatus status;
+            if (studio.layout.has_view(controls_view)) return status;
+            status.enabled = false;
+            status.disabled_reason = text("Controls are not available.");
             return status;
         });
     actions.add({dismiss_alert_action, "Dismiss Alert", text("View"), "", "", {}},
@@ -1099,6 +1112,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     if (web_bridge) web_bridge->poll();
 #endif
     viewport.set_stream_overrides(&session.stream_overrides(), session.stream_revision());
+    inspector.set_stream_overrides(&session.stream_overrides(), session.stream_revision());
     if (width <= 0 || height <= 0 || framebuffer_width <= 0 || framebuffer_height <= 0) return false;
     if (!gpu.begin_frame(framebuffer_width, framebuffer_height)) return false;
     delay_was_invalid = !(update_delay(*this) >= 0);
@@ -1384,23 +1398,27 @@ void Studio::open_palette() {
 bool Studio::set_stream_override(std::string_view object, std::string_view property, DocumentValue value) {
     if (!session.set_stream_override(object, property, std::move(value))) return false;
     viewport.set_stream_overrides(&session.stream_overrides(), session.stream_revision());
+    inspector.set_stream_overrides(&session.stream_overrides(), session.stream_revision());
     return true;
 }
 
 bool Studio::clear_stream_override(std::string_view object, std::string_view property) {
     if (!session.clear_stream_override(object, property)) return false;
     viewport.set_stream_overrides(&session.stream_overrides(), session.stream_revision());
+    inspector.set_stream_overrides(&session.stream_overrides(), session.stream_revision());
     return true;
 }
 
 void Studio::clear_stream_overrides(std::string_view object) {
     session.clear_stream_overrides(object);
     viewport.set_stream_overrides(&session.stream_overrides(), session.stream_revision());
+    inspector.set_stream_overrides(&session.stream_overrides(), session.stream_revision());
 }
 
 void Studio::clear_all_stream_overrides() {
     session.clear_all_stream_overrides();
     viewport.set_stream_overrides(&session.stream_overrides(), session.stream_revision());
+    inspector.set_stream_overrides(&session.stream_overrides(), session.stream_revision());
 }
 
 }

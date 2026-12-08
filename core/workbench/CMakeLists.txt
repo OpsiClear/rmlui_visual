@@ -27,6 +27,10 @@ add_library(rmlui_visual_workbench STATIC
   src/widgets.cpp
   src/window_accessibility.cpp
   src/workbench.cpp
+  src/workbench_input.cpp
+  src/workbench_mounts.cpp
+  src/workbench_regions.cpp
+  src/workbench_runtime.cpp
   "${rmlui_source}/Backends/RmlUi_Renderer_GL3.cpp"
   "${rmlui_source}/Backends/RmlUi_Platform_GLFW.cpp"
   "${icon_generated}/icon_font.cpp")

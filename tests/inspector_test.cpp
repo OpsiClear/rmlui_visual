@@ -1,7 +1,9 @@
+#include <rmlui_visual/document_gui_model.hpp>
 #include <rmlui_visual/inspector.hpp>
 #include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/refusal_queue.hpp>
 #include <rmlui_visual/scene.hpp>
+#include <rmlui_visual/scene_types.hpp>
 
 #include "check.hpp"
 #include "cost.hpp"
@@ -1367,6 +1369,104 @@ void collapse_state_drops_while_a_type_is_hidden() {
         "group-1 stayed collapsed while its type was hidden");
 }
 
+void document_gui_model_covers_all_12_types_and_commits() {
+    Document doc;
+    UndoStack undo{doc};
+    EvaluatedView view{doc};
+    ActionRegistry actions;
+    OperatorRegistry operators{doc, undo, actions};
+    ObjectTypes types;
+    register_canonical_scene_types(types);
+    register_scene_type_operators(operators, &types);
+
+    const std::vector<float> px{0.f, 1.f, 2.f};
+    const std::vector<float> py{1.f, 2.f, 3.f, 4.f, 5.f, 6.f};
+    const auto bx = Blob::from_bytes(
+        std::vector<std::uint8_t>(reinterpret_cast<const std::uint8_t*>(px.data()),
+            reinterpret_cast<const std::uint8_t*>(px.data() + px.size())),
+        BlobDType::Float32, {3});
+    const auto by = Blob::from_bytes(
+        std::vector<std::uint8_t>(reinterpret_cast<const std::uint8_t*>(py.data()),
+            reinterpret_cast<const std::uint8_t*>(py.data() + py.size())),
+        BlobDType::Float32, {2, 3});
+    const auto img_blob = Blob::from_bytes({255, 0, 0, 0, 255, 0}, BlobDType::UInt8, {1, 2, 3});
+
+    check(bool(operators.run(scene_add_object_operator, {{"id", std::string("g-folder")},
+        {"type", std::string(gui_folder_type)}, {"label", std::string("Settings")}, {"order", 1.0}})), "add folder");
+    check(bool(operators.run(scene_add_object_operator, {{"id", std::string("g-hidden")},
+        {"type", std::string(gui_folder_type)}, {"label", std::string("Hidden")}, {"visible", false}})),
+        "add hidden folder");
+    check(bool(operators.run(scene_add_object_operator, {{"id", std::string("g-btn")},
+        {"type", std::string(gui_button_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Run")}, {"order", 1.0}})), "add btn");
+    check(bool(operators.run(scene_add_object_operator, {{"id", std::string("g-chk")},
+        {"type", std::string(gui_checkbox_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Enable")}, {"order", 2.0}})), "add chk");
+    check(bool(operators.run(scene_add_object_operator, {{"id", std::string("g-num")},
+        {"type", std::string(gui_number_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Count")}, {"min", 0.0}, {"max", 10.0}, {"order", 3.0}})), "add num");
+    check(bool(operators.run(scene_add_object_operator, {{"id", std::string("g-sld")},
+        {"type", std::string(gui_slider_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Gain")}, {"min", 0.0}, {"max", 2.0}, {"order", 4.0}})), "add sld");
+    check(bool(operators.run(scene_add_object_operator, {{"id", std::string("g-vec")},
+        {"type", std::string(gui_vector3_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Pos")}, {"order", 5.0}})), "add vec");
+    check(bool(operators.run(scene_add_object_operator, {{"id", std::string("g-txt")},
+        {"type", std::string(gui_text_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Tag")}, {"order", 6.0}})), "add txt");
+    check(bool(operators.run(scene_add_object_operator, {{"id", std::string("g-dd")},
+        {"type", std::string(gui_dropdown_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Mode")}, {"options", std::string("A, B\nC")}, {"order", 7.0}})), "add dd");
+    check(bool(operators.run(scene_add_object_operator, {{"id", std::string("g-col")},
+        {"type", std::string(gui_color_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Tint")}, {"order", 8.0}})), "add col");
+    check(bool(operators.run(scene_add_object_operator, {{"id", std::string("g-md")},
+        {"type", std::string(gui_markdown_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Doc")}, {"content", std::string("# Title\n### Sub\n- Item\n\nBody")},
+        {"order", 9.0}})), "add md");
+    check(bool(operators.run(scene_add_object_operator, {{"id", std::string("g-plot")},
+        {"type", std::string(gui_plot_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Loss")}, {"x", bx}, {"y", by}, {"series_labels", std::string("train, val")},
+        {"order", 10.0}})), "add plot");
+    check(bool(operators.run(scene_add_object_operator, {{"id", std::string("g-img")},
+        {"type", std::string(gui_image_type)}, {"parent", std::string("g-folder")},
+        {"label", std::string("Preview")}, {"data", img_blob}, {"order", 11.0}})), "add img");
+
+    GuiStreamOverrides streams;
+    streams["g-sld"]["value"] = 1.75;
+    const auto tree = project_gui_tree(view, &streams);
+    check(tree.size() == 1 && tree[0].id == "g-folder" && tree[0].children.size() == 11, "tree pruning & sorting");
+    check(std::abs(tree[0].children[3].real_value - 1.75) < 1e-9, "stream override precedence");
+
+    const auto opts = parse_dropdown_options("A\r\n B \n\nC");
+    check(opts == std::vector<std::string>({"A", "B", "C"}), "dropdown options");
+    const auto md = parse_markdown_lines("# Title\n### Sub\n- Item\n\nBody");
+    check(md.size() == 5 && md[0].kind == MarkdownLine::Kind::Heading12 && md[1].kind == MarkdownLine::Kind::Heading3 &&
+        md[2].kind == MarkdownLine::Kind::Bullet && md[3].kind == MarkdownLine::Kind::Blank &&
+        md[4].kind == MarkdownLine::Kind::Paragraph, "markdown lines");
+    const auto plot = decode_plot_series(bx, by, "train, val");
+    check(plot.x.size() == 3 && plot.series.size() == 2 && plot.series[0].label == "train" &&
+        plot.series[1].values[2] == 6.0, "plot decode");
+
+    check(bool(click_gui_button(operators, view, "g-btn")), "click button");
+    check(std::get<std::int64_t>(*doc.get("g-btn", "clicks")) == 1, "clicks incremented");
+    check(bool(commit_gui_checkbox(operators, doc, "g-chk", true)), "checkbox commit");
+    check(std::get<bool>(*doc.get("g-chk", "value")), "checkbox value");
+    check(bool(commit_gui_number(operators, view, "g-num", "25")), "clamped number commit");
+    check(std::get<double>(*doc.get("g-num", "value")) == 10.0, "clamped max");
+    check(!commit_gui_number(operators, view, "g-num", "abc"), "invalid number refused");
+    check(bool(commit_gui_slider(operators, doc, "g-sld", 0.8)), "slider commit");
+    check(bool(commit_gui_vector3_component(operators, view, "g-vec", 1, "3.5")), "vec3 commit");
+    check(std::get<Vec3>(*doc.get("g-vec", "value")).y == 3.5, "vec3 y updated");
+    check(bool(commit_gui_text(operators, doc, "g-txt", "hello")), "text commit");
+    check(bool(commit_gui_dropdown(operators, doc, "g-dd", "C")), "dropdown commit");
+    check(bool(commit_gui_color(operators, doc, "g-col", "#112233")), "color commit");
+    check(!commit_gui_color(operators, doc, "g-col", "nope"), "invalid color refused");
+    check(undo.undo() && format_color(std::get<DocumentColor>(*doc.get("g-col", "value"))) != "#112233FF",
+        "undo reverts color");
+    check(undo.undo() && std::get<std::string>(*doc.get("g-dd", "value")) != "C", "undo works");
+}
+
 }
 
 int main() {
@@ -1423,5 +1523,6 @@ int main() {
         {"outliner_follows_the_object_types", outliner_follows_the_object_types},
         {"shift_range_and_anchor_skip_hidden_types", shift_range_and_anchor_skip_hidden_types},
         {"collapse_state_drops_while_a_type_is_hidden", collapse_state_drops_while_a_type_is_hidden},
+        {"document_gui_model_covers_all_12_types_and_commits", document_gui_model_covers_all_12_types_and_commits},
     });
 }

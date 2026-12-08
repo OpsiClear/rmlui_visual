@@ -24,7 +24,7 @@ namespace rmlui_visual {
 
 class DawnBackend;
 class GpuDevice;
-class TestSceneRenderer;
+class SceneRenderer;
 
 // Orbit camera state for one view. Camera state is view state: never in the Document, never undoable.
 struct ViewportCamera {
@@ -131,13 +131,13 @@ public:
     int texture_height() const;
 };
 
-// The TestSceneRenderer's default clear color, (31, 31, 31), as opaque straight-alpha RGBA with channels from 0 to 1.
-inline constexpr std::array<double, 4> test_scene_clear_color{31.0 / 255, 31.0 / 255, 31.0 / 255, 1};
+// The SceneRenderer's default clear color, (31, 31, 31), as opaque straight-alpha RGBA with channels from 0 to 1.
+inline constexpr std::array<double, 4> default_scene_clear_color{31.0 / 255, 31.0 / 255, 31.0 / 255, 1};
 
 // The editor-area view ID of the module's first view. Its copies are viewport.2, viewport.3 and so on.
 inline constexpr auto viewport_view = "viewport";
 
-// Shows the document in ViewportViews drawn by one shared TestSceneRenderer, with the values that
+// Shows the document in ViewportViews drawn by one shared SceneRenderer, with the values that
 // ModuleContext::evaluated shows at its time, or that the module's own pass-through view shows without one. Clicks and
 // boxes pick through the same view. A time change redraws the views as a document change does. Ctrl+drag moves every
 // selected object, one undo step per drag, so that each follows the pointer in world space on the view plane through
@@ -205,7 +205,7 @@ class ViewportModule final : public Module {
     std::unique_ptr<EvaluatedView> fallback_view_;
     // The view the renderer draws through, which follows the context's view.
     const EvaluatedView* view_ = nullptr;
-    std::unique_ptr<TestSceneRenderer> renderer_;
+    std::unique_ptr<SceneRenderer> renderer_;
     // The first view, then its copies in creation order.
     std::vector<View> views_;
     // The view whose drag is in progress, the drag's gesture serial in that view, and the serial its commits share,
@@ -222,7 +222,7 @@ class ViewportModule final : public Module {
     std::unique_ptr<EvaluatedView> drag_values_;
     // The drag's scale from the view plane through the camera's target to the one through the primary.
     double depth_scale_ = 1;
-    std::array<double, 4> clear_color_ = test_scene_clear_color;
+    std::array<double, 4> clear_color_ = default_scene_clear_color;
     std::size_t subscription_ = 0;
     // The refused or failed drag commits and copies, until each is taken.
     RefusalQueue refusals_;
@@ -265,7 +265,7 @@ public:
     std::optional<OperatorResult> take_refusal();
     // The first view, then its copies in creation order.
     std::vector<ViewportView*> views();
-    const TestSceneRenderer* renderer() const;
+    const SceneRenderer* renderer() const;
     // The renderer's clear color, kept across detach and attach. A host passes its editor.background so the views
     // match the editor area.
     void set_clear_color(const std::array<double, 4>& color);

@@ -9,7 +9,7 @@ namespace Rml { class Element; }
 
 namespace rmlui_visual {
 
-enum class PaneOverflow { Clip, Visible };
+enum class PaneOverflow { Clip, Visible, Auto };
 
 // Manage absolute pane layout in a host RML document. Use on the RmlUi thread.
 // Keep the containing element positioned to define the pane coordinate origin.

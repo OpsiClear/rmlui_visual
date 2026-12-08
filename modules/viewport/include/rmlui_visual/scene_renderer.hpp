@@ -27,16 +27,16 @@ using StreamOverrides = std::map<std::string, Properties, std::less<>>;
 // Optional ephemeral stream overrides overlay properties at render and pick time without touching Document.
 // pick() and pick_rect() test against the visible scene using the last drawn state while unchanged since.
 // The device, the view, its document, the selection, and any active stream override map outlive the renderer.
-class TestSceneRenderer final : public ViewportRenderer {
+class SceneRenderer final : public ViewportRenderer {
     struct Impl;
     std::unique_ptr<Impl> impl_;
 
 public:
-    TestSceneRenderer(GpuDevice& gpu, const EvaluatedView& view, const Selection& selection,
-        const std::array<double, 4>& clear_color = test_scene_clear_color);
-    ~TestSceneRenderer() override;
-    TestSceneRenderer(const TestSceneRenderer&) = delete;
-    TestSceneRenderer& operator=(const TestSceneRenderer&) = delete;
+    SceneRenderer(GpuDevice& gpu, const EvaluatedView& view, const Selection& selection,
+        const std::array<double, 4>& clear_color = default_scene_clear_color);
+    ~SceneRenderer() override;
+    SceneRenderer(const SceneRenderer&) = delete;
+    SceneRenderer& operator=(const SceneRenderer&) = delete;
     void render(WGPUTexture target, const ViewportCamera& camera, int width, int height) override;
     std::optional<std::string> pick(const ViewportCamera& camera, int width, int height, float x, float y)
         const override;

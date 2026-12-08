@@ -1,7 +1,12 @@
 add_executable(rmlui_visual_studio
   src/main.cpp
   src/studio.cpp
-  src/studio_check.cpp)
+  src/studio_check.cpp
+  src/checks/check_harness.cpp
+  src/checks/check_workbench.cpp
+  src/checks/check_scene.cpp
+  src/checks/check_files.cpp
+  src/checks/check_timeline.cpp)
 # Beside the example, so that build-dawn/Release/rmlui_visual_studio runs from the repository root.
 set_target_properties(rmlui_visual_studio PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
 target_compile_features(rmlui_visual_studio PRIVATE cxx_std_17)

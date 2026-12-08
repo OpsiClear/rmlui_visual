@@ -67,9 +67,11 @@ struct RmlPanes::Impl {
         panes.emplace(id, std::move(pane));
         element.SetProperty("position", "absolute");
         element.SetProperty("box-sizing", "border-box");
-        const auto* overflow_value = overflow == PaneOverflow::Clip ? "hidden" : "visible";
-        element.SetProperty("overflow-x", overflow_value);
-        element.SetProperty("overflow-y", overflow_value);
+        const auto* overflow_x = overflow == PaneOverflow::Visible ? "visible" : "hidden";
+        const auto* overflow_y = overflow == PaneOverflow::Auto ? "auto"
+            : (overflow == PaneOverflow::Clip ? "hidden" : "visible");
+        element.SetProperty("overflow-x", overflow_x);
+        element.SetProperty("overflow-y", overflow_y);
         return true;
     }
 };
