@@ -20,7 +20,7 @@ inline ScenePropertySpec make_schema_prop(std::string name, ParameterType type, 
 
 inline std::vector<SceneTypeSchema> build_generated_canonical_schemas() {
     std::vector<SceneTypeSchema> schemas;
-    schemas.reserve(38);
+    schemas.reserve(42);
     {
         std::vector<ScenePropertySpec> props;
         props.reserve(4);
@@ -505,6 +505,64 @@ inline std::vector<SceneTypeSchema> build_generated_canonical_schemas() {
         props.push_back(make_schema_prop("caption", ParameterType::String, false, std::string(), "Optional image caption."));
         props.push_back(make_schema_prop("max_height", ParameterType::Real, false, 240.0, "Maximum display height in pixels."));
         schemas.push_back({"gui_image", "GUI Image", SceneTypeCategory::Gui, false, false, std::move(props)});
+    }
+    {
+        std::vector<ScenePropertySpec> props;
+        props.reserve(10);
+        props.push_back(make_schema_prop("label", ParameterType::String, false, std::string("Range Slider"), "Control label."));
+        props.push_back(make_schema_prop("hint", ParameterType::String, false, std::string(), "Optional tooltip text."));
+        props.push_back(make_schema_prop("order", ParameterType::Real, false, 0.0, "Display sort order."));
+        props.push_back(make_schema_prop("visible", ParameterType::Bool, false, true, "Control visibility."));
+        props.push_back(make_schema_prop("disabled", ParameterType::Bool, false, false, "Whether user edits are disabled."));
+        props.push_back(make_schema_prop("range", ParameterType::Vec3, false, Vec3{0.0, 1.0, 1.0}, "Minimum, maximum and gamma."));
+        props.push_back(make_schema_prop("bounds_min", ParameterType::Real, false, 0.0, "Bounds min."));
+        props.push_back(make_schema_prop("bounds_max", ParameterType::Real, false, 1.0, "Bounds max."));
+        props.push_back(make_schema_prop("step", ParameterType::Real, false, 0.01, "Step."));
+        props.push_back(make_schema_prop("histogram", ParameterType::Blob, false, std::nullopt, "Optional one-dimensional histogram counts."));
+        schemas.push_back({"gui_range_slider", "GUI Range Slider", SceneTypeCategory::Gui, false, false, std::move(props)});
+    }
+    {
+        std::vector<ScenePropertySpec> props;
+        props.reserve(13);
+        props.push_back(make_schema_prop("label", ParameterType::String, false, std::string("Scatter"), "Control label."));
+        props.push_back(make_schema_prop("hint", ParameterType::String, false, std::string(), "Optional tooltip text."));
+        props.push_back(make_schema_prop("order", ParameterType::Real, false, 0.0, "Display sort order."));
+        props.push_back(make_schema_prop("visible", ParameterType::Bool, false, true, "Control visibility."));
+        props.push_back(make_schema_prop("disabled", ParameterType::Bool, false, false, "Whether user edits are disabled."));
+        props.push_back(make_schema_prop("x", ParameterType::Blob, true, std::nullopt, "X."));
+        props.push_back(make_schema_prop("y", ParameterType::Blob, true, std::nullopt, "Y."));
+        props.push_back(make_schema_prop("color_values", ParameterType::Blob, false, std::nullopt, "Optional point color scalars."));
+        props.push_back(make_schema_prop("point_ids", ParameterType::String, false, std::string(), "Comma or newline separated point IDs."));
+        props.push_back(make_schema_prop("x_label", ParameterType::String, false, std::string(), "X label."));
+        props.push_back(make_schema_prop("y_label", ParameterType::String, false, std::string(), "Y label."));
+        props.push_back(make_schema_prop("selected_ids", ParameterType::String, false, std::string(), "Comma or newline separated selected IDs."));
+        props.push_back(make_schema_prop("height", ParameterType::Real, false, 200.0, "Height."));
+        schemas.push_back({"gui_scatter", "GUI Scatter", SceneTypeCategory::Gui, false, false, std::move(props)});
+    }
+    {
+        std::vector<ScenePropertySpec> props;
+        props.reserve(6);
+        props.push_back(make_schema_prop("label", ParameterType::String, false, std::string("Channel List"), "Control label."));
+        props.push_back(make_schema_prop("hint", ParameterType::String, false, std::string(), "Optional tooltip text."));
+        props.push_back(make_schema_prop("order", ParameterType::Real, false, 0.0, "Display sort order."));
+        props.push_back(make_schema_prop("visible", ParameterType::Bool, false, true, "Control visibility."));
+        props.push_back(make_schema_prop("disabled", ParameterType::Bool, false, false, "Whether user edits are disabled."));
+        props.push_back(make_schema_prop("channels_json", ParameterType::String, false, std::string("[]"), "JSON array of channel settings."));
+        schemas.push_back({"gui_channel_list", "GUI Channel List", SceneTypeCategory::Gui, false, false, std::move(props)});
+    }
+    {
+        std::vector<ScenePropertySpec> props;
+        props.reserve(9);
+        props.push_back(make_schema_prop("label", ParameterType::String, false, std::string("File Picker"), "Control label."));
+        props.push_back(make_schema_prop("hint", ParameterType::String, false, std::string(), "Optional tooltip text."));
+        props.push_back(make_schema_prop("order", ParameterType::Real, false, 0.0, "Display sort order."));
+        props.push_back(make_schema_prop("visible", ParameterType::Bool, false, true, "Control visibility."));
+        props.push_back(make_schema_prop("disabled", ParameterType::Bool, false, false, "Whether user edits are disabled."));
+        props.push_back(make_schema_prop("path", ParameterType::String, false, std::string(), "Path."));
+        props.push_back(make_schema_prop("mode", ParameterType::String, false, std::string("open_file"), "One of open_file, open_folder or save_file."));
+        props.push_back(make_schema_prop("filters", ParameterType::String, false, std::string(), "Filters."));
+        props.push_back(make_schema_prop("placeholder", ParameterType::String, false, std::string(), "Placeholder."));
+        schemas.push_back({"gui_file_picker", "GUI File Picker", SceneTypeCategory::Gui, false, false, std::move(props)});
     }
     return schemas;
 }

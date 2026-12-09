@@ -15,6 +15,11 @@ export const INBOUND_MESSAGE_TYPES = [
   "StatusBarSnapshotMessage",
   "StreamFrameMessage",
   "WorkbenchOperatorResultMessage",
+  "TableSnapshotMessage",
+  "JobsSnapshotMessage",
+  "DialogStateMessage",
+  "Viewport2DStateMessage",
+  "Viewport2DInvalidateMessage",
 ] as const;
 export type Layer1InboundMessageType = typeof INBOUND_MESSAGE_TYPES[number];
 
@@ -28,6 +33,10 @@ export const OUTBOUND_MESSAGE_TYPES = [
   "WorkbenchSelectionUpdateMessage",
   "WorkbenchTimelineCommandMessage",
   "WorkbenchStreamOverrideMessage",
+  "WorkbenchTableInteractionMessage",
+  "WorkbenchJobCommandMessage",
+  "WorkbenchDialogResponseMessage",
+  "WorkbenchViewport2DCommandMessage",
 ] as const;
 export type Layer1OutboundMessageType = typeof OUTBOUND_MESSAGE_TYPES[number];
 
@@ -167,6 +176,9 @@ export const UI_VIEW_KINDS = [
   "log",
   "viewport3d",
   "custom",
+  "table",
+  "jobs",
+  "viewport2d",
 ] as const;
 
 export const COLLECTION_STATES = [

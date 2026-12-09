@@ -25,6 +25,7 @@ def q(value: str) -> str:
 
 
 def to_snake(name: str) -> str:
+    name = re.sub(r"([0-9])D(?=[A-Z]|$)", r"\1d", name)
     s1 = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
     return re.sub(r"[^a-zA-Z0-9]+", "_", s1).strip("_").lower()
 

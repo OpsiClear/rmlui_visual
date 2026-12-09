@@ -1,0 +1,30 @@
+{
+  "state": {
+    "type": "Viewport2DStateMessage", "viewId": "map", "revision": 1, "activeTool": "polygon",
+    "camera": { "centerX": 256, "centerY": 256, "zoom": 0.5, "rotationDeg": 45, "planeZ": 3, "planeT": 4 },
+    "unitName": "unit", "unitsPerWorld": 1,
+    "layers": [{
+      "id": "base", "label": "Base", "kind": "pyramid", "visible": true, "opacity": 1, "blend": "normal",
+      "width": 736, "height": 640, "pixelSize": 1, "tileSize": 128, "levelScales": [4, 1, 2],
+      "maxLevel": 2, "channels": [], "palette": [], "outlineWidthPx": 1,
+      "tileUrlTemplate": "/tiles/base/{level}/{x}/{y}", "revision": 1
+    }],
+    "vectors": [{
+      "id": "area", "layerId": "base", "label": "Area",
+      "geometry": {
+        "kind": "polygon", "label": "",
+        "points": [{ "x": 0, "y": 0 }, { "x": 6, "y": 0 }, { "x": 6, "y": 6 }, { "x": 0, "y": 6 }],
+        "holes": [[{ "x": 1, "y": 1 }, { "x": 2, "y": 1 }, { "x": 2, "y": 2 }, { "x": 1, "y": 2 }]]
+      },
+      "fill": [0, 0, 0, 0], "stroke": [255, 255, 255, 255], "selectedFill": [255, 200, 0, 64],
+      "selectedStroke": [255, 220, 0, 255], "strokePx": 1.5, "radiusPx": 4, "selected": false, "hitTestable": true
+    }]
+  },
+  "viewDimensions": [150, 10],
+  "expectedTiles": [[2, 0, 0], [2, 1, 0], [2, 0, 1], [2, 1, 1]],
+  "geometryArea": 35,
+  "invalidation": {
+    "type": "Viewport2DInvalidateMessage", "viewId": "map", "layerId": "base", "revision": 3,
+    "dirtyWorldBounds": { "minX": 1, "minY": 1, "maxX": 2, "maxY": 2 }
+  }
+}

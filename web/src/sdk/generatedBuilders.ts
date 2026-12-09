@@ -229,6 +229,36 @@ export interface AddGuiImageOptions extends GuiCommonOptions {
   caption?: string;
   maxHeight?: number;
 }
+export interface AddGuiRangeSliderOptions extends GuiCommonOptions {
+  label?: string;
+  range?: Vec3;
+  boundsMin?: number;
+  boundsMax?: number;
+  step?: number;
+  histogram?: BlobInput;
+}
+export interface AddGuiScatterOptions extends GuiCommonOptions {
+  label?: string;
+  x: BlobInput;
+  y: BlobInput;
+  colorValues?: BlobInput;
+  pointIds?: string;
+  xLabel?: string;
+  yLabel?: string;
+  selectedIds?: string;
+  height?: number;
+}
+export interface AddGuiChannelListOptions extends GuiCommonOptions {
+  label?: string;
+  channelsJson?: string;
+}
+export interface AddGuiFilePickerOptions extends GuiCommonOptions {
+  label?: string;
+  path?: string;
+  mode?: string;
+  filters?: string;
+  placeholder?: string;
+}
 
 export abstract class GeneratedSceneApi {
   protected abstract addObject(
@@ -560,5 +590,43 @@ export abstract class GeneratedGuiApi {
     if (opts.caption !== undefined) extra.caption = opts.caption;
     if (opts.maxHeight !== undefined) extra.max_height = opts.maxHeight;
     return this.addGui("gui_image", opts.label ?? "Image", opts, extra);
+  }
+
+  addRangeSlider(opts: AddGuiRangeSliderOptions = {}): Promise<GuiHandle> {
+    const extra: Record<string, unknown> = {};
+    if (opts.range !== undefined) extra.range = toVec3(opts.range);
+    if (opts.boundsMin !== undefined) extra.bounds_min = opts.boundsMin;
+    if (opts.boundsMax !== undefined) extra.bounds_max = opts.boundsMax;
+    if (opts.step !== undefined) extra.step = opts.step;
+    if (opts.histogram !== undefined) extra.histogram = opts.histogram;
+    return this.addGui("gui_range_slider", opts.label ?? "Range Slider", opts, extra);
+  }
+
+  addScatter(opts: AddGuiScatterOptions): Promise<GuiHandle> {
+    const extra: Record<string, unknown> = {};
+    extra.x = opts.x;
+    extra.y = opts.y;
+    if (opts.colorValues !== undefined) extra.color_values = opts.colorValues;
+    if (opts.pointIds !== undefined) extra.point_ids = opts.pointIds;
+    if (opts.xLabel !== undefined) extra.x_label = opts.xLabel;
+    if (opts.yLabel !== undefined) extra.y_label = opts.yLabel;
+    if (opts.selectedIds !== undefined) extra.selected_ids = opts.selectedIds;
+    if (opts.height !== undefined) extra.height = opts.height;
+    return this.addGui("gui_scatter", opts.label ?? "Scatter", opts, extra);
+  }
+
+  addChannelList(opts: AddGuiChannelListOptions = {}): Promise<GuiHandle> {
+    const extra: Record<string, unknown> = {};
+    if (opts.channelsJson !== undefined) extra.channels_json = opts.channelsJson;
+    return this.addGui("gui_channel_list", opts.label ?? "Channel List", opts, extra);
+  }
+
+  addFilePicker(opts: AddGuiFilePickerOptions = {}): Promise<GuiHandle> {
+    const extra: Record<string, unknown> = {};
+    if (opts.path !== undefined) extra.path = opts.path;
+    if (opts.mode !== undefined) extra.mode = opts.mode;
+    if (opts.filters !== undefined) extra.filters = opts.filters;
+    if (opts.placeholder !== undefined) extra.placeholder = opts.placeholder;
+    return this.addGui("gui_file_picker", opts.label ?? "File Picker", opts, extra);
   }
 }

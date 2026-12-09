@@ -110,6 +110,27 @@
       "reason": "",
       "error": "",
       "created": []
+    },
+    {
+      "type": "TableSnapshotMessage", "viewId": "metrics", "revision": 1, "columns": [], "rows": [],
+      "totalRows": 0, "totalUnfiltered": 0, "selectedIds": [], "primaryId": "", "anchorId": "",
+      "query": { "sortColumn": "", "filterText": "", "ascending": true, "offset": 0, "limit": 100 }
+    },
+    { "type": "JobsSnapshotMessage", "viewId": "tasks", "revision": 1, "entries": [] },
+    {
+      "type": "DialogStateMessage", "id": "save", "kind": "file", "revision": 1, "open": true,
+      "title": "Save", "message": "", "promptValue": "", "placeholder": "", "filters": "",
+      "defaultPath": "output.dat", "fileMode": "saveFile",
+      "actions": [{ "id": "apply", "label": "Save", "primary": true, "destructive": false }]
+    },
+    {
+      "type": "Viewport2DStateMessage", "viewId": "map", "revision": 1, "activeTool": "select",
+      "camera": { "centerX": 256, "centerY": 256, "zoom": 1, "rotationDeg": 45, "planeZ": 0, "planeT": 0 },
+      "unitName": "unit", "unitsPerWorld": 1, "layers": [], "vectors": []
+    },
+    {
+      "type": "Viewport2DInvalidateMessage", "viewId": "map", "layerId": "base", "revision": 2,
+      "dirtyWorldBounds": { "minX": 0, "minY": 0, "maxX": 256, "maxY": 256 }
     }
   ],
   "outbound": [
@@ -121,6 +142,13 @@
     { "type": "WorkbenchCollectionInteractionMessage", "viewId": "scene.tree", "rowId": "cube-1", "expandToggle": false },
     { "type": "WorkbenchSelectionUpdateMessage", "primary": "cube-1", "objects": ["cube-1"] },
     { "type": "WorkbenchTimelineCommandMessage", "command": "seek", "timeFlicks": 141120000 },
-    { "type": "WorkbenchStreamOverrideMessage", "object": "cube-1", "property": "size", "value": 4.0 }
+    { "type": "WorkbenchStreamOverrideMessage", "object": "cube-1", "property": "size", "value": 4.0 },
+    { "type": "WorkbenchTableInteractionMessage", "viewId": "metrics", "rowId": "row-1", "shift": true },
+    { "type": "WorkbenchJobCommandMessage", "viewId": "tasks", "jobId": "build", "command": "cancel" },
+    { "type": "WorkbenchDialogResponseMessage", "dialogId": "save", "actionId": "apply", "selectedPath": "output.dat" },
+    {
+      "type": "WorkbenchViewport2DCommandMessage", "viewId": "map", "command": "setCamera",
+      "camera": { "centerX": 256, "centerY": 256, "zoom": 1, "rotationDeg": 45, "planeZ": 0, "planeT": 0 }
+    }
   ]
 }

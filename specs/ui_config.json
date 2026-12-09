@@ -50,7 +50,10 @@
     "propertyPanel",
     "log",
     "viewport3d",
-    "custom"
+    "custom",
+    "table",
+    "jobs",
+    "viewport2d"
   ],
   "collectionStates": [
     "Ready",

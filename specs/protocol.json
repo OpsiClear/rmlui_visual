@@ -12,7 +12,12 @@
     "EvaluatedValuesMessage",
     "StatusBarSnapshotMessage",
     "StreamFrameMessage",
-    "WorkbenchOperatorResultMessage"
+    "WorkbenchOperatorResultMessage",
+    "TableSnapshotMessage",
+    "JobsSnapshotMessage",
+    "DialogStateMessage",
+    "Viewport2DStateMessage",
+    "Viewport2DInvalidateMessage"
   ],
   "outboundMessages": [
     "WorkbenchActionInvokeMessage",
@@ -23,7 +28,11 @@
     "WorkbenchCollectionInteractionMessage",
     "WorkbenchSelectionUpdateMessage",
     "WorkbenchTimelineCommandMessage",
-    "WorkbenchStreamOverrideMessage"
+    "WorkbenchStreamOverrideMessage",
+    "WorkbenchTableInteractionMessage",
+    "WorkbenchJobCommandMessage",
+    "WorkbenchDialogResponseMessage",
+    "WorkbenchViewport2DCommandMessage"
   ],
   "timelineCommands": [
     "play",

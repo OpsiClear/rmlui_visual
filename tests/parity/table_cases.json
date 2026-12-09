@@ -1,0 +1,30 @@
+{
+  "sourceRows": [
+    { "id": "b", "text": "Straße", "score": 9 },
+    { "id": "a", "text": "STRASSE", "score": 3 },
+    { "id": "c", "text": "Straße" },
+    { "id": "d", "text": "Other", "score": 20 }
+  ],
+  "steps": [
+    {
+      "select": "a",
+      "snapshot": {
+        "type": "TableSnapshotMessage", "viewId": "metrics", "revision": 4,
+        "columns": [{ "id": "score", "label": "Score", "numeric": true, "sortable": true, "widthDp": 120 }],
+        "rows": [{ "id": "a", "cells": [{ "text": "STRASSE", "numericValue": 3 }], "selected": true, "badge": "" }],
+        "totalRows": 3, "totalUnfiltered": 4, "selectedIds": ["a"], "primaryId": "a", "anchorId": "a",
+        "query": { "sortColumn": "score", "filterText": "strasse", "ascending": true, "offset": 0, "limit": 1 }
+      }
+    },
+    {
+      "select": "c", "shift": true,
+      "snapshot": {
+        "type": "TableSnapshotMessage", "viewId": "metrics", "revision": 6,
+        "columns": [{ "id": "score", "label": "Score", "numeric": true, "sortable": true, "widthDp": 120 }],
+        "rows": [{ "id": "c", "cells": [{ "text": "Straße" }], "selected": true, "badge": "" }],
+        "totalRows": 3, "totalUnfiltered": 4, "selectedIds": ["a", "b", "c"], "primaryId": "c", "anchorId": "a",
+        "query": { "sortColumn": "score", "filterText": "strasse", "ascending": true, "offset": 2, "limit": 1 }
+      }
+    }
+  ]
+}

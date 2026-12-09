@@ -22,12 +22,13 @@ class DataTypesGeneratorTest(unittest.TestCase):
             import _generated_types as generated
         finally:
             sys.path.pop(0)
-        self.assertEqual(len(generated.CANONICAL_TYPE_IDS), 38)
+        self.assertEqual(len(generated.CANONICAL_TYPE_IDS), 42)
         for expected in ("cube", "box", "mesh", "glb", "point_cloud", "gaussian_splats",
                          "line_segments", "frame", "grid", "image", "label",
                          "camera_frustum", "light_directional", "gui_folder", "gui_slider",
                          "scene_environment", "scene_fog", "viewport_post_fx",
-                         "scene_camera", "gui_plot", "gui_image"):
+                         "scene_camera", "gui_plot", "gui_image", "gui_range_slider", "gui_scatter",
+                         "gui_channel_list", "gui_file_picker"):
             self.assertIn(expected, generated.SCENE_TYPES)
 
     def test_generated_sdk_builders_cover_all_types(self) -> None:

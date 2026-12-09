@@ -43,9 +43,9 @@ inline constexpr std::array<std::string_view, 5> view_areas = {
     "Floating",
 };
 
-inline constexpr std::array<std::string_view, 5> view_kinds = {
+inline constexpr std::array<std::string_view, 8> view_kinds = {
     "collection", "propertyPanel", "log", "viewport3d",
-    "custom",
+    "custom", "table", "jobs", "viewport2d",
 };
 
 inline constexpr std::array<std::string_view, 4> collection_states = {

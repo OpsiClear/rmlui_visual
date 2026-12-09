@@ -57,6 +57,22 @@
       "expectTitle": "Parity Host",
       "expectMode": "web",
       "expectRowColor": "#aabbcc"
+    },
+    {
+      "name": "table jobs and viewport bindings",
+      "input": {
+        "schemaVersion": 1,
+        "title": "Workspace",
+        "mode": "web",
+        "views": {
+          "metrics": { "kind": "table", "tableBinding": "results" },
+          "tasks": { "kind": "jobs", "jobsBinding": "queue" },
+          "map": { "kind": "viewport2d", "viewport2dBinding": "overview" }
+        }
+      },
+      "expectTitle": "Workspace",
+      "expectMode": "web",
+      "expectViewKinds": { "metrics": "table", "tasks": "jobs", "map": "viewport2d" }
     }
   ],
   "diagnosticCases": [
@@ -112,6 +128,14 @@
     {
       "name": "unknown deployment mode",
       "input": { "schemaVersion": 1, "mode": "bogus" }
+    },
+    {
+      "name": "unknown view kind",
+      "input": { "schemaVersion": 1, "views": { "bad": { "kind": "unknown" } } }
+    },
+    {
+      "name": "invalid binding identifier type",
+      "input": { "schemaVersion": 1, "views": { "bad": { "kind": "table", "tableBinding": 17 } } }
     }
   ]
 }

@@ -438,3 +438,55 @@ class GeneratedGuiApiMixin:
         if max_height is not None:
             extra['max_height'] = float(max_height)
         return self._add('gui_image', label, extra=extra, **kwargs)
+
+    def add_range_slider(self, label: str = 'Range Slider', range: Sequence[float] | np.ndarray | None = None, bounds_min: float | None = None, bounds_max: float | None = None, step: float | None = None, histogram: Any | None = None, **kwargs: Any) -> GuiHandle:
+        extra: dict[str, Any] = {}
+        if range is not None:
+            extra['range'] = _to_vec3(range)
+        if bounds_min is not None:
+            extra['bounds_min'] = float(bounds_min)
+        if bounds_max is not None:
+            extra['bounds_max'] = float(bounds_max)
+        if step is not None:
+            extra['step'] = float(step)
+        if histogram is not None:
+            extra['histogram'] = _encode_blob(histogram)
+        return self._add('gui_range_slider', label, extra=extra, **kwargs)
+
+    def add_scatter(self, label: str = 'Scatter', x: Any | None = None, y: Any | None = None, color_values: Any | None = None, point_ids: str | None = None, x_label: str | None = None, y_label: str | None = None, selected_ids: str | None = None, height: float | None = None, **kwargs: Any) -> GuiHandle:
+        extra: dict[str, Any] = {}
+        if x is not None:
+            extra['x'] = _encode_blob(x)
+        if y is not None:
+            extra['y'] = _encode_blob(y)
+        if color_values is not None:
+            extra['color_values'] = _encode_blob(color_values)
+        if point_ids is not None:
+            extra['point_ids'] = str(point_ids)
+        if x_label is not None:
+            extra['x_label'] = str(x_label)
+        if y_label is not None:
+            extra['y_label'] = str(y_label)
+        if selected_ids is not None:
+            extra['selected_ids'] = str(selected_ids)
+        if height is not None:
+            extra['height'] = float(height)
+        return self._add('gui_scatter', label, extra=extra, **kwargs)
+
+    def add_channel_list(self, label: str = 'Channel List', channels_json: str | None = None, **kwargs: Any) -> GuiHandle:
+        extra: dict[str, Any] = {}
+        if channels_json is not None:
+            extra['channels_json'] = str(channels_json)
+        return self._add('gui_channel_list', label, extra=extra, **kwargs)
+
+    def add_file_picker(self, label: str = 'File Picker', path: str | None = None, mode: str | None = None, filters: str | None = None, placeholder: str | None = None, **kwargs: Any) -> GuiHandle:
+        extra: dict[str, Any] = {}
+        if path is not None:
+            extra['path'] = str(path)
+        if mode is not None:
+            extra['mode'] = str(mode)
+        if filters is not None:
+            extra['filters'] = str(filters)
+        if placeholder is not None:
+            extra['placeholder'] = str(placeholder)
+        return self._add('gui_file_picker', label, extra=extra, **kwargs)

@@ -23,9 +23,16 @@ class ContractGeneratorTests(unittest.TestCase):
         for key, items in ui.items():
             if isinstance(items, list):
                 self.assertEqual(len(items), len(set(items)), f"Duplicate entries in ui_config.json:{key}")
-        self.assertEqual(len(proto["inboundMessages"]), 13)
-        self.assertEqual(len(proto["outboundMessages"]), 9)
+        self.assertEqual(len(proto["inboundMessages"]), 18)
+        self.assertEqual(len(proto["outboundMessages"]), 13)
         self.assertEqual(len(proto["operators"]), 29)
+        self.assertEqual(ui["viewKinds"], [
+            "collection", "propertyPanel", "log", "viewport3d", "custom", "table", "jobs", "viewport2d",
+        ])
+
+    def test_dimensional_message_constant_names(self) -> None:
+        self.assertEqual(MODULE.msg_const_name("Viewport2DStateMessage"), "msg_viewport2d_state")
+        self.assertEqual(MODULE.py_msg_const_name("Viewport2DInvalidateMessage"), "MSG_VIEWPORT2D_INVALIDATE")
 
 
 if __name__ == "__main__":

@@ -53,6 +53,10 @@ inline constexpr auto viewport_post_fx_type = "viewport_post_fx";
 inline constexpr auto scene_camera_type = "scene_camera";
 inline constexpr auto gui_plot_type = "gui_plot";
 inline constexpr auto gui_image_type = "gui_image";
+inline constexpr auto gui_range_slider_type = "gui_range_slider";
+inline constexpr auto gui_scatter_type = "gui_scatter";
+inline constexpr auto gui_channel_list_type = "gui_channel_list";
+inline constexpr auto gui_file_picker_type = "gui_file_picker";
 
 inline constexpr auto scene_add_object_operator = "scene.add_object";
 inline constexpr auto scene_set_property_operator = "scene.set_property";

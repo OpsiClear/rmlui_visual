@@ -1449,6 +1449,180 @@
           "description": "Maximum display height in pixels."
         }
       ]
+    },
+    {
+      "id": "gui_range_slider",
+      "label": "GUI Range Slider",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "Range Slider"
+      },
+      "properties": [
+        {
+          "name": "range",
+          "type": "vec3",
+          "required": false,
+          "default": [0.0, 1.0, 1.0],
+          "description": "Minimum, maximum and gamma."
+        },
+        {
+          "name": "bounds_min",
+          "type": "real",
+          "required": false,
+          "default": 0.0,
+          "description": "Bounds min."
+        },
+        {
+          "name": "bounds_max",
+          "type": "real",
+          "required": false,
+          "default": 1.0,
+          "description": "Bounds max."
+        },
+        {
+          "name": "step",
+          "type": "real",
+          "required": false,
+          "default": 0.01,
+          "description": "Step."
+        },
+        {
+          "name": "histogram",
+          "type": "blob",
+          "required": false,
+          "description": "Optional one-dimensional histogram counts."
+        }
+      ]
+    },
+    {
+      "id": "gui_scatter",
+      "label": "GUI Scatter",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "Scatter"
+      },
+      "properties": [
+        {
+          "name": "x",
+          "type": "blob",
+          "required": true,
+          "description": "X."
+        },
+        {
+          "name": "y",
+          "type": "blob",
+          "required": true,
+          "description": "Y."
+        },
+        {
+          "name": "color_values",
+          "type": "blob",
+          "required": false,
+          "description": "Optional point color scalars."
+        },
+        {
+          "name": "point_ids",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Comma or newline separated point IDs."
+        },
+        {
+          "name": "x_label",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "X label."
+        },
+        {
+          "name": "y_label",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Y label."
+        },
+        {
+          "name": "selected_ids",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Comma or newline separated selected IDs."
+        },
+        {
+          "name": "height",
+          "type": "real",
+          "required": false,
+          "default": 200.0,
+          "description": "Height."
+        }
+      ]
+    },
+    {
+      "id": "gui_channel_list",
+      "label": "GUI Channel List",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "Channel List"
+      },
+      "properties": [
+        {
+          "name": "channels_json",
+          "type": "string",
+          "required": false,
+          "default": "[]",
+          "description": "JSON array of channel settings."
+        }
+      ]
+    },
+    {
+      "id": "gui_file_picker",
+      "label": "GUI File Picker",
+      "category": "gui",
+      "outliner": false,
+      "spatial": false,
+      "groups": ["gui_base"],
+      "defaults": {
+        "label": "File Picker"
+      },
+      "properties": [
+        {
+          "name": "path",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Path."
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "required": false,
+          "default": "open_file",
+          "description": "One of open_file, open_folder or save_file."
+        },
+        {
+          "name": "filters",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Filters."
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "Placeholder."
+        }
+      ]
     }
   ]
 }
