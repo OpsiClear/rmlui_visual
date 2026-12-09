@@ -70,12 +70,20 @@ Request any headless component (`model`, `jobs`, `operators`, `animation`,
 `web_bridge` when `RMLUI_VISUAL_BUILD_WEB_BRIDGE=ON`), for example
 `find_package(rmlui_visual 0.1 CONFIG REQUIRED COMPONENTS session)` or
 `find_package(rmlui_visual 0.1 CONFIG REQUIRED COMPONENTS model jobs)`.
-Headless components load without finding OpenGL. The UI/GPU targets (`canvas`,
-`gpu_dawn`, `module`, `scene`, `inspector`, `timeline`, and `viewport`) are built
-in tree when enabled (see
-[Documents, operators and project files](#documents-operators-and-project-files)
-and [Dawn renderer and modules](#dawn-renderer-and-modules)). Use
-`RMLUI_VISUAL_BUILD_WORKBENCH=OFF` to build an installation containing only
+Headless components load without finding OpenGL. The SDK exports `canvas`
+with the workbench, `module`, `scene`, `inspector`, and `timeline` with
+`RMLUI_VISUAL_BUILD_MODULES=ON`, and `gpu_dawn` with `RMLUI_VISUAL_BUILD_DAWN=ON`.
+`viewport` and `viewport2d` require both modules and Dawn. The package loads
+transitive components automatically. For Dawn builds, make `VispyNativeSDK`
+discoverable by CMake. A host using the inspector and 2D viewport can request
+both directly.
+
+```cmake
+find_package(rmlui_visual 0.1 CONFIG REQUIRED COMPONENTS inspector viewport2d)
+target_link_libraries(my_app PRIVATE rmlui_visual::inspector rmlui_visual::viewport2d)
+```
+
+Use `RMLUI_VISUAL_BUILD_WORKBENCH=OFF` to build an installation containing only
 headless components (when `RMLUI_VISUAL_BUILD_WEB_BRIDGE=OFF`, configuring does
 not fetch anything).
 
@@ -1113,8 +1121,8 @@ same objects and values.
 ### Animation core
 
 The `animation` target, `rmlui_visual/animation.hpp`, evaluates and keys
-animation that a document stores. It links `operators`, holds no RmlUi, GLFW
-or Dawn, builds with `RMLUI_VISUAL_BUILD_MODULES` and is not installed.
+animation that a document stores. It links `operators` and is available as
+the headless `animation` component.
 
 A `FrameRate` is frames per second as `numerator / denominator`, such as
 24000 / 1001 for 23.976. `exact(rate)` is true when both parts are positive and
@@ -1409,8 +1417,8 @@ cmake --build build-dawn --config Release
 ctest --test-dir build-dawn -C Release
 ```
 
-These targets build in the source tree only. The installed package does not
-include them yet.
+An installation built with Dawn exports `gpu_dawn`. Enable modules as well
+to install `viewport` and `viewport2d`.
 
 ### Device and renderer
 
@@ -1953,7 +1961,7 @@ and `charts.yellow` when keyed.
 ### Timeline
 
 `modules/timeline` builds `rmlui_visual::timeline`, a linked module that
-depends on `scene`, `animation` and `canvas` and is not installed.
+depends on `scene`, `animation` and `canvas`.
 `TimelineModule` owns the animation of the document's current sequence, the
 operators that edit animation, the transport and the timeline selection, and
 draws a `ViewArea::Panel` view on two canvases. Construct it with
@@ -2553,10 +2561,12 @@ stop calling `editor_menu_open()`, before the workbench goes.
 
 `core/canvas` builds `rmlui_visual::canvas`, a static library for drawing
 thousands of simple items in a zoomable plane: rectangles, rounded rectangles,
-polylines, curves, diamond markers and text runs, with hit testing, input
-events, item widgets and accessibility. It is built whenever the workbench is
-and links it, and it is not installed: link `rmlui_visual::canvas` from a
-target in the same build. The timeline module draws its ruler and rows on
+polylines, curves, diamond markers, text runs and polygons, with hit testing,
+input events, item widgets and accessibility. `CanvasShape::Polygon` uses an
+outer ring in `CanvasItem::points` and optional inner rings in `CanvasItem::holes`.
+`CanvasStyle` supports `fill_rgba`, `stroke_rgba`, `selected_fill_rgba`, and
+`selected_stroke_rgba` overrides. The SDK exports `canvas` with the workbench.
+The timeline module draws its ruler and rows on
 it (see [Timeline](#timeline)). `rmlui_visual/canvas_diagnostics.hpp`
 (`show_canvas_diagnostics()`, `set_diagnostic_playhead()`) holds a fixed
 scene of many clips that exercises every kind of item; the example's
@@ -2964,10 +2974,8 @@ the current session or roll back or remove it. To install or update, choose
 
 ## Migrating from earlier releases
 
-These changes can affect a host that worked with the previous release. The
-installed package holds `model`, `jobs`, `extensions` and `workbench`; a host
-builds the other targets (`operators`, `module`, `scene`, `inspector` and
-`viewport` among them) from source.
+These changes can affect a host that worked with an earlier release. See
+[Embed in an application](#embed-in-an-application) for the installed components.
 
 **Installed targets.**
 - `WorkbenchController::register_view()` with `ViewArea::Editor` no longer
@@ -3006,7 +3014,7 @@ builds the other targets (`operators`, `module`, `scene`, `inspector` and
   (100,000), such as one that hides `.property-key`; write such a rule as
   `body button.property-key` after the theme sheet.
 
-**Targets built from source.**
+**Document and module APIs.**
 - `OperatorRegistry::run()` returns an `OperatorResult` where it returned
   `bool`. Its conversion to `bool` is explicit, so `if (operators.run(...))`
   still compiles, but `bool ok = operators.run(...)` and a `return` of it from
@@ -3080,6 +3088,25 @@ builds the other targets (`operators`, `module`, `scene`, `inspector` and
   `ViewportModule` takes back the drag's edits. A host that drives a
   `ViewportView` itself sets that callback to revert what the drag changed.
 
+## Workbench data views
+
+The headless `model` component provides polygon geometry in `polygon2d.hpp`,
+`TableModel` and `TableSnapshot` in `table.hpp`, `JobsSnapshot` in
+`jobs_view.hpp`, `DialogState` and `DialogResponse` in `dialog.hpp`, and the
+camera, layer, tile and vector types in `viewport2d_model.hpp`. In a shared UI
+configuration, use `UiViewKind::Table`, `UiViewKind::Jobs`, or
+`UiViewKind::Viewport2D` from `ui_config.hpp` to describe a view.
+
+The native workbench provides `TableView`, `JobsViewPane`, `DialogOverlay`,
+and `ContextMenu` through `table_view.hpp`, `jobs_view_pane.hpp`,
+`dialog_overlay.hpp`, and `context_menu.hpp`. The web counterparts are
+`TableView`, `JobsView`, `DialogModal`, and `ContextMenu` under
+`web/src/workbench/views`. Hosts own the view data and handle user actions.
+
+The 2D viewport displays tiled image pyramids and vector overlays. The native
+module in `modules/viewport2d` uses Dawn, and `web/src/modules/viewport2d`
+uses WebGL2. Both use the shared viewport state and tile coordinates.
+
 ## Web frontend and bridge
 
 The [SolidJS frontend](web/) supports four deployment modes.
@@ -3118,20 +3145,41 @@ API and `web/` share a JSON configuration with `"schemaVersion": 1`. See the
 [UI configuration schema](web/src/protocol/config/uiConfigSchema.ts) and the
 [Studio Workbench fixture](examples/ui_config/studio_workbench.json).
 
+On the host thread, call `WebBridge::publish_table`, `publish_jobs`,
+`publish_dialog`, and `publish_viewport2d` with the corresponding headless
+snapshots or state. Use `remove_table` and `clear_dialog` to clear those views,
+and `invalidate_viewport2d(view_id, layer_id, revision, dirty_world_bounds)`
+to invalidate a layer, optionally within world-space bounds. The SDKs track
+`TableSnapshotMessage`, `JobsSnapshotMessage`, `DialogStateMessage`,
+`Viewport2DStateMessage`, and `Viewport2DInvalidateMessage` as view state.
+
+Set `WebBridgeHost::on_table_interaction`, `on_job_command`,
+`on_dialog_response`, and `on_viewport2d_command` to receive input. A session
+host can pass the same callbacks in `SessionWebHooks` to
+`Session::start_web(options, hooks, error)` and publish through
+`Session::web_bridge()`. For tile delivery, assign
+`make_tile_http_handler(TileFetchFn)` to `on_http_request` on either hooks
+struct. The handler serves `GET` and `HEAD` at `/tiles/<layer>/<level>/<x>/<y>`.
+It calls the fetch function on the server I/O thread with a layer ID, a
+`TileCoord2D`, and an optional revision. Configure the layer's URL template
+with `/tiles/<layer>/{level}/{x}/{y}` to connect the web renderer to that route.
+
 All three frontends (native Studio, the `web/` Layer 1 frontend and JS/TS SDK,
 and the Python SDK in [`bindings/python/`](bindings/python/)) share a single
-38-type canonical schema defined in
-[`tools/data_types/schema.json`](tools/data_types/schema.json) and single-source
+42-type canonical schema defined in
+[`tools/data_types/schema.json`](tools/data_types/schema.json), including
+`gui_range_slider`, `gui_scatter`, `gui_channel_list`, and `gui_file_picker`, and single-source
 protocol/config contract specs in
 [`specs/protocol.json`](specs/protocol.json) and
 [`specs/ui_config.json`](specs/ui_config.json), communicating over
 Layer 1 MessagePack WebSocket messages, content-addressed `Blob` uploads/fetches,
 and the 60 Hz ephemeral stream channel. The `web/src/` tree mirrors the C++
-domains 1:1 (`protocol/`, `workbench/`, `session/`, `modules/{scene,inspector,timeline,viewport}/`,
+domains 1:1 (`protocol/`, `workbench/`, `session/`, `modules/{scene,inspector,timeline,viewport,viewport2d}/`,
 `app/`, `sdk/`) with layering enforced by `checkWebLayerBoundaries` in
 `web/scripts/checkRepoContracts.ts` (web counterpart to `CheckBoundaries.cmake`),
 while Studio's web bridge exports `inspector.controls` alongside `inspector.properties`
-under `SecondarySideBar` for 1:1 native/web tab parity and shared golden parity fixtures
+under `SecondarySideBar`. The RmlUi and web Controls panes render the same
+canonical GUI types. Shared golden parity fixtures
 in [`tests/parity/`](tests/parity/) verify cross-runtime agreement across C++,
 TypeScript, and Python. Single-source
 generators also share metrics and shadows, VS Code colors and built-in themes,
