@@ -66,13 +66,14 @@ export type UiStatusBarItemConfig =
 export type UiActionConfig = Omit<ActionDefinition, "placements"> & {
   placements?: (Pick<ActionPlacement, "surface"> & Partial<ActionPlacement>)[];
 };
+export type UiViewKind = typeof UI_VIEW_KINDS[number];
 export type UiViewBinding =
-  & { title?: string }
+  & { title?: string; tableBinding?: string; jobsBinding?: string; viewport2dBinding?: string }
   & (
     | { kind: "collection"; collection?: CollectionSnapshot }
     | { kind: "propertyPanel"; fields?: PropertyField[] }
     | { kind: "log"; lines?: string[] }
-    | { kind: "viewport3d" | "custom" }
+    | { kind: Exclude<UiViewKind, "collection" | "propertyPanel" | "log"> }
   );
 export interface UiConfig {
   schemaVersion: 1;
@@ -241,6 +242,9 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
   const bindingShape = {
     title: text,
     kind: oneOf(...UI_VIEW_KINDS),
+    tableBinding: optional(string),
+    jobsBinding: optional(string),
+    viewport2dBinding: optional(string),
   };
   const collection = object({
     id,

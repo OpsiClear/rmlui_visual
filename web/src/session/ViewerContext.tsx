@@ -50,7 +50,7 @@ export interface ViewerContextValue {
   layer1Sender: Layer1Sender;
   layer1GizmoMode: Accessor<"translate" | "rotate" | "scale">;
   setLayer1GizmoMode: Setter<"translate" | "rotate" | "scale">;
-  setLayer1Transport: (send: ((message: unknown) => void) | null) => void;
+  setLayer1Transport: (send: ((message: unknown) => boolean) | null) => void;
   mutable: ViewerMutable;
   canvasCursor: Accessor<"auto" | "pointer">;
   setCanvasCursor: Setter<"auto" | "pointer">;
@@ -144,7 +144,7 @@ export function ViewerProvider(props: ViewerProviderProps) {
   const workbenchStore = createWorkbenchStore();
   const documentStore = createDocumentStore();
   const layer1State = createLayer1BridgeState();
-  let sendLayer1Message: ((message: unknown) => void) | null = null;
+  let sendLayer1Message: ((message: unknown) => boolean) | null = null;
   const layer1Sender = createLayer1Sender((message) =>
     sendLayer1Message?.(message)
   );

@@ -33,6 +33,7 @@ import {
   type UiConfig,
 } from "../protocol/config/index.ts";
 import { createWorkbenchViewRenderer } from "./renderWorkbenchView.tsx";
+import { DialogModal } from "../workbench/views/DialogModal.tsx";
 import {
   bindLayer1Shortcuts,
   bindLayer1Workbench,
@@ -166,11 +167,15 @@ const ViewerContents: Component<{
     viewer.layer1Sender,
     viewer.websocketConnected,
   );
+  workbench.setViewInteractions(liveInteractions);
+  onCleanup(() => workbench.setViewInteractions(undefined));
   const renderView = createWorkbenchViewRenderer(
     workbench,
     standalone,
     liveInteractions,
+    viewer.serverUrl,
   );
+  const answeredDialogs = new Map<string, Set<number>>();
   onCleanup(bindLayer1Workbench(
     workbench,
     viewer.layer1State,
@@ -308,7 +313,9 @@ const ViewerContents: Component<{
         return <ViewerRuntimeFallback error={error} />;
       }}
     >
-      <Viewer3DViewport />
+      <Show when={workbench.primaryViewportEnabled()}>
+        <Viewer3DViewport />
+      </Show>
     </ErrorBoundary>
   );
 
@@ -436,6 +443,19 @@ const ViewerContents: Component<{
       </Show>
 
       <WorkbenchQuickPick store={workbench} />
+      <Show when={workbench.dialog()?.open && workbench.dialog()}>
+        {(dialog) => <DialogModal
+          dialog={dialog()}
+          respondDialog={(response) => {
+            const id = response.dialogId, revision = dialog().revision;
+            const revisions = answeredDialogs.get(id) ?? new Set<number>();
+            if (revisions.has(revision) || !liveInteractions.respondDialog(response)) return false;
+            revisions.add(revision);
+            answeredDialogs.set(id, revisions);
+            return true;
+          }}
+        />}
+      </Show>
       <NotificationContainer />
     </>
   );

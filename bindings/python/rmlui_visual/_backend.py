@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
 import json
@@ -18,10 +19,15 @@ import msgpack
 import numpy as np
 
 from ._generated_contracts import (
+    MSG_DIALOG_STATE,
     MSG_DOCUMENT_PATCH,
     MSG_DOCUMENT_SNAPSHOT,
     MSG_EVALUATED_VALUES,
+    MSG_JOBS_SNAPSHOT,
     MSG_STREAM_FRAME,
+    MSG_TABLE_SNAPSHOT,
+    MSG_VIEWPORT2D_INVALIDATE,
+    MSG_VIEWPORT2D_STATE,
     MSG_WORKBENCH_OPERATOR_INVOKE,
     MSG_WORKBENCH_OPERATOR_RESULT,
     MSG_WORKBENCH_STREAM_OVERRIDE,
@@ -422,6 +428,7 @@ class RemoteBackend:
         self._objects: dict[str, dict[str, Any]] = {}
         self._evaluated: dict[str, dict[str, Any]] = {}
         self._stream_seq = 0
+        self._reset_view_state()
         self._stream: dict[str, dict[str, Any]] = {}
         self._uploaded_hashes: set[str] = set()
         self._next_req_id = 0
@@ -463,33 +470,50 @@ class RemoteBackend:
             return resp.read()
 
     def _read_loop(self) -> None:
-        while not self._stopped:
-            try:
-                opcode, payload = self._ws.recv_frame()
-            except (EOFError, OSError):
-                break
-            if opcode == 0x8:
-                break
-            if opcode == 0x9:
+        try:
+            while not self._stopped:
                 try:
-                    self._ws.send_frame(0xA, payload)
-                except OSError:
+                    opcode, payload = self._ws.recv_frame()
+                except (EOFError, OSError):
                     break
-                continue
-            if opcode != 0x2:
-                continue
-            try:
-                batch = msgpack.unpackb(payload, raw=False)
-            except (ValueError, msgpack.UnpackException):
-                continue
-            messages = batch.get("messages", []) if isinstance(batch, dict) else []
+                if opcode == 0x8:
+                    break
+                if opcode == 0x9:
+                    try:
+                        self._ws.send_frame(0xA, payload)
+                    except OSError:
+                        break
+                    continue
+                if opcode != 0x2:
+                    continue
+                try:
+                    batch = msgpack.unpackb(payload, raw=False)
+                except (ValueError, msgpack.UnpackException):
+                    continue
+                if not isinstance(batch, dict):
+                    continue
+                messages = batch.get("messages", [])
+                if not isinstance(messages, list):
+                    continue
+                with self._cv:
+                    if batch.get("replayBroadcast") is True:
+                        self._reset_view_state()
+                    for msg in messages:
+                        if isinstance(msg, dict):
+                            self._apply_message(msg)
+                    self._cv.notify_all()
+        finally:
             with self._cv:
-                for msg in messages:
-                    self._apply_message(msg)
+                self._stopped = True
+                self._reset_view_state()
                 self._cv.notify_all()
-        with self._cv:
-            self._stopped = True
-            self._cv.notify_all()
+
+    def _reset_view_state(self) -> None:
+        self._tables: dict[str, dict[str, Any]] = {}
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._dialog: dict[str, Any] | None = None
+        self._viewport2d: dict[str, dict[str, Any]] = {}
+        self._viewport2d_invalidations: dict[str, dict[str, dict[str, Any]]] = {}
 
     def _apply_message(self, msg: dict[str, Any]) -> None:
         mtype = msg.get("type")
@@ -539,6 +563,67 @@ class RemoteBackend:
             req_id = msg.get("requestId")
             if req_id:
                 self._pending_results[str(req_id)] = dict(msg)
+        elif mtype in (MSG_TABLE_SNAPSHOT, MSG_JOBS_SNAPSHOT, MSG_VIEWPORT2D_STATE, MSG_VIEWPORT2D_INVALIDATE):
+            view_id = msg.get("viewId")
+            revision = msg.get("revision")
+            if not isinstance(view_id, str) or type(revision) is not int or revision < 0:
+                return
+            state = {key: value for key, value in msg.items() if key != "type"}
+            if mtype == MSG_TABLE_SNAPSHOT:
+                if state.pop("removed", False) is True:
+                    self._tables.pop(view_id, None)
+                elif isinstance(state.get("rows"), list):
+                    self._tables[view_id] = state
+            elif mtype == MSG_JOBS_SNAPSHOT and isinstance(state.get("entries"), list):
+                self._jobs[view_id] = state
+            elif mtype == MSG_VIEWPORT2D_STATE and isinstance(state.get("layers"), list):
+                previous = self._viewport2d.get(view_id, {}).get("layers", [])
+                floors = {
+                    layer["id"]: layer["revision"]
+                    for layer in previous
+                    if isinstance(layer, dict) and isinstance(layer.get("id"), str)
+                    and type(layer.get("revision")) is int
+                }
+                layers = []
+                for layer in state["layers"]:
+                    if not isinstance(layer, dict) or not isinstance(layer.get("id"), str):
+                        continue
+                    incoming = layer.get("revision", 0)
+                    if type(incoming) is not int or incoming < 0:
+                        continue
+                    layers.append(dict(layer, revision=max(incoming, floors.get(layer["id"], 0))))
+                state["layers"] = layers
+                self._viewport2d[view_id] = state
+                pending = self._viewport2d_invalidations.get(view_id, {})
+                retained = {
+                    layer["id"]: pending[layer["id"]] for layer in layers if layer["id"] in pending
+                }
+                if retained:
+                    self._viewport2d_invalidations[view_id] = retained
+                else:
+                    self._viewport2d_invalidations.pop(view_id, None)
+            elif mtype == MSG_VIEWPORT2D_INVALIDATE:
+                layer_id = state.get("layerId")
+                if not isinstance(layer_id, str):
+                    return
+                viewport = self._viewport2d.get(view_id)
+                for layer in viewport["layers"] if viewport else []:
+                    if layer["id"] == layer_id and revision >= layer["revision"]:
+                        layer["revision"] = revision
+                        self._viewport2d_invalidations.setdefault(view_id, {})[layer_id] = state
+                        break
+        elif mtype == MSG_DIALOG_STATE and isinstance(msg.get("open"), bool):
+            self._dialog = {key: value for key, value in msg.items() if key != "type"} if msg["open"] else None
+
+    def view_state(self) -> dict[str, Any]:
+        with self._cv:
+            return deepcopy({
+                "tables": self._tables,
+                "jobs": self._jobs,
+                "dialog": self._dialog,
+                "viewport2d": self._viewport2d,
+                "viewport2dInvalidations": self._viewport2d_invalidations,
+            })
 
     def _encode_wire_value(self, value: Any) -> Any:
         if isinstance(value, np.ndarray) or isinstance(value, (bytes, bytearray, memoryview)):
@@ -708,7 +793,10 @@ class RemoteBackend:
         return self._http_base + "/"
 
     def close(self) -> None:
-        self._stopped = True
+        with self._cv:
+            self._stopped = True
+            self._reset_view_state()
+            self._cv.notify_all()
         self._ws.close()
         if self._reader.is_alive():
             self._reader.join(timeout=1.0)

@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { connect } from "../src/sdk/index.ts";
+import { connect, toVec3 } from "../src/sdk/index.ts";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -96,9 +96,18 @@ async function verify(executable: string) {
     try {
       const schema = await client.schema();
       assert(
-        schema.types.length === 38,
-        `Expected 38 canonical types in schema.json, got ${schema.types.length}`,
+        schema.types.length === 42,
+        `Expected 42 canonical types in schema.json, got ${schema.types.length}`,
       );
+      const typeIds = new Set(schema.types.map(({ id }) => id));
+      for (const id of [
+        "gui_range_slider",
+        "gui_scatter",
+        "gui_channel_list",
+        "gui_file_picker",
+      ] as const) {
+        assert(typeIds.has(id), `Missing ${id} in schema.json`);
+      }
 
       const cube = await client.scene.addCube({
         name: "SdkCube",
@@ -166,6 +175,31 @@ async function verify(executable: string) {
       );
 
       const folder = await client.gui.addFolder({ label: "SDK Controls" });
+      const initialRange = [1, 5, 0] as const;
+      const updatedRange = [2, 4, 0] as const;
+      const range = await client.gui.addRangeSlider({
+        label: "Window",
+        range: initialRange,
+        boundsMin: 0,
+        boundsMax: 6,
+        parent: folder,
+      });
+      const assertRange = (expected: readonly number[]) => {
+        const value = client.effectiveProperty(range.id, "range");
+        assert(
+          typeof value === "object" && value !== null && "$type" in value &&
+            value.$type === "vec3" && value.value.length === expected.length &&
+            value.value.every((component, index) => component === expected[index]),
+          `Expected range ${expected}, got ${JSON.stringify(value)}`,
+        );
+      };
+      assert(range.type === "gui_range_slider", "Expected a range slider");
+      assertRange(initialRange);
+      await client.scene.setProperty(range, "range", toVec3(updatedRange));
+      assertRange(updatedRange);
+      assert(await client.undo(), "Expected a single undo to restore the range");
+      assertRange(initialRange);
+
       const slider = await client.gui.addSlider({
         label: "Gain",
         min: 0,
@@ -267,7 +301,7 @@ if (import.meta.main) {
         "scripts/verifyJsSdkE2E.ts <path-to-rmlui_visual_web_bridge_headless>",
     );
     await verify(Deno.args[0]);
-    console.log("JS SDK E2E passed (38-type schema, blobs, streams, undo/redo).");
+    console.log("JS SDK E2E passed (42-type schema, range edit, blobs, streams, undo/redo).");
   } catch (error) {
     console.error("JS SDK E2E failed:", error);
     Deno.exit(1);

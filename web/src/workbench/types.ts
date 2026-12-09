@@ -58,7 +58,7 @@ export interface EditorTabItem {
   id: string;
   title: string;
   icon?: string;
-  kind: "viewport3d" | "collection" | "propertyPanel" | "log" | "custom";
+  kind: "viewport3d" | "collection" | "propertyPanel" | "log" | "custom" | "table" | "jobs" | "viewport2d";
   viewId?: string;
   dirty?: boolean;
   closable?: boolean;
@@ -261,4 +261,227 @@ export interface TitleBarConfig {
   commandCenter: boolean;
   layoutControls: boolean;
   menus: MenuBarMenu[];
+}
+export interface TableColumn {
+  id: string;
+  label: string;
+  numeric: boolean;
+  sortable: boolean;
+  widthDp: number;
+}
+
+export interface TableCell {
+  text: string;
+  numericValue?: number;
+}
+
+export interface TableRow {
+  id: string;
+  cells: TableCell[];
+  selected: boolean;
+  badge: string;
+}
+
+export interface TableQuery {
+  sortColumn: string;
+  filterText: string;
+  ascending: boolean;
+  offset: number;
+  limit: number;
+}
+
+export interface TableSnapshot {
+  viewId: string;
+  revision: number;
+  columns: TableColumn[];
+  rows: TableRow[];
+  totalRows: number;
+  totalUnfiltered: number;
+  query: TableQuery;
+  selectedIds: string[];
+  primaryId: string;
+  anchorId: string;
+}
+
+export interface JobEntry {
+  id: string;
+  label: string;
+  phase: string;
+  error: string;
+  fraction: number;
+  running: boolean;
+  cancelled: boolean;
+  cancellable: boolean;
+  finished: boolean;
+}
+
+export interface JobsSnapshot {
+  viewId: string;
+  revision: number;
+  entries: JobEntry[];
+}
+
+export interface DialogState {
+  id: string;
+  kind: "info" | "confirm" | "prompt" | "file";
+  title: string;
+  message: string;
+  promptValue: string;
+  placeholder: string;
+  filters: string;
+  defaultPath: string;
+  fileMode: "openFile" | "openFolder" | "saveFile";
+  actions: { id: string; label: string; primary: boolean; destructive: boolean }[];
+  revision: number;
+  open: boolean;
+}
+
+export interface TableInteraction {
+  viewId: string;
+  rowId?: string;
+  ctrl?: boolean;
+  shift?: boolean;
+  // Omitted query fields use the defaults of a new query.
+  query?: Partial<TableQuery>;
+}
+
+export interface JobCommand {
+  viewId: string;
+  jobId: string;
+  command: string;
+}
+
+export interface DialogResponse {
+  dialogId: string;
+  revision?: number;
+  actionId?: string;
+  inputText?: string;
+  selectedPath?: string;
+  cancelled?: boolean;
+}
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export type Rgba8 = [number, number, number, number];
+
+export interface Viewport2DCamera {
+  centerX: number;
+  centerY: number;
+  zoom: number;
+  rotationDeg: number;
+  planeZ: number;
+  planeT: number;
+}
+
+export type Viewport2DTool =
+  | "select"
+  | "rect"
+  | "ellipse"
+  | "polygon"
+  | "polyline"
+  | "points"
+  | "brush"
+  | "vertexEdit"
+  | "measure";
+
+export interface Viewport2DGeometry {
+  kind: "point" | "points" | "rect" | "ellipse" | "polygon" | "polyline";
+  points: Point2D[];
+  holes: Point2D[][];
+  label: string;
+}
+
+export interface Viewport2DChannelLut {
+  id: string;
+  label: string;
+  minVal: number;
+  maxVal: number;
+  gamma: number;
+  opacity: number;
+  tint: Rgba8;
+  visible: boolean;
+}
+
+export interface Viewport2DLayerSpec {
+  id: string;
+  label: string;
+  kind: "pyramid" | "labelMask" | "vector";
+  visible: boolean;
+  opacity: number;
+  blend: "normal" | "additive";
+  width: number;
+  height: number;
+  pixelSize: number;
+  tileSize: number;
+  levelScales: number[];
+  maxLevel: number;
+  channels: Viewport2DChannelLut[];
+  palette: Rgba8[];
+  outlineWidthPx: number;
+  tileUrlTemplate: string;
+  revision: number;
+}
+
+export interface Viewport2DVectorItem {
+  id: string;
+  layerId: string;
+  label: string;
+  geometry: Viewport2DGeometry;
+  fill: Rgba8;
+  stroke: Rgba8;
+  selectedFill: Rgba8;
+  selectedStroke: Rgba8;
+  strokePx: number;
+  radiusPx: number;
+  selected: boolean;
+  hitTestable: boolean;
+}
+
+export interface Viewport2DState {
+  viewId: string;
+  revision: number;
+  camera: Viewport2DCamera;
+  activeTool: Viewport2DTool;
+  unitName: string;
+  unitsPerWorld: number;
+  layers: Viewport2DLayerSpec[];
+  vectors: Viewport2DVectorItem[];
+}
+
+export type Viewport2DBounds = { minX: number; minY: number; maxX: number; maxY: number };
+
+export interface PendingViewport2DInvalidation {
+  revision: number;
+  rects: Viewport2DBounds[];
+  fullLayer: boolean;
+}
+
+export interface Viewport2DInvalidation {
+  viewId: string;
+  layerId: string;
+  revision: number;
+  dirtyWorldBounds?: Viewport2DBounds;
+}
+
+export interface Viewport2DCommand {
+  viewId: string;
+  command: string;
+  layerId?: string;
+  itemId?: string;
+  camera?: Viewport2DCamera;
+  tool?: Viewport2DTool;
+  geometry?: Pick<Viewport2DGeometry, "kind" | "points"> &
+    Partial<Pick<Viewport2DGeometry, "holes" | "label">>;
+  visible?: boolean;
+  opacity?: number;
+}
+
+export interface WorkbenchViewInteractions {
+  interactTable: (interaction: TableInteraction) => void;
+  sendJobCommand: (command: JobCommand) => void;
+  respondDialog: (response: DialogResponse) => boolean;
+  sendViewport2DCommand: (command: Viewport2DCommand) => void;
 }

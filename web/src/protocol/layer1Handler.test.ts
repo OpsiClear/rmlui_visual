@@ -17,6 +17,7 @@ import {
 } from "./layer1Handler.ts";
 import {
   type DocumentSnapshotMessage,
+  isLayer1InboundMessage,
   isLayer1Message,
   type Layer1InboundMessage,
 } from "./layer1Messages.ts";
@@ -413,7 +414,7 @@ Deno.test(
   }),
 );
 
-Deno.test("Layer 1 guard rejects legacy messages, outbound messages, and malformed inbound shapes", () => {
+Deno.test("Layer 1 inbound guard rejects legacy messages, outbound messages, and malformed inbound shapes", () => {
   for (
     const message of [
       null,
@@ -440,7 +441,7 @@ Deno.test("Layer 1 guard rejects legacy messages, outbound messages, and malform
       { type: "ThemeTokensMessage", theme: { colors: { background: 1 } } },
       { type: "PropertyPanelMessage", viewId: "inspector", fields: {} },
     ]
-  ) assertEquals(isLayer1Message(message), false);
+  ) assertEquals(isLayer1InboundMessage(message), false);
 });
 
 Deno.test(

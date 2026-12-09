@@ -7,6 +7,8 @@ import {
 import type { ColorCustomizations } from "../theme/colorResolver.ts";
 import type { ActionContext } from "../workbench/types.ts";
 import type { WorkbenchStore } from "../workbench/workbenchStore.ts";
+import type { WorkbenchViewInteractions } from "../workbench/types.ts";
+import { applyLayer1ViewMessage, emptyLayer1ViewState } from "./layer1ViewState.ts";
 import type { DocumentStore } from "./documentStore.ts";
 import type {
   DocumentValueJson,
@@ -202,6 +204,25 @@ export function handleLayer1Message(
           break;
         case "WorkbenchOperatorResultMessage":
           break;
+        case "TableSnapshotMessage":
+        case "JobsSnapshotMessage":
+        case "DialogStateMessage":
+        case "Viewport2DStateMessage":
+        case "Viewport2DInvalidateMessage": {
+          const views = applyLayer1ViewMessage({
+            tables: workbenchStore.tables(),
+            jobs: workbenchStore.jobs(),
+            dialog: workbenchStore.dialog(),
+            viewport2d: workbenchStore.viewport2d(),
+            viewport2dInvalidations: workbenchStore.viewport2dInvalidations(),
+          }, msg);
+          workbenchStore.setTables(views.tables);
+          workbenchStore.setJobs(views.jobs);
+          workbenchStore.setDialog(views.dialog);
+          workbenchStore.setViewport2d(views.viewport2d);
+          workbenchStore.setViewport2dInvalidations(views.viewport2dInvalidations);
+          break;
+        }
         case "StatusBarSnapshotMessage": {
           const { items, diagnostics, error } = parseUiStatusBarItems(
             msg.items,
@@ -240,6 +261,12 @@ export function resetLayer1Session(deps: Layer1HandlerDeps): void {
       state.setLayer1Active(false);
       state.setDocumentTree(false);
       state.setDocumentInspector(false);
+      const views = emptyLayer1ViewState();
+      workbenchStore.setTables(views.tables);
+      workbenchStore.setJobs(views.jobs);
+      workbenchStore.setDialog(views.dialog);
+      workbenchStore.setViewport2d(views.viewport2d);
+      workbenchStore.setViewport2dInvalidations(views.viewport2dInvalidations);
       if (state.hasConfig) {
         applyUiConfigToRuntime({ ...deps, config: { schemaVersion: 1 } });
       } else {
@@ -286,9 +313,16 @@ export function resetLayer1Session(deps: Layer1HandlerDeps): void {
 
 export type Layer1Sender = ReturnType<typeof createLayer1Sender>;
 
-export function createLayer1Sender(sendMessage: (msg: unknown) => void) {
+export function createLayer1Sender(sendMessage: (msg: unknown) => unknown) {
   const send = (msg: Layer1OutboundMessage) => sendMessage(msg);
+  const views: WorkbenchViewInteractions = {
+    interactTable: (interaction) => send({ ...interaction, type: "WorkbenchTableInteractionMessage" }),
+    sendJobCommand: (command) => send({ ...command, type: "WorkbenchJobCommandMessage" }),
+    respondDialog: (response) => send({ ...response, type: "WorkbenchDialogResponseMessage" }) === true,
+    sendViewport2DCommand: (command) => send({ ...command, type: "WorkbenchViewport2DCommandMessage" }),
+  };
   return {
+    ...views,
     invokeAction: (id: string, context?: ActionContext) =>
       send({
         type: "WorkbenchActionInvokeMessage",
@@ -421,6 +455,18 @@ export function createLayer1ViewInteractions(
 
   return {
     enabled,
+    interactTable: (...args: Parameters<WorkbenchViewInteractions["interactTable"]>) => {
+      if (enabled()) sender.interactTable(...args);
+    },
+    sendJobCommand: (...args: Parameters<WorkbenchViewInteractions["sendJobCommand"]>) => {
+      if (enabled()) sender.sendJobCommand(...args);
+    },
+    respondDialog: (...args: Parameters<WorkbenchViewInteractions["respondDialog"]>) => {
+      return enabled() && sender.respondDialog(...args);
+    },
+    sendViewport2DCommand: (...args: Parameters<WorkbenchViewInteractions["sendViewport2DCommand"]>) => {
+      if (enabled()) sender.sendViewport2DCommand(...args);
+    },
     selectedRow: (viewId: string) =>
       (isDocumentTree(viewId) || isOutliner(viewId))
         ? documentStore.selectedObjectId()

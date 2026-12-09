@@ -37,7 +37,7 @@ Deno.test("generated scene types cover 100% of tools/data_types/schema.json and 
   const schemaIds = schema.types.map((t) => t.id);
   const generatedIds = CANONICAL_SCENE_TYPES.map((t) => t.id);
   assertEquals(generatedIds, schemaIds);
-  assertEquals(schemaIds.length, 38);
+  assertEquals(schemaIds.length, 42);
 
   const rendererSource = Deno.readTextFileSync(
     new URL("../modules/viewport/layer1/renderers.ts", import.meta.url),

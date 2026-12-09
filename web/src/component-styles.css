@@ -1000,3 +1000,136 @@ textarea:focus-visible {
   outline: 2px solid var(--vscode-focusBorder);
   outline-offset: 2px;
 }
+.gui-data-control {
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-2);
+  border: var(--border-width) solid var(--vscode-panel-border);
+  border-radius: var(--radius-s);
+  color: var(--vscode-foreground);
+  font-size: var(--font-small);
+}
+
+.gui-data-control legend, .gui-data-control figcaption { font-weight: 600; }
+.gui-data-control:disabled { opacity: var(--opacity-disabled); }
+
+.gui-data-field, .gui-file-row, .gui-channel-title, .gui-scatter-scale {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.gui-data-field { justify-content: space-between; }
+.gui-data-field input { flex: 1; max-width: 66%; }
+
+.gui-data-control input:not([type="checkbox"]):not([type="range"]), .gui-file-row button {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: var(--border-width) solid var(--vscode-input-border);
+  border-radius: var(--radius-s);
+  padding: var(--space-1) var(--space-2);
+}
+
+.gui-file-row button {
+  width: auto;
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+}
+
+.gui-histogram {
+  display: flex;
+  align-items: end;
+  height: var(--size-control);
+  background: var(--vscode-editor-background);
+}
+.gui-histogram span { flex: 1; background: var(--vscode-charts-blue); }
+
+.gui-range-track {
+  position: relative;
+  height: var(--size-check);
+  margin-block: var(--space-2);
+}
+.gui-range-rail {
+  position: absolute;
+  inset-inline: calc(var(--size-check) / 2);
+  top: 50%;
+  height: var(--space-1);
+  transform: translateY(-50%);
+  border-radius: var(--radius-s);
+  background: linear-gradient(to right,
+    var(--vscode-input-background) var(--gui-range-min),
+    var(--vscode-focusBorder) var(--gui-range-min) var(--gui-range-max),
+    var(--vscode-input-background) var(--gui-range-max));
+}
+.gui-range-track input {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  margin: 0;
+  background: transparent;
+  pointer-events: none;
+}
+.gui-range-track input:focus, .gui-range-track input.gui-range-active { z-index: 1; }
+.gui-range-track input::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--size-check);
+  height: var(--size-check);
+  border-radius: 50%;
+  background: var(--vscode-button-background);
+  border: var(--border-width) solid var(--vscode-button-foreground);
+  pointer-events: auto;
+  cursor: ew-resize;
+}
+.gui-range-track input::-moz-range-thumb {
+  width: var(--size-check);
+  height: var(--size-check);
+  border-radius: 50%;
+  background: var(--vscode-button-background);
+  border: var(--border-width) solid var(--vscode-button-foreground);
+  pointer-events: auto;
+  cursor: ew-resize;
+}
+.gui-range-readouts { display: flex; justify-content: space-between; }
+
+.gui-scatter {
+  display: block;
+  width: 100%;
+  margin-block: var(--space-1);
+  background: var(--vscode-editor-background);
+  border: var(--border-width) solid var(--vscode-panel-border);
+  touch-action: none;
+}
+.gui-scatter circle {
+  fill: color-mix(in srgb, var(--vscode-charts-purple) var(--gui-scatter-tint, 0%), var(--vscode-charts-blue));
+  cursor: pointer;
+}
+.gui-scatter circle:hover, .gui-scatter circle:focus, .gui-scatter circle.gui-scatter-selected {
+  stroke: var(--vscode-focusBorder);
+  stroke-width: var(--border-width);
+  vector-effect: non-scaling-stroke;
+}
+.gui-scatter .gui-scatter-marquee {
+  fill: var(--vscode-editor-selectionBackground);
+  stroke: var(--vscode-focusBorder);
+  stroke-width: var(--border-width);
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.gui-scatter-scale > div {
+  flex: 1;
+  height: var(--space-1);
+  background: linear-gradient(to right, var(--vscode-charts-blue), var(--vscode-charts-purple));
+}
+
+.gui-channel + .gui-channel { margin-top: var(--space-2); }
+.gui-channel-title { margin-bottom: var(--space-1); }
+.gui-channel-swatch {
+  width: var(--size-check);
+  height: var(--size-check);
+  border: var(--border-width) solid var(--vscode-panel-border);
+}
+.gui-channel-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-1); }

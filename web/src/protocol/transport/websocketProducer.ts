@@ -6,7 +6,7 @@ import type {
   WsWorkerOutgoing,
 } from "./websocketWorkerTypes.ts";
 import {
-  isLayer1Message,
+  isLayer1InboundMessage,
   type Layer1InboundMessage,
 } from "../layer1Messages.ts";
 
@@ -24,7 +24,7 @@ export interface WebsocketProducerParams {
   syncSearchParamServer: (server: string) => void;
   createWorker: () => WebsocketWorkerLike;
   setWebsocketConnected: (connected: boolean) => void;
-  setLayer1Transport: (send: ((message: unknown) => void) | null) => void;
+  setLayer1Transport: (send: ((message: unknown) => boolean) | null) => void;
   onLayer1Message: (msg: Layer1InboundMessage) => void;
   resetProtocolState: () => void;
   logger?: Pick<Console, "error" | "log" | "warn">;
@@ -79,9 +79,12 @@ export function attachWebsocketProducer(
             (message.id === "doc.setProperty" ||
               message.id === "scene.set_property") &&
             typeof message.params?.value === "number";
-          sendBytes(
-            encode(value, { ignoreUndefined: true, forceIntegerToFloat }),
-          );
+          try {
+            sendBytes(encode(value, { ignoreUndefined: true, forceIntegerToFloat }));
+            return true;
+          } catch {
+            return false;
+          }
         });
       } else if (data.type === "closed") {
         params.setWebsocketConnected(false);
@@ -91,7 +94,7 @@ export function attachWebsocketProducer(
         }
       } else if (data.type === "message_batch") {
         for (const message of data.messages) {
-          if (isLayer1Message(message)) {
+          if (isLayer1InboundMessage(message)) {
             params.onLayer1Message(message);
           }
         }

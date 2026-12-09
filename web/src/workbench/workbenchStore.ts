@@ -1,12 +1,22 @@
 import { createSignal } from "solid-js";
+import type {
+  DialogState,
+  JobsSnapshot,
+  TableSnapshot,
+  PendingViewport2DInvalidation,
+  Viewport2DState,
+  WorkbenchViewInteractions,
+} from "./types.ts";
 import {
   activateEditorTab,
   closeEditorTab,
   createInitialEditorGroups,
+  listEditorGroups,
   openEditorTab,
   resizeEditorSplit,
   setActiveEditorGroup,
   setGroupBreadcrumbs,
+  setPrimaryViewportEnabled,
   splitEditorGroup,
   updateEditorTab,
 } from "./editorGroups.ts";
@@ -82,6 +92,26 @@ export function createWorkbenchStore(
   primitives: { createSignal: typeof createSignal } = { createSignal },
 ) {
   const signal = primitives.createSignal;
+  const [viewInteractions, setViewInteractions] = signal<WorkbenchViewInteractions>();
+  const [viewKinds, setViewKinds] = signal<Record<string, string>>({});
+  const [tables, setTables] = signal<Record<string, TableSnapshot>>({});
+  const [jobs, setJobs] = signal<Record<string, JobsSnapshot>>({});
+  const [dialog, setDialog] = signal<DialogState | null>(null);
+  const [viewport2d, setViewport2d] = signal<Record<string, Viewport2DState>>({});
+  const [viewport2dInvalidations, setViewport2dInvalidations] = signal<
+    Record<string, Record<string, PendingViewport2DInvalidation>>
+  >({});
+  function consumeViewport2dInvalidations(viewId: string) {
+    let consumed: Record<string, PendingViewport2DInvalidation> = {};
+    setViewport2dInvalidations((pending) => {
+      if (!Object.hasOwn(pending, viewId)) return pending;
+      consumed = pending[viewId];
+      const next = { ...pending };
+      delete next[viewId];
+      return next;
+    });
+    return consumed;
+  }
   let layout = new ViewLayout();
   const [layoutVersion, bumpLayoutVersion] = signal(0);
   const [actionsVersion, bumpActionsVersion] = signal(0);
@@ -575,6 +605,11 @@ export function createWorkbenchStore(
       setGroups((state) => updateEditorTab(state, groupId, tab)),
     closeEditorTab: (groupId: string, tabId: string) =>
       setGroups((state) => closeEditorTab(state, groupId, tabId)),
+    primaryViewportEnabled: () => listEditorGroups(groups()).some((group) =>
+      group.tabs.some((tab) => tab.id === "viewer3d")
+    ),
+    setPrimaryViewportEnabled: (enabled: boolean) =>
+      setGroups((state) => setPrimaryViewportEnabled(state, enabled)),
     activateEditorTab: (groupId: string, tabId: string) =>
       setGroups((state) => activateEditorTab(state, groupId, tabId)),
     splitEditorGroup: split,
@@ -590,6 +625,21 @@ export function createWorkbenchStore(
     setActivityDestinations,
     collections,
     setCollections,
+    viewKinds,
+    setViewKinds,
+    viewInteractions,
+    setViewInteractions,
+    tables,
+    setTables,
+    jobs,
+    setJobs,
+    dialog,
+    setDialog,
+    viewport2d,
+    setViewport2d,
+    viewport2dInvalidations,
+    consumeViewport2dInvalidations,
+    setViewport2dInvalidations,
     propertyPanels,
     setPropertyPanels,
     logs,

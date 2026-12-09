@@ -13,6 +13,7 @@
     "npm:camera-controls@^3.1.2": "3.1.2_three@0.182.0",
     "npm:eslint@*": "9.39.1",
     "npm:happy-dom@*": "20.8.9",
+    "npm:happy-dom@20.8.9": "20.8.9",
     "npm:rollup-plugin-visualizer@^6.0.5": "6.0.5",
     "npm:solid-js@*": "1.9.10_seroval@1.3.2",
     "npm:solid-js@^1.9.10": "1.9.10_seroval@1.3.2",

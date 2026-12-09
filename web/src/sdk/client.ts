@@ -1,5 +1,7 @@
 import { decode, encode } from "@msgpack/msgpack";
 import { VISER_VERSION } from "../protocol/version.ts";
+import { isLayer1ViewMessage } from "../protocol/layer1Messages.ts";
+import { applyLayer1ViewMessage, emptyLayer1ViewState } from "../protocol/layer1ViewState.ts";
 import type {
   BlobDType,
   DocumentBlobValueJson,
@@ -161,6 +163,7 @@ export class RmluiVisualClient {
   private objectMap: Record<string, DocumentObjectJson> = {};
   private evaluatedMap: Record<string, Record<string, DocumentValueJson>> = {};
   private streamMap: Record<string, Record<string, DocumentValueJson>> = {};
+  private views = emptyLayer1ViewState();
   private readonly uploadedHashes = new Set<string>();
   private readonly inFlightUploads = new Map<string, Promise<string>>();
   private readonly waiters = new Set<Waiter>();
@@ -234,6 +237,7 @@ export class RmluiVisualClient {
 
       ws.addEventListener("close", () => {
         this.closed = true;
+        this.views = emptyLayer1ViewState();
         this.rejectAllWaiters(new Error("WebSocket closed"));
         if (!settled) {
           settled = true;
@@ -252,17 +256,21 @@ export class RmluiVisualClient {
   }
 
   private handleBinaryFrame(data: unknown): void {
-    if (!(data instanceof ArrayBuffer) && !ArrayBuffer.isView(data)) {
+    if (this.closed || (!(data instanceof ArrayBuffer) && !ArrayBuffer.isView(data))) {
       return;
     }
     const bytes = data instanceof ArrayBuffer
       ? new Uint8Array(data)
       : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-    const decoded = decode(bytes) as { messages?: unknown[] } | null;
+    const decoded = decode(bytes) as { messages?: unknown[]; replayBroadcast?: boolean } | null;
     if (!decoded || !Array.isArray(decoded.messages)) return;
-    let changed = false;
+    let changed = decoded.replayBroadcast === true;
+    if (changed) this.views = emptyLayer1ViewState();
     for (const msg of decoded.messages) {
-      if (this.applyMessage(msg as Layer1InboundMessage)) {
+      if (isLayer1ViewMessage(msg)) {
+        this.views = applyLayer1ViewMessage(this.views, msg);
+        changed = true;
+      } else if (this.applyMessage(msg as Layer1InboundMessage)) {
         changed = true;
       }
     }
@@ -695,6 +703,7 @@ export class RmluiVisualClient {
       objects: this.objects(),
       evaluatedValues: { ...this.evaluatedMap },
       streamValues: { ...this.streamMap },
+      ...structuredClone(this.views),
     };
   }
 
@@ -708,6 +717,7 @@ export class RmluiVisualClient {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.views = emptyLayer1ViewState();
     this.rejectAllWaiters(new Error("Client closed"));
     try {
       this.ws?.close(1000);

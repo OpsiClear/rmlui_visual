@@ -11,18 +11,20 @@ export interface EditorGroupsState {
   activeGroupId: string;
 }
 
+const primaryViewport: EditorTabItem = {
+  id: "viewer3d",
+  title: "3D Viewport",
+  icon: "view_in_ar",
+  kind: "viewport3d",
+  closable: false,
+};
+
 export function createInitialEditorGroups(): EditorGroupsState {
   return {
     root: {
       kind: "leaf",
       id: "group-0",
-      tabs: [{
-        id: "viewer3d",
-        title: "3D Viewport",
-        icon: "view_in_ar",
-        kind: "viewport3d",
-        closable: false,
-      }],
+      tabs: [primaryViewport],
       activeTabId: "viewer3d",
       breadcrumbs: [],
       showTabBar: false,
@@ -148,6 +150,22 @@ function withoutTab(group: EditorGroupLeaf, index: number): EditorGroupLeaf {
       ? tabs[Math.min(index, tabs.length - 1)]?.id ?? null
       : group.activeTabId,
   };
+}
+
+export function setPrimaryViewportEnabled(state: EditorGroupsState, enabled: boolean): EditorGroupsState {
+  const groups = listEditorGroups(state);
+  const current = groups.find((group) => group.tabs.some((tab) => tab.id === primaryViewport.id));
+  if (enabled) {
+    if (current) return state;
+    return updateGroup(state, groups[0].id, (group) => ({
+      ...group,
+      tabs: [primaryViewport, ...group.tabs],
+      activeTabId: group.activeTabId ?? primaryViewport.id,
+    }));
+  }
+  if (!current) return state;
+  const index = current.tabs.findIndex((tab) => tab.id === primaryViewport.id);
+  return updateGroup(state, current.id, (group) => withoutTab(group, index));
 }
 
 export function closeEditorTab(

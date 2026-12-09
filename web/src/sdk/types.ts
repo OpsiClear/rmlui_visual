@@ -4,6 +4,7 @@ import type {
   DocumentValueJson,
 } from "../protocol/layer1Messages.ts";
 import type { SceneTypeSchema } from "../protocol/generated/sceneTypes.ts";
+import type { Layer1ViewState } from "../protocol/layer1ViewState.ts";
 
 export type Vec3 = readonly [number, number, number];
 
@@ -62,7 +63,7 @@ export interface ClientOptions {
   webSocketFactory?: (url: string, protocols: string[]) => WebSocketLike;
 }
 
-export interface ClientStateSnapshot {
+export interface ClientStateSnapshot extends Layer1ViewState {
   documentRevision: number;
   streamSequence: number;
   roots: string[];

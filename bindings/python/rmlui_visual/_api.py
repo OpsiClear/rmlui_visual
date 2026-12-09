@@ -345,6 +345,12 @@ class SessionClient:
     def objects(self) -> dict[str, dict[str, Any]]:
         return self._backend.objects()
 
+    def view_state(self) -> dict[str, Any]:
+        """Return the current Layer 1 view state received by the remote client."""
+        if isinstance(self._backend, RemoteBackend):
+            return self._backend.view_state()
+        return {"tables": {}, "jobs": {}, "dialog": None, "viewport2d": {}, "viewport2dInvalidations": {}}
+
     def effective_property(self, object_id: str, property_name: str) -> Any:
         return self._backend.effective_property(object_id, property_name)
 

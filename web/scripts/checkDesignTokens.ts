@@ -7,6 +7,8 @@ export const STRICT_WORKBENCH_SHEETS: readonly string[] = [
   "src/icons/workbenchIcon.css",
   "src/workbench/workbenchChrome.css",
   "src/workbench/workbenchContrast.css",
+  "src/workbench/views/workbenchViews.css",
+  "src/modules/viewport2d/viewport2d.css",
 ];
 
 function mask(source: string): string {

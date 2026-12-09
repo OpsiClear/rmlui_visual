@@ -258,6 +258,28 @@ Deno.test("web layer boundary check allows downward DAG imports and rejects upwa
       'import { useViewer } from "../../session/ViewerContext.tsx";',
     ),
   );
+  expectErrors(checkWebLayerBoundaries(
+    "src/modules/viewport2d/Viewport2DRenderer.ts",
+    'import type { Viewport2DState } from "../../workbench/types.ts";',
+  ));
+  expectErrors(checkWebLayerBoundaries(
+    "src/app/renderWorkbenchView.tsx",
+    'import { Viewport2DView } from "../modules/viewport2d/Viewport2DView.tsx";',
+  ));
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/modules/viewport2d/bad.ts",
+      'import { Viewer3DViewport } from "../viewport/Viewer3DViewport.tsx";',
+    ),
+    "modules/viewport2d must not import modules/viewport",
+  );
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/sdk/bad.ts",
+      'import { Viewport2DRenderer } from "../modules/viewport2d/Viewport2DRenderer.ts";',
+    ),
+    "sdk must not import modules/viewport2d",
+  );
 
   expectErrors(
     checkWebLayerBoundaries(

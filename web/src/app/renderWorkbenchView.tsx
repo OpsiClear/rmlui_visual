@@ -7,8 +7,13 @@ import {
   CollectionView,
 } from "../modules/scene/CollectionView.tsx";
 import { LogView } from "../workbench/views/LogView.tsx";
+import { TableView } from "../workbench/views/TableView.tsx";
+import { JobsView } from "../workbench/views/JobsView.tsx";
 import { DocumentGuiPanel } from "../modules/inspector/DocumentGuiPanel.tsx";
 import { PropertyPanelView } from "../modules/inspector/PropertyPanelView.tsx";
+import { Viewport2DView } from "../modules/viewport2d/Viewport2DView.tsx";
+
+const noInvalidations = {};
 
 const toggleKey = (key?: PropertyKeyState): PropertyKeyState | undefined => {
   if (!key || key === "None") return key;
@@ -19,6 +24,7 @@ export function createWorkbenchViewRenderer(
   store: WorkbenchStore,
   standalone: boolean,
   live?: ReturnType<typeof createLayer1ViewInteractions>,
+  server: () => string = () => "",
 ) {
   function editField(
     viewId: string,
@@ -158,6 +164,27 @@ export function createWorkbenchViewRenderer(
     };
     return (
       <Switch fallback={<span>{store.viewLayout().viewTitle(id)}</span>}>
+        <Match when={store.viewKinds()[id] === "viewport2d"}>
+          <Switch fallback={<span>{store.viewLayout().viewTitle(id)}</span>}>
+            <Match when={Object.hasOwn(store.viewport2d(), id)}>
+              <Viewport2DView
+                state={store.viewport2d()[id]}
+                consumeInvalidations={() => store.consumeViewport2dInvalidations(id)}
+                invalidations={Object.hasOwn(store.viewport2dInvalidations(), id)
+                  ? store.viewport2dInvalidations()[id]
+                  : noInvalidations}
+                server={server()}
+                sendViewport2DCommand={(command) => live?.sendViewport2DCommand(command)}
+              />
+            </Match>
+          </Switch>
+        </Match>
+        <Match when={store.viewKinds()[id] === "table" && store.tables()[id]}>
+          {(snapshot) => <TableView snapshot={snapshot()} interactTable={(value) => live?.interactTable(value)} />}
+        </Match>
+        <Match when={store.viewKinds()[id] === "jobs" && store.jobs()[id]}>
+          {(snapshot) => <JobsView snapshot={snapshot()} sendJobCommand={(value) => live?.sendJobCommand(value)} />}
+        </Match>
         <Match when={id === "inspector.controls"}>
           <DocumentGuiPanel emptyMessage="No controls in document." />
         </Match>

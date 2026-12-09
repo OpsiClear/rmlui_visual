@@ -80,8 +80,8 @@ Deno.test("standalone skips websocket titlebar controls unless configured by wor
   );
 });
 
-Deno.test("workbench chrome and high contrast sheets enforce strict design tokens", () => {
-  for (const path of [chromePath, contrastPath]) {
+Deno.test("workbench chrome, contrast and view sheets enforce strict design tokens", () => {
+  for (const path of [chromePath, contrastPath, "./views/workbenchViews.css"]) {
     const filename = "src/workbench/" + path.slice(2);
     assert(STRICT_WORKBENCH_SHEETS.includes(filename));
     const css = read(path);

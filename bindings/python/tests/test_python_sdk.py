@@ -6,6 +6,7 @@ import subprocess
 import threading
 from pathlib import Path
 
+import msgpack
 import numpy as np
 import pytest
 
@@ -13,9 +14,86 @@ import rmlui_visual as rv
 from rmlui_visual._backend import RemoteBackend, _WsClient, _wire_values_equal
 
 
+def test_remote_layer1_view_state() -> None:
+    fixtures = Path(__file__).resolve().parents[3] / "tests" / "parity"
+    protocol = json.loads((fixtures / "protocol_cases.json").read_text(encoding="utf-8"))
+    table = json.loads((fixtures / "table_cases.json").read_text(encoding="utf-8"))["steps"][-1]["snapshot"]
+    viewport = json.loads((fixtures / "viewport2d_cases.json").read_text(encoding="utf-8"))
+    messages = {message["type"]: message for message in protocol["inbound"]}
+    jobs = messages["JobsSnapshotMessage"]
+    dialog = messages["DialogStateMessage"]
+    backend = RemoteBackend.__new__(RemoteBackend)
+    backend._cv = threading.Condition()
+    backend._reset_view_state()
+    client = rv.SessionClient(backend)
+    for message in (table, jobs, dialog, viewport["state"], viewport["invalidation"]):
+        backend._apply_message(message)
+
+    state = client.view_state()
+    assert state["tables"]["metrics"]["selectedIds"] == ["a", "b", "c"]
+    assert state["jobs"]["tasks"]["revision"] == 1
+    assert state["dialog"]["id"] == "save"
+    layer = state["viewport2d"]["map"]["layers"][0]
+    assert layer["revision"] == 3
+    assert layer["tileUrlTemplate"] == "/tiles/base/{level}/{x}/{y}"
+    assert state["viewport2dInvalidations"]["map"]["base"]["dirtyWorldBounds"]["minY"] == 1
+    state["viewport2d"]["map"]["layers"].clear()
+    assert client.view_state()["viewport2d"]["map"]["layers"]
+
+    backend._apply_message({**viewport["invalidation"], "revision": 2})
+    backend._apply_message(viewport["state"])
+    retained = client.view_state()
+    assert retained["viewport2d"]["map"]["layers"][0]["revision"] == 3
+    assert retained["viewport2dInvalidations"]["map"]["base"]["revision"] == 3
+    backend._apply_message({**viewport["state"], "layers": []})
+    backend._apply_message(viewport["state"])
+    assert client.view_state()["viewport2d"]["map"]["layers"][0]["revision"] == 1
+
+    backend._apply_message({**table, "removed": True})
+    backend._apply_message({**dialog, "open": False})
+    assert client.view_state()["tables"] == {}
+    assert client.view_state()["dialog"] is None
+    backend._reset_view_state()
+    assert client.view_state() == {
+        "tables": {}, "jobs": {}, "dialog": None, "viewport2d": {}, "viewport2dInvalidations": {},
+    }
+
+
+def test_reader_skips_non_mapping_batches_and_runs_shutdown_cleanup() -> None:
+    applied = []
+    frames = iter([
+        (2, msgpack.packb(["unexpected"])),
+        (2, msgpack.packb({"messages": [{"type": "valid"}]})),
+        (8, b""),
+    ])
+
+    class Socket:
+        def recv_frame(self):
+            return next(frames)
+
+    backend = RemoteBackend.__new__(RemoteBackend)
+    backend._cv = threading.Condition()
+    backend._stopped = False
+    backend._ws = Socket()
+    backend._apply_message = applied.append
+    backend._read_loop()
+    assert applied == [{"type": "valid"}]
+    assert backend._stopped
+    assert backend.view_state()["viewport2d"] == {}
+
+    def fail_frame():
+        raise RuntimeError("unexpected reader failure")
+
+    backend._stopped = False
+    backend._ws.recv_frame = fail_frame
+    with pytest.raises(RuntimeError, match="unexpected reader failure"):
+        backend._read_loop()
+    assert backend._stopped
+
+
 def _exercise_shared_api(client: rv.SessionClient, server_view: rv.Server) -> None:
     schema = client.schema()
-    assert len(schema["types"]) == 38
+    assert len(schema["types"]) == 42
     type_ids = {t["id"] for t in schema["types"]}
     assert {
         "cube",
@@ -30,6 +108,10 @@ def _exercise_shared_api(client: rv.SessionClient, server_view: rv.Server) -> No
         "scene_camera",
         "gui_plot",
         "gui_image",
+        "gui_range_slider",
+        "gui_scatter",
+        "gui_channel_list",
+        "gui_file_picker",
     }.issubset(type_ids)
 
     cube = client.scene.add_cube("Hero", position=(1.0, 2.0, 3.0), color="#ff5500")
@@ -67,6 +149,15 @@ def _exercise_shared_api(client: rv.SessionClient, server_view: rv.Server) -> No
     assert all(client.contains(h.id) for h in (splats, frame, grid, light))
 
     folder = client.gui.add_folder("Controls")
+    range_slider = client.gui.add_range_slider(
+        "Window", range=(1.0, 5.0, 0.0), bounds_min=0.0, bounds_max=6.0, parent=folder
+    )
+    assert range_slider.type == "gui_range_slider"
+    assert range_slider.get_property("range") == (1.0, 5.0, 0.0)
+    client.scene.set_property(range_slider, "range", {"$type": "vec3", "value": [2.0, 4.0, 0.0]})
+    assert range_slider.get_property("range") == (2.0, 4.0, 0.0)
+    assert client.undo()
+    assert range_slider.get_property("range") == (1.0, 5.0, 0.0)
     slider = client.gui.add_slider("Exposure", min=0.0, max=4.0, step=0.1, initial_value=1.5, parent=folder)
     btn = client.gui.add_button("Step", parent=folder)
     assert btn.clicks == 0
@@ -180,7 +271,7 @@ def test_remote_python_client_against_live_dawn_studio() -> None:
 
         with rv.connect(f"http://127.0.0.1:{port}", token="studio-py") as remote:
             schema = remote.schema()
-            assert len(schema["types"]) == 38
+            assert len(schema["types"]) == 42
 
             box = remote.scene.add_box("LiveBox", dimensions=(1.5, 1.0, 1.0), color="#ee4444")
             verts = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)
@@ -243,6 +334,7 @@ def test_shared_protocol_parity_fixtures() -> None:
     backend._stream = {}
     backend._uploaded_hashes = set()
     backend._pending_results = {}
+    backend._reset_view_state()
 
     for msg in proto_cases["inbound"]:
         backend._apply_message(msg)

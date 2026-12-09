@@ -134,6 +134,7 @@ export function applyUiConfigToRuntime({
   const nextTabs = new Set(tabs.map((tab) => tab.id));
 
   batch(() => {
+    store.setViewKinds(Object.fromEntries(bindings.map(([id, binding]) => [id, binding.kind])));
     setServerDefaultVSCodeTheme(theme.themeJson ?? null);
     setColorCustomizations(theme.colorCustomizations);
     store.setTitleBar({
@@ -209,6 +210,10 @@ export function applyUiConfigToRuntime({
       registeredTabs.add(tab.id);
     }
     configTabs.set(store, registeredTabs);
+    store.setPrimaryViewportEnabled(
+      !bindings.some(([, binding]) => binding.kind === "viewport2d") ||
+        bindings.some(([, binding]) => binding.kind === "viewport3d"),
+    );
     store.replaceLayout(layout);
   });
 

@@ -12,6 +12,7 @@ import {
   resizeEditorSplit,
   setActiveEditorGroup,
   setGroupBreadcrumbs,
+  setPrimaryViewportEnabled,
   shouldShowEditorTabBar,
   splitEditorGroup,
 } from "./editorGroups.ts";
@@ -19,6 +20,20 @@ import type { EditorTabItem } from "./types.ts";
 
 const tab: EditorTabItem = { id: "log", title: "Log", kind: "log" };
 const other: EditorTabItem = { id: "custom", title: "Custom", kind: "custom" };
+
+Deno.test("2D-only editor configurations can remove the primary 3D tab and restore it for a mixed layout", () => {
+  const map: EditorTabItem = { id: "map", title: "Map", kind: "viewport2d" };
+  const initial = openEditorTab(createInitialEditorGroups(), map);
+  const onlyMap = setPrimaryViewportEnabled(initial, false);
+  assertEquals(listEditorGroups(onlyMap)[0].tabs, [map]);
+  assertEquals(listEditorGroups(onlyMap)[0].activeTabId, map.id);
+  const mixed = setPrimaryViewportEnabled(onlyMap, true);
+  assertEquals(listEditorGroups(mixed)[0].tabs.map(({ id }) => id), [
+    "viewer3d",
+    map.id,
+  ]);
+  assertEquals(listEditorGroups(mixed)[0].activeTabId, map.id);
+});
 
 Deno.test("editor groups start with only a protected viewport and expose tabs when needed", () => {
   const initial = createInitialEditorGroups();

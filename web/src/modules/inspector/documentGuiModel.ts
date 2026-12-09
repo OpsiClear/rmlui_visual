@@ -3,6 +3,191 @@ export interface DecodedPlotSeries {
   series: Array<{ label: string; values: number[] }>;
 }
 
+type GuiProperties = Readonly<Record<string, unknown>>;
+
+function finite(value: unknown, fallback: number) {
+  const raw = value && typeof value === "object" && "$type" in value &&
+      value.$type === "int" && "value" in value
+    ? value.value
+    : value;
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : fallback;
+}
+
+export function clampGuiRange(
+  values: readonly unknown[],
+  lower: number,
+  upper: number,
+): [number, number, number] {
+  const lo = Math.max(lower, Math.min(upper, finite(values[0], lower)));
+  const hi = Math.max(lo, Math.min(upper, finite(values[1], upper)));
+  return [lo, hi, Math.max(1e-6, finite(values[2], 1))];
+}
+
+export function projectGuiRange(properties: GuiProperties) {
+  let lower = finite(properties.bounds_min, 0);
+  let upper = finite(properties.bounds_max, 1);
+  if (lower >= upper) [lower, upper] = [0, 1];
+  const stored = properties.range;
+  const vector = stored && typeof stored === "object" && "$type" in stored &&
+      stored.$type === "vec3" && "value" in stored
+    ? stored.value
+    : stored;
+  return {
+    lower,
+    upper,
+    step: Math.max(1e-6, finite(properties.step, 0.01)),
+    range: clampGuiRange(
+      Array.isArray(vector) ? vector : [0, 1, 1],
+      lower,
+      upper,
+    ),
+  };
+}
+
+export function decodeGuiHistogram(
+  values: ArrayLike<number | bigint>,
+): number[] {
+  let peak = 0;
+  const bins = Array.from(values, (raw) => {
+    const value = Math.max(0, finite(Number(raw), 0));
+    peak = Math.max(peak, value);
+    return value;
+  });
+  return peak > 0 ? bins.map((value) => value / peak) : bins;
+}
+
+export function parseGuiIds(raw: unknown): string[] {
+  if (typeof raw !== "string" || !raw) return [];
+  const ids = raw.split(/,|\r\n|\r|\n/).map((id) =>
+    id.replace(/^[ \t]+|[ \t]+$/g, "")
+  );
+  if (/[,\r\n]$/.test(raw)) ids.pop();
+  return ids;
+}
+
+export interface GuiScatterPoint {
+  id: string;
+  x: number;
+  y: number;
+  color?: number;
+}
+
+export function projectGuiScatter(properties: GuiProperties) {
+  return {
+    ids: parseGuiIds(properties.point_ids),
+    selectedIds: parseGuiIds(properties.selected_ids),
+    height: Math.max(80, finite(properties.height, 200)),
+    xLabel: typeof properties.x_label === "string" ? properties.x_label : "",
+    yLabel: typeof properties.y_label === "string" ? properties.y_label : "",
+  };
+}
+
+export function decodeGuiScatter(
+  xs: ArrayLike<number | bigint>,
+  ys: ArrayLike<number | bigint>,
+  colors: ArrayLike<number | bigint>,
+  ids: readonly string[],
+): GuiScatterPoint[] {
+  const points: GuiScatterPoint[] = [];
+  for (let i = 0; i < Math.min(xs.length, ys.length); i++) {
+    const x = Number(xs[i]);
+    const y = Number(ys[i]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const color = Number(colors[i]);
+    points.push({
+      id: ids[i] || String(i),
+      x,
+      y,
+      color: Number.isFinite(color) ? color : undefined,
+    });
+  }
+  return points;
+}
+
+export interface GuiChannelEntry {
+  id: string;
+  name: string;
+  visible: boolean;
+  color: string;
+  min: number;
+  max: number;
+  gamma: number;
+  opacity: number;
+}
+
+export function parseGuiChannels(raw: unknown): GuiChannelEntry[] | null {
+  if (typeof raw !== "string") return null;
+  try {
+    const entries: unknown = JSON.parse(raw);
+    if (!Array.isArray(entries)) return null;
+    const ids = new Set<string>();
+    const channels: GuiChannelEntry[] = [];
+    for (const entry of entries) {
+      if (
+        !entry || typeof entry !== "object" || Array.isArray(entry) ||
+        typeof entry.id !== "string" || !entry.id || ids.has(entry.id)
+      ) return null;
+      const {
+        id,
+        name = "",
+        visible = true,
+        color = "",
+        min = 0,
+        max = 1,
+        gamma = 1,
+        opacity = 1,
+      } = entry;
+      if (
+        typeof name !== "string" || typeof color !== "string" ||
+        typeof visible !== "boolean" ||
+        ![min, max, gamma, opacity].every((value) =>
+          typeof value === "number" && Number.isFinite(value)
+        )
+      ) return null;
+      ids.add(id);
+      channels.push({
+        id,
+        name: name || id,
+        visible,
+        color,
+        min,
+        max: Math.max(min, max),
+        gamma: Math.max(1e-6, gamma),
+        opacity: Math.min(1, Math.max(0, opacity)),
+      });
+    }
+    return channels;
+  } catch {
+    return null;
+  }
+}
+
+export interface GuiFilePickerRequest {
+  id: string;
+  path: string;
+  mode: "open_file" | "open_folder" | "save_file";
+  filters: string;
+}
+
+export function projectGuiFilePicker(id: string, properties: GuiProperties) {
+  const mode =
+    properties.mode === "open_folder" || properties.mode === "save_file"
+      ? properties.mode
+      : "open_file";
+  const request: GuiFilePickerRequest = {
+    id,
+    mode,
+    path: typeof properties.path === "string" ? properties.path : "",
+    filters: typeof properties.filters === "string" ? properties.filters : "",
+  };
+  return {
+    request,
+    placeholder: typeof properties.placeholder === "string"
+      ? properties.placeholder
+      : "",
+  };
+}
+
 export interface DecodedRgbaImage {
   width: number;
   height: number;
@@ -141,7 +326,9 @@ export function rgbaFromImageBlob(
   return { width, height, rgba };
 }
 
-export interface GuiNodeTreeShape<T extends { id: string; children: readonly T[] }> {
+export interface GuiNodeTreeShape<
+  T extends { id: string; children: readonly T[] },
+> {
   rootIds: string[];
   byId: Map<string, T>;
 }

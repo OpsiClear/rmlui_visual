@@ -1,11 +1,24 @@
-import type { ActionContext } from "../workbench/types.ts";
+import type {
+  ActionContext,
+  DialogResponse,
+  DialogState,
+  JobCommand,
+  JobsSnapshot,
+  TableInteraction,
+  TableSnapshot,
+  Viewport2DCommand,
+  Viewport2DInvalidation,
+  Viewport2DState,
+} from "../workbench/types.ts";
 import {
   BLOB_DTYPES,
   type BlobDType,
+  TIMELINE_COMMANDS,
   type TimelineCommandName,
 } from "./generated/contracts.ts";
 
 export type { BlobDType, TimelineCommandName };
+export type { DialogState, JobsSnapshot, TableSnapshot, Viewport2DInvalidation, Viewport2DState };
 
 type Vec3 = [number, number, number];
 
@@ -143,7 +156,36 @@ export interface WorkbenchOperatorResultMessage {
   created: string[];
 }
 
+export interface TableSnapshotMessage extends TableSnapshot {
+  type: "TableSnapshotMessage";
+  removed?: boolean;
+}
+
+export interface JobsSnapshotMessage extends JobsSnapshot {
+  type: "JobsSnapshotMessage";
+}
+
+export interface DialogStateMessage extends DialogState {
+  type: "DialogStateMessage";
+}
+
+export interface Viewport2DStateMessage extends Viewport2DState {
+  type: "Viewport2DStateMessage";
+}
+
+export interface Viewport2DInvalidateMessage extends Viewport2DInvalidation {
+  type: "Viewport2DInvalidateMessage";
+}
+
+export type Layer1ViewMessage =
+  | TableSnapshotMessage
+  | JobsSnapshotMessage
+  | DialogStateMessage
+  | Viewport2DStateMessage
+  | Viewport2DInvalidateMessage;
+
 export type Layer1InboundMessage =
+  | Layer1ViewMessage
   | WorkbenchConfigMessage
   | ThemeTokensMessage
   | LayoutSnapshotMessage
@@ -219,7 +261,27 @@ export interface WorkbenchStreamOverrideMessage {
   clear?: boolean;
 }
 
+export interface WorkbenchTableInteractionMessage extends TableInteraction {
+  type: "WorkbenchTableInteractionMessage";
+}
+
+export interface WorkbenchJobCommandMessage extends JobCommand {
+  type: "WorkbenchJobCommandMessage";
+}
+
+export interface WorkbenchDialogResponseMessage extends DialogResponse {
+  type: "WorkbenchDialogResponseMessage";
+}
+
+export interface WorkbenchViewport2DCommandMessage extends Viewport2DCommand {
+  type: "WorkbenchViewport2DCommandMessage";
+}
+
 export type Layer1OutboundMessage =
+  | WorkbenchTableInteractionMessage
+  | WorkbenchJobCommandMessage
+  | WorkbenchDialogResponseMessage
+  | WorkbenchViewport2DCommandMessage
   | WorkbenchActionInvokeMessage
   | WorkbenchOperatorInvokeMessage
   | WorkbenchLayoutUpdateMessage
@@ -289,7 +351,90 @@ function documentState(msg: Record<string, unknown>): boolean {
     );
 }
 
-export function isLayer1Message(msg: unknown): msg is Layer1InboundMessage {
+type Check = (value: unknown) => boolean;
+const bool = (value: unknown) => typeof value === "boolean";
+const int32 = (value: unknown) =>
+  typeof value === "number" && Number.isInteger(value) &&
+  value >= -2147483648 && value <= 2147483647;
+const positive = (value: unknown) => typeof value === "number" && value > 0 && Number.isFinite(value);
+const optional = (check: Check): Check => (value) => value === undefined || check(value);
+const arrayOf = (check: Check): Check => (value) => Array.isArray(value) && value.every(check);
+const oneOf = (...options: string[]): Check => (value) => typeof value === "string" && options.includes(value);
+const shape = (fields: Record<string, Check>): Check => (value) =>
+  record(value) && Object.entries(fields).every(([key, check]) => check(value[key]));
+
+const queryFields = {
+  sortColumn: string, filterText: string, ascending: bool, offset: isNonNegativeInt, limit: isNonNegativeInt,
+};
+const tableQueryPatch = shape(Object.fromEntries(
+  Object.entries(queryFields).map(([key, check]) => [key, optional(check)]),
+));
+const tableColumn = shape({ id: string, label: string, numeric: bool, sortable: bool, widthDp: number });
+const tableCell = shape({ text: string, numericValue: optional(number) });
+const tableRow = shape({ id: string, cells: arrayOf(tableCell), selected: bool, badge: string });
+const jobEntry = shape({
+  id: string, label: string, phase: string, error: string, fraction: number, running: bool,
+  cancelled: bool, cancellable: bool, finished: bool,
+});
+const dialogAction = shape({ id: string, label: string, primary: bool, destructive: bool });
+const viewportTool = oneOf("select", "rect", "ellipse", "polygon", "polyline", "points", "brush", "vertexEdit", "measure");
+const viewportCamera = shape({
+  centerX: number, centerY: number, zoom: positive, rotationDeg: number, planeZ: int32, planeT: int32,
+});
+const point = shape({ x: number, y: number });
+const geometryFields = {
+  kind: oneOf("point", "points", "rect", "ellipse", "polygon", "polyline"),
+  points: arrayOf(point),
+};
+const holes = arrayOf(arrayOf(point));
+const geometry = shape({ ...geometryFields, holes, label: string });
+const color = (value: unknown) =>
+  Array.isArray(value) && value.length === 4 && value.every((byte) => isNonNegativeInt(byte) && byte <= 255);
+const channel = shape({
+  id: string, label: string, minVal: number, maxVal: number, gamma: number, opacity: number, tint: color, visible: bool,
+});
+const layer = shape({
+  id: string, label: string, kind: oneOf("pyramid", "labelMask", "vector"), visible: bool, opacity: number,
+  blend: oneOf("normal", "additive"), width: number, height: number, pixelSize: number,
+  tileSize: int32, levelScales: arrayOf(number), maxLevel: int32,
+  channels: arrayOf(channel), palette: arrayOf(color), outlineWidthPx: number, tileUrlTemplate: string,
+  revision: isNonNegativeInt,
+});
+const vector = shape({
+  id: string, layerId: string, label: string, geometry, fill: color, stroke: color, selectedFill: color,
+  selectedStroke: color, strokePx: number, radiusPx: number, selected: bool, hitTestable: bool,
+});
+const versionedView = { viewId: string, revision: isNonNegativeInt };
+
+const viewChecks: Record<Layer1ViewMessage["type"], Check> = {
+  TableSnapshotMessage: shape({
+    ...versionedView, columns: arrayOf(tableColumn), rows: arrayOf(tableRow), totalRows: isNonNegativeInt,
+    totalUnfiltered: isNonNegativeInt, query: shape(queryFields), selectedIds: strings,
+    primaryId: string, anchorId: string, removed: optional(bool),
+  }),
+  JobsSnapshotMessage: shape({ ...versionedView, entries: arrayOf(jobEntry) }),
+  DialogStateMessage: shape({
+    id: string, kind: oneOf("info", "confirm", "prompt", "file"), title: string, message: string,
+    promptValue: string, placeholder: string, filters: string, defaultPath: string,
+    fileMode: oneOf("openFile", "openFolder", "saveFile"), actions: arrayOf(dialogAction),
+    revision: isNonNegativeInt, open: bool,
+  }),
+  Viewport2DStateMessage: shape({
+    ...versionedView, camera: viewportCamera, activeTool: viewportTool, unitName: string, unitsPerWorld: number,
+    layers: arrayOf(layer), vectors: arrayOf(vector),
+  }),
+  Viewport2DInvalidateMessage: shape({
+    ...versionedView, layerId: string,
+    dirtyWorldBounds: optional(shape({ minX: number, minY: number, maxX: number, maxY: number })),
+  }),
+};
+
+export function isLayer1ViewMessage(msg: unknown): msg is Layer1ViewMessage {
+  return record(msg) && typeof msg.type === "string" && Object.hasOwn(viewChecks, msg.type) &&
+    viewChecks[msg.type as Layer1ViewMessage["type"]](msg);
+}
+
+export function isLayer1InboundMessage(msg: unknown): msg is Layer1InboundMessage {
   if (!record(msg)) return false;
   switch (msg.type) {
     case "WorkbenchConfigMessage":
@@ -373,6 +518,47 @@ export function isLayer1Message(msg: unknown): msg is Layer1InboundMessage {
         string(msg.error) &&
         strings(msg.created);
     default:
-      return false;
+      return isLayer1ViewMessage(msg);
   }
+}
+
+const outboundChecks: Record<Layer1OutboundMessage["type"], Check> = {
+  WorkbenchActionInvokeMessage: shape({ id: string, context: optional(record) }),
+  WorkbenchOperatorInvokeMessage: shape({
+    id: string, context: optional(record), params: optional(record), requestId: optional(string),
+  }),
+  WorkbenchLayoutUpdateMessage: shape({ snapshot: string }),
+  WorkbenchUndoRedoMessage: shape({ operation: oneOf("undo", "redo"), requestId: optional(string) }),
+  WorkbenchPropertyChangeMessage: shape({ viewId: string, fieldId: string, draft: optional(string) }),
+  WorkbenchCollectionInteractionMessage: shape({
+    viewId: string, rowId: string, expandToggle: optional(bool),
+  }),
+  WorkbenchSelectionUpdateMessage: shape({ primary: string, objects: strings }),
+  WorkbenchTimelineCommandMessage: shape({
+    command: oneOf(...TIMELINE_COMMANDS), timeFlicks: optional(Number.isInteger), frames: optional(Number.isInteger),
+  }),
+  WorkbenchStreamOverrideMessage: shape({
+    object: string, property: optional(string), clear: optional(bool),
+    value: optional((value) => value === null || documentValue(value)),
+  }),
+  WorkbenchTableInteractionMessage: (msg) => record(msg) &&
+    (Boolean(msg.rowId) || msg.query !== undefined) && shape({
+      viewId: string, rowId: optional(string), ctrl: optional(bool), shift: optional(bool), query: optional(tableQueryPatch),
+    })(msg),
+  WorkbenchJobCommandMessage: shape({ viewId: string, jobId: string, command: string }),
+  WorkbenchDialogResponseMessage: shape({
+    dialogId: string, revision: optional(isNonNegativeInt), actionId: optional(string), inputText: optional(string),
+    selectedPath: optional(string), cancelled: optional(bool),
+  }),
+  WorkbenchViewport2DCommandMessage: shape({
+    viewId: string, command: string, layerId: optional(string), itemId: optional(string),
+    camera: optional(viewportCamera), tool: optional(viewportTool), visible: optional(bool), opacity: optional(number),
+    geometry: optional(shape({ ...geometryFields, holes: optional(holes), label: optional(string) })),
+  }),
+};
+
+export function isLayer1Message(msg: unknown): msg is Layer1InboundMessage | Layer1OutboundMessage {
+  return isLayer1InboundMessage(msg) ||
+    (record(msg) && typeof msg.type === "string" && Object.hasOwn(outboundChecks, msg.type) &&
+      outboundChecks[msg.type as Layer1OutboundMessage["type"]](msg));
 }

@@ -254,7 +254,7 @@ export function WorkbenchEditorArea(props: EditorAreaProps) {
   let viewport!: HTMLDivElement;
   createEffect(() => {
     const group = viewerGroup();
-    const target = group ? bodies().get(group.id) : undefined;
+    const target = group?.activeTabId === "viewer3d" ? bodies().get(group.id) : undefined;
     const parent = target ?? parking;
     if (viewport.parentElement !== parent) parent.appendChild(viewport);
   });

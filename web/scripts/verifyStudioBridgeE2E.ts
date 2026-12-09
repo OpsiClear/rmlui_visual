@@ -15,7 +15,7 @@ import {
   createLayer1Sender,
   createLayer1ViewInteractions,
   handleLayer1Message,
-  isLayer1Message,
+  isLayer1InboundMessage,
   type Layer1HandlerDeps,
   type Layer1InboundMessage,
 } from "../src/protocol/index.ts";
@@ -90,7 +90,7 @@ function decodeBatch(data: unknown) {
   );
   const messages = raw.messages.map((message: unknown, index: number) => {
     assert(
-      isLayer1Message(message),
+      isLayer1InboundMessage(message),
       `Invalid Layer 1 message at batch index ${index}`,
     );
     return message;

@@ -50,8 +50,8 @@ class MockWebSocket implements WebSocketLike {
     }
   }
 
-  private emitBatch(messages: unknown[]): void {
-    const payload = encode({ messages });
+  emitBatch(messages: unknown[], replayBroadcast?: boolean): void {
+    const payload = encode({ messages, replayBroadcast }, { ignoreUndefined: true });
     const bytes = new Uint8Array(payload);
     for (const cb of this.listeners.get("message") ?? []) {
       cb({ data: bytes.buffer });
@@ -309,6 +309,60 @@ Deno.test("SDK helper encoders and endpoint parser", () => {
   assertEquals(norm.dtype, "float32");
   assertEquals(norm.shape, [4]);
   assertEquals(norm.bytes.byteLength, 16);
+});
+
+Deno.test("SDK tracks view state through replay, incremental updates, and close", async () => {
+  const socket = new MockWebSocket();
+  const client = await connect("http://127.0.0.1:7777", {
+    webSocketFactory: () => socket,
+  });
+  const readFixture = (name: string) =>
+    JSON.parse(Deno.readTextFileSync(new URL(`../../../tests/parity/${name}`, import.meta.url)));
+  try {
+    const { state, invalidation } = readFixture("viewport2d_cases.json");
+    const { steps } = readFixture("table_cases.json");
+    const { inbound } = readFixture("protocol_cases.json");
+    const jobs = inbound.find((message: { type: string }) =>
+      message.type === "JobsSnapshotMessage"
+    );
+    const dialog = inbound.find((message: { type: string }) =>
+      message.type === "DialogStateMessage"
+    );
+    assert(jobs && dialog);
+    const lastTable = steps.at(-1).snapshot;
+    const published: ReturnType<typeof client.snapshot>[] = [];
+    const unsubscribe = client.subscribe((snapshot) => published.push(snapshot));
+    socket.emitBatch([lastTable, jobs, dialog, state], true);
+    const initial = client.snapshot();
+    assertEquals(initial.tables.metrics.selectedIds, ["a", "b", "c"]);
+    assertEquals(initial.jobs.tasks.revision, 1);
+    assertEquals(initial.dialog?.id, "save");
+    assertEquals(initial.viewport2d.map.layers[0].revision, 1);
+    assertEquals(
+      initial.viewport2d.map.layers[0].tileUrlTemplate,
+      "/tiles/base/{level}/{x}/{y}",
+    );
+
+    socket.emitBatch([invalidation, { ...dialog, open: false }, { ...lastTable, removed: true }]);
+    const updated = client.snapshot();
+    assertEquals(initial.viewport2d.map.layers[0].revision, 1);
+    assertEquals(updated.viewport2d.map.layers[0].revision, 3);
+    assertEquals(updated.viewport2dInvalidations.map.base.rects, [invalidation.dirtyWorldBounds]);
+    assertEquals(updated.tables, {});
+    assertEquals(updated.dialog, null);
+    assertEquals(published.length, 2);
+    socket.emitBatch([{ ...invalidation, revision: 2 }]);
+    assertEquals(client.snapshot().viewport2d.map.layers[0].revision, 3);
+    socket.emitBatch([], true);
+    assertEquals(client.snapshot().jobs, {});
+    assertEquals(client.snapshot().viewport2d, {});
+    assertEquals(client.snapshot().viewport2dInvalidations, {});
+    socket.emitBatch([dialog]);
+    unsubscribe();
+  } finally {
+    client.close();
+  }
+  assertEquals(client.snapshot().dialog, null);
 });
 
 Deno.test("RmluiVisualClient handles schema, blob upload dedup, button click, stream, and undo", async () => {

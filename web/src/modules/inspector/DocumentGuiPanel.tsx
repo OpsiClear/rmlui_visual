@@ -12,6 +12,7 @@ import {
   untrack,
 } from "solid-js";
 import { useViewer } from "../../session/ViewerContext.tsx";
+import { GuiChannelList, GuiFilePicker, type GuiFilePickerHandler, GuiRangeSlider, GuiScatter } from "./GuiDataControls.tsx";
 import {
   parseDocumentColor,
   projectDocumentGuiTree,
@@ -502,9 +503,11 @@ const GuiNodeItem: Component<{
   blobCache: BlobCache | null;
   setProperty: (objectId: string, prop: string, value: unknown) => void;
   invokeOperator: (id: string, params: Record<string, unknown>) => void;
+  browse?: GuiFilePickerHandler;
 }> = (props) => {
   const node = () => props.byId().get(props.nodeId);
   const currentType = () => node()?.type;
+  const commit = (property: string, value: unknown) => props.setProperty(props.nodeId, property, value);
 
   const [expanded, setExpanded] = createSignal(
     untrack(() => readBool(node()?.properties.expand_by_default, true)),
@@ -587,6 +590,7 @@ const GuiNodeItem: Component<{
                       blobCache={props.blobCache}
                       setProperty={props.setProperty}
                       invokeOperator={props.invokeOperator}
+                      browse={props.browse}
                     />
                   )}
                 </For>
@@ -868,11 +872,23 @@ const GuiNodeItem: Component<{
           <GuiImageView node={current()} blobCache={props.blobCache} />
         )}
       </Match>
+      <Match when={currentType() === "gui_range_slider" ? node() : undefined}>
+        {(current) => <GuiRangeSlider node={current()} blobCache={props.blobCache} commit={commit} />}
+      </Match>
+      <Match when={currentType() === "gui_scatter" ? node() : undefined}>
+        {(current) => <GuiScatter node={current()} blobCache={props.blobCache} commit={commit} />}
+      </Match>
+      <Match when={currentType() === "gui_channel_list" ? node() : undefined}>
+        {(current) => <GuiChannelList node={current()} commit={commit} />}
+      </Match>
+      <Match when={currentType() === "gui_file_picker" ? node() : undefined}>
+        {(current) => <GuiFilePicker node={current()} browse={props.browse} commit={commit} />}
+      </Match>
     </Switch>
   );
 };
 
-export const DocumentGuiPanel: Component<{ emptyMessage?: string }> = (
+export const DocumentGuiPanel: Component<{ emptyMessage?: string; browse?: GuiFilePickerHandler }> = (
   props,
 ) => {
   const viewer = useViewer();
@@ -951,6 +967,7 @@ export const DocumentGuiPanel: Component<{ emptyMessage?: string }> = (
               blobCache={blobCache()}
               setProperty={setProperty}
               invokeOperator={invokeOperator}
+              browse={props.browse}
             />
           )}
         </For>

@@ -11,9 +11,16 @@ import {
   OUTBOUND_MESSAGE_TYPES,
 } from "../protocol/generated/contracts.ts";
 import {
-  type Layer1InboundMessage,
+  isLayer1InboundMessage,
   isLayer1Message,
 } from "../protocol/layer1Messages.ts";
+import {
+  createLayer1BridgeState,
+  createLayer1Sender,
+  createLayer1ViewInteractions,
+  handleLayer1Message,
+  resetLayer1Session,
+} from "../protocol/layer1Handler.ts";
 import type {
   ActivityBarPosition,
   ContainerContribution,
@@ -25,6 +32,7 @@ import type {
 } from "./types.ts";
 import { ViewLayout } from "./viewLayout.ts";
 import { evaluateWhenClause, parseWhenClause } from "./whenClause.ts";
+import { createWorkbenchStore } from "./workbenchStore.ts";
 
 function readFixture(name: string) {
   return JSON.parse(
@@ -144,6 +152,7 @@ Deno.test("shared parity: ui_config_cases.json", () => {
       expectTitle: string;
       expectMode: string;
       expectRowColor?: string;
+      expectViewKinds?: Record<string, string>;
     }>
   ) {
     const res = parseUiConfig(entry.input);
@@ -154,6 +163,16 @@ Deno.test("shared parity: ui_config_cases.json", () => {
       const binding = res.config.views?.["scene.tree"];
       assert(binding?.kind === "collection" && binding.collection?.rows.length);
       assertEquals(binding.collection.rows[0].color, entry.expectRowColor);
+    }
+    if (entry.expectViewKinds) {
+      const deps = viewDeps();
+      applyToWorkbench({ type: "WorkbenchConfigMessage", config: entry.input }, deps);
+      assertEquals(deps.workbenchStore.viewKinds(), entry.expectViewKinds);
+      assertEquals(res.config.views?.metrics.tableBinding, "results");
+      assertEquals(res.config.views?.tasks.jobsBinding, "queue");
+      assertEquals(res.config.views?.map.viewport2dBinding, "overview");
+      resetLayer1Session(deps);
+      assertEquals(deps.workbenchStore.viewKinds(), {});
     }
   }
   for (const entry of doc.diagnosticCases as Array<{ input: unknown }>) {
@@ -176,8 +195,8 @@ Deno.test("shared parity: protocol_cases.json covers all Layer 1 messages and Do
   for (const msg of doc.inbound) {
     const type = String(msg.type);
     seenInbound.add(type);
-    assert(isLayer1Message(msg), `isLayer1Message rejected ${type}`);
-    const typed = msg as unknown as Layer1InboundMessage;
+    assert(isLayer1InboundMessage(msg), `isLayer1InboundMessage rejected ${type}`);
+    const typed = msg;
     if (typed.type === "DocumentSnapshotMessage") store.applySnapshot(typed);
     else if (typed.type === "DocumentPatchMessage") store.applyPatch(typed);
     else if (typed.type === "SelectionSnapshotMessage") store.applySelection(typed);
@@ -197,4 +216,100 @@ Deno.test("shared parity: protocol_cases.json covers all Layer 1 messages and Do
   for (const expected of OUTBOUND_MESSAGE_TYPES) {
     assert(seenOutbound.has(expected), `Missing outbound fixture ${expected}`);
   }
+  for (const msg of doc.outbound) {
+    assert(isLayer1Message(msg), `isLayer1Message rejected ${msg.type}`);
+    assertFalse(isLayer1InboundMessage(msg));
+  }
+});
+
+function viewDeps() {
+  return {
+    state: createLayer1BridgeState(),
+    workbenchStore: createWorkbenchStore({}),
+    documentStore: createDocumentStore(),
+    setServerDefaultVSCodeTheme: () => {},
+    setColorCustomizations: () => {},
+  };
+}
+
+function applyToWorkbench(message: unknown, deps: ReturnType<typeof viewDeps>) {
+  assert(isLayer1InboundMessage(message));
+  handleLayer1Message(message, deps);
+}
+
+Deno.test("shared parity: table pages, range selection, removal and Layer 1 senders", () => {
+  const fixture = readFixture("table_cases.json");
+  const deps = viewDeps();
+  const store = deps.workbenchStore;
+  for (const { snapshot } of fixture.steps) {
+    applyToWorkbench(snapshot, deps);
+    const { type: _type, ...expected } = snapshot;
+    assertEquals(store.tables().metrics, expected);
+    assertFalse(isLayer1Message({ ...snapshot, query: { ...snapshot.query, offset: -1 } }));
+  }
+  let connected = true;
+  const sent: unknown[] = [];
+  const interactions = createLayer1ViewInteractions(
+    store, deps.documentStore, deps.state, createLayer1Sender((msg) => sent.push(msg)), () => connected,
+  );
+  interactions.interactTable({ viewId: "metrics", rowId: "row-1", shift: true });
+  interactions.sendJobCommand({ viewId: "tasks", jobId: "build", command: "cancel" });
+  interactions.respondDialog({ dialogId: "save", actionId: "apply", selectedPath: "output.dat" });
+  interactions.sendViewport2DCommand({
+    viewId: "map", command: "setCamera",
+    camera: { centerX: 256, centerY: 256, zoom: 1, rotationDeg: 45, planeZ: 0, planeT: 0 },
+  });
+  connected = false;
+  interactions.sendJobCommand({ viewId: "tasks", jobId: "build", command: "cancel" });
+  assertEquals(sent, readFixture("protocol_cases.json").outbound.slice(-4));
+  assertFalse(isLayer1Message({ type: "WorkbenchTableInteractionMessage", viewId: "metrics" }));
+  assertFalse(isLayer1Message({ type: "WorkbenchViewport2DCommandMessage", viewId: "map", command: "tool", tool: 42 }));
+  applyToWorkbench({ ...fixture.steps.at(-1).snapshot, rows: [], removed: true }, deps);
+  assertEquals(store.tables(), {});
+});
+
+Deno.test("shared parity: viewport invalidation and view session cleanup", () => {
+  const fixture = readFixture("viewport2d_cases.json");
+  const deps = viewDeps();
+  const store = deps.workbenchStore;
+  applyToWorkbench(fixture.state, deps);
+  assertEquals(store.viewport2d().map.vectors[0].geometry.holes[0][0], { x: 1, y: 1 });
+  assertEquals(store.viewport2d().map.camera.planeT, 4);
+  applyToWorkbench(fixture.invalidation, deps);
+  assertEquals(store.viewport2d().map.layers[0].revision, 3);
+  const first = fixture.invalidation.dirtyWorldBounds;
+  const second = { minX: 8, minY: 9, maxX: 10, maxY: 11 };
+  applyToWorkbench({ ...fixture.invalidation, dirtyWorldBounds: second }, deps);
+  applyToWorkbench(fixture.state, deps);
+  applyToWorkbench({ ...fixture.invalidation, revision: 2 }, deps);
+  assertEquals(store.viewport2d().map.layers[0].revision, 3);
+  assertEquals(store.consumeViewport2dInvalidations("map").base, {
+    revision: 3, rects: [first, second], fullLayer: false,
+  });
+  assertEquals(store.consumeViewport2dInvalidations("map"), {});
+  applyToWorkbench({ ...fixture.invalidation, dirtyWorldBounds: undefined }, deps);
+  applyToWorkbench({ ...fixture.invalidation, dirtyWorldBounds: second }, deps);
+  assertEquals(store.consumeViewport2dInvalidations("map").base, {
+    revision: 3, rects: [], fullLayer: true,
+  });
+  applyToWorkbench({ ...fixture.state, layers: [] }, deps);
+  applyToWorkbench(fixture.state, deps);
+  assertEquals(store.viewport2d().map.layers[0].revision, 1);
+  assertFalse(isLayer1Message({ ...fixture.invalidation, dirtyWorldBounds: [0, 0, 1, 1] }));
+
+  const messages = readFixture("protocol_cases.json").inbound as Array<Record<string, unknown>>;
+  const dialog = messages.find((msg) => msg.type === "DialogStateMessage")!;
+  applyToWorkbench(dialog, deps);
+  assertEquals(store.dialog()?.id, "save");
+  applyToWorkbench({ ...dialog, open: false }, deps);
+  assertEquals(store.dialog(), null);
+  for (const type of ["TableSnapshotMessage", "JobsSnapshotMessage", "DialogStateMessage"]) {
+    applyToWorkbench(messages.find((msg) => msg.type === type), deps);
+  }
+  resetLayer1Session(deps);
+  assertEquals(store.tables(), {});
+  assertEquals(store.jobs(), {});
+  assertEquals(store.dialog(), null);
+  assertEquals(store.viewport2d(), {});
+  assertEquals(store.viewport2dInvalidations(), {});
 });
