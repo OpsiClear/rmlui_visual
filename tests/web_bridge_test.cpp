@@ -16,6 +16,7 @@
 
 #include <rmlui_visual/evaluated_view.hpp>
 #include <rmlui_visual/operators.hpp>
+#include <rmlui_visual/session.hpp>
 #include <rmlui_visual/sha256.hpp>
 #include <rmlui_visual/web_bridge.hpp>
 #include <nlohmann/json.hpp>
@@ -26,6 +27,7 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -1022,6 +1024,204 @@ void test_operator_result_acks(const std::filesystem::path& config_path) {
         ack_empty.at("reason") == "Nothing to undo.", "empty undo ack mismatch");
 }
 
+void test_layer1_views_and_tiles() {
+    Sockets sockets;
+    Session session;
+    WebBridgeOptions options;
+    options.port = 0;
+    options.auth_token = "tile-test";
+    SessionWebHooks hooks;
+    std::optional<WebTableInteraction> table_interaction;
+    std::optional<WebJobCommand> job_command;
+    std::optional<DialogResponse> dialog_response;
+    std::optional<WebViewport2DCommand> viewport_command;
+    hooks.on_table_interaction = [&](const auto& item) { table_interaction = item; };
+    hooks.on_job_command = [&](const auto& item) { job_command = item; };
+    unsigned dialog_responses = 0;
+    hooks.on_dialog_response = [&](const auto& item) { dialog_response = item; ++dialog_responses; };
+    hooks.on_viewport2d_command = [&](const auto& item) { viewport_command = item; };
+    hooks.on_http_request = make_tile_http_handler(
+        [](std::string_view layer, const TileCoord2D& coord, std::optional<std::uint64_t> rev)
+                -> std::optional<TileData2D> {
+            if (layer == "large" && coord == TileCoord2D{0, 0, 0, 0, 0})
+                return TileData2D{4096, 4096, 16384, TilePixelFormat::RGBA8, 1, Bytes(64u * 1024 * 1024, 173)};
+            if ((layer != "base map" && layer != "project/image") || coord != TileCoord2D{2, 3, 4, 5, 6} || rev != 7) return std::nullopt;
+            return TileData2D{3, 2, 3, TilePixelFormat::R8UInt, 7, {0, 1, 2, 3, 4, 255}};
+        });
+    const auto public_tile = hooks.on_http_request({"GET", "/tiles/base map/2/3/4", "z=5&t=6&rev=7"});
+    check(public_tile && public_tile->headers.at("Cache-Control") == "public, max-age=60, must-revalidate",
+        "public tile caching");
+    std::string error;
+    check(session.start_web(std::move(options), std::move(hooks), &error), error);
+    auto& bridge = *session.web_bridge();
+
+    TableModel table("metrics");
+    table.set_columns({{"score", "Score", true}});
+    table.set_rows({{"row-1", {{"Nine", 9}}}});
+    bridge.publish_table(table.snapshot());
+    JobsSnapshot jobs{"tasks", 1, {{"build", "Build", "working", "", 0.5, true, false, true, false}}};
+    jobs.entries.push_back({"nan", "Invalid", "", "", std::numeric_limits<double>::quiet_NaN()});
+    jobs.entries.push_back({"overflow", "Overflow", "", "", 2.0});
+    jobs.entries.push_back({"negative", "Negative", "", "", -1.0});
+    bridge.publish_jobs(jobs);
+    DialogState dialog;
+    dialog.id = "save";
+    dialog.revision = 9;
+    dialog.kind = DialogKind::File;
+    dialog.file_mode = DialogFileMode::SaveFile;
+    dialog.open = true;
+    dialog.actions = {{"apply", "Save", true, false}};
+    bridge.publish_dialog(dialog);
+    Viewport2DState viewport;
+    viewport.view_id = "map";
+    viewport.active_tool = Viewport2DTool::VertexEdit;
+    viewport.layers.emplace_back().id = "base map";
+    viewport.layers[0].channels.emplace_back().tint = {0, 128, 255, 255};
+    viewport.vectors.emplace_back().layer_id = "base map";
+    bridge.publish_viewport2d(viewport);
+    bridge.invalidate_viewport2d("map", "base map", 6);
+
+    Client client(bridge);
+    client.upgrade("/ws?token=tile-test");
+    const auto initial = client.raw_batch();
+    const auto& messages = initial.at("messages");
+    check(initial.at("replayBroadcast") == true &&
+        message(messages, "TableSnapshotMessage").at("rows")[0].at("cells")[0].at("numericValue") == 9 &&
+        message(messages, "JobsSnapshotMessage").at("entries")[0].at("fraction") == 0.5 &&
+        message(messages, "DialogStateMessage").at("fileMode") == "saveFile", "retained view replay");
+    const auto entries = message(messages, "JobsSnapshotMessage").at("entries");
+    check(entries.size() == 4 && entries[1].at("fraction") == 0 && entries[2].at("fraction") == 1 &&
+        entries[3].at("fraction") == 0, "job progress is finite and clamped");
+    const auto view = message(messages, "Viewport2DStateMessage");
+    check(view.at("layers")[0].at("revision") == 6 && view.at("activeTool") == "vertexEdit" &&
+        view.at("layers")[0].at("channels")[0].at("tint") == Json::array({0, 128, 255, 255}) &&
+        view.at("vectors")[0].at("hitTestable") == true, "viewport retained revision and state");
+
+    table.select("row-1");
+    bridge.publish_table(table.snapshot());
+    check(message(client.raw_batch().at("messages"), "TableSnapshotMessage").at("primaryId") == "row-1",
+        "live table selection");
+    bridge.invalidate_viewport2d("map", "base map", 7, Viewport2DBounds{0, 1, 20, 30});
+    check(message(client.raw_batch().at("messages"), "Viewport2DInvalidateMessage")
+        .at("dirtyWorldBounds").at("maxY") == 30, "live dirty bounds");
+
+    Client resumed(bridge);
+    resumed.upgrade("/ws?token=tile-test&resume_broadcast_generation=" + initial.at("broadcastGeneration").dump());
+    check(resumed.raw_batch().at("messages").empty(), "resume acknowledgement");
+    check(message(resumed.raw_batch().at("messages"), "TableSnapshotMessage").at("primaryId") == "row-1" &&
+        message(resumed.raw_batch().at("messages"), "Viewport2DInvalidateMessage").at("revision") == 7,
+        "resume replays missed published messages");
+
+    client.send_message({{"type", "WorkbenchTableInteractionMessage"}, {"viewId", "metrics"}, {"rowId", "row-1"},
+        {"ctrl", true}, {"shift", true}, {"query", {{"sortColumn", "score"}, {"filterText", "NINE"},
+            {"ascending", false}, {"offset", 4}, {"limit", 5}}}});
+    client.send_message({{"type", "WorkbenchJobCommandMessage"}, {"viewId", "tasks"}, {"jobId", "build"},
+        {"command", "cancel"}});
+    client.send_message({{"type", "WorkbenchDialogResponseMessage"}, {"dialogId", "save"}, {"revision", 8},
+        {"actionId", "stale"}});
+    client.send_message({{"type", "WorkbenchDialogResponseMessage"}, {"dialogId", "save"}, {"revision", 9},
+        {"actionId", "apply"},
+        {"inputText", "Output"}, {"selectedPath", "result.dat"}, {"cancelled", true}});
+    client.send_message({{"type", "WorkbenchViewport2DCommandMessage"}, {"viewId", "map"}, {"command", "edit"},
+        {"layerId", "base map"}, {"itemId", "area"}, {"tool", "brush"}, {"visible", false}, {"opacity", 0.25},
+        {"camera", {{"centerX", 20}, {"centerY", 30}, {"zoom", 0.5}, {"rotationDeg", 45}, {"planeZ", 5}, {"planeT", 6}}},
+        {"geometry", {{"kind", "polygon"}, {"label", "Area"}, {"points", Json::array()},
+            {"holes", Json::array({Json::array({{{"x", 2}, {"y", 3}}, {{"x", 4}, {"y", 5}}})})}}}});
+    pump(bridge, [&] { return table_interaction && job_command && dialog_response && viewport_command; },
+        "new commands must reach the session hooks");
+    check(table_interaction->view_id == "metrics" && table_interaction->row_id == "row-1" &&
+        table_interaction->ctrl && table_interaction->shift && table_interaction->query &&
+        table_interaction->query->filter_text == "NINE" && table_interaction->query->sort_column == "score" &&
+        !table_interaction->query->ascending && table_interaction->query->offset == 4 &&
+        table_interaction->query->limit == 5, "table callback data");
+    check(job_command->view_id == "tasks" && job_command->job_id == "build" && job_command->command == "cancel",
+        "jobs callback data");
+    check(dialog_responses == 1 && dialog_response->dialog_id == "save" && dialog_response->action_id == "apply" &&
+        dialog_response->input_text == "Output" && dialog_response->selected_path == "result.dat" &&
+        dialog_response->cancelled, "dialog callback data");
+    check(viewport_command->view_id == "map" && viewport_command->command == "edit" &&
+        viewport_command->item_id == "area" && viewport_command->layer_id == "base map" &&
+        viewport_command->tool == Viewport2DTool::Brush && viewport_command->camera->plane_t == 6 &&
+        viewport_command->geometry->holes.at(0).at(1).x == 4 && viewport_command->visible == false &&
+        viewport_command->opacity == 0.25, "viewport callback data");
+
+    bridge.invalidate_viewport2d("map", "base map", 5);
+    viewport.layers[0].revision = 2;
+    bridge.publish_viewport2d(viewport);
+    check(message(client.raw_batch().at("messages"), "Viewport2DStateMessage").at("layers")[0].at("revision") == 7,
+        "stale invalidation and camera snapshot cannot lower the live layer revision");
+    bridge.remove_table("metrics");
+    check(message(client.raw_batch().at("messages"), "TableSnapshotMessage").at("removed") == true, "table clear");
+    jobs.entries.clear();
+    bridge.publish_jobs(jobs);
+    check(message(client.raw_batch().at("messages"), "JobsSnapshotMessage").at("entries").empty(), "jobs clear");
+    bridge.clear_dialog();
+    check(message(client.raw_batch().at("messages"), "DialogStateMessage").at("open") == false, "dialog clear");
+    bridge.publish_dialog(dialog);
+    (void)client.raw_batch();
+    dialog.open = false;
+    bridge.publish_dialog(dialog);
+    check(message(client.raw_batch().at("messages"), "DialogStateMessage").at("open") == false, "dialog close");
+    Client late(bridge);
+    late.upgrade("/ws?token=tile-test");
+    const auto latest = late.raw_batch().at("messages");
+    for (const auto& item : latest)
+        check(item.at("type") != "DialogStateMessage" && item.at("type") != "TableSnapshotMessage",
+            "closed state is omitted from new replay");
+    check(message(latest, "Viewport2DStateMessage").at("layers")[0].at("revision") == 7, "replay uses new revision");
+    viewport.layers.clear();
+    bridge.publish_viewport2d(viewport);
+    check(message(client.raw_batch().at("messages"), "Viewport2DStateMessage").at("layers").empty(), "viewport clear");
+
+    viewport.layers.emplace_back().id = "base map";
+    viewport.layers.back().revision = 0;
+    bridge.publish_viewport2d(viewport);
+    check(message(client.raw_batch().at("messages"), "Viewport2DStateMessage").at("layers")[0].at("revision") == 0,
+        "removing a layer resets its revision floor");
+
+    const auto request = [&](std::string_view method, std::string_view target, std::string_view headers = {}) {
+        Client http(bridge);
+        http.send_text(std::string(method) + " " + std::string(target) + " HTTP/1.1\r\nHost: localhost\r\n" +
+            std::string(headers) + "\r\n");
+        auto head = http.headers();
+        return std::make_pair(std::move(head), http.body_until_close());
+    };
+    constexpr std::string_view route = "/tiles/base%20map/2/3/4?token=tile-test&z=5&t=6&rev=7";
+    const auto [head, data] = request("GET", route);
+    check(head.find("200 OK") != head.npos && data == std::string("\0\1\2\3\4\xff", 6), "binary tile GET");
+    for (const auto field : {"Content-Type: application/octet-stream", "Cache-Control: private, no-cache",
+             "X-Tile-Width: 3", "X-Tile-Height: 2", "X-Tile-Format: R8UInt", "X-Tile-Revision: 7",
+             "Access-Control-Expose-Headers: ETag, X-Tile-Width, X-Tile-Height, X-Tile-Format, X-Tile-Revision"})
+        check(head.find(field) != head.npos, field);
+    const auto [encoded_head, encoded_data] = request("GET",
+        "/tiles/project%2Fimage/2/3/4?token=tile-test&z=5&t=6&rev=7");
+    check(encoded_head.find("200 OK") != encoded_head.npos && encoded_data == data, "encoded slash in layer ID");
+    const auto [large_head, large_data] = request("GET", "/tiles/large/0/0/0?token=tile-test");
+    check(large_head.find("200 OK") != large_head.npos &&
+        large_head.find("Transfer-Encoding: chunked") != large_head.npos, "large tile is streamed");
+    const auto decoded = decode_chunked_body(large_data);
+    check(decoded.size() == 64u * 1024 * 1024 && decoded.find_first_not_of(char(173)) == decoded.npos,
+        "large tile stream contains the complete payload");
+
+    const auto etag_begin = head.find("\r\nETag: ");
+    check(etag_begin != head.npos, "ETag present");
+    const auto etag = head.substr(etag_begin + 8, head.find("\r\n", etag_begin + 8) - (etag_begin + 8));
+    const auto [head_only, no_data] = request("HEAD", route);
+    check(head_only.find("200 OK") != head_only.npos && head_only.find("Content-Length: 6") != head_only.npos &&
+        no_data.empty(), "HEAD tile metadata and no body");
+    for (const auto method : {"GET", "HEAD"}) {
+        const auto [cached, no_changes] = request(method, route, "If-None-Match: \"other\", W/" + etag + "\r\n");
+        check(cached.find("304 Not Modified") != cached.npos && no_changes.empty(), "conditional tile request");
+    }
+    check(request("GET", "/tiles/base%20map/2/3/5?token=tile-test").first.find("404 Not Found") != head.npos,
+        "missing tile");
+    check(request("HEAD", "/tiles/base%20map/2/3/4?token=tile-test&z=bad").first.find("404 Not Found") != head.npos,
+        "malformed tile query");
+    check(request("GET", "/tiles/base%20map/2/3/4").first.find("401 Unauthorized") != head.npos, "tile auth");
+    check(request("OPTIONS", route).first.find("If-None-Match") != head.npos, "tile preflight");
+    check(request("GET", "/schema.json?token=tile-test").first.find("200 OK") != head.npos, "session schema routing");
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -1033,6 +1233,8 @@ int main(int argc, char** argv) {
         test_blobs(config_path);
         test_stream_channel(config_path);
         test_operator_result_acks(config_path);
+        test_layer1_views_and_tiles();
+        std::cout << "web_bridge_test: 6 cases passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

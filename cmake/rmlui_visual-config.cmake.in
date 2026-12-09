@@ -1,8 +1,6 @@
 @PACKAGE_INIT@
 
 set_and_check(rmlui_visual_RESOURCE_DIR "@PACKAGE_rmlui_visual_resource_dir@")
-include("${CMAKE_CURRENT_LIST_DIR}/rmlui_visual-model-targets.cmake")
-set(rmlui_visual_model_FOUND TRUE)
 set(rmlui_visual_jobs_FOUND FALSE)
 set(rmlui_visual_operators_FOUND FALSE)
 set(rmlui_visual_animation_FOUND FALSE)
@@ -14,6 +12,14 @@ set(rmlui_visual_project_FOUND FALSE)
 set(rmlui_visual_web_bridge_FOUND FALSE)
 set(rmlui_visual_session_FOUND FALSE)
 set(rmlui_visual_workbench_FOUND FALSE)
+set(rmlui_visual_canvas_FOUND FALSE)
+set(rmlui_visual_gpu_dawn_FOUND FALSE)
+set(rmlui_visual_module_FOUND FALSE)
+set(rmlui_visual_scene_FOUND FALSE)
+set(rmlui_visual_inspector_FOUND FALSE)
+set(rmlui_visual_timeline_FOUND FALSE)
+set(rmlui_visual_viewport_FOUND FALSE)
+set(rmlui_visual_viewport2d_FOUND FALSE)
 
 set(_rmlui_visual_components ${rmlui_visual_FIND_COMPONENTS})
 if(NOT _rmlui_visual_components AND @RMLUI_VISUAL_BUILD_WORKBENCH@)
@@ -23,6 +29,42 @@ elseif(NOT _rmlui_visual_components AND @RMLUI_VISUAL_BUILD_WEB_BRIDGE@)
 endif()
 
 # Expand transitive component dependencies in reverse topological order.
+if(@RMLUI_VISUAL_BUILD_MODULES@ AND @RMLUI_VISUAL_BUILD_DAWN@ AND
+    "viewport2d" IN_LIST _rmlui_visual_components)
+  list(APPEND _rmlui_visual_components module scene scene_model jobs gpu_dawn)
+endif()
+if(@RMLUI_VISUAL_BUILD_MODULES@ AND @RMLUI_VISUAL_BUILD_DAWN@ AND
+    "viewport" IN_LIST _rmlui_visual_components)
+  list(APPEND _rmlui_visual_components module scene gpu_dawn)
+endif()
+
+if(@RMLUI_VISUAL_BUILD_MODULES@)
+  if("timeline" IN_LIST _rmlui_visual_components)
+    list(APPEND _rmlui_visual_components module scene animation timeline_model canvas)
+  endif()
+  if("inspector" IN_LIST _rmlui_visual_components)
+    list(APPEND _rmlui_visual_components module scene inspector_model)
+  endif()
+  if("scene" IN_LIST _rmlui_visual_components)
+    list(APPEND _rmlui_visual_components module scene_model)
+  endif()
+  if("module" IN_LIST _rmlui_visual_components)
+    list(APPEND _rmlui_visual_components workbench operators)
+  endif()
+endif()
+
+if(@RMLUI_VISUAL_BUILD_DAWN@ AND "gpu_dawn" IN_LIST _rmlui_visual_components)
+  list(APPEND _rmlui_visual_components workbench)
+endif()
+
+if(@RMLUI_VISUAL_BUILD_WORKBENCH@ AND "canvas" IN_LIST _rmlui_visual_components)
+  list(APPEND _rmlui_visual_components workbench)
+endif()
+
+if(@RMLUI_VISUAL_BUILD_WORKBENCH@ AND "workbench" IN_LIST _rmlui_visual_components)
+  list(APPEND _rmlui_visual_components extensions)
+endif()
+
 if((@RMLUI_VISUAL_BUILD_WORKBENCH@ OR @RMLUI_VISUAL_BUILD_WEB_BRIDGE@) AND
     "session" IN_LIST _rmlui_visual_components)
   list(APPEND _rmlui_visual_components
@@ -57,9 +99,8 @@ if((@RMLUI_VISUAL_BUILD_WORKBENCH@ OR @RMLUI_VISUAL_BUILD_WEB_BRIDGE@) AND
   list(APPEND _rmlui_visual_components operators)
 endif()
 
-if(@RMLUI_VISUAL_BUILD_WORKBENCH@ AND "workbench" IN_LIST _rmlui_visual_components)
-  list(APPEND _rmlui_visual_components extensions)
-endif()
+include("${CMAKE_CURRENT_LIST_DIR}/rmlui_visual-model-targets.cmake")
+set(rmlui_visual_model_FOUND TRUE)
 
 if("jobs" IN_LIST _rmlui_visual_components)
   include(CMakeFindDependencyMacro)
@@ -142,6 +183,10 @@ if(@RMLUI_VISUAL_BUILD_WORKBENCH@ AND "workbench" IN_LIST _rmlui_visual_componen
       find_dependency(RmlUi CONFIG)
     endif()
   endif()
+  if(@RMLUI_VISUAL_BUILD_DAWN@ AND "gpu_dawn" IN_LIST _rmlui_visual_components AND
+      NOT TARGET vispy_native::webgpu_dawn)
+    find_dependency(VispyNativeSDK CONFIG)
+  endif()
   include("${CMAKE_CURRENT_LIST_DIR}/rmlui_visual-workbench-targets.cmake")
   set(rmlui_visual_workbench_FOUND TRUE)
   set(PACKAGE_PREFIX_DIR "${_rmlui_visual_prefix}")
@@ -150,5 +195,45 @@ if(@RMLUI_VISUAL_BUILD_WORKBENCH@ AND "workbench" IN_LIST _rmlui_visual_componen
   unset(_rmlui_visual_rmlui_dir)
 endif()
 
+if(@RMLUI_VISUAL_BUILD_WORKBENCH@ AND "canvas" IN_LIST _rmlui_visual_components)
+  include("${CMAKE_CURRENT_LIST_DIR}/rmlui_visual-canvas-targets.cmake")
+  set(rmlui_visual_canvas_FOUND TRUE)
+endif()
+
+if(@RMLUI_VISUAL_BUILD_DAWN@ AND "gpu_dawn" IN_LIST _rmlui_visual_components)
+  include("${CMAKE_CURRENT_LIST_DIR}/rmlui_visual-gpu_dawn-targets.cmake")
+  set(rmlui_visual_gpu_dawn_FOUND TRUE)
+endif()
+
+if(@RMLUI_VISUAL_BUILD_MODULES@)
+  foreach(_rmlui_visual_component module scene inspector timeline)
+    if(_rmlui_visual_component IN_LIST _rmlui_visual_components)
+      include("${CMAKE_CURRENT_LIST_DIR}/rmlui_visual-${_rmlui_visual_component}-targets.cmake")
+      set(rmlui_visual_${_rmlui_visual_component}_FOUND TRUE)
+    endif()
+  endforeach()
+  unset(_rmlui_visual_component)
+endif()
+
+if(@RMLUI_VISUAL_BUILD_MODULES@ AND @RMLUI_VISUAL_BUILD_DAWN@ AND
+    "viewport" IN_LIST _rmlui_visual_components)
+  include("${CMAKE_CURRENT_LIST_DIR}/rmlui_visual-viewport-targets.cmake")
+  set(rmlui_visual_viewport_FOUND TRUE)
+endif()
+if(@RMLUI_VISUAL_BUILD_MODULES@ AND @RMLUI_VISUAL_BUILD_DAWN@ AND
+    "viewport2d" IN_LIST _rmlui_visual_components)
+  include("${CMAKE_CURRENT_LIST_DIR}/rmlui_visual-viewport2d-targets.cmake")
+  set(rmlui_visual_viewport2d_FOUND TRUE)
+endif()
+
 unset(_rmlui_visual_components)
+foreach(_rmlui_visual_component IN LISTS rmlui_visual_FIND_COMPONENTS)
+  if(rmlui_visual_FIND_REQUIRED_${_rmlui_visual_component} AND
+      NOT rmlui_visual_${_rmlui_visual_component}_FOUND)
+    set(rmlui_visual_NOT_FOUND_MESSAGE
+      "Required component '${_rmlui_visual_component}' is unavailable in this rmlui_visual installation.")
+    break()
+  endif()
+endforeach()
+unset(_rmlui_visual_component)
 check_required_components(rmlui_visual)

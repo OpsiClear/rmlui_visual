@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rmlui_visual/canvas.hpp>
+#include <rmlui_visual/polygon2d.hpp>
 
 #include "canvas_text.hpp"
 #include "canvas_theme.hpp"
@@ -145,6 +146,7 @@ struct SceneLayer {
     LayerIndex index;
     // Item ID to position, viewing the IDs of items.
     std::unordered_map<std::string_view, std::size_t> positions;
+    std::unordered_map<std::size_t, std::vector<std::array<Point2D, 3>>> polygon_triangles;
     // The largest extent in dp that an item draws past its points: half a marker, a stroke's miter.
     double extent_dp = 0;
     // The distinct color IDs of its items.

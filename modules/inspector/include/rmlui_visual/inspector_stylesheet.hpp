@@ -109,6 +109,21 @@ inline constexpr char inspector_stylesheet[] = R"rcss(
     background-color: var(--vscode-editor-background); }
 .gui-image-caption { display: block; margin-top: var(--space-1); font-size: var(--font-caption);
     line-height: var(--line-tight); color: var(--vscode-descriptionForeground); }
+.gui-histogram, .gui-scatter { display: block; width: 100%; box-sizing: border-box;
+    border: var(--border-width) var(--vscode-panel-border); border-radius: var(--radius-s);
+    background-color: var(--vscode-editor-background); }
+.gui-histogram { height: var(--size-control); }
+.gui-scatter { drag: drag; cursor: crosshair; }
+.gui-data-field, .gui-file-row { display: flex; align-items: center; margin-top: var(--space-1); }
+.gui-data-field > span { flex: 0 0 34%; }
+.gui-data-field input, .gui-file-row input { min-width: 0; flex: 1 1 auto; }
+.gui-file-row button { flex: 0 0 auto; width: auto; margin-left: var(--space-2); }
+.gui-channel { margin-top: var(--space-2); }
+.gui-channel .gui-color-swatch { margin-left: var(--space-2); margin-right: 0; }
+.gui-channel-fields { display: flex; }
+.gui-channel-fields > div { flex: 1 1 0; min-width: 0; }
+.gui-channel-fields > div + div { margin-left: var(--space-1); }
+.gui-channel-fields span { color: var(--vscode-descriptionForeground); font-size: var(--font-caption); }
 .controls-pane scrollbarvertical { width: var(--size-scrollbar); pointer-events: auto; }
 .controls-pane scrollbarvertical sliderbar { width: var(--size-scrollbar); min-height: var(--space-5);
     background-color: var(--vscode-scrollbarSlider-background); }

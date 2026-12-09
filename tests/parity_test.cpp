@@ -3,9 +3,11 @@
 #include <rmlui_visual/document_gui_model.hpp>
 #include <rmlui_visual/protocol_contract.hpp>
 #include <rmlui_visual/scene_types.hpp>
+#include <rmlui_visual/table.hpp>
 #include <rmlui_visual/ui_config.hpp>
 #include <rmlui_visual/ui_config_contract.hpp>
 #include <rmlui_visual/views.hpp>
+#include <rmlui_visual/viewport2d_model.hpp>
 #include <nlohmann/json.hpp>
 
 #include "check.hpp"
@@ -156,6 +158,17 @@ int main(int argc, char** argv) {
                     const ThemeColor tc{double((rgb >> 16) & 255), double((rgb >> 8) & 255), double(rgb & 255), 1.0};
                     check(css_color(tc).substr(0, 7) == entry.at("expectRowColor").get<std::string>(), "row color mismatch");
                 }
+                if (entry.contains("expectViewKinds")) {
+                    const auto written = Json::parse(serialize_ui_config_json(*res.config));
+                    for (const auto& [id, kind] : entry.at("expectViewKinds").items()) {
+                        const auto& actual = written.at("views").at(id);
+                        check(actual.at("kind") == kind, "view kind round-trip");
+                        const auto key = kind.get<std::string>() + "Binding";
+                        check(actual.at(key) == entry.at("input").at("views").at(id).at(key), "binding round-trip");
+                        check(static_cast<std::size_t>(res.config->view_bindings.at(id).kind) >= 5,
+                            "original view kind indices preserved");
+                    }
+                }
             }
             for (const auto& entry : doc.at("diagnosticCases")) {
                 const auto res = load_ui_config_json(entry.at("input").dump());
@@ -165,6 +178,75 @@ int main(int argc, char** argv) {
                 const auto res = load_ui_config_json(entry.at("input").dump());
                 check(!res.config.has_value(), ("Expected invalid ui_config failure: " + entry.at("name").get<std::string>()).c_str());
             }
+        }},
+        {"table_cases", [] {
+            const auto doc = load_json(repo_root / "tests/parity/table_cases.json");
+            TableModel model("metrics");
+            model.set_columns({{"score", "Score", true}});
+            std::vector<TableRow> rows;
+            for (const auto& row : doc.at("sourceRows")) {
+                TableCell cell{row.at("text").get<std::string>(), std::nullopt};
+                if (row.contains("score")) cell.numeric_value = row.at("score").get<double>();
+                rows.push_back({row.at("id").get<std::string>(), {cell}});
+            }
+            model.set_rows(std::move(rows));
+            for (const auto& step : doc.at("steps")) {
+                const auto& expected = step.at("snapshot");
+                const auto& query = expected.at("query");
+                model.set_query({query.at("sortColumn").get<std::string>(), query.at("filterText").get<std::string>(),
+                    query.at("ascending").get<bool>(), query.at("offset").get<std::size_t>(),
+                    query.at("limit").get<std::size_t>()});
+                model.select(step.at("select").get<std::string>(), false, step.value("shift", false));
+                const auto current = model.snapshot();
+                check(current.view_id == expected.at("viewId") && current.revision == expected.at("revision"),
+                    "table snapshot identity");
+                check(current.total_rows == expected.at("totalRows") && current.total_unfiltered == expected.at("totalUnfiltered"),
+                    "table totals");
+                check(current.primary_id == expected.at("primaryId") && current.anchor_id == expected.at("anchorId") &&
+                    current.selected_ids == expected.at("selectedIds").get<std::vector<std::string>>(), "table selection");
+                const auto& expected_rows = expected.at("rows");
+                check(current.rows.size() == expected_rows.size(), "table page size");
+                for (std::size_t i = 0; i < current.rows.size(); ++i) {
+                    const auto& row = current.rows[i];
+                    const auto& exp = expected_rows.at(i);
+                    check(row.id == exp.at("id") && row.selected == exp.at("selected"), "row identity and selection");
+                    const auto& cell = exp.at("cells").at(0);
+                    check(row.cells.at(0).text == cell.at("text") &&
+                        row.cells.at(0).numeric_value.has_value() == cell.contains("numericValue"), "cell values");
+                    if (cell.contains("numericValue"))
+                        check(*row.cells.at(0).numeric_value == cell.at("numericValue"), "number round-trip");
+                }
+            }
+        }},
+        {"viewport2d_cases", [] {
+            const auto doc = load_json(repo_root / "tests/parity/viewport2d_cases.json");
+            const auto& state = doc.at("state"), &camera = state.at("camera"), &layer_spec = state.at("layers").at(0);
+            Viewport2DCamera cam{camera.at("centerX"), camera.at("centerY"), camera.at("zoom"),
+                camera.at("rotationDeg"), camera.at("planeZ"), camera.at("planeT")};
+            Viewport2DLayerSpec layer;
+            layer.width = layer_spec.at("width");
+            layer.height = layer_spec.at("height");
+            layer.tile_size = layer_spec.at("tileSize");
+            layer.pixel_size = layer_spec.at("pixelSize");
+            layer.level_scales = layer_spec.at("levelScales").get<std::vector<double>>();
+            const auto& dimensions = doc.at("viewDimensions");
+            const auto planned = plan_pyramid_tiles(cam, layer, dimensions[0], dimensions[1]);
+            auto actual = Json::array();
+            for (const auto& tile : planned) actual.push_back({tile.level, tile.tx, tile.ty});
+            check(actual == doc.at("expectedTiles"), "viewport plan and tile priority");
+            const auto& geometry = state.at("vectors").at(0).at("geometry");
+            const auto read_points = [](const Json& points) {
+                std::vector<Point2D> ring;
+                for (const auto& p : points) ring.push_back({p.at("x"), p.at("y")});
+                return ring;
+            };
+            Polygon2D polygon;
+            polygon.outer = read_points(geometry.at("points"));
+            for (const auto& hole : geometry.at("holes")) polygon.holes.push_back(read_points(hole));
+            double area = 0;
+            for (const auto& triangle : triangulate_polygon2d(polygon))
+                area += signed_area_2d({triangle[0], triangle[1], triangle[2]});
+            check(std::abs(area - doc.at("geometryArea").get<double>()) < 1e-8, "geometry triangulation area");
         }},
         {"protocol_and_schema_parity", [] {
             const auto proto_cases = load_json(repo_root / "tests/parity/protocol_cases.json");
@@ -184,7 +266,7 @@ int main(int argc, char** argv) {
             const auto schema = load_json(repo_root / "tools/data_types/schema.json");
             const auto& cpp_schemas = canonical_scene_types();
             check(cpp_schemas.size() == schema.at("types").size(), "canonical schema count mismatch");
-            check(cpp_schemas.size() == 38, "expected 38 schema types");
+            check(cpp_schemas.size() == 42, "expected 42 schema types");
             const std::set<std::string> supported_native_non_gui = {
                 "cube", "box", "icosphere", "cylinder", "mesh", "glb", "point_cloud", "gaussian_splats",
                 "line_segments", "spline_catmull_rom", "spline_cubic_bezier", "group", "frame", "grid",

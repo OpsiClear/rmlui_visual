@@ -23,15 +23,18 @@ add_library(rmlui_visual_model STATIC
   src/editor_tabs.cpp
   src/grid.cpp
   src/icon_names.cpp
+  src/polygon2d.cpp
   src/property_field.cpp
   src/quick_pick.cpp
   src/search_text.cpp
   src/settings.cpp
   src/shortcuts.cpp
   src/split_view.cpp
+  src/table.cpp
   src/time_axis.cpp
   src/title_bar.cpp
   src/view_header.cpp
+  src/viewport2d_model.cpp
   src/views.cpp
   src/vscode_builtin_themes.cpp
   src/vscode_color_registry.cpp

@@ -511,6 +511,10 @@ bool Session::start_web(WebBridgeOptions options, SessionWebHooks hooks, std::st
     host.layout = &layout_;
     host.evaluated = &evaluated_;
     host.on_wake = web_hooks_.on_wake;
+    host.on_table_interaction = web_hooks_.on_table_interaction;
+    host.on_job_command = web_hooks_.on_job_command;
+    host.on_dialog_response = web_hooks_.on_dialog_response;
+    host.on_viewport2d_command = web_hooks_.on_viewport2d_command;
     host.on_selection_change = [this](const WebSelectionState& next) {
         std::vector<std::string> valid;
         valid.reserve(next.objects.size());
@@ -601,6 +605,7 @@ bool Session::start_web(WebBridgeOptions options, SessionWebHooks hooks, std::st
             res.body.assign(body.begin(), body.end());
             return res;
         }
+        if (web_hooks_.on_http_request) return web_hooks_.on_http_request(req);
         return std::nullopt;
     };
     host.on_stream_override = [this](std::string_view object, std::string_view property,

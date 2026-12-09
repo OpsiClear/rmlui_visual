@@ -24,12 +24,13 @@ set(allowed
   "scene=model+extensions+workbench+operators+module+scene_model+scene"
   "inspector=model+extensions+workbench+operators+module+scene+scene_model+inspector_model+inspector"
   "viewport=model+extensions+workbench+operators+module+scene+scene_model+gpu_dawn+viewport"
+  "viewport2d=model+extensions+workbench+operators+jobs+module+scene+scene_model+gpu_dawn+viewport2d"
   "timeline=model+extensions+workbench+operators+module+scene+scene_model+animation+timeline_model+canvas+timeline"
   "canvas=model+extensions+workbench+canvas")
 # Targets that must stay free of RmlUi and GLFW.
 set(headless_targets model extensions operators jobs project animation scene_model inspector_model timeline_model session web_bridge)
 # The only targets that may include Dawn's webgpu/ and dawn/ headers.
-set(gpu_targets gpu_dawn viewport)
+set(gpu_targets gpu_dawn viewport viewport2d)
 
 set(targets "")
 foreach(entry IN LISTS allowed)

@@ -11,6 +11,7 @@ set(sheets
   core/workbench/src/title_bar_stylesheet.hpp
   core/workbench/src/quick_pick_view.cpp
   core/workbench/src/contrast_stylesheet.hpp
+  core/workbench/include/rmlui_visual/workbench_views_stylesheet.hpp
   apps/studio/src/studio_stylesheet.hpp
   modules/inspector/include/rmlui_visual/inspector_stylesheet.hpp
   modules/timeline/include/rmlui_visual/timeline_stylesheet.hpp)
@@ -69,11 +70,25 @@ file(GLOB timeline_sources RELATIVE "${ROOT}" "${ROOT}/modules/timeline/src/*"
 if(NOT timeline_sources)
   message(SEND_ERROR "modules/timeline: no sources found")
 endif()
-set(markup_sources ${canvas_sources} ${timeline_sources} core/workbench/src/collection_view.cpp)
+set(markup_sources ${canvas_sources} ${timeline_sources}
+  core/workbench/src/collection_view.cpp
+  core/workbench/src/context_menu.cpp
+  core/workbench/src/dialog_overlay.cpp
+  core/workbench/src/jobs_view_pane.cpp
+  core/workbench/src/table_view.cpp
+  core/workbench/src/view_elements.hpp
+  modules/inspector/src/controls_pane.cpp
+  modules/viewport2d/src/viewport2d_view.cpp)
 # A dp unit appended to a computed number is a literal length too.
 set(markup_patterns ${patterns} "\"dp[\";]")
 foreach(source IN LISTS markup_sources)
   file(READ "${ROOT}/${source}" text)
+  if(source MATCHES "^modules/viewport2d/")
+    string(REGEX MATCH [[[0-9]+([.][0-9]+)?px([^0-9A-Za-z_-]|$)]] hit "${text}")
+    if(hit)
+      message(SEND_ERROR "${source}: literal pixel length in viewport chrome: ${hit}")
+    endif()
+  endif()
   foreach(pattern IN LISTS markup_patterns)
     string(REGEX MATCH "${pattern}" hit "${text}")
     if(hit)

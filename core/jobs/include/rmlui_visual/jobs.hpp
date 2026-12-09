@@ -64,8 +64,10 @@ public:
 
     // Work runs on a worker thread and must not touch the document, RmlUi or the GPU. on_complete runs
     // inside drain(). A job cancelled before its completion is drained is delivered as cancelled.
+    // The optional per-job wake follows set_wake() threading rules and runs after queuing the completion.
     template <class T>
-    JobHandle submit(std::function<T(JobProgress&)> work, std::function<void(JobResult<T>)> on_complete) {
+    JobHandle submit(std::function<T(JobProgress&)> work, std::function<void(JobResult<T>)> on_complete,
+            std::function<void()> on_ready = {}) {
         auto state = detail::make_state();
         auto value = std::make_shared<std::optional<T>>();
         auto error = std::make_shared<std::string>();
@@ -88,7 +90,7 @@ public:
             if (!result.cancelled && *value) result.value.emplace(std::move(**value));
             if (on_complete) on_complete(std::move(result));
         };
-        enqueue(state, std::move(run), std::move(complete));
+        enqueue(state, std::move(run), std::move(complete), std::move(on_ready));
         return JobHandle(std::move(state));
     }
 
@@ -104,7 +106,8 @@ public:
     void set_wake(std::function<void()> wake);
 
 private:
-    void enqueue(std::shared_ptr<detail::JobState> state, std::function<void()> run, std::function<void()> complete);
+    void enqueue(std::shared_ptr<detail::JobState> state, std::function<void()> run, std::function<void()> complete,
+        std::function<void()> on_ready);
 
     struct Impl;
     std::unique_ptr<Impl> impl_;

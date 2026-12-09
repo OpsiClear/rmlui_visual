@@ -3,6 +3,7 @@
 #include "collection_view.hpp"
 #include "contrast_stylesheet.hpp"
 #include "default_stylesheet.hpp"
+#include <rmlui_visual/workbench_views_stylesheet.hpp>
 #include "rml_document.hpp"
 #include "status_bar_view.hpp"
 #include "title_bar_stylesheet.hpp"
@@ -104,7 +105,8 @@ std::string default_markup(const Options& options) {
 // The workbench's style element. The theme sheet goes first, so a host stylesheet can redefine any of its variables.
 std::string workbench_style(const std::string& theme_sheet, const std::string& css) {
     return "<style>" + theme_sheet + icon_stylesheet + title_bar_stylesheet + view_header_stylesheet +
-        collection_stylesheet + status_bar_stylesheet + css + contrast_stylesheet + "</style>";
+        collection_stylesheet + status_bar_stylesheet + workbench_views_stylesheet + css + contrast_stylesheet +
+        "</style>";
 }
 
 // The WCAG relative luminance of an opaque 0xRRGGBB color.

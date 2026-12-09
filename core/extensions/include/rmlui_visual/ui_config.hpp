@@ -88,7 +88,7 @@ struct UiPropertyFieldConfig {
     bool enabled = true;
 };
 
-enum class UiViewKind { Collection, PropertyPanel, Log, Viewport3D, Custom };
+enum class UiViewKind { Collection, PropertyPanel, Log, Viewport3D, Custom, Table, Jobs, Viewport2D };
 
 struct UiViewBinding {
     UiViewKind kind = UiViewKind::Custom;
@@ -96,6 +96,7 @@ struct UiViewBinding {
     std::optional<CollectionSnapshot> collection;
     std::vector<UiPropertyFieldConfig> fields;
     std::vector<std::string> lines;
+    std::optional<std::string> table_binding, jobs_binding, viewport2d_binding;
 };
 
 struct UiConfig {

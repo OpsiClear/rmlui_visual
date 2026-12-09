@@ -7,13 +7,16 @@ rmlui_visual_embed_binary("${icon_generated}/icon_font.cpp" rmlui_visual_icon_fo
 
 add_library(rmlui_visual_workbench STATIC
   src/collection_view.cpp
+  src/context_menu.cpp
   src/contrast.cpp
   src/contrast_stylesheet.cpp
   src/design_tokens.cpp
+  src/dialog_overlay.cpp
   src/extension_manager.cpp
   src/glfw_input.cpp
   src/icon_markup.cpp
   src/icons.cpp
+  src/jobs_view_pane.cpp
   src/media_widgets.cpp
   src/opengl_backend.cpp
   src/preferences_editor.cpp
@@ -21,6 +24,7 @@ add_library(rmlui_visual_workbench STATIC
   src/quick_pick_view.cpp
   src/rml_panes.cpp
   src/status_bar_view.cpp
+  src/table_view.cpp
   src/title_bar_frame.cpp
   src/view_stack.cpp
   src/widget_manager.cpp

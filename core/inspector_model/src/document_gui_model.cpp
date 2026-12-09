@@ -6,6 +6,8 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <iomanip>
+#include <limits>
 #include <locale>
 #include <sstream>
 #include <unordered_set>
@@ -146,6 +148,190 @@ std::optional<double> parse_finite_real(std::string_view draft) {
     return value;
 }
 
+class ChannelJsonReader {
+    std::string_view input_;
+
+    std::optional<unsigned> hex_quad() {
+        unsigned value = 0;
+        for (int i = 0; i < 4; ++i) {
+            if (input_.empty()) return std::nullopt;
+            const char digit = input_.front();
+            input_.remove_prefix(1);
+            value *= 16;
+            if (digit >= '0' && digit <= '9') value += digit - '0';
+            else if (digit >= 'a' && digit <= 'f') value += digit - 'a' + 10;
+            else if (digit >= 'A' && digit <= 'F') value += digit - 'A' + 10;
+            else return std::nullopt;
+        }
+        return value;
+    }
+
+    bool append_unicode(std::string& output) {
+        auto code = hex_quad();
+        if (!code) return false;
+        if (*code >= 0xd800 && *code <= 0xdbff) {
+            if (input_.substr(0, 2) != "\\u") return false;
+            input_.remove_prefix(2);
+            const auto tail = hex_quad();
+            if (!tail || *tail < 0xdc00 || *tail > 0xdfff) return false;
+            *code = 0x10000 + ((*code - 0xd800) << 10) + (*tail - 0xdc00);
+        } else if (*code >= 0xdc00 && *code <= 0xdfff) {
+            return false;
+        }
+        if (*code < 0x80) {
+            output += static_cast<char>(*code);
+            return true;
+        }
+        const int continuation = *code < 0x800 ? 1 : *code < 0x10000 ? 2 : 3;
+        const unsigned prefix = continuation == 1 ? 0xc0 : continuation == 2 ? 0xe0 : 0xf0;
+        output += static_cast<char>(prefix | (*code >> (6 * continuation)));
+        for (int i = continuation - 1; i >= 0; --i)
+            output += static_cast<char>(0x80 | ((*code >> (6 * i)) & 0x3f));
+        return true;
+    }
+
+    bool digits() {
+        const auto size = input_.size();
+        while (!input_.empty() && input_.front() >= '0' && input_.front() <= '9') input_.remove_prefix(1);
+        return size != input_.size();
+    }
+
+    void space() {
+        const auto first = input_.find_first_not_of(" \t\r\n");
+        input_.remove_prefix(first == std::string_view::npos ? input_.size() : first);
+    }
+
+    bool take(char token) {
+        if (input_.empty() || input_.front() != token) return false;
+        input_.remove_prefix(1);
+        return true;
+    }
+
+public:
+    explicit ChannelJsonReader(std::string_view input) : input_(input) {}
+
+    bool consume(char token) {
+        space();
+        return take(token);
+    }
+
+    bool done() {
+        space();
+        return input_.empty();
+    }
+
+    bool literal(std::string_view token) {
+        space();
+        if (input_.substr(0, token.size()) != token) return false;
+        input_.remove_prefix(token.size());
+        return true;
+    }
+
+    bool string(std::string& output) {
+        if (!consume('"')) return false;
+        output.clear();
+        while (!input_.empty()) {
+            const char character = input_.front();
+            input_.remove_prefix(1);
+            if (character == '"') return true;
+            if (static_cast<unsigned char>(character) < 32) return false;
+            if (character != '\\') {
+                output += character;
+                continue;
+            }
+            if (input_.empty()) return false;
+            const char escape = input_.front();
+            input_.remove_prefix(1);
+            switch (escape) {
+            case '"': case '\\': case '/': output += escape; break;
+            case 'b': output += '\b'; break;
+            case 'f': output += '\f'; break;
+            case 'n': output += '\n'; break;
+            case 'r': output += '\r'; break;
+            case 't': output += '\t'; break;
+            case 'u': if (!append_unicode(output)) return false; break;
+            default: return false;
+            }
+        }
+        return false;
+    }
+
+    bool number(double& output) {
+        space();
+        const auto start = input_;
+        take('-');
+        if (!take('0') && !digits()) return false;
+        if (take('.') && !digits()) return false;
+        if (take('e') || take('E')) {
+            if (!take('+')) take('-');
+            if (!digits()) return false;
+        }
+        const auto value = parse_finite_real(start.substr(0, start.size() - input_.size()));
+        if (!value) return false;
+        output = *value;
+        return true;
+    }
+
+    bool skip_value(int depth = 0) {
+        if (depth == 32 || done()) return false;
+        const char token = input_.front();
+        if (token == '{' || token == '[') {
+            take(token);
+            const char end = token == '{' ? '}' : ']';
+            if (consume(end)) return true;
+            do {
+                std::string key;
+                if (token == '{' && (!string(key) || !consume(':'))) return false;
+                if (!skip_value(depth + 1)) return false;
+            } while (consume(','));
+            return consume(end);
+        }
+        std::string value;
+        double number_value = 0.0;
+        if (token == '"') return string(value);
+        return literal("true") || literal("false") || literal("null") || number(number_value);
+    }
+};
+
+void write_json_string(std::ostream& output, std::string_view value) {
+    constexpr char hex[] = "0123456789abcdef";
+    output << '"';
+    for (const unsigned char c : value) {
+        if (c == '"' || c == '\\') output << '\\' << c;
+        else if (c < 32) output << "\\u00" << hex[c >> 4] << hex[c & 15];
+        else output << c;
+    }
+    output << '"';
+}
+
+std::pair<double, double> range_bounds(double lower, double upper) {
+    return lower < upper ? std::pair{lower, upper} : std::pair{0.0, 1.0};
+}
+
+Vec3 clamp_range(Vec3 range, double lower, double upper) {
+    range.x = std::clamp(std::isfinite(range.x) ? range.x : lower, lower, upper);
+    range.y = std::clamp(std::isfinite(range.y) ? range.y : upper, range.x, upper);
+    range.z = std::max(1e-6, std::isfinite(range.z) ? range.z : 1.0);
+    return range;
+}
+
+std::vector<double> numeric_values(const std::optional<Blob>& blob) {
+    if (!blob || blob->shape.size() > 1) return {};
+    const auto stride = blob_dtype_size(blob->dtype);
+    return stride && blob->byte_size() % stride == 0 ? decode_blob_numbers(*blob) : std::vector<double>{};
+}
+
+std::vector<double> normalized_histogram(const std::optional<Blob>& blob) {
+    auto values = numeric_values(blob);
+    double peak = 0.0;
+    for (auto& value : values) {
+        if (!std::isfinite(value) || value < 0.0) value = 0.0;
+        peak = std::max(peak, value);
+    }
+    if (peak > 0.0) for (auto& value : values) value /= peak;
+    return values;
+}
+
 OperatorResult refuse(const Translate* translate, std::string_view english) {
     OperatorResult result;
     result.reason = translate && *translate ? (*translate)(english) : std::string(english);
@@ -219,6 +405,38 @@ std::optional<GuiControlNode> build_node(const EvaluatedView& view, const GuiStr
         node.x_label = prop_string(view, streams, id, "x_label");
         node.y_label = prop_string(view, streams, id, "y_label");
         node.plot_height = std::max(80.0, prop_real(view, streams, id, "height", 180.0));
+    } else if (type == gui_range_slider_type) {
+        const auto [lower, upper] = range_bounds(prop_real(view, streams, id, "bounds_min", 0.0),
+            prop_real(view, streams, id, "bounds_max", 1.0));
+        node.min_real = lower;
+        node.max_real = upper;
+        node.step = std::max(1e-6, prop_real(view, streams, id, "step", 0.01));
+        node.vec3_value = clamp_range(prop_vec3(view, streams, id, "range", {0.0, 1.0, 1.0}), lower, upper);
+        node.histogram = normalized_histogram(prop_blob(view, streams, id, "histogram"));
+    } else if (type == gui_scatter_type) {
+        const auto x = numeric_values(prop_blob(view, streams, id, "x"));
+        const auto y = numeric_values(prop_blob(view, streams, id, "y"));
+        const auto colors = numeric_values(prop_blob(view, streams, id, "color_values"));
+        const auto ids = parse_gui_ids(prop_string(view, streams, id, "point_ids"));
+        const auto count = std::min(x.size(), y.size());
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!std::isfinite(x[i]) || !std::isfinite(y[i])) continue;
+            node.points.push_back({i < ids.size() && !ids[i].empty() ? ids[i] : std::to_string(i), x[i], y[i],
+                i < colors.size() && std::isfinite(colors[i]) ? std::optional(colors[i]) : std::nullopt});
+        }
+        node.selected_ids = parse_gui_ids(prop_string(view, streams, id, "selected_ids"));
+        node.x_label = prop_string(view, streams, id, "x_label");
+        node.y_label = prop_string(view, streams, id, "y_label");
+        node.plot_height = std::max(80.0, prop_real(view, streams, id, "height", 200.0));
+    } else if (type == gui_channel_list_type) {
+        node.channels = parse_gui_channels(prop_string(view, streams, id, "channels_json", "[]")).value_or(
+            std::vector<GuiChannelEntry>{});
+    } else if (type == gui_file_picker_type) {
+        node.text_value = prop_string(view, streams, id, "path");
+        node.file_mode = prop_string(view, streams, id, "mode", "open_file");
+        if (node.file_mode != "open_folder" && node.file_mode != "save_file") node.file_mode = "open_file";
+        node.file_filters = prop_string(view, streams, id, "filters");
+        node.placeholder = prop_string(view, streams, id, "placeholder");
     } else if (type == gui_image_type) {
         node.blob_data = prop_blob(view, streams, id, "data");
         node.format = prop_string(view, streams, id, "format", "png");
@@ -238,11 +456,127 @@ std::optional<GuiControlNode> build_node(const EvaluatedView& view, const GuiStr
 
 } // namespace
 
+std::vector<std::string> parse_gui_ids(std::string_view ids) {
+    std::vector<std::string> result;
+    while (!ids.empty()) {
+        const auto end = ids.find_first_of(",\r\n");
+        result.push_back(trimmed(ids.substr(0, end)));
+        if (end == std::string_view::npos) break;
+        ids.remove_prefix(end + (ids.substr(end, 2) == "\r\n" ? 2 : 1));
+    }
+    return result;
+}
+
+std::optional<std::vector<GuiChannelEntry>> parse_gui_channels(std::string_view json) {
+    ChannelJsonReader reader(json);
+    std::vector<GuiChannelEntry> entries;
+    std::unordered_set<std::string> ids;
+    if (!reader.consume('[')) return std::nullopt;
+    if (reader.consume(']')) return reader.done() ? std::optional(entries) : std::nullopt;
+    do {
+        if (!reader.consume('{')) return std::nullopt;
+        GuiChannelEntry entry;
+        if (!reader.consume('}')) {
+            do {
+                std::string key;
+                if (!reader.string(key) || !reader.consume(':')) return std::nullopt;
+                bool valid;
+                if (key == "id") valid = reader.string(entry.id);
+                else if (key == "name") valid = reader.string(entry.name);
+                else if (key == "color") valid = reader.string(entry.color);
+                else if (key == "visible") {
+                    entry.visible = reader.literal("true");
+                    valid = entry.visible || reader.literal("false");
+                } else if (key == "min") valid = reader.number(entry.min_val);
+                else if (key == "max") valid = reader.number(entry.max_val);
+                else if (key == "gamma") valid = reader.number(entry.gamma);
+                else if (key == "opacity") valid = reader.number(entry.opacity);
+                else valid = reader.skip_value();
+                if (!valid) return std::nullopt;
+            } while (reader.consume(','));
+            if (!reader.consume('}')) return std::nullopt;
+        }
+        if (entry.id.empty() || !ids.insert(entry.id).second) return std::nullopt;
+        if (entry.name.empty()) entry.name = entry.id;
+        entry.max_val = std::max(entry.min_val, entry.max_val);
+        entry.gamma = std::max(1e-6, entry.gamma);
+        entry.opacity = std::clamp(entry.opacity, 0.0, 1.0);
+        entries.push_back(std::move(entry));
+    } while (reader.consume(','));
+    if (!reader.consume(']') || !reader.done()) return std::nullopt;
+    return entries;
+}
+
+std::string serialize_gui_channels(const std::vector<GuiChannelEntry>& channels) {
+    std::ostringstream output;
+    output.imbue(std::locale::classic());
+    output << std::setprecision(std::numeric_limits<double>::max_digits10) << std::boolalpha << '[';
+    const char* separator = "";
+    for (const auto& entry : channels) {
+        output << separator << "{\"id\":";
+        write_json_string(output, entry.id);
+        output << ",\"name\":";
+        write_json_string(output, entry.name);
+        output << ",\"visible\":" << entry.visible << ",\"color\":";
+        write_json_string(output, entry.color);
+        const auto write_number = [&](const char* key, double value) {
+            output << ",\"" << key << "\":";
+            if (std::isfinite(value)) output << value;
+            else output << "null";
+        };
+        write_number("min", entry.min_val);
+        write_number("max", entry.max_val);
+        write_number("gamma", entry.gamma);
+        write_number("opacity", entry.opacity);
+        output << '}';
+        separator = ",";
+    }
+    output << ']';
+    return output.str();
+}
+
+OperatorResult commit_gui_range_slider(OperatorRegistry& operators, const Document& document, std::string_view id,
+        double min_val, double max_val, double gamma, const Translate* translate) {
+    if (document.type(id) != gui_range_slider_type) return refuse(translate, "The control does not exist.");
+    if (!std::isfinite(min_val) || !std::isfinite(max_val) || !std::isfinite(gamma))
+        return refuse(translate, "Enter a finite number.");
+    const auto bound = [&](std::string_view key, double fallback) {
+        if (const auto* value = document.get(id, key)) {
+            if (const auto* number = std::get_if<double>(value); number && std::isfinite(*number)) return *number;
+            if (const auto* number = std::get_if<std::int64_t>(value)) return static_cast<double>(*number);
+        }
+        return fallback;
+    };
+    const auto [lower, upper] = range_bounds(bound("bounds_min", 0.0), bound("bounds_max", 1.0));
+    return set_gui_property(operators, id, "range", clamp_range({min_val, max_val, gamma}, lower, upper), translate);
+}
+
+OperatorResult commit_gui_scatter_selection(OperatorRegistry& operators, const Document& document,
+        std::string_view id, std::string_view selected_ids, const Translate* translate) {
+    if (document.type(id) != gui_scatter_type) return refuse(translate, "The control does not exist.");
+    return set_gui_property(operators, id, "selected_ids", std::string(selected_ids), translate);
+}
+
+OperatorResult commit_gui_channel_list(OperatorRegistry& operators, const Document& document,
+        std::string_view id, std::string_view channels_json, const Translate* translate) {
+    if (document.type(id) != gui_channel_list_type) return refuse(translate, "The control does not exist.");
+    const auto channels = parse_gui_channels(channels_json);
+    if (!channels) return refuse(translate, "Enter a valid channel list.");
+    return set_gui_property(operators, id, "channels_json", serialize_gui_channels(*channels), translate);
+}
+
+OperatorResult commit_gui_file_picker(OperatorRegistry& operators, const Document& document,
+        std::string_view id, std::string_view path, const Translate* translate) {
+    if (document.type(id) != gui_file_picker_type) return refuse(translate, "The control does not exist.");
+    return set_gui_property(operators, id, "path", std::string(path), translate);
+}
+
 bool is_supported_gui_control_type(std::string_view type) {
-    static constexpr std::array<std::string_view, 12> supported = {
+    static constexpr std::array<std::string_view, 16> supported = {
         gui_folder_type, gui_button_type, gui_checkbox_type, gui_number_type,
         gui_slider_type, gui_vector3_type, gui_text_type, gui_dropdown_type,
         gui_color_type, gui_markdown_type, gui_plot_type, gui_image_type,
+        gui_range_slider_type, gui_scatter_type, gui_channel_list_type, gui_file_picker_type,
     };
     return std::find(supported.begin(), supported.end(), type) != supported.end();
 }

@@ -1436,6 +1436,79 @@ void selection_uses_selected_colors() {
     check(h.log.empty(), "RmlUi logged a message");
 }
 
+void literal_canvas_colors() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    h.set_theme(BuiltinTheme::Dark2026);
+    auto item = rect("literal", 10, 10, 120, 90, "charts.blue");
+    item.style.fill_rgba = Color{200, 80, 40, 128};
+    item.style.stroke_rgba = Color{15, 25, 35, 255};
+    item.style.stroke_dp = 4;
+    item.style.selected_fill = "charts.red";
+    item.style.selected_stroke = "charts.yellow";
+    item.style.selected_stroke_rgba = Color{35, 25, 15, 255};
+    canvas.set_layer("items", 0, layer_of({item}));
+    h.frame();
+    const auto background = h.theme_color("editor.background");
+    check(close_rgb(h.pixel(60, 40), over({200, 80, 40, 128}, background)), "literal fill was not premultiplied");
+    check(same_rgb(h.pixel(11, 40), {15, 25, 35, 255}), "literal stroke did not draw");
+    canvas.set_selection({"literal"});
+    h.frame();
+    check(same_rgb(h.pixel(60, 40), h.theme_color("charts.red")), "selected fill did not fall back to the theme");
+    check(same_rgb(h.pixel(11, 40), {35, 25, 15, 255}), "selected literal stroke did not win");
+    item.style.selected_fill_rgba = Color{36, 48, 60, 255};
+    canvas.set_layer("items", 0, layer_of({item}));
+    h.set_theme(BuiltinTheme::HighContrastDark);
+    h.frame();
+    check(same_rgb(h.pixel(60, 40), {36, 48, 60, 255}), "selected literal fill did not win");
+    check(same_rgb(h.pixel(10, 40), h.theme_color("contrastActiveBorder")), "literal fill lost contrast outline");
+}
+
+void concave_canvas_polygon_with_holes() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto area = shape("area", CanvasShape::Polygon,
+        {{450, 20}, {600, 20}, {600, 100}, {540, 100}, {540, 220}, {450, 220}}, {}, {}, 4);
+    area.holes = {{{490, 40}, {530, 40}, {530, 80}, {490, 80}}};
+    area.style.fill_rgba = Color{24, 180, 52, 255};
+    area.style.stroke_rgba = Color{200, 45, 25, 255};
+    canvas.set_layer("items", 0, layer_of({area}));
+    h.frame();
+    const auto background = h.theme_color("editor.background");
+    check(same_rgb(h.pixel(474, 60), {24, 180, 52, 255}), "left tile is missing polygon fill");
+    check(same_rgb(h.pixel(554, 60), {24, 180, 52, 255}), "right tile is missing polygon fill");
+    check(same_rgb(h.pixel(510, 60), background), "polygon drew through its hole");
+    check(same_rgb(h.pixel(550, 150), background), "polygon drew through its concave corner");
+    check(same_rgb(h.pixel(510, 40), {200, 45, 25, 255}), "hole outline did not draw");
+    check(same_rgb(h.pixel(450, 60), {200, 45, 25, 255}), "outer outline did not draw");
+    check(canvas.hit({554, 60}) == std::optional<std::string>("area"), "polygon interior did not hit");
+    check(!canvas.hit({510, 60}) && !canvas.hit({490, 60}) && !canvas.hit({550, 150}),
+        "hit test accepted a hole or concave corner");
+    check(canvas.item_bounds("area")->x <= 450 && canvas.item_bounds("area")->width >= 150,
+        "polygon bounds do not cover the outer ring");
+}
+
+void canvas_fills_polygon_with_collinear_hole_bridges() {
+    CanvasHarness h(1, 160, 160);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto area = shape("area", CanvasShape::Polygon,
+        {{0, 0}, {100, 0}, {100, 100}, {0, 100}}, {}, {}, 0);
+    area.holes = {{{50, 35}, {57, 35}, {57, 39}, {50, 39}},
+        {{61, 39}, {67, 39}, {67, 44}, {61, 44}}};
+    const Color fill{24, 180, 52, 255};
+    area.style.fill_rgba = fill;
+    canvas.set_layer("items", 0, layer_of({area}));
+    h.frame();
+    const auto background = h.theme_color("editor.background");
+    check(same_rgb(h.pixel(59, 39), fill) && same_rgb(h.pixel(89, 89), fill), "polygon remains filled");
+    check(same_rgb(h.pixel(53, 36), background) && same_rgb(h.pixel(64, 41), background), "both holes remain clear");
+    check(canvas.hit({59, 39}) == std::optional<std::string>("area") &&
+        !canvas.hit({53, 36}) && !canvas.hit({64, 41}), "hit testing agrees with the fill");
+}
+
 std::vector<CanvasItem> ratio_scene() {
     auto rounded = shape("round", CanvasShape::RoundedRect, {{150, 20}, {260, 60}}, "charts.green", "charts.red", 2);
     rounded.radius_dp = 8;
@@ -3558,6 +3631,9 @@ int main() {
         {"theme_change_reaches_offscreen_tiles", theme_change_reaches_offscreen_tiles},
         {"high_contrast_outlines_items", high_contrast_outlines_items},
         {"selection_uses_selected_colors", selection_uses_selected_colors},
+        {"literal_canvas_colors", literal_canvas_colors},
+        {"concave_canvas_polygon_with_holes", concave_canvas_polygon_with_holes},
+        {"canvas_fills_polygon_with_collinear_hole_bridges", canvas_fills_polygon_with_collinear_hole_bridges},
         {"dp_change_matches_a_fresh_canvas", dp_change_matches_a_fresh_canvas},
         {"zooming_creates_no_text_sizes", zooming_creates_no_text_sizes},
         {"theme_colors_fall_back_to_transparent", theme_colors_fall_back_to_transparent},

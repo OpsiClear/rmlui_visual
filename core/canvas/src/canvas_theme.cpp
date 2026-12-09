@@ -59,13 +59,17 @@ std::vector<std::string> CanvasTheme::ids(const std::vector<CanvasItem>& items) 
     std::vector<std::string> out;
     for (const auto& item : items) {
         const auto& style = item.style;
-        for (const auto* id : {&style.fill, &style.stroke, &style.selected_fill, &style.selected_stroke}) {
-            if (id->empty()) continue;
+        const auto add_id = [&](const std::string& id, const std::optional<Color>& literal) {
+            if (id.empty() || literal) return;
             ++canvas_color_id_steps;
-            if (!seen.insert(*id).second) continue;
-            if (!registry.contains(*id)) throw std::invalid_argument("Unknown color ID: " + *id);
-            out.push_back(*id);
-        }
+            if (!seen.insert(id).second) return;
+            if (!registry.contains(id)) throw std::invalid_argument("Unknown color ID: " + id);
+            out.push_back(id);
+        };
+        add_id(style.fill, style.fill_rgba);
+        add_id(style.stroke, style.stroke_rgba);
+        add_id(style.selected_fill, style.selected_fill_rgba);
+        add_id(style.selected_stroke, style.selected_stroke_rgba);
     }
     std::sort(out.begin(), out.end());
     return out;

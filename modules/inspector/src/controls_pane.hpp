@@ -5,6 +5,7 @@
 #include <rmlui_visual/rml_panes.hpp>
 
 #include <RmlUi/Core/EventListener.h>
+#include <RmlUi/Core/ObserverPtr.h>
 
 #include <cstdint>
 #include <memory>
@@ -19,12 +20,13 @@ class ElementFormControl;
 
 namespace rmlui_visual {
 
-// Native RmlUi panel rendering all 12 canonical gui_* control types under inspector.controls in SecondarySideBar.
+// Native RmlUi panel rendering document GUI controls in SecondarySideBar.
 // Mirrors PropertiesPane's view/revision tracking, focus/caret preservation, stream override display, and refusal
 // queueing so scripts and UI hosts drive the same controls on Web and native C++ without divergence.
 class InspectorModule::ControlsPane final : private Rml::EventListener {
     ModuleContext& context_;
     std::unique_ptr<EvaluatedView>& fallback_;
+    const FilePickerHandler& file_picker_handler_;
     RmlPanes panes_;
     Rml::Element* element_ = nullptr;
     const GuiStreamOverrides* stream_overrides_ = nullptr;
@@ -39,6 +41,10 @@ class InspectorModule::ControlsPane final : private Rml::EventListener {
     std::unordered_map<std::string, Rml::Element*> folder_toggles_;
     std::unordered_map<std::string, Rml::Element*> folder_bodies_;
     std::unordered_map<std::string, Rml::Element*> slider_readouts_;
+    std::unordered_map<std::string, Rml::Element*> data_surfaces_;
+    std::unordered_map<std::string, GuiControlNode> editable_data_;
+    Rml::ObserverPtr<Rml::Element> event_root_;
+    Rml::ObserverPtr<Rml::Element> active_range_;
 
     bool built_ = false, dirty_ = true, updating_ = false, placed_ = false, placed_commit_ = false;
     const EvaluatedView* shown_view_ = nullptr;
@@ -61,7 +67,7 @@ class InspectorModule::ControlsPane final : private Rml::EventListener {
     void ProcessEvent(Rml::Event& event) override;
 
 public:
-    ControlsPane(ModuleContext& context, std::unique_ptr<EvaluatedView>& fallback);
+    ControlsPane(ModuleContext& context, std::unique_ptr<EvaluatedView>& fallback, const FilePickerHandler& picker);
     ~ControlsPane() override;
     void place(const Rect& box);
     void hide();

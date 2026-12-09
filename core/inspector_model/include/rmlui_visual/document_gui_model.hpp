@@ -19,6 +19,18 @@ inline constexpr auto controls_view = "inspector.controls";
 
 using GuiStreamOverrides = std::map<std::string, Properties, std::less<>>;
 
+struct GuiChannelEntry {
+    std::string id, name, color;
+    bool visible = true;
+    double min_val = 0.0, max_val = 1.0, gamma = 1.0, opacity = 1.0;
+};
+
+struct GuiScatterPoint {
+    std::string id;
+    double x = 0.0, y = 0.0;
+    std::optional<double> color;
+};
+
 struct GuiControlNode {
     std::string id;
     std::string type;
@@ -50,6 +62,11 @@ struct GuiControlNode {
     std::string format;
     double plot_height = 180.0;
     double image_max_height = 240.0;
+    std::vector<double> histogram;
+    std::vector<GuiScatterPoint> points;
+    std::vector<std::string> selected_ids;
+    std::vector<GuiChannelEntry> channels;
+    std::string file_mode, file_filters, placeholder;
     std::vector<GuiControlNode> children;
 };
 
@@ -75,6 +92,18 @@ std::vector<GuiControlNode> project_gui_tree(const EvaluatedView& view, const Gu
 std::vector<std::string> parse_dropdown_options(std::string_view raw);
 std::vector<MarkdownLine> parse_markdown_lines(std::string_view content);
 DecodedPlotSeries decode_plot_series(const Blob& x, const Blob& y, std::string_view series_labels = {});
+std::optional<std::vector<GuiChannelEntry>> parse_gui_channels(std::string_view json);
+std::string serialize_gui_channels(const std::vector<GuiChannelEntry>& channels);
+std::vector<std::string> parse_gui_ids(std::string_view ids);
+
+OperatorResult commit_gui_range_slider(OperatorRegistry& operators, const Document& document, std::string_view id,
+    double min_val, double max_val, double gamma, const Translate* translate = nullptr);
+OperatorResult commit_gui_scatter_selection(OperatorRegistry& operators, const Document& document,
+    std::string_view id, std::string_view selected_ids, const Translate* translate = nullptr);
+OperatorResult commit_gui_channel_list(OperatorRegistry& operators, const Document& document, std::string_view id,
+    std::string_view channels_json, const Translate* translate = nullptr);
+OperatorResult commit_gui_file_picker(OperatorRegistry& operators, const Document& document, std::string_view id,
+    std::string_view path, const Translate* translate = nullptr);
 
 OperatorResult click_gui_button(OperatorRegistry& operators, const EvaluatedView& view, std::string_view id,
     const Translate* translate = nullptr);

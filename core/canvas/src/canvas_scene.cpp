@@ -38,6 +38,7 @@ bool point_count_fits(const CanvasItem& item) {
     case CanvasShape::Polyline: return n >= 2;
     case CanvasShape::Bezier: return n == 4;
     case CanvasShape::Marker: return n == 1;
+    case CanvasShape::Polygon: return n >= 3;
     }
     return false;
 }
@@ -46,6 +47,12 @@ void validate(const CanvasItem& item) {
     if (!point_count_fits(item)) throw std::invalid_argument("Wrong point count for canvas item: " + item.id);
     for (const auto& point : item.points)
         if (!finite(point)) throw std::invalid_argument("Non-finite value in canvas item: " + item.id);
+    for (const auto& ring : item.holes) {
+        if (item.shape != CanvasShape::Polygon || ring.size() < 3)
+            throw std::invalid_argument("Invalid hole for canvas item: " + item.id);
+        for (const auto point : ring)
+            if (!finite(point)) throw std::invalid_argument("Non-finite value in canvas item: " + item.id);
+    }
     for (const float size : {item.style.stroke_dp, item.radius_dp, item.size_dp}) {
         if (!std::isfinite(size)) throw std::invalid_argument("Non-finite value in canvas item: " + item.id);
         if (size < 0) throw std::invalid_argument("Negative size in canvas item: " + item.id);
@@ -69,6 +76,7 @@ double item_extent_dp(const CanvasItem& item) {
     case CanvasShape::Marker: return item.size_dp / 2.0;
     // A miter reaches four half widths.
     case CanvasShape::Polyline:
+    case CanvasShape::Polygon:
     case CanvasShape::Bezier: return 2.0 * item.style.stroke_dp;
     default: return 0;
     }
@@ -90,6 +98,26 @@ int cell(double v, double low, double high, int g) {
 Paint paint(Premultiplied color) {
     if (color.alpha == 0) return {};
     return color;
+}
+
+Paint literal_color(const Color& color) {
+    const auto alpha = color[3];
+    const auto channel = [alpha](std::uint8_t value) {
+        return static_cast<Rml::byte>((int(value) * alpha + 127) / 255);
+    };
+    return paint({channel(color[0]), channel(color[1]), channel(color[2]), alpha});
+}
+
+Polygon2D polygon(const CanvasItem& item) {
+    const auto convert = [](const std::vector<CanvasPoint>& ring) {
+        std::vector<Point2D> out;
+        out.reserve(ring.size());
+        for (const auto p : ring) out.push_back({p.x, p.y});
+        return out;
+    };
+    Polygon2D result{convert(item.points), {}};
+    for (const auto& ring : item.holes) result.holes.push_back(convert(ring));
+    return result;
 }
 
 // Keeps a coordinate within the tile grown by pad, so a shape far larger than the tile keeps float precision. The
@@ -371,6 +399,8 @@ TileSpace tile_at(const CanvasPlacement& placement, CanvasPoint scene) {
 
 bool hits_item(const TileSpace& space, const CanvasItem& item, CanvasPoint q, double slop_px) {
     switch (item.shape) {
+    case CanvasShape::Polygon:
+        return point_in_polygon2d({(q.x + space.ox) / space.sx, (q.y + space.oy) / space.sy}, polygon(item));
     case CanvasShape::Rect:
     case CanvasShape::Text: return inside(snapped_box(space.px(item.points[0]), space.px(item.points[1])), q);
     case CanvasShape::RoundedRect: {
@@ -417,6 +447,12 @@ PixelBox CanvasScene::item_box(const CanvasPlacement& placement, const CanvasIte
 
 PixelBox item_pixel_box(const TileSpace& space, const CanvasItem& item) {
     switch (item.shape) {
+    case CanvasShape::Polygon: {
+        const auto bounds = item_bounds(item);
+        const auto min = space.px({bounds.left, bounds.top}), max = space.px({bounds.right, bounds.bottom});
+        const double half = item.style.stroke_dp * space.ratio * 0.5;
+        return {min.x - half, min.y - half, max.x + half, max.y + half};
+    }
     case CanvasShape::Rect:
     case CanvasShape::Text: return snapped_box(space.px(item.points[0]), space.px(item.points[1]));
     case CanvasShape::RoundedRect: return rounded_pixels(space, item).box;
@@ -514,6 +550,11 @@ void CanvasScene::set_layer(std::string_view name, int order, CanvasLayer items)
             if (other_name != name && other.positions.count(item.id))
                 throw std::invalid_argument("Duplicate canvas item ID: " + item.id);
         validate(item);
+        if (item.shape == CanvasShape::Polygon) {
+            auto triangles = triangulate_polygon2d(polygon(item));
+            if (triangles.empty()) throw std::invalid_argument("Invalid polygon for canvas item: " + item.id);
+            layer.polygon_triangles.emplace(k, std::move(triangles));
+        }
         layer.extent_dp = std::max(layer.extent_dp, item_extent_dp(item));
         if (item.widget) layer.widgets.push_back(k);
         if (item.shape == CanvasShape::Text) {
@@ -645,9 +686,15 @@ void CanvasScene::build(Rml::RenderManager& manager, SceneLayer& layer, TileKey 
         const auto& item = items[found_[k]];
         const bool selected = std::binary_search(selection_.begin(), selection_.end(), item.id);
         const auto& style = item.style;
-        const auto& fill_id = selected && !style.selected_fill.empty() ? style.selected_fill : style.fill;
-        const auto& stroke_id = selected && !style.selected_stroke.empty() ? style.selected_stroke : style.stroke;
-        const auto fill = paint(theme_.color(fill_id)), stroke = paint(theme_.color(stroke_id));
+        const auto resolve = [&](const std::string& id, const std::string& selected_id,
+                const std::optional<Color>& literal, const std::optional<Color>& selected_literal) {
+            if (selected && selected_literal) return literal_color(*selected_literal);
+            if (selected && !selected_id.empty()) return paint(theme_.color(selected_id));
+            if (literal) return literal_color(*literal);
+            return paint(theme_.color(id));
+        };
+        const auto fill = resolve(style.fill, style.selected_fill, style.fill_rgba, style.selected_fill_rgba);
+        const auto stroke = resolve(style.stroke, style.selected_stroke, style.stroke_rgba, style.selected_stroke_rgba);
         // High contrast: a filled shape takes the contrastBorder outline, a selected one the
         // contrastActiveBorder outline, inside its edge and over its own stroke.
         const bool outlined = item.shape == CanvasShape::Rect || item.shape == CanvasShape::RoundedRect ||
@@ -673,6 +720,43 @@ void CanvasScene::build(Rml::RenderManager& manager, SceneLayer& layer, TileKey 
             break;
         case CanvasShape::Polyline:
         case CanvasShape::Bezier: add_line(mesh, space, item, stroke); break;
+        case CanvasShape::Polygon: {
+            const auto shape = polygon(item);
+            if (fill) {
+                for (auto triangle : layer.polygon_triangles.at(found_[k])) {
+                    for (auto& p : triangle) {
+                        const auto pixel = space.px({p.x, p.y});
+                        p = {pixel.x, pixel.y};
+                    }
+                    add_clipped_triangle(mesh, triangle, -1, canvas_tile_px + 1, *fill);
+                }
+            }
+            if (stroke && style.stroke_dp > 0) {
+                const auto outline_ring = [&](const std::vector<Point2D>& ring) {
+                    std::vector<CanvasPoint> pixels;
+                    pixels.reserve(ring.size() + 1);
+                    for (const auto p : ring) pixels.push_back(space.px({p.x, p.y}));
+                    const auto width = std::min(1e6, style.stroke_dp * space.ratio);
+                    const auto pad = 2 * width + 8;
+                    const auto outside = std::find_if(pixels.begin(), pixels.end(), [pad](CanvasPoint p) {
+                        return p.x < -pad || p.y < -pad || p.x > canvas_tile_px + pad || p.y > canvas_tile_px + pad;
+                    });
+                    if (outside == pixels.end()) {
+                        std::vector<Vec> points;
+                        points.reserve(pixels.size());
+                        for (const auto p : pixels) points.push_back({float(p.x), float(p.y)});
+                        add_feathered_polyline(mesh, points, float(width), *stroke, true);
+                    } else {
+                        std::rotate(pixels.begin(), outside, pixels.end());
+                        pixels.push_back(pixels.front());
+                        add_clipped_polyline(mesh, pixels, width, *stroke);
+                    }
+                };
+                outline_ring(shape.outer);
+                for (const auto& hole : shape.holes) outline_ring(hole);
+            }
+            break;
+        }
         case CanvasShape::Text:
             if (!fill || item.text.empty()) break;
             if (add_text(text_, manager, space, item, *fill, text, tile.uses, stats)) break;

@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -138,13 +139,12 @@ public:
     }
 };
 
-using HttpHandler = std::function<std::optional<WebHttpResponse>(const WebHttpRequest&)>;
 
 Bytes to_bytes(std::string_view text) {
     return Bytes(text.begin(), text.end());
 }
 
-HttpHandler make_http_handler(std::shared_ptr<BlobStore> store, HttpHandler fallback) {
+WebHttpHandler make_http_handler(std::shared_ptr<BlobStore> store, WebHttpHandler fallback) {
     return [store = std::move(store), fallback = std::move(fallback)](const WebHttpRequest& req)
             -> std::optional<WebHttpResponse> {
         if (req.method == "POST" && req.path == "/blobs") {
@@ -448,7 +448,324 @@ Json evaluated_json(const Document& document, const EvaluatedView& view, BlobSto
         {"values", std::move(values)}};
 }
 
+constexpr std::array dialog_kinds{"info", "confirm", "prompt", "file"};
+constexpr std::array file_modes{"openFile", "openFolder", "saveFile"};
+constexpr std::array layer_kinds{"pyramid", "labelMask", "vector"};
+constexpr std::array blend_modes{"normal", "additive"};
+constexpr std::array tools{"select", "rect", "ellipse", "polygon", "polyline", "points", "brush", "vertexEdit",
+    "measure"};
+constexpr std::array geometry_kinds{"point", "points", "rect", "ellipse", "polygon", "polyline"};
+constexpr std::array pixel_formats{"RGBA8", "R8", "R16UInt", "R32F", "R8UInt", "R16Label"};
+
+template<class Enum, std::size_t Size>
+Enum enum_value(const Json& json, const std::array<const char*, Size>& names) {
+    const auto value = json.get<std::string>();
+    const auto it = std::find(names.begin(), names.end(), value);
+    if (it == names.end()) throw std::invalid_argument("Unknown enum value");
+    return static_cast<Enum>(it - names.begin());
+}
+
+template<class Integer>
+Integer read_integer(const Json& value) {
+    if (value.is_number_unsigned()) {
+        const auto number = value.get<std::uint64_t>();
+        if (number <= static_cast<std::uint64_t>(std::numeric_limits<Integer>::max()))
+            return static_cast<Integer>(number);
+    } else if (value.is_number_integer()) {
+        const auto number = value.get<std::int64_t>();
+        if constexpr (std::is_signed_v<Integer>) {
+            if (number >= std::numeric_limits<Integer>::min() && number <= std::numeric_limits<Integer>::max())
+                return static_cast<Integer>(number);
+        } else if (number >= 0 && static_cast<std::uint64_t>(number) <= std::numeric_limits<Integer>::max()) {
+            return static_cast<Integer>(number);
+        }
+    }
+    throw std::invalid_argument("Integer out of range");
+}
+
+double read_finite(const Json& value) {
+    const auto number = value.get<double>();
+    if (!std::isfinite(number)) throw std::invalid_argument("Expected a finite number");
+    return number;
+}
+
+Json table_query_json(const TableQuery& query) {
+    return {{"sortColumn", query.sort_column}, {"filterText", query.filter_text}, {"ascending", query.ascending},
+        {"offset", query.offset}, {"limit", query.limit}};
+}
+
+Json table_json(const TableSnapshot& table) {
+    auto columns = Json::array(), rows = Json::array();
+    for (const auto& col : table.columns)
+        columns.push_back({{"id", col.id}, {"label", col.label}, {"numeric", col.numeric},
+            {"sortable", col.sortable}, {"widthDp", col.width_dp}});
+    for (const auto& row : table.rows) {
+        auto cells = Json::array();
+        for (const auto& cell : row.cells) {
+            Json item = {{"text", cell.text}};
+            if (cell.numeric_value && std::isfinite(*cell.numeric_value)) item["numericValue"] = *cell.numeric_value;
+            cells.push_back(std::move(item));
+        }
+        rows.push_back({{"id", row.id}, {"cells", std::move(cells)}, {"selected", row.selected}, {"badge", row.badge}});
+    }
+    return {{"type", protocol::msg_table_snapshot}, {"viewId", table.view_id}, {"revision", table.revision},
+        {"columns", std::move(columns)}, {"rows", std::move(rows)}, {"totalRows", table.total_rows},
+        {"totalUnfiltered", table.total_unfiltered}, {"query", table_query_json(table.query)},
+        {"selectedIds", table.selected_ids}, {"primaryId", table.primary_id}, {"anchorId", table.anchor_id}};
+}
+
+Json jobs_json(const JobsSnapshot& jobs) {
+    auto entries = Json::array();
+    for (const auto& job : jobs.entries)
+        entries.push_back({{"id", job.id}, {"label", job.label}, {"phase", job.phase}, {"error", job.error},
+            {"fraction", std::isfinite(job.fraction) ? std::clamp(job.fraction, 0.0, 1.0) : 0.0}, {"running", job.running}, {"cancelled", job.cancelled},
+            {"cancellable", job.cancellable}, {"finished", job.finished}});
+    return {{"type", protocol::msg_jobs_snapshot}, {"viewId", jobs.view_id}, {"revision", jobs.revision},
+        {"entries", std::move(entries)}};
+}
+
+Json dialog_json(const DialogState& dialog) {
+    auto actions = Json::array();
+    for (const auto& action : dialog.actions)
+        actions.push_back({{"id", action.id}, {"label", action.label},
+            {"primary", action.primary}, {"destructive", action.destructive}});
+    return {{"type", protocol::msg_dialog_state}, {"id", dialog.id}, {"revision", dialog.revision},
+        {"open", dialog.open}, {"kind", dialog_kinds.at(static_cast<std::size_t>(dialog.kind))},
+        {"title", dialog.title}, {"message", dialog.message}, {"promptValue", dialog.prompt_value},
+        {"placeholder", dialog.placeholder}, {"filters", dialog.filters}, {"defaultPath", dialog.default_path},
+        {"fileMode", file_modes.at(static_cast<std::size_t>(dialog.file_mode))}, {"actions", std::move(actions)}};
+}
+
+Json camera_json(const Viewport2DCamera& camera) {
+    return {{"centerX", camera.center_x}, {"centerY", camera.center_y}, {"zoom", camera.zoom},
+        {"rotationDeg", camera.rotation_deg}, {"planeZ", camera.plane_z}, {"planeT", camera.plane_t}};
+}
+
+Json points_json(const std::vector<Point2D>& points) {
+    auto result = Json::array();
+    for (const auto point : points) result.push_back({{"x", point.x}, {"y", point.y}});
+    return result;
+}
+
+Json geometry_json(const Viewport2DGeometry& geometry) {
+    auto holes = Json::array();
+    for (const auto& ring : geometry.holes) holes.push_back(points_json(ring));
+    return {{"kind", geometry_kinds.at(static_cast<std::size_t>(geometry.kind))},
+        {"points", points_json(geometry.points)}, {"holes", std::move(holes)}, {"label", geometry.label}};
+}
+
+Json rgba_json(Rgba8 color) {
+    return {color.r, color.g, color.b, color.a};
+}
+
+Json viewport_json(const Viewport2DState& state) {
+    auto layers = Json::array(), vectors = Json::array();
+    for (const auto& layer : state.layers) {
+        auto channels = Json::array(), palette = Json::array();
+        for (const auto& channel : layer.channels)
+            channels.push_back({{"id", channel.id}, {"label", channel.label}, {"minVal", channel.min_val},
+                {"maxVal", channel.max_val}, {"gamma", channel.gamma}, {"opacity", channel.opacity},
+                {"tint", rgba_json(channel.tint)}, {"visible", channel.visible}});
+        for (const auto color : layer.palette) palette.push_back(rgba_json(color));
+        layers.push_back({{"id", layer.id}, {"label", layer.label}, {"visible", layer.visible},
+            {"kind", layer_kinds.at(static_cast<std::size_t>(layer.kind))}, {"opacity", layer.opacity},
+            {"blend", blend_modes.at(static_cast<std::size_t>(layer.blend))}, {"width", layer.width},
+            {"height", layer.height}, {"pixelSize", layer.pixel_size}, {"tileSize", layer.tile_size},
+            {"levelScales", layer.level_scales}, {"maxLevel", layer.max_level}, {"channels", std::move(channels)},
+            {"palette", std::move(palette)}, {"outlineWidthPx", layer.outline_width_px},
+            {"tileUrlTemplate", layer.tile_url_template}, {"revision", layer.revision}});
+    }
+    for (const auto& item : state.vectors)
+        vectors.push_back({{"id", item.id}, {"layerId", item.layer_id}, {"label", item.label},
+            {"geometry", geometry_json(item.geometry)}, {"fill", rgba_json(item.fill)}, {"stroke", rgba_json(item.stroke)},
+            {"selectedFill", rgba_json(item.selected_fill)}, {"selectedStroke", rgba_json(item.selected_stroke)},
+            {"strokePx", item.stroke_px}, {"radiusPx", item.radius_px}, {"selected", item.selected},
+            {"hitTestable", item.hit_testable}});
+    return {{"type", protocol::msg_viewport2d_state}, {"viewId", state.view_id}, {"revision", state.revision},
+        {"camera", camera_json(state.camera)}, {"activeTool", tools.at(static_cast<std::size_t>(state.active_tool))},
+        {"unitName", state.unit_name}, {"unitsPerWorld", state.units_per_world},
+        {"layers", std::move(layers)}, {"vectors", std::move(vectors)}};
+}
+
+TableQuery read_table_query(const Json& json) {
+    TableQuery query;
+    query.sort_column = json.value("sortColumn", "");
+    query.filter_text = json.value("filterText", "");
+    query.ascending = json.value("ascending", true);
+    if (json.contains("offset")) query.offset = read_integer<std::size_t>(json.at("offset"));
+    if (json.contains("limit")) query.limit = read_integer<std::size_t>(json.at("limit"));
+    return query;
+}
+
+Viewport2DCamera read_camera(const Json& json) {
+    Viewport2DCamera camera{read_finite(json.at("centerX")), read_finite(json.at("centerY")),
+        read_finite(json.at("zoom")), read_finite(json.at("rotationDeg")),
+        read_integer<int>(json.at("planeZ")), read_integer<int>(json.at("planeT"))};
+    if (camera.zoom <= 0) throw std::invalid_argument("Expected a positive zoom");
+    return camera;
+}
+
+std::vector<Point2D> read_points(const Json& json) {
+    if (!json.is_array()) throw std::invalid_argument("Expected points array");
+    std::vector<Point2D> result;
+    result.reserve(json.size());
+    for (const auto& point : json)
+        result.push_back({read_finite(point.at("x")), read_finite(point.at("y"))});
+    return result;
+}
+
+Viewport2DGeometry read_geometry(const Json& json) {
+    Viewport2DGeometry geometry;
+    geometry.kind = enum_value<Viewport2DGeometryKind>(json.at("kind"), geometry_kinds);
+    geometry.points = read_points(json.at("points"));
+    geometry.label = json.value("label", "");
+    if (const auto it = json.find("holes"); it != json.end()) {
+        if (!it->is_array()) throw std::invalid_argument("Expected holes array");
+        for (const auto& ring : *it) geometry.holes.push_back(read_points(ring));
+    }
+    return geometry;
+}
+
+template<class Integer>
+bool parse_integer(std::string_view text, Integer& value) {
+    if (text.empty()) return false;
+    const auto end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, value);
+    return result.ec == std::errc{} && result.ptr == end;
+}
+
+std::string_view trim_http(std::string_view value) {
+    const auto first = value.find_first_not_of(" \t");
+    if (first == value.npos) return {};
+    return value.substr(first, value.find_last_not_of(" \t") - first + 1);
+}
+
+bool etag_matches(const WebHttpRequest& request, std::string_view etag) {
+    constexpr std::string_view header = "if-none-match";
+    for (const auto& [name, value] : request.headers) {
+        if (!std::equal(name.begin(), name.end(), header.begin(), header.end(), [](char a, char b) {
+            return (a >= 'A' && a <= 'Z' ? a + ('a' - 'A') : a) == b;
+        })) continue;
+        auto tags = std::string_view(value);
+        while (!tags.empty()) {
+            const auto comma = tags.find(',');
+            auto tag = trim_http(tags.substr(0, comma));
+            if (tag.substr(0, 2) == "W/") tag.remove_prefix(2);
+            if (tag == etag || tag == "*") return true;
+            if (comma == tags.npos) break;
+            tags.remove_prefix(comma + 1);
+        }
+    }
+    return false;
+}
+
+std::optional<std::string> decode_tile_layer(std::string_view segment) {
+    std::string layer;
+    layer.reserve(segment.size());
+    for (std::size_t i = 0; i < segment.size(); ++i) {
+        if (segment[i] != '%') {
+            layer += segment[i];
+            continue;
+        }
+        if (segment.size() - i < 3) return {};
+        unsigned int byte = 0;
+        const auto* start = segment.data() + i + 1;
+        const auto [end, error] = std::from_chars(start, start + 2, byte, 16);
+        if (error != std::errc{} || end != start + 2 || byte < 32 || byte == 127) return {};
+        layer += static_cast<char>(byte);
+        i += 2;
+    }
+    return layer;
+}
+
+bool read_tile_query(std::string_view query, TileCoord2D& coord, std::optional<std::uint64_t>& revision) {
+    bool has_z = false, has_t = false;
+    while (!query.empty()) {
+        const auto amp = query.find('&');
+        const auto item = query.substr(0, amp);
+        const auto equals = item.find('=');
+        const auto key = item.substr(0, equals);
+        const auto value = equals == item.npos ? std::string_view{} : item.substr(equals + 1);
+        if (key == "z") {
+            if (has_z || !parse_integer(value, coord.plane_z)) return false;
+            has_z = true;
+        } else if (key == "t") {
+            if (has_t || !parse_integer(value, coord.plane_t)) return false;
+            has_t = true;
+        } else if (key == "rev") {
+            std::uint64_t number = 0;
+            if (revision || !parse_integer(value, number)) return false;
+            revision = number;
+        }
+        if (amp == query.npos) break;
+        query.remove_prefix(amp + 1);
+    }
+    return true;
+}
+
 } // namespace
+
+WebHttpHandler make_tile_http_handler(TileFetchFn fetch) {
+    return [fetch = std::move(fetch)](const WebHttpRequest& request) -> std::optional<WebHttpResponse> {
+        constexpr std::string_view prefix = "/tiles/";
+        const auto path = std::string_view(request.raw_path.empty() ? request.path : request.raw_path);
+        if ((request.method != "GET" && request.method != "HEAD") ||
+            path.substr(0, prefix.size()) != prefix) return std::nullopt;
+
+        WebHttpResponse not_found;
+        not_found.status = 404;
+        not_found.status_text = "Not Found";
+        not_found.headers["Cache-Control"] = "no-store";
+        auto rest = path.substr(prefix.size());
+        std::array<std::string_view, 4> parts;
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            const auto slash = rest.find('/');
+            if ((i + 1 == parts.size()) != (slash == rest.npos)) return not_found;
+            parts[i] = rest.substr(0, slash);
+            if (slash != rest.npos) rest.remove_prefix(slash + 1);
+        }
+        TileCoord2D coord;
+        std::optional<std::uint64_t> revision;
+        if (!fetch || parts[0].empty() || !parse_integer(parts[1], coord.level) || coord.level < 0 ||
+            !parse_integer(parts[2], coord.tx) || coord.tx < 0 || !parse_integer(parts[3], coord.ty) || coord.ty < 0 ||
+            !read_tile_query(request.query, coord, revision)) return not_found;
+        const auto layer_id = request.raw_path.empty()
+            ? std::optional<std::string>(parts[0]) : decode_tile_layer(parts[0]);
+        if (!layer_id) return not_found;
+        auto tile = fetch(*layer_id, coord, revision);
+        if (!tile) return not_found;
+
+        const auto format = pixel_formats.at(static_cast<std::size_t>(tile->format));
+        const auto width = std::to_string(tile->width), height = std::to_string(tile->height);
+        const auto stride = std::to_string(tile->stride_bytes), rev = std::to_string(tile->revision);
+        const auto etag = "\"" + rev + "-" + width + "-" + height + "-" + stride + "-" + format + "-" +
+            sha256_hex(tile->pixels.data(), tile->pixels.size()) + "\"";
+        WebHttpResponse response;
+        response.headers = {{"ETag", etag}, {"Cache-Control", request.auth_required ? "private, no-cache" :
+            "public, max-age=60, must-revalidate"}, {"X-Tile-Width", width}, {"X-Tile-Height", height},
+            {"X-Tile-Stride-Bytes", stride}, {"X-Tile-Format", format}, {"X-Tile-Revision", rev}};
+        if (etag_matches(request, etag)) {
+            response.status = 304;
+            response.status_text = "Not Modified";
+        } else if (request.method == "HEAD") {
+            response.headers["Content-Length"] = std::to_string(tile->pixels.size());
+        } else {
+            auto pixels = std::move(tile->pixels);
+            if (pixels.size() <= 1024 * 1024) {
+                response.body = std::move(pixels);
+            } else {
+                auto body = std::make_shared<const Bytes>(std::move(pixels));
+                response.stream_next = [body = std::move(body), offset = std::size_t{0}]() mutable -> Bytes {
+                    const auto end = std::min(body->size(), offset + 1024 * 1024);
+                    Bytes chunk(body->begin() + offset, body->begin() + end);
+                    offset = end;
+                    return chunk;
+                };
+            }
+        }
+        return response;
+    };
+}
 
 class WebBridge::Impl {
 public:
@@ -486,8 +803,8 @@ public:
     std::vector<std::uint64_t> ready;
     std::deque<HistoryEntry> history;
     std::size_t history_bytes = 0;
-    std::map<std::string, Json, std::less<>> collections, panels;
-    Json selection_state, timeline_state, status_bar_state, stream_state;
+    std::map<std::string, Json, std::less<>> collections, panels, tables, jobs, viewports;
+    Json selection_state, timeline_state, status_bar_state, stream_state, dialog;
     std::map<std::string, std::string, std::less<>> parents;
     std::vector<Json> patches;
 
@@ -680,6 +997,10 @@ void WebBridge::Impl::replay(std::uint64_t client) {
     if (host.document) messages.push_back(document_snapshot(*host.document, blobs.get()));
     for (const auto& item : collections) messages.push_back(item.second);
     for (const auto& item : panels) messages.push_back(item.second);
+    for (const auto& item : tables) messages.push_back(item.second);
+    for (const auto& item : jobs) messages.push_back(item.second);
+    for (const auto& item : viewports) messages.push_back(item.second);
+    if (!dialog.is_null()) messages.push_back(dialog);
     if (!selection_state.is_null()) messages.push_back(selection_state);
     if (!timeline_state.is_null()) messages.push_back(timeline_state);
     if (!status_bar_state.is_null()) messages.push_back(status_bar_state);
@@ -809,6 +1130,37 @@ void WebBridge::Impl::dispatch(const WsEvent& event) {
                 host.on_stream_override(object, property, read_value(*value_it, std::nullopt, blobs.get()));
             }
         }
+    } else if (type == protocol::msg_workbench_table_interaction) {
+        if (host.on_table_interaction) {
+            WebTableInteraction interaction{message.at("viewId").get<std::string>(), message.value("rowId", ""),
+                message.value("ctrl", false), message.value("shift", false), std::nullopt};
+            if (message.contains("query")) interaction.query = read_table_query(message.at("query"));
+            if (interaction.query || !interaction.row_id.empty()) host.on_table_interaction(interaction);
+        }
+    } else if (type == protocol::msg_workbench_job_command) {
+        if (host.on_job_command) host.on_job_command({message.at("viewId").get<std::string>(),
+            message.at("jobId").get<std::string>(), message.at("command").get<std::string>()});
+    } else if (type == protocol::msg_workbench_dialog_response) {
+        if (message.contains("revision") && (dialog.is_null() ||
+            message.at("dialogId") != dialog.at("id") ||
+            message.at("revision") != dialog.at("revision"))) return;
+        if (host.on_dialog_response) host.on_dialog_response({message.at("dialogId").get<std::string>(),
+            message.value("actionId", ""), message.value("inputText", ""), message.value("selectedPath", ""),
+            message.value("cancelled", false)});
+    } else if (type == protocol::msg_workbench_viewport2d_command) {
+        if (host.on_viewport2d_command) {
+            WebViewport2DCommand command;
+            command.view_id = message.at("viewId").get<std::string>();
+            command.command = message.at("command").get<std::string>();
+            command.layer_id = message.value("layerId", "");
+            command.item_id = message.value("itemId", "");
+            if (message.contains("camera")) command.camera = read_camera(message.at("camera"));
+            if (message.contains("tool")) command.tool = enum_value<Viewport2DTool>(message.at("tool"), tools);
+            if (message.contains("geometry")) command.geometry = read_geometry(message.at("geometry"));
+            if (message.contains("visible")) command.visible = message.at("visible").get<bool>();
+            if (message.contains("opacity")) command.opacity = read_finite(message.at("opacity"));
+            host.on_viewport2d_command(command);
+        }
     } else if (host.on_custom_message) {
         host.on_custom_message(event.client_id, event.payload);
     }
@@ -861,6 +1213,80 @@ void WebBridge::publish_collection(const CollectionSnapshot& snapshot) {
     message = {{"type", protocol::msg_collection_snapshot}, {"viewId", snapshot.id},
         {"snapshot", binding_json(std::move(binding)).at("collection")}};
     impl_->publish(message);
+}
+
+void WebBridge::publish_table(const TableSnapshot& snapshot) {
+    auto& message = impl_->tables[snapshot.view_id];
+    message = table_json(snapshot);
+    impl_->publish(message);
+}
+
+void WebBridge::remove_table(std::string_view view_id) {
+    const auto it = impl_->tables.find(view_id);
+    if (it == impl_->tables.end()) return;
+    TableSnapshot empty;
+    empty.view_id = std::string(view_id);
+    empty.revision = it->second.at("revision").get<std::uint64_t>();
+    impl_->tables.erase(it);
+    auto message = table_json(empty);
+    message["removed"] = true;
+    impl_->publish(std::move(message));
+}
+
+void WebBridge::publish_jobs(const JobsSnapshot& snapshot) {
+    auto& message = impl_->jobs[snapshot.view_id];
+    message = jobs_json(snapshot);
+    impl_->publish(message);
+}
+
+void WebBridge::publish_dialog(const DialogState& state) {
+    auto message = dialog_json(state);
+    impl_->dialog = state.open ? message : Json();
+    impl_->publish(std::move(message));
+}
+
+void WebBridge::clear_dialog() {
+    if (impl_->dialog.is_null()) return;
+    auto message = std::move(impl_->dialog);
+    impl_->dialog = Json();
+    message["open"] = false;
+    impl_->publish(std::move(message));
+}
+
+void WebBridge::publish_viewport2d(const Viewport2DState& state) {
+    auto& message = impl_->viewports[state.view_id];
+    auto next = viewport_json(state);
+    if (!message.is_null()) {
+        for (auto& layer : next.at("layers")) {
+            const auto& previous = message.at("layers");
+            const auto found = std::find_if(previous.begin(), previous.end(),
+                [&](const Json& candidate) { return candidate.at("id") == layer.at("id"); });
+            if (found != previous.end())
+                layer["revision"] = std::max(layer.at("revision").get<std::uint64_t>(),
+                    found->at("revision").get<std::uint64_t>());
+        }
+    }
+    message = std::move(next);
+    impl_->publish(message);
+}
+
+void WebBridge::invalidate_viewport2d(std::string_view view_id, std::string_view layer_id, std::uint64_t revision,
+        std::optional<Viewport2DBounds> dirty_world_bounds) {
+    const auto retained = impl_->viewports.find(view_id);
+    if (retained == impl_->viewports.end()) return;
+    auto& layers = retained->second.at("layers");
+    const auto layer = std::find_if(layers.begin(), layers.end(), [&](const Json& candidate) {
+        return candidate.at("id").get_ref<const std::string&>() == layer_id;
+    });
+    if (layer == layers.end() || revision < layer->at("revision").get<std::uint64_t>()) return;
+    (*layer)["revision"] = revision;
+    Json message = {{"type", protocol::msg_viewport2d_invalidate}, {"viewId", view_id}, {"layerId", layer_id},
+        {"revision", revision}};
+    if (dirty_world_bounds) {
+        const auto& b = *dirty_world_bounds;
+        message["dirtyWorldBounds"] = {{"minX", b.min_x}, {"minY", b.min_y}, {"maxX", b.max_x}, {"maxY", b.max_y}};
+    }
+    impl_->publish(std::move(message));
 }
 
 void WebBridge::publish_property_panel(std::string_view view_id, const std::vector<UiPropertyFieldConfig>& fields) {

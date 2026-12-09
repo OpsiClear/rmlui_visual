@@ -309,15 +309,21 @@ struct Client {
         if (!res.content_type.empty() && !has_crlf(res.content_type))
             head += "Content-Type: " + res.content_type + "\r\n";
         bool has_cors = false;
+        bool has_exposed_headers = false;
         bool has_content_length = false;
         for (const auto& [name, val] : res.headers) {
             if (has_crlf(name) || has_crlf(val)) continue;
             const auto key = lower(name);
             if (key == "access-control-allow-origin") has_cors = true;
+            if (key == "access-control-expose-headers") has_exposed_headers = true;
             if (key == "content-length") has_content_length = true;
             head += name + ": " + val + "\r\n";
         }
         if (!has_cors) head += "Access-Control-Allow-Origin: *\r\n";
+        if (!has_exposed_headers) {
+            head += "Access-Control-Expose-Headers: ETag, X-Tile-Width, X-Tile-Height, X-Tile-Format, "
+                "X-Tile-Revision, X-Tile-Stride-Bytes\r\n";
+        }
 
         if (res.stream_next && !head_only) {
             head += "Transfer-Encoding: chunked\r\n\r\n";
@@ -326,7 +332,7 @@ struct Client {
             deadline = Clock::now() + std::chrono::seconds(15);
             return;
         }
-        if (!res.stream_next && !has_content_length)
+        if (!res.stream_next && !has_content_length && res.status != 304)
             head += "Content-Length: " + std::to_string(res.body.size()) + "\r\n";
         head += "\r\n";
         auto packet = std::make_shared<Bytes>(head.begin(), head.end());
@@ -606,7 +612,7 @@ void HttpWsServer::Impl::handle_http(Client& client) {
         return client.respond_no_body("204 No Content",
             "Access-Control-Allow-Origin: *\r\n"
             "Access-Control-Allow-Methods: GET, HEAD, POST, OPTIONS\r\n"
-            "Access-Control-Allow-Headers: Content-Type, Authorization\r\n"
+            "Access-Control-Allow-Headers: Content-Type, Authorization, If-None-Match\r\n"
             "Access-Control-Max-Age: 86400\r\n");
     }
 
@@ -648,8 +654,10 @@ void HttpWsServer::Impl::handle_http(Client& client) {
         WebHttpRequest req;
         req.method = std::string(method);
         req.path = *path;
+        req.raw_path = raw_path;
         req.query = std::string(query);
         req.headers = std::move(headers);
+        req.auth_required = !config.auth_token.empty();
         if (content_length > 0) {
             const auto begin_it = client.input.begin() + static_cast<std::ptrdiff_t>(end + 4);
             req.body.assign(begin_it, begin_it + static_cast<std::ptrdiff_t>(content_length));

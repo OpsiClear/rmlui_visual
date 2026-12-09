@@ -13,7 +13,8 @@ add_library(rmlui_visual::canvas ALIAS rmlui_visual_canvas)
 set_target_properties(rmlui_visual_canvas PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME canvas)
 target_compile_features(rmlui_visual_canvas PUBLIC cxx_std_17)
 target_include_directories(rmlui_visual_canvas PUBLIC
-  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_include_directories(rmlui_visual_canvas PRIVATE src)
 target_link_libraries(rmlui_visual_canvas PUBLIC rmlui_visual::workbench PRIVATE RmlUi::Core)
 if(MSVC)

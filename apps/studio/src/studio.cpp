@@ -3,6 +3,7 @@
 #include <rmlui_visual/collection.hpp>
 #include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/inspector_stylesheet.hpp>
+#include <rmlui_visual/workbench_views_stylesheet.hpp>
 #include <rmlui_visual/project.hpp>
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/status_bar.hpp>
@@ -98,7 +99,7 @@ std::unique_ptr<RenderBackend> dawn_backend(GpuDevice& gpu, DawnBackend*& raw) {
 
 // The content document's sheet: the workbench's theme sheet, then the studio's, the inspector's and the timeline's.
 std::string content_sheet(const std::string& theme_sheet) {
-    return theme_sheet + studio_stylesheet + inspector_stylesheet + timeline_stylesheet;
+    return theme_sheet + studio_stylesheet + workbench_views_stylesheet + inspector_stylesheet + timeline_stylesheet;
 }
 
 std::string content_markup(const std::string& theme_sheet) {

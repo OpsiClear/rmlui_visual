@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -327,7 +328,8 @@ void controls_pane_renders_and_commits_all_12_gui_types() {
     check(bool(clamped_slider) && std::abs(std::get<double>(*p.document.get("g-sld", "value")) - 2.0) < 1e-6,
         "commit_gui_slider should clamp to max");
 
-    check(chk->Focus(), "checkbox failed to focus for rebuild_keeping_focus");
+    chk = p.input("gui-ctrl-g-chk");
+    check(chk && chk->Focus(), "checkbox failed to focus for rebuild_keeping_focus");
     check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-extra-text")},
         {"type", std::string(gui_text_type)}, {"label", std::string("Extra")}, {"value", std::string("hi")},
         {"order", 12.0}})), "add extra control to trigger rebuild_keeping_focus");
@@ -336,7 +338,8 @@ void controls_pane_renders_and_commits_all_12_gui_types() {
     check(chk_after && chk_after->HasAttribute("checked"),
         "rebuild_keeping_focus must preserve checked attribute on focused checkbox");
 
-    check(dd->Focus(), "dropdown failed to focus for rebuild_keeping_focus");
+    dd = dynamic_cast<Rml::ElementFormControlSelect*>(doc.GetElementById("gui-ctrl-g-dd"));
+    check(dd && dd->Focus(), "dropdown failed to focus for rebuild_keeping_focus");
     check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("g-extra-dd")},
         {"type", std::string(gui_dropdown_type)}, {"label", std::string("EmptyDd")},
         {"options", std::string("One,Two")}, {"value", std::string("")}, {"order", 13.0}})),
@@ -365,6 +368,205 @@ void controls_pane_renders_and_commits_all_12_gui_types() {
     check(p.h.log.empty(), "ControlsPane should produce zero RmlUi log warnings or errors");
 }
 
+void data_controls_follow_streams_and_commit_through_the_inspector() {
+    PaneFixture p;
+    p.h.add_content_sheet(inspector_stylesheet);
+    register_scene_type_operators(p.operators);
+    const auto bytes = [](std::initializer_list<std::uint8_t> data) {
+        return Blob::from_bytes(std::vector<std::uint8_t>(data), BlobDType::UInt8, {data.size()});
+    };
+    const auto add = [&](std::string id, std::string type, Properties props) {
+        props.emplace("id", std::move(id));
+        props.emplace("type", std::move(type));
+        check(bool(p.operators.run(scene_add_object_operator, props)), "add GUI control");
+    };
+    add("range", gui_range_slider_type, {{"histogram", bytes({0, 2, 4})}});
+    add("scatter", gui_scatter_type, {{"x", bytes({0, 10, 20})}, {"y", bytes({0, 10})},
+        {"color_values", bytes({4})}, {"point_ids", std::string("left")}});
+    const std::string channels = R"json([{"id":"a","name":"Line \u03b1","visible":true,"gamma":1,"opacity":2}])json";
+    add("channels", gui_channel_list_type, {{"channels_json", channels}});
+    add("file", gui_file_picker_type,
+        {{"mode", std::string("open_folder")}, {"filters", std::string("Any")}, {"placeholder", std::string("Folder")}});
+    const auto tree = project_gui_tree(p.view);
+    const auto find = [&](std::string_view id) -> const GuiControlNode& {
+        for (const auto& node : tree) if (node.id == id) return node;
+        throw std::runtime_error("Missing GUI control");
+    };
+    check(find("range").histogram == std::vector<double>{0.0, 0.5, 1.0}, "histogram is normalized");
+    const auto& points = find("scatter").points;
+    check(points.size() == 2 && points[0].id == "left" && points[1].id == "1" &&
+        points[0].color == 4.0 && !points[1].color, "scatter pairs finite coordinates and preserves original indices");
+    check(find("channels").channels[0].opacity == 1.0 && find("channels").channels[0].name == u8"Line \u03b1",
+        "channel JSON decodes escapes and clamps opacity");
+    check(!parse_gui_channels("[{\"id\":\"a\",\"min\":1e309}]"), "nonfinite channel fields are rejected");
+    check(!parse_gui_channels("[{\"id\":\"a\"},]"), "trailing commas are rejected");
+    check(!commit_gui_range_slider(p.operators, p.document, "range", 0.0, 1.0,
+        std::numeric_limits<double>::quiet_NaN()), "nonfinite ranges are rejected");
+
+    p.undo.clear();
+    p.layout.reveal(controls_view);
+    p.settle();
+    auto& doc = *p.h.body().GetOwnerDocument();
+    auto* range = p.input("gui-ctrl-range-x");
+    auto* gamma = p.input("gui-ctrl-range-z");
+    auto* scatter = doc.GetElementById("gui-ctrl-scatter");
+    auto* histogram = doc.GetElementById("gui-histogram-range");
+    auto* channel = p.input("gui-ctrl-channels-channel-0-visible");
+    auto* opacity = p.input("gui-ctrl-channels-channel-0-3");
+    auto* file = p.input("gui-ctrl-file");
+    auto* browse = doc.GetElementById("gui-ctrl-file-browse");
+    check(range && gamma && scatter && histogram && channel && opacity && file && browse,
+        "all four controls and their inputs are mounted");
+    check(histogram->GetBox().GetSize().y > 0 && scatter->GetBox().GetSize().y > 0,
+        "histogram and scatter surfaces have height");
+
+    range->DispatchEvent("mousedown", {{"button", Rml::Variant(0)}});
+    range->SetValue("0.25");
+    range->DispatchEvent("change", {{"value", Rml::Variant(Rml::String("0.25"))}});
+    GuiStreamOverrides streams;
+    streams["range"]["histogram"] = bytes({5, 1});
+    p.inspector.set_stream_overrides(&streams, 1);
+    p.settle();
+    check(p.input("gui-ctrl-range-x") == range && p.input("gui-ctrl-range-z") == gamma &&
+        doc.GetElementById("gui-histogram-range") == histogram && !p.undo.can_undo(),
+        "a histogram update keeps the drag mounted and produces no commit");
+    range->DispatchEvent("mouseup", {{"button", Rml::Variant(0)}});
+    p.settle();
+    const auto stored = std::get<Vec3>(*p.document.get("range", "range"));
+    check(std::abs(stored.x - 0.25) < 1e-6 && stored.y == 1.0 && stored.z == 1.0,
+        "releasing the range commits the single vector");
+    check(p.undo.undo() && !p.undo.can_undo() && std::get<Vec3>(*p.document.get("range", "range")).x == 0.0,
+        "range uses one undo step");
+    p.inspector.set_stream_overrides(nullptr, 2);
+    p.settle();
+
+    scatter = doc.GetElementById("gui-ctrl-scatter");
+    channel = p.input("gui-ctrl-channels-channel-0-visible");
+    opacity = p.input("gui-ctrl-channels-channel-0-3");
+    file = p.input("gui-ctrl-file");
+    browse = doc.GetElementById("gui-ctrl-file-browse");
+    check(scatter && channel && opacity && file && browse, "controls remain available after Undo");
+
+    const auto origin = scatter->GetAbsoluteOffset(Rml::BoxArea::Content);
+    const auto size = scatter->GetBox().GetSize(Rml::BoxArea::Content);
+    scatter->DispatchEvent("click", {{"mouse_x", Rml::Variant(origin.x + 8.f)},
+        {"mouse_y", Rml::Variant(origin.y + size.y - 8.f)}});
+    check(std::get<std::string>(*p.document.get("scatter", "selected_ids")) == "left",
+        "scatter click selects a point");
+    scatter->DispatchEvent("click", {{"mouse_x", Rml::Variant(origin.x + size.x - 8.f)},
+        {"mouse_y", Rml::Variant(origin.y + 8.f)}, {"shift_key", Rml::Variant(true)}});
+    check(std::get<std::string>(*p.document.get("scatter", "selected_ids")) == "left,1",
+        "Shift adds a scatter point");
+    const auto pointer = [&](float x, float y, bool shift) {
+        return Rml::Dictionary{{"mouse_x", Rml::Variant(origin.x + x)}, {"mouse_y", Rml::Variant(origin.y + y)},
+            {"button", Rml::Variant(0)}, {"shift_key", Rml::Variant(shift)}};
+    };
+    scatter->DispatchEvent("click", pointer(size.x / 2.f, size.y / 2.f, false));
+    scatter->DispatchEvent("mousedown", pointer(1.f, 1.f, true));
+    scatter->DispatchEvent("drag", pointer(size.x - 1.f, size.y - 1.f, true));
+    scatter->DispatchEvent("dragend", pointer(size.x - 1.f, size.y - 1.f, true));
+    check(std::get<std::string>(*p.document.get("scatter", "selected_ids")) == "left,1",
+        "Shift-drag selects both points in the marquee");
+
+    const auto key = [&](Rml::Input::KeyIdentifier value) {
+        scatter->DispatchEvent("keydown", {{"key_identifier", Rml::Variant(int(value))}});
+    };
+    check(scatter->Focus(), "scatter takes keyboard focus");
+    key(Rml::Input::KI_LEFT);
+    key(Rml::Input::KI_RETURN);
+    check(std::get<std::string>(*p.document.get("scatter", "selected_ids")) == "left",
+        "Left and Enter select the focused scatter point");
+    key(Rml::Input::KI_RIGHT);
+    key(Rml::Input::KI_SPACE);
+    check(std::get<std::string>(*p.document.get("scatter", "selected_ids")) == "1",
+        "Right and Space select the other scatter point");
+
+    scatter->DispatchEvent("mousedown", pointer(1.f, 1.f, true));
+    scatter->DispatchEvent("drag", pointer(20.f, 20.f, true));
+    streams["scatter"]["point_ids"] = std::string("old,1");
+    p.inspector.set_stream_overrides(&streams, 3);
+    p.settle();
+    streams["scatter"]["point_ids"] = std::string("latest,1");
+    p.inspector.set_stream_overrides(&streams, 4);
+    p.settle();
+    scatter->DispatchEvent("dragend", pointer(20.f, 20.f, true));
+    scatter->DispatchEvent("click", pointer(8.f, size.y - 8.f, false));
+    check(std::get<std::string>(*p.document.get("scatter", "selected_ids")) == "latest",
+        "releasing on empty space applies the newest deferred samples");
+    scatter->DispatchEvent("mousedown", pointer(1.f, 1.f, true));
+    scatter->DispatchEvent("drag", pointer(20.f, 20.f, true));
+    streams["scatter"]["point_ids"] = std::string("cancelled,1");
+    p.inspector.set_stream_overrides(&streams, 5);
+    p.settle();
+    key(Rml::Input::KI_ESCAPE);
+    scatter->DispatchEvent("click", pointer(8.f, size.y - 8.f, false));
+    check(std::get<std::string>(*p.document.get("scatter", "selected_ids")) == "cancelled",
+        "cancelling the marquee applies deferred samples");
+
+    channel->Click();
+    check(opacity->Focus(), "channel opacity takes focus");
+    opacity->SetValue("0.4");
+    opacity->Blur();
+    p.settle();
+    const auto settings = parse_gui_channels(std::get<std::string>(*p.document.get("channels", "channels_json")));
+    check(settings && !settings->front().visible && settings->front().opacity == 0.4,
+        "channel toggle and numeric edits commit the updated list");
+
+    check(file->Focus(), "path takes focus");
+    file->SetValue("typed");
+    file->Blur();
+    p.settle();
+    check(std::get<std::string>(*p.document.get("file", "path")) == "typed", "editable path commits");
+    check(!browse->HasAttribute("disabled"), "Browse is available without a host handler");
+    browse->Click();
+    int selection_start = 0, selection_end = 0;
+    file->GetSelection(&selection_start, &selection_end, nullptr);
+    check(p.h.context().GetFocusElement() == file && selection_start == 0 && selection_end == 5,
+        "Browse focuses and selects the inline path");
+    file->Blur();
+    int calls = 0;
+    p.inspector.set_file_picker_handler([&](const InspectorModule::FilePickerRequest& request) {
+        check(request.id == "file" && request.path == "typed" && request.mode == "open_folder" &&
+            request.filters == "Any", "Browse forwards current path and picker settings");
+        ++calls;
+        return std::optional<std::string>("chosen");
+    });
+    p.settle();
+    browse->Click();
+    check(calls == 1 && std::get<std::string>(*p.document.get("file", "path")) == "chosen",
+        "Browse applies the host result");
+
+    const auto preserve = [&](const char* field, const char* replacement, std::string draft, const auto& change) {
+        auto* input = p.input(field);
+        check(input && input->Focus(), "draft input takes focus");
+        input->SetValue(draft);
+        input->SetSelectionRange(1, 3);
+        change();
+        p.settle();
+        auto* next = p.input(replacement);
+        check(next && p.h.context().GetFocusElement() == next && next->GetValue() == draft,
+            "structural rebuild restores the draft on its stable field");
+        int start = 0, end = 0;
+        next->GetSelection(&start, &end, nullptr);
+        check(start == 1 && end == 3, "structural rebuild restores the caret selection");
+        next->Blur();
+    };
+    preserve("gui-ctrl-range-z", "gui-ctrl-range-z", "1.25", [&] {
+        add("extra-gamma", gui_number_type, {});
+    });
+    preserve("gui-ctrl-channels-channel-0-3", "gui-ctrl-channels-channel-1-3", "0.75", [&] {
+        auto reversed = *settings;
+        auto other = reversed[0];
+        other.id = "other";
+        reversed.insert(reversed.begin(), other);
+        const auto raw = serialize_gui_channels(reversed);
+        check(bool(commit_gui_channel_list(p.operators, p.document, "channels", raw)), "insert another channel");
+    });
+    preserve("gui-ctrl-file", "gui-ctrl-file", "draft-path", [&] {
+        add("extra-path", gui_number_type, {});
+    });
+}
+
 }
 
 int main() {
@@ -372,5 +574,6 @@ int main() {
         {"the_pane_follows_the_view_in_its_tick", the_pane_follows_the_view_in_its_tick},
         {"a_refused_draft_asks_for_a_frame", a_refused_draft_asks_for_a_frame},
         {"controls_pane_renders_and_commits_all_12_gui_types", controls_pane_renders_and_commits_all_12_gui_types},
+        {"data_controls_follow_streams_and_commit", data_controls_follow_streams_and_commit_through_the_inspector},
     });
 }

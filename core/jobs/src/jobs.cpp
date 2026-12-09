@@ -63,7 +63,7 @@ namespace {
 
 struct Job {
     std::shared_ptr<detail::JobState> state;
-    std::function<void()> run, complete;
+    std::function<void()> run, complete, on_ready;
 };
 
 }
@@ -98,13 +98,16 @@ struct JobSystem::Impl {
             // The completion is queued and the host woken before finished is set, so wait() then drain() always
             // sees it.
             std::shared_ptr<const std::function<void()>> notify;
+            bool notify_job;
             {
                 std::lock_guard<std::mutex> lock(mutex);
                 live.erase(std::remove(live.begin(), live.end(), job.state), live.end());
                 ready.push_back(job);
                 if (!stopping) notify = on_ready;
+                notify_job = !stopping;
             }
             if (notify) (*notify)();
+            if (notify_job && job.on_ready) job.on_ready();
             {
                 std::lock_guard<std::mutex> lock(job.state->mutex);
                 job.state->running = false;
@@ -142,12 +145,12 @@ JobSystem::~JobSystem() {
 }
 
 void JobSystem::enqueue(std::shared_ptr<detail::JobState> state, std::function<void()> run,
-        std::function<void()> complete) {
+        std::function<void()> complete, std::function<void()> on_ready) {
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         state->id = impl_->next_id++;
         impl_->live.push_back(state);
-        impl_->pending.push_back({std::move(state), std::move(run), std::move(complete)});
+        impl_->pending.push_back({std::move(state), std::move(run), std::move(complete), std::move(on_ready)});
     }
     impl_->wake.notify_one();
 }

@@ -18,6 +18,14 @@ add_executable(jobs_test jobs_test.cpp)
 target_link_libraries(jobs_test PRIVATE rmlui_visual::jobs)
 add_test(NAME jobs COMMAND jobs_test)
 
+add_executable(table_test table_test.cpp)
+target_link_libraries(table_test PRIVATE rmlui_visual::model)
+add_test(NAME table COMMAND table_test)
+
+add_executable(viewport2d_model_test viewport2d_model_test.cpp)
+target_link_libraries(viewport2d_model_test PRIVATE rmlui_visual::model)
+add_test(NAME viewport2d_model COMMAND viewport2d_model_test)
+
 if(WIN32 AND TARGET rmlui_visual_studio)
   add_test(NAME studio_cli_unicode
     COMMAND ${CMAKE_COMMAND} "-DSTUDIO=$<TARGET_FILE:rmlui_visual_studio>"
@@ -43,6 +51,12 @@ if(RMLUI_VISUAL_BUILD_DAWN)
 endif()
 
 if(TARGET rmlui_visual::workbench)
+  add_executable(workbench_views_test workbench_views_test.cpp)
+  target_link_libraries(workbench_views_test PRIVATE rmlui_visual::workbench glfw OpenGL::GL RmlUi::Core)
+  target_compile_definitions(workbench_views_test PRIVATE
+    "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
+  add_test(NAME workbench_views COMMAND workbench_views_test)
+
   add_executable(icons_test icons_test.cpp)
   target_link_libraries(icons_test PRIVATE rmlui_visual::workbench)
   add_test(NAME icons COMMAND icons_test)
@@ -159,11 +173,15 @@ if(RMLUI_VISUAL_BUILD_MODULES AND RMLUI_VISUAL_BUILD_DAWN)
   target_link_libraries(viewport_test PRIVATE rmlui_visual::viewport rmlui_visual::animation RmlUi::Core)
   add_test(NAME viewport COMMAND viewport_test)
   set_tests_properties(viewport PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+  add_executable(viewport2d_test viewport2d_test.cpp)
+  target_link_libraries(viewport2d_test PRIVATE rmlui_visual::viewport2d)
+  add_test(NAME viewport2d COMMAND viewport2d_test)
+  set_tests_properties(viewport2d PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 endif()
 
 if(TARGET rmlui_visual::web_bridge)
   add_executable(web_bridge_test web_bridge_test.cpp)
-  target_link_libraries(web_bridge_test PRIVATE rmlui_visual::web_bridge rmlui_visual::operators
+  target_link_libraries(web_bridge_test PRIVATE rmlui_visual::web_bridge rmlui_visual::session rmlui_visual::operators
     rmlui_visual::extensions nlohmann_json::nlohmann_json)
   if(WIN32)
     target_link_libraries(web_bridge_test PRIVATE ws2_32)

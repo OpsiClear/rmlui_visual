@@ -8,6 +8,35 @@
 
 namespace rmlui_visual {
 
+void add_clipped_triangle(Rml::Mesh& mesh, const std::array<Point2D, 3>& triangle,
+        double low, double high, Rml::ColourbPremultiplied color) {
+    std::vector<Point2D> points(triangle.begin(), triangle.end()), clipped;
+    for (const bool horizontal : {true, false}) {
+        const auto coord = [horizontal](Point2D p) { return horizontal ? p.x : p.y; };
+        for (const double edge : {low, high}) {
+            if (points.empty()) return;
+            const auto inside = [&](Point2D p) { return edge == low ? coord(p) >= edge : coord(p) <= edge; };
+            clipped.clear();
+            auto previous = points.back();
+            for (const auto point : points) {
+                if (inside(previous) != inside(point)) {
+                    const double t = (edge - coord(previous)) / (coord(point) - coord(previous));
+                    clipped.push_back(horizontal ? Point2D{edge, previous.y + (point.y - previous.y) * t} :
+                        Point2D{previous.x + (point.x - previous.x) * t, edge});
+                }
+                if (inside(point)) clipped.push_back(point);
+                previous = point;
+            }
+            points.swap(clipped);
+        }
+    }
+    if (points.size() < 3) return;
+    const auto base = static_cast<int>(mesh.vertices.size());
+    for (const auto p : points) mesh.vertices.push_back({{float(p.x), float(p.y)}, color, {}});
+    for (int i = 1; i + 1 < static_cast<int>(points.size()); ++i)
+        mesh.indices.insert(mesh.indices.end(), {base, base + i, base + i + 1});
+}
+
 namespace {
 
 using Vec = Rml::Vector2f;

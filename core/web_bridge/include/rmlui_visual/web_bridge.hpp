@@ -1,7 +1,11 @@
 #pragma once
 
+#include <rmlui_visual/dialog.hpp>
 #include <rmlui_visual/document.hpp>
+#include <rmlui_visual/jobs_view.hpp>
+#include <rmlui_visual/table.hpp>
 #include <rmlui_visual/ui_config.hpp>
+#include <rmlui_visual/viewport2d_model.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -44,12 +48,33 @@ struct WebTimelineCommand {
     std::optional<std::int64_t> frames;
 };
 
+struct WebTableInteraction {
+    std::string view_id, row_id;
+    bool ctrl = false, shift = false;
+    std::optional<TableQuery> query;
+};
+
+struct WebJobCommand {
+    std::string view_id, job_id, command;
+};
+
+struct WebViewport2DCommand {
+    std::string view_id, command, layer_id, item_id;
+    std::optional<Viewport2DCamera> camera;
+    std::optional<Viewport2DTool> tool;
+    std::optional<Viewport2DGeometry> geometry;
+    std::optional<bool> visible;
+    std::optional<double> opacity;
+};
+
 struct WebHttpRequest {
     std::string method;
     std::string path;
     std::string query;
     std::map<std::string, std::string, std::less<>> headers;
     std::vector<std::uint8_t> body;
+    bool auth_required = false;
+    std::string raw_path; // Original path before percent decoding.
 };
 
 struct WebHttpResponse {
@@ -61,6 +86,13 @@ struct WebHttpResponse {
     // When non-empty, streams response bytes in HTTP chunked transfer encoding until returning an empty chunk.
     std::function<std::vector<std::uint8_t>()> stream_next;
 };
+
+using WebHttpHandler = std::function<std::optional<WebHttpResponse>(const WebHttpRequest&)>;
+using TileFetchFn = std::function<std::optional<TileData2D>(
+    std::string_view layer_id, const TileCoord2D&, std::optional<std::uint64_t> revision)>;
+
+// The callback is invoked on the server I/O thread for valid GET and HEAD requests.
+WebHttpHandler make_tile_http_handler(TileFetchFn fetch);
 
 struct WebBridgeOptions {
     std::string host = "127.0.0.1";
@@ -95,9 +127,13 @@ struct WebBridgeHost {
     std::function<void(const WebTimelineCommand&)> on_timeline_command;
     // Called from the server I/O thread for non-upgrade HTTP requests. Returning std::nullopt falls through to
     // /ui-config.json and static files.
-    std::function<std::optional<WebHttpResponse>(const WebHttpRequest&)> on_http_request;
+    WebHttpHandler on_http_request;
     std::function<void(std::string_view object, std::string_view property, std::optional<DocumentValue> value)>
         on_stream_override;
+    std::function<void(const WebTableInteraction&)> on_table_interaction;
+    std::function<void(const WebJobCommand&)> on_job_command;
+    std::function<void(const DialogResponse&)> on_dialog_response;
+    std::function<void(const WebViewport2DCommand&)> on_viewport2d_command;
 };
 
 // The referenced host objects must outlive the bridge. Call lifecycle, poll and publish methods, and edit the
@@ -120,6 +156,14 @@ public:
     void publish_theme(const ColorTheme* theme, const ColorCustomizations& customizations = {});
     void publish_layout();
     void publish_collection(const CollectionSnapshot& snapshot);
+    void publish_table(const TableSnapshot& snapshot);
+    void remove_table(std::string_view view_id);
+    void publish_jobs(const JobsSnapshot& snapshot);
+    void publish_dialog(const DialogState& state);
+    void clear_dialog();
+    void publish_viewport2d(const Viewport2DState& state);
+    void invalidate_viewport2d(std::string_view view_id, std::string_view layer_id, std::uint64_t revision,
+        std::optional<Viewport2DBounds> dirty_world_bounds = std::nullopt);
     void publish_property_panel(std::string_view view_id, const std::vector<UiPropertyFieldConfig>& fields);
     void publish_document_snapshot();
     void publish_selection(const WebSelectionState& selection);

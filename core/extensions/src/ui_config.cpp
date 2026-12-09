@@ -386,6 +386,10 @@ UiViewBinding read_binding(const Json& json, std::vector<std::string>& diagnosti
         binding.collection = read_collection(*collection, diagnostics);
     binding.fields = read_array(json, "fields", read_field);
     binding.lines = read_strings(json, "lines");
+    if (json.contains("tableBinding")) binding.table_binding = json.at("tableBinding").get<std::string>();
+    if (json.contains("jobsBinding")) binding.jobs_binding = json.at("jobsBinding").get<std::string>();
+    if (json.contains("viewport2dBinding"))
+        binding.viewport2d_binding = json.at("viewport2dBinding").get<std::string>();
     return binding;
 }
 
@@ -394,6 +398,9 @@ Json write_binding(const UiViewBinding& binding) {
     if (binding.collection) json["collection"] = write_collection(*binding.collection);
     if (!binding.fields.empty()) json["fields"] = write_array(binding.fields, write_field);
     if (!binding.lines.empty()) json["lines"] = binding.lines;
+    if (binding.table_binding) json["tableBinding"] = *binding.table_binding;
+    if (binding.jobs_binding) json["jobsBinding"] = *binding.jobs_binding;
+    if (binding.viewport2d_binding) json["viewport2dBinding"] = *binding.viewport2d_binding;
     return json;
 }
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <rmlui_visual/accessibility.hpp>
+#include <rmlui_visual/workbench.hpp>
 
 #include <cstddef>
 #include <functional>
@@ -47,7 +47,7 @@ struct CanvasView {
     void pan(double view_dx, double view_dy);
 };
 
-enum class CanvasShape { Rect, RoundedRect, Polyline, Bezier, Marker, Text };
+enum class CanvasShape { Rect, RoundedRect, Polyline, Bezier, Marker, Text, Polygon };
 
 // Colors are VS Code color IDs such as "charts.blue", read from the element's --vscode-* variables (the ID with '.'
 // replaced by '-') on every rendered frame, so a theme change, a customization or a host's own value for a variable
@@ -63,13 +63,15 @@ enum class CanvasShape { Rect, RoundedRect, Polyline, Bezier, Marker, Text };
 struct CanvasStyle {
     std::string fill, stroke, selected_fill, selected_stroke;
     float stroke_dp = 1;
+    // Straight RGBA bytes. A set value overrides its corresponding theme color ID.
+    std::optional<Color> fill_rgba, stroke_rgba, selected_fill_rgba, selected_stroke_rgba;
 };
 
 struct CanvasItem {
     std::string id;
     CanvasShape shape = CanvasShape::Rect;
     // Rect, RoundedRect and Text: two opposite corners. Polyline: two or more points. Bezier: start, two controls and
-    // end. Marker: its centre.
+    // end. Marker: its centre. Polygon: its outer ring.
     std::vector<CanvasPoint> points;
     CanvasStyle style;
     float radius_dp = 0;
@@ -90,6 +92,7 @@ struct CanvasItem {
     bool hit_testable = true;
     // Asks the widget builder for a child element over the item while it is visible.
     bool widget = false;
+    std::vector<std::vector<CanvasPoint>> holes;
 };
 
 using CanvasLayer = std::shared_ptr<const std::vector<CanvasItem>>;

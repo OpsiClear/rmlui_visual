@@ -52,6 +52,11 @@ struct SessionWebHooks {
     std::function<void(const WebTimelineCommand&)> on_timeline_command;
     std::function<std::optional<std::vector<UiStatusBarItemConfig>>()> status_bar;
     std::function<void()> on_stream_change;
+    WebHttpHandler on_http_request;
+    std::function<void(const WebTableInteraction&)> on_table_interaction;
+    std::function<void(const WebJobCommand&)> on_job_command;
+    std::function<void(const DialogResponse&)> on_dialog_response;
+    std::function<void(const WebViewport2DCommand&)> on_viewport2d_command;
 };
 
 WebTimelineState build_web_timeline_state(

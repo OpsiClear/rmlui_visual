@@ -16,6 +16,11 @@
 
 namespace rmlui_visual {
 
+void InspectorModule::set_file_picker_handler(FilePickerHandler handler) {
+    file_picker_handler_ = std::move(handler);
+    if (controls_pane_) controls_pane_->mark_dirty();
+}
+
 namespace {
 
 // Whether the change alters the Outliner's rows: their set, order, parents or names.
@@ -59,7 +64,7 @@ void InspectorModule::attach(ModuleContext& context) {
     outliner_changed_ = false;
     if (context.content) {
         pane_ = std::make_unique<PropertiesPane>(context, fallback_view_);
-        controls_pane_ = std::make_unique<ControlsPane>(context, fallback_view_);
+        controls_pane_ = std::make_unique<ControlsPane>(context, fallback_view_, file_picker_handler_);
         controls_pane_->set_stream_overrides(stream_overrides_, stream_revision_);
     }
     subscription_ = context.document.subscribe([this](const DocumentChange& change) {

@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -34,10 +35,18 @@ namespace rmlui_visual {
 // the button takes the focus from a field first, which commits its edit as leaving the field does. The host's sheet
 // sizes and colors the buttons, and gives them a tab index to reach them from the keyboard.
 class InspectorModule final : public Module {
+public:
+    struct FilePickerRequest {
+        std::string id, path, mode, filters;
+    };
+    using FilePickerHandler = std::function<std::optional<std::string>(const FilePickerRequest&)>;
+
+private:
     class PropertiesPane;
     class ControlsPane;
 
     ModuleContext* context_ = nullptr;
+    FilePickerHandler file_picker_handler_;
     std::unique_ptr<PropertiesPane> pane_;
     std::unique_ptr<ControlsPane> controls_pane_;
     const GuiStreamOverrides* stream_overrides_ = nullptr;
@@ -91,6 +100,7 @@ public:
     // detached.
     std::shared_ptr<const CollectionSnapshot> outliner();
     void set_stream_overrides(const GuiStreamOverrides* overrides, std::uint64_t revision = 0);
+    void set_file_picker_handler(FilePickerHandler handler);
 };
 
 } // namespace rmlui_visual

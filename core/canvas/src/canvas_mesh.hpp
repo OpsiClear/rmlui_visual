@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rmlui_visual/canvas.hpp>
+#include <rmlui_visual/polygon2d.hpp>
 
 #include <RmlUi/Core/Colour.h>
 #include <RmlUi/Core/Mesh.h>
@@ -43,5 +44,7 @@ void add_snapped_rect(Rml::Mesh& mesh, Rml::Rectanglef rect, Rml::ColourbPremult
 // A stroke of std::max(1, std::round(width)) px inside the snapped rectangle, filling it when it is thinner than two
 // strokes.
 void add_snapped_rect_stroke(Rml::Mesh& mesh, Rml::Rectanglef rect, float width, Rml::ColourbPremultiplied color);
+void add_clipped_triangle(Rml::Mesh& mesh, const std::array<Point2D, 3>& triangle,
+    double low, double high, Rml::ColourbPremultiplied color);
 
 }
