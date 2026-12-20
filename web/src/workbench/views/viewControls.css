@@ -152,45 +152,54 @@
   overflow-wrap: anywhere;
   user-select: text;
 }
+:is(.workbench-property-panel, .workbench-inspector) {
+  --property-target: var(--size-pointer-target);
+}
+@media (pointer: coarse) {
+  :is(.workbench-property-panel, .workbench-inspector) {
+    --property-target: var(--size-touch-target);
+  }
+}
 .workbench-property-controls {
+  --property-key-size: var(--property-row, max(var(--size-row), var(--property-target)));
   display: flex;
   align-items: center;
   min-width: 0;
   min-height: var(--property-row, var(--size-row));
 }
 .workbench-property-controls--vector {
-  --key-width: 0px;
   --axis-gap: var(--space-2);
-  --third: calc((100% - 2 * var(--axis-gap)) / 3);
-  --column-min: calc(3 * var(--size-control) + var(--key-width));
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--third), var(--column-min))), 1fr));
-  gap: var(--space-2) var(--axis-gap);
-}
-.workbench-property-controls--vector:has(.workbench-property-key) {
-  --key-width: var(--property-row, var(--size-row));
-}
-/* Keep XYZ triples together, including the three rows of a transform. */
-.workbench-property-controls--vector:has(> .workbench-property-component:nth-child(3n):last-child) {
-  container: property-axes / inline-size;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: start;
+  min-height: var(--property-key-size);
   line-height: var(--property-label-height, var(--line-tight));
+  gap: var(--space-2) var(--axis-gap);
+}
+.workbench-property-controls--vector[data-axis-columns="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .workbench-property-component {
+  --key-width: 0px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--key-width);
   align-items: center;
   min-width: 0;
+}
+.workbench-property-component:has(.workbench-property-key) {
+  --key-width: var(--property-key-size);
+}
+.workbench-property-component input {
+  min-height: var(--property-key-size);
 }
 .workbench-property-axis {
   grid-column: 1 / -1;
   font-size: var(--font-caption);
 }
 /* Stack all three axes together rather than wrapping just the last one. */
-@container property-axes (width < 15lh) {
+.workbench-property-controls--vector[data-axis-columns="1"] {
+  grid-template-columns: minmax(0, 1fr);
   .workbench-property-component {
-    grid-column: 1 / -1;
     grid-template-columns: fit-content(30%) minmax(0, 1fr) var(--key-width);
   }
   .workbench-property-axis {
@@ -218,7 +227,7 @@
 @supports (width: round(nearest, 100%, 1%)) {
   .workbench-property-panel--object:not(.app-workspace-area--inset-sidebars *) {
     --property-pixel: var(--workbench-device-pixel, calc(var(--border-width) / max(1, var(--workbench-zoom, 1))));
-    --property-row: round(nearest, var(--workbench-row-height, var(--size-row)), var(--property-pixel));
+    --property-row: round(nearest, max(var(--workbench-row-height, var(--size-row)), var(--property-target)), var(--property-pixel));
     --property-label-height: round(nearest, var(--line-tight), var(--property-pixel));
     --property-inset: round(nearest, var(--space-2), var(--property-pixel));
     --property-icon: round(nearest, var(--size-icon-s), var(--property-pixel));
@@ -625,21 +634,29 @@
   --slider-number-width: calc(2 * var(--size-input));
   --slider-gap: var(--space-3);
 }
-/* Wrap the label before the range and number. The two flex bases reproduce
-   the inspector columns when all three controls fit, including at zoom. */
-.workbench-inspector:not(.workbench-inspector--stacked) .workbench-property-row:has(.workbench-inspector-slider) {
+/* Wrap the label before shrinking the edit below a readable text run, or
+   before splitting the slider and number. Each row fits its own column. */
+.workbench-inspector:not(.workbench-inspector--stacked)
+  .workbench-property-row:has(> .workbench-property-label):not(:has(
+    .workbench-property-histogram, .workbench-property-image, .workbench-text-transfer
+  )) {
   --label-track: min(40%, var(--property-label-width));
+  --edit-min: max(12ch, 2 * var(--property-target));
   display: flex;
   flex-wrap: wrap;
   & > .workbench-property-label {
     flex: 1 1 var(--label-track);
   }
-  & > .workbench-property-controls {
+  /* Tree filters put the choice directly beside the label, without a controls wrapper. */
+  & > .workbench-property-label + * {
     flex: 1 1 calc(100% - var(--label-track) - var(--space-2));
-    min-width: min(100%, calc(2 * var(--slider-number-width) + var(--slider-gap) + var(--slider-key, 0px)));
+    min-width: min(100%, var(--edit-min) + var(--edit-key, 0px));
   }
-  & > .workbench-property-controls:has(.workbench-property-key) {
-    --slider-key: var(--size-row);
+  & > .workbench-property-controls:has(.workbench-inspector-slider) {
+    --edit-min: calc(2 * var(--slider-number-width) + var(--slider-gap));
+  }
+  & > .workbench-property-controls:has(> .workbench-property-key) {
+    --edit-key: var(--property-key-size);
   }
 }
 .workbench-inspector-slider {
@@ -731,7 +748,7 @@
 .workbench-inspector-section summary {
   display: flex;
   align-items: center;
-  min-height: var(--size-icon-l);
+  min-height: var(--property-target, var(--size-pointer-target));
   list-style: none;
   cursor: pointer;
   font-weight: 600;
@@ -748,17 +765,12 @@
 .workbench-inspector-section .workbench-inspector-commands {
   padding-block: var(--space-2);
 }
-@container inspector (width >= 24ch) {
-  .workbench-inspector:not(.workbench-inspector--stacked) .workbench-property-row {
-    grid-template-columns: min(40%, var(--property-label-width)) minmax(0, 1fr);
-  }
-}
 
 label:has(> input[type="checkbox"]) {
   display: flex;
   align-items: center;
   min-width: 0;
-  min-height: max(var(--size-control), var(--size-icon-l));
+  min-height: max(var(--size-control), var(--property-target, var(--size-pointer-target)));
   gap: var(--space-3);
   white-space: normal;
   overflow-wrap: anywhere;
@@ -855,8 +867,8 @@ input[type="checkbox"]:where(:focus-visible, [data-workbench-focus="keyboard"]):
   opacity: var(--opacity-disabled);
 }
 .workbench-property-key {
-  width: var(--size-row);
-  height: var(--size-row);
+  width: var(--property-key-size);
+  height: var(--property-key-size);
   margin-inline-start: auto;
   border: var(--border-width) solid transparent;
   border-radius: var(--radius-s);

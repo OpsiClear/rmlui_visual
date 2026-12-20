@@ -60,6 +60,21 @@ add_executable(node_graph_model_test node_graph_model_test.cpp)
 target_link_libraries(node_graph_model_test PRIVATE rmlui_visual::node_graph_model)
 add_test(NAME node_graph_model COMMAND node_graph_model_test)
 
+add_executable(visual_layout_test visual_layout_test.cpp)
+target_link_libraries(visual_layout_test PRIVATE rmlui_visual::model nlohmann_json::nlohmann_json)
+if(MSVC)
+  target_compile_options(visual_layout_test PRIVATE /utf-8)
+endif()
+find_program(RMLUI_VISUAL_DENO_EXECUTABLE deno)
+if(RMLUI_VISUAL_DENO_EXECUTABLE)
+  add_test(NAME visual_layout_parity
+    COMMAND "${RMLUI_VISUAL_DENO_EXECUTABLE}" run --no-config --cached-only
+      "--allow-run=$<TARGET_FILE:visual_layout_test>" "${PROJECT_SOURCE_DIR}/web/scripts/checkVisualLayout.ts"
+      "$<TARGET_FILE:visual_layout_test>")
+else()
+  add_test(NAME visual_layout COMMAND visual_layout_test)
+endif()
+
 if(RMLUI_VISUAL_BUILD_DAWN)
   add_executable(gpu_dawn_test gpu_dawn_test.cpp)
   target_link_libraries(gpu_dawn_test PRIVATE rmlui_visual::gpu_dawn RmlUi::Core glfw)
@@ -73,7 +88,6 @@ if(TARGET rmlui_visual::workbench)
   if(MSVC)
     target_compile_options(text_engine_test PRIVATE /utf-8)
   endif()
-  find_program(RMLUI_VISUAL_DENO_EXECUTABLE deno)
   if(RMLUI_VISUAL_DENO_EXECUTABLE)
     # The parity runner executes the native assertions and replays their exact inputs in the shipped WASM.
     add_test(NAME text_engine_parity

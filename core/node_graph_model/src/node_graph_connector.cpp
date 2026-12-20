@@ -192,7 +192,6 @@ std::vector<std::string> connected_edges_for_node(const GraphScene& scene, std::
 GraphScene make_sample_workflow_graph() {
     GraphScene scene;
     scene.title = "Image Pipeline & UML Sample Graph";
-    scene.grid_spacing = 24.0;
 
     GraphGroup stage_grp;
     stage_grp.id = "grp:pipeline";
@@ -204,8 +203,6 @@ GraphScene make_sample_workflow_graph() {
     stage_grp.y = 20;
     stage_grp.width = 1432;
     stage_grp.height = 460;
-    stage_grp.header_height = 40.0;
-    stage_grp.padding = 24.0;
     scene.groups.push_back(std::move(stage_grp));
 
     GraphNode loader;

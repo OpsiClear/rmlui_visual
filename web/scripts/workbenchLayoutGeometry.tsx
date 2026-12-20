@@ -412,9 +412,11 @@ export async function checkLayoutGeometry() {
     store.preferences.reset("zoom");
     await viewport(1600, 900);
     checkPanel(253);
+    await viewport(1600, 600);
+    const fitted = bounds(".workbench-panel-area").height;
     store.preferences.set("zoom", 1.5);
-    await painted();
-    checkPanel(246);
+    await viewport(1600, 900);
+    checkPanel(Math.round(fitted * 1.5));
     await viewport(900, 550);
     if (checkPanel(140) < 180) throw new Error("Web W08: zoomed panel crowded the editor at laptop height");
     await viewport(720, 480);

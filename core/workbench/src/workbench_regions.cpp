@@ -2,6 +2,7 @@
 
 #include "title_bar_frame.hpp"
 
+#include <rmlui_visual/design_scale.hpp>
 #include <rmlui_visual/design_tokens.hpp>
 
 #include <algorithm>
@@ -335,8 +336,7 @@ std::string menu_bar_title(std::string_view menu) {
 }
 
 float Frame::bar_height(double height_dp) const {
-    const float text_extra = std::max(0.f, std::round(18.f * (appearance.text_size - 1.f)));
-    return static_cast<float>(std::round((height_dp + text_extra) * scale));
+    return static_cast<float>(std::round((height_dp + design::text_extra(appearance.text_size)) * scale));
 }
 
 float Workbench::place_title_bar(const TitleBarContent& content,

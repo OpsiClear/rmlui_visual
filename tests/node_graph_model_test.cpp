@@ -1,3 +1,4 @@
+#include <rmlui_visual/font_advances.hpp>
 #include <rmlui_visual/node_graph_model.hpp>
 
 #include "check.hpp"
@@ -32,6 +33,178 @@ void port_world_positions_and_slots() {
     check(near_val(p0.x, 100.0) && near_val(p1.x, 100.0), "Left ports stay on the left edge");
     check(p0.y > node.y && p1.y > p0.y && p1.y < node.y + node.height, "Indexed left ports order top-to-bottom");
     check(near_val(pt.x, 220.0) && near_val(pt.y, 50.0), "Top normalized port centers on top edge");
+}
+
+void intrinsic_card_measures_roles_and_compartments() {
+    GraphNode card;
+    card.id = "operation";
+    card.style = NodeCardStyle::DocumentCard;
+    card.title = "Reader";
+    card.header_tag = "source";
+    card.subtitle = "File";
+    card.rows = {{1, "Read bandwidth", "3.25 GiB/s", ""}, {2, "read()", "", ""}};
+    card.x = 41;
+    card.y = 73;
+    card.width = card.height = 900;
+    size_graph_node(card);
+    const auto field = design::metric_width(design::text_width("Read bandwidth", design::body),
+                                            design::text_width("3.25 GiB/s", design::body));
+    check(near_val(card.x, 41) && near_val(card.y, 73) && design::inset_span(card.width) >= field &&
+              design::inset_span(card.width) < field + design::unit,
+          "A metric reserves both measured columns and a gutter, without moving the card");
+    const auto plan = design::plan_card(design::focus_zoom, design::inset_span(card.width), card.height,
+                                        2, true, true, true, 1);
+    check(plan.show_tag && plan.show_subtitle && plan.capacity == 2 && near_val(plan.top, design::inset),
+          "Tag, subtitle and both compartments fit at focus with no unused footer");
+
+    const double split_height = card.height;
+    card.rows[1].section = 1;
+    size_graph_node(card);
+    check(near_val(split_height - card.height, plan.section_gap),
+          "Only a real compartment boundary adds a separator");
+    const double expanded = card.height;
+    set_node_collapsed(card, true);
+    const double compact = card.height;
+    check(compact < expanded &&
+              near_val(compact, design::card_size(0, 0, 0, true, true, true).height),
+          "Collapsing leaves a measured heading and summary, not empty row tracks");
+    set_node_collapsed(card, false);
+    check(near_val(card.height, expanded), "Expansion restores the exact measured height");
+    card.height = expanded + design::inset;
+    set_node_collapsed(card, true);
+    set_node_collapsed(card, false);
+    check(near_val(card.height, expanded + design::inset), "An authored height survives a collapse cycle");
+
+    card.style = NodeCardStyle::ActorFigure;
+    size_graph_node(card);
+    check(near_val(card.height, design::actor_height + design::card_size(0, 0, 0, false, false, false).height),
+          "An actor reserves its silhouette and name, not hidden body rows");
+}
+
+void intrinsic_layout_preserves_identity_and_port_attachment() {
+    GraphScene scene;
+    scene.intrinsic_sizing = true;
+    GraphNode wide;
+    wide.id = "wide";
+    wide.title = "WWWWWWWWWW";
+    wide.x = 20;
+    wide.y = 10;
+    wide.ports = {{"out", "result", GraphPortSide::Right, GraphPortKind::Output, "", GraphColorRole::Blue, std::nullopt}};
+    GraphNode narrow;
+    narrow.id = "narrow";
+    narrow.title = "iiiiiiiiii";
+    narrow.x = wide.x;
+    narrow.y = wide.y + 1;
+    scene.nodes = {narrow, wide};
+    GraphEdge edge;
+    edge.id = "wire";
+    edge.src_node = wide.id;
+    edge.src_port = "out";
+    edge.dst_node = narrow.id;
+    scene.edges.push_back(edge);
+    layout_graph_scene(scene);
+    const auto& lower = scene.nodes[0];
+    const auto& upper = scene.nodes[1];
+    check(lower.id == "narrow" && upper.id == "wide" && upper.width > lower.width &&
+              near_val(upper.height, lower.height) && near_val(lower.y, upper.y + upper.height + design::outer_gap),
+          "Proportional titles drive width; only colliding rows move and paint order is unchanged");
+    const auto p = port_world_position(upper, upper.ports.front());
+    check(near_val(p.x, upper.x + upper.width) && near_val(p.y, upper.y + upper.height / 2) &&
+              scene.edges.front().src_port == upper.ports.front().id && scene.edges.front().waypoints.empty(),
+          "The wire stays attached to the resized perimeter by stable port ID");
+    const auto y = lower.y;
+    layout_graph_scene(scene);
+    check(near_val(lower.y, y) && near_val(port_world_position(upper, upper.ports.front()).x, p.x),
+          "Repeated scene installation does not accumulate displacement");
+
+    GraphNode diamond;
+    diamond.style = NodeCardStyle::Diamond;
+    diamond.width = 120;
+    diamond.height = 80;
+    const auto spike = node_anchor_position(diamond, GraphPortSide::Right, 0.25);
+    check(near_val(spike.x, 90) && near_val(spike.y, 20),
+          "A distributed route meets the diamond outline, not an empty corner");
+}
+
+void authored_routes_and_timing_are_fixed() {
+    GraphScene scene;
+    GraphNode a;
+    a.id = "a";
+    a.title = "A very long label must not dislodge a routed endpoint";
+    a.width = 76;
+    a.height = 23;
+    GraphNode b = a;
+    b.id = "b";
+    b.y = 27;
+    scene.nodes = {a, b};
+    layout_graph_scene(scene);
+    check(near_val(scene.nodes[0].width, a.width) && near_val(scene.nodes[1].y, b.y),
+          "Authored boxes are the default even when rows are close");
+    GraphEdge edge;
+    edge.id = "fixed";
+    edge.src_node = a.id;
+    edge.dst_node = b.id;
+    edge.waypoints = {{38, 23}, {45, 25}, {38, 27}};
+    scene.edges.push_back(edge);
+    scene.intrinsic_sizing = true;
+    scene.separate_rows = true;
+    layout_graph_scene(scene);
+    const auto& path = scene.edges.front().waypoints;
+    const auto start = node_anchor_position(scene.nodes[0], GraphPortSide::Bottom);
+    const auto end = node_anchor_position(scene.nodes[1], GraphPortSide::Top);
+    check(path.size() == 3 && near_val(path[0].x, start.x) && near_val(path[0].y, start.y) &&
+              near_val(path[1].x, 45) && near_val(path[1].y, 25) &&
+              near_val(path[2].x, end.x) && near_val(path[2].y, end.y),
+          "Explicit routes freeze both endpoints and intermediate bends even when intrinsic sizing was requested");
+    scene.edges.clear();
+    scene.nodes.front().style = NodeCardStyle::TimingBand;
+    layout_graph_scene(scene);
+    check(near_val(scene.nodes.front().width, a.width) && near_val(scene.nodes.back().y, b.y),
+          "A timing axis remains authoritative even without an explicit edge");
+}
+
+void measured_group_titles_and_single_member_fit() {
+    GraphScene scene;
+    scene.intrinsic_sizing = true;
+    auto& group = scene.groups.emplace_back();
+    group.id = "scope";
+    group.title = "WWWWWWWWWWWW";
+    auto& node = scene.nodes.emplace_back();
+    node.id = "item";
+    node.title = "i";
+    node.parent_group_id = group.id;
+    node.x = 60;
+    node.y = 110;
+    layout_graph_scene(scene);
+    const auto wide = group.width;
+    check(group.y + group.header_height + design::inset <= node.y &&
+              group.x <= node.x - group.padding && group.x + group.width >= node.x + node.width + group.padding,
+          "A single member receives the same inset and header clearance as a populated group");
+    group.title = "iiiiiiiiiiii";
+    refit_group_bounds(scene, group.id);
+    check(group.width < wide, "A group title uses proportional glyphs instead of UTF-8 length");
+    group.title = "界界界界界界界界";
+    refit_group_bounds(scene, group.id);
+    const auto measured = design::group_size(design::text_width(group.title, design::title, true),
+                                              design::text_width("1", design::body), true);
+    check(near_val(group.width, measured.width), "Multibyte titles occupy their advance and affordances only");
+    const auto center = group.x + group.width / 2;
+    const auto width = group.width;
+    set_group_collapsed(scene, group.id, true);
+    check(near_val(group.x + group.width / 2, center) && group.height > group.header_height &&
+              visible_endpoint_for_node(scene, node.id) == group.id,
+          "A collapsed summary remains centered and owns the visible endpoint");
+    set_group_collapsed(scene, group.id, false);
+    check(near_val(group.width, width) && near_val(group.x + group.width / 2, center),
+          "Expanded bounds are stable across collapse and refit");
+    group.kind = GraphGroupKind::Frame;
+    group.width = design::card_max_width;
+    group.title = "iiiiiiiiiiii";
+    const auto small_tab = group_header_bounds(group);
+    group.title = "WWWWWWWWWWWW";
+    const auto large_tab = group_header_bounds(group);
+    check(large_tab.width > small_tab.width && large_tab.width <= group.width,
+          "The routing obstacle is the measured frame tab rather than the full heading band");
 }
 
 void smooth_bezier_endpoints_midpoint_and_loopback() {
@@ -174,6 +347,10 @@ void hierarchical_group_translate_refit_and_collapse() {
 int main() {
     return run_cases("node_graph_model_test.cpp", {
         {"port_world_positions_and_slots", port_world_positions_and_slots},
+        {"intrinsic_card_measures_roles_and_compartments", intrinsic_card_measures_roles_and_compartments},
+        {"intrinsic_layout_preserves_identity_and_port_attachment", intrinsic_layout_preserves_identity_and_port_attachment},
+        {"authored_routes_and_timing_are_fixed", authored_routes_and_timing_are_fixed},
+        {"measured_group_titles_and_single_member_fit", measured_group_titles_and_single_member_fit},
         {"smooth_bezier_endpoints_midpoint_and_loopback", smooth_bezier_endpoints_midpoint_and_loopback},
         {"sample_workflow_and_bounds", sample_workflow_and_bounds},
         {"connector_validation_mutation_and_sync", connector_validation_mutation_and_sync},

@@ -97,9 +97,9 @@ public:
     void fit_selection_or_view(double padding_dp = 44.0);
     void reset_zoom();
     void zoom_by(double factor);
-    bool focus_node(std::string_view node_id, double min_scale = 0.85);
+    bool focus_node(std::string_view node_id, double min_scale = design::focus_zoom);
     bool focus_group(std::string_view group_id, double min_scale = 0.60);
-    bool focus_edge(std::string_view edge_id, double min_scale = 0.85);
+    bool focus_edge(std::string_view edge_id, double min_scale = design::focus_zoom);
 
     bool undo();
     bool redo();

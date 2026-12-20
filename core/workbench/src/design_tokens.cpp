@@ -1,3 +1,4 @@
+#include <rmlui_visual/design_scale.hpp>
 #include <rmlui_visual/design_tokens.hpp>
 
 #include "workbench_runtime.hpp"
@@ -10,6 +11,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -31,8 +33,8 @@ struct UnsetColor {
 
 #include "design_tokens_table.inc"
 
-template <std::size_t N>
-void append_tokens(std::string& css, const Token (&tokens)[N]) {
+template <class T, std::size_t N>
+void append_tokens(std::string& css, const T (&tokens)[N]) {
     for (const auto& token : tokens) {
         css += "    ";
         css += token.name;
@@ -40,34 +42,6 @@ void append_tokens(std::string& css, const Token (&tokens)[N]) {
         css += token.value;
         css += ";\n";
     }
-}
-
-// Row lines keep their border allowance. Text enlargement consumes space even in compact mode, while
-// shrinking text alone leaves the hit targets intact.
-float scaled_length(std::string_view name, float base, const WorkbenchAppearance& appearance) {
-    const float extra = std::max(0.f, std::round(18 * (appearance.text_size - 1)));
-    const bool compact = appearance.compact;
-    if (name.substr(0, 7) == "--font-" || name == "--size-icon-s" || name == "--size-icon-search" ||
-            name == "--size-icon-toast")
-        return base * appearance.text_size;
-    if (name == "--size-row" || name == "--line-row" || name == "--size-control" || name == "--line-control" ||
-            name == "--size-menu-item" || name == "--line-menu-item" || name == "--line-detail" ||
-            name == "--line-body")
-        return base + extra - (compact ? 2 : 0);
-    if (name == "--size-header" || name == "--line-header" || name == "--line-tab" ||
-            name == "--line-editor-tab")
-        return base + extra - (compact ? 5 : 0);
-    if (name == "--size-view-header" || name == "--line-view-header" || name == "--size-input" ||
-            name == "--size-quick-pick-separator" || name == "--line-quick-pick-separator")
-        return base + extra - (compact ? 4 : 0);
-    if (name == "--line-tight" || name == "--size-tab-close" || name == "--size-tab-min")
-        return base + extra;
-    if (name == "--size-editor-tab") return base * std::max(1.f, appearance.text_size) - (compact ? 12 : 0);
-    if (name == "--size-badge" || name == "--line-badge" || name == "--size-badge-s" || name == "--line-badge-s")
-        return base + std::round(extra * .6f);
-    if (compact && name.substr(0, 8) == "--space-" && name != "--space-menu-separator")
-        return std::round(base * .8f);
-    return base;
 }
 
 void append_metrics(std::string& css, const WorkbenchAppearance& appearance) {
@@ -78,19 +52,15 @@ void append_metrics(std::string& css, const WorkbenchAppearance& appearance) {
         css += "    ";
         css += token.name;
         css += ": ";
-        const std::string_view text(token.value);
-        float base = 0;
-        const auto end = text.data() + text.size();
-        const auto result = std::from_chars(text.data(), end, base);
-        if (result.ec == std::errc{} && std::string_view(result.ptr, end - result.ptr) == "dp") {
-            const float value = scaled_length(token.name, base, appearance);
+        if (token.dp > 0) {
+            const double value = design::resolve_length(token.name, token.dp, appearance.compact, appearance.text_size);
             char buffer[48];
             const auto number = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::fixed, 1);
             if (number.ec != std::errc{} || !std::isfinite(value))
                 throw std::invalid_argument("Invalid workbench text size");
             css.append(buffer, number.ptr);
             css += "dp";
-        } else css += text;
+        } else css += token.value;
         css += ";\n";
     }
 }
@@ -273,12 +243,17 @@ void refresh_design_metrics(Rml::Element& body) {
 }
 
 float design_metric(Rml::Element& element, std::string_view name) {
-    const Token* token = nullptr;
-    for (const auto& candidate : metric_tokens)
-        if (name == candidate.name) token = &candidate;
-    if (!token) throw std::invalid_argument("Unknown design token: " + std::string(name));
-    const auto* property = element.GetProperty(std::string(name));
-    const auto text = property ? property->ToString() : std::string(token->value);
+    const auto* token = std::find_if(std::begin(metric_tokens), std::end(metric_tokens),
+        [name](const auto& candidate) { return name == candidate.name; });
+    if (token == std::end(metric_tokens))
+        throw std::invalid_argument("Unknown design token: " + std::string(name));
+    // Only the element's resolved declaration can differ from the generated default.
+    const auto* property = element.GetProperty(token->name);
+    if (!property) {
+        if (token->dp > 0) return static_cast<float>(token->dp);
+        throw std::invalid_argument("Design token is not a dp length: " + std::string(name));
+    }
+    const auto text = property->ToString();
     const auto* begin = text.data();
     const auto* end = begin + text.size();
     if (begin != end && *begin == '+') ++begin;

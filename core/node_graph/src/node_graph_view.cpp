@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <unordered_set>
 #include <utility>
 
@@ -63,7 +64,7 @@ struct NodeGraphView::Impl {
     GraphScene initial_scene;
     std::vector<GraphScene> undo_stack;
     std::vector<GraphScene> redo_stack;
-    std::unordered_map<std::string, double> expanded_node_heights;
+    bool has_small_nodes = false;
     NodeGraphOptions options;
     NodeGraphPalette palette;
     CanvasNavigation nav = CanvasNavigation::diagram_2d();
@@ -139,6 +140,9 @@ struct NodeGraphView::Impl {
         active_lod = lod_for_scale(sc, options.forced_lod);
         projected_scale = sc;
         projected_ratio = pixel_ratio();
+        has_small_nodes = std::any_of(scene.nodes.begin(), scene.nodes.end(), [sc](const GraphNode& node) {
+            return std::min(node.width, node.height) * sc < design::pointer_target;
+        });
         render_out = render_scene_layers(canvas, scene, palette, options, active_lod, sc, selected_set, hovered_id,
                                          hovered_port_node, hovered_port_id, seq);
         canvas.set_selection(render_out.selected_canvas_items);
@@ -207,6 +211,35 @@ struct NodeGraphView::Impl {
         pending_events.push_back(std::move(ev));
     }
 
+    // Exact canvas hits (including strokes, sockets and raised cards) always win.
+    // Only extend small boxes into empty space, never into a shape's own cutouts.
+    std::string nearby_card(CanvasPoint point) const {
+        constexpr float target = static_cast<float>(design::pointer_target);
+        const auto items = canvas.hit_rect({static_cast<float>(point.x) - target / 2,
+                                            static_cast<float>(point.y) - target / 2, target, target});
+        double best = std::numeric_limits<double>::infinity();
+        const std::string* nearest = nullptr;
+        for (const auto& item : items) {
+            const auto hit = render_out.item_to_target.find(item);
+            if (hit == render_out.item_to_target.end() || hit->second.kind != HitTarget::Kind::Node) continue;
+            const auto box = canvas.item_bounds(item);
+            if (!box || (box->width >= target && box->height >= target)) continue;
+            const double dx = std::max({box->x - point.x, point.x - box->x - box->width, 0.0});
+            const double dy = std::max({box->y - point.y, point.y - box->y - box->height, 0.0});
+            const auto hit_box = design::surface(box->width, box->height);
+            if ((dx == 0 && dy == 0) || 2 * dx > hit_box.hit_width - box->width ||
+                2 * dy > hit_box.hit_height - box->height) continue;
+            const double distance = dx * dx + dy * dy;
+            if (distance < best) {
+                nearest = &item;
+                best = distance;
+            } else if (distance == best) {
+                nearest = nullptr;
+            }
+        }
+        return nearest ? *nearest : std::string{};
+    }
+
     struct NearbyPort {
         std::string node_id;
         std::string port_id;
@@ -235,7 +268,7 @@ struct NodeGraphView::Impl {
 
     void update_wire_snap(GraphPoint cursor_content) {
         const double scale = canvas.view().scale_x;
-        const double snap_r = std::max(12.0, options.port_snap_radius_dp) / scale;
+        const double snap_r = std::max(design::pointer_target / 2, options.port_snap_radius_dp) / scale;
         wire_preview.snap_valid = false;
         wire_preview.snap_invalid = false;
         wire_snap_node.clear();
@@ -346,24 +379,11 @@ struct NodeGraphView::Impl {
                 break;
             }
         }
-        if (!target || target->rows.empty()) return;
+        if (!target || !target->collapsible || target->rows.empty()) return;
         push_undo_snapshot(scene);
-        if (!target->collapsed) {
-            expanded_node_heights[target->id] = target->height;
-            target->collapsed = true;
-            const double tab_h = (target->style == NodeCardStyle::PackageFolder) ? 18.0 : 0.0;
-            const double sub_h = target->subtitle.empty() ? 0.0 : 20.0;
-            target->height = tab_h + (!target->header_tag.empty() ? 46.0 : 36.0) + sub_h + 10.0;
-        } else {
-            target->collapsed = false;
-            const auto it = expanded_node_heights.find(target->id);
-            if (it != expanded_node_heights.end() && it->second > target->height) {
-                target->height = it->second;
-            } else {
-                const double tab_h = (target->style == NodeCardStyle::PackageFolder) ? 18.0 : 0.0;
-                target->height = tab_h + 74.0 + static_cast<double>(target->rows.size()) * 17.5;
-            }
-        }
+        const double old_height = target->height;
+        set_node_collapsed(*target, !target->collapsed);
+        if (target->height != old_height) sync_moved_node_edges(scene, target->id, 0, 0);
         if (!target->parent_group_id.empty()) {
             refit_group_bounds(scene, target->parent_group_id);
         }
@@ -384,12 +404,11 @@ NodeGraphView::NodeGraphView(Rml::Element& parent, std::string id, NodeGraphOpti
 NodeGraphView::~NodeGraphView() = default;
 
 void NodeGraphView::set_scene(GraphScene scene) {
-    assign_groups_by_containment(scene);
+    layout_graph_scene(scene);
     impl_->scene = std::move(scene);
     impl_->initial_scene = impl_->scene;
     impl_->undo_stack.clear();
     impl_->redo_stack.clear();
-    impl_->expanded_node_heights.clear();
     impl_->selected_order.clear();
     impl_->selected_set.clear();
     impl_->hovered_id.clear();
@@ -627,7 +646,6 @@ bool NodeGraphView::can_redo() const { return !impl_->redo_stack.empty(); }
 void NodeGraphView::reset_layout() {
     impl_->push_undo_snapshot(impl_->scene);
     impl_->scene = impl_->initial_scene;
-    impl_->expanded_node_heights.clear();
     impl_->active_guides.clear();
     impl_->rebuild_scene_layers();
     fit_view(48.0);
@@ -731,9 +749,13 @@ void NodeGraphView::update() {
         impl_->last_view_size = cur_vs;
     }
     const CanvasView before_view = impl_->canvas.view();
-    const auto events = impl_->canvas.take_events();
+    auto events = impl_->canvas.take_events();
     std::unordered_map<std::string, HitTarget> snapshot_targets;
-    for (const CanvasEvent& ev : events) {
+    for (CanvasEvent& ev : events) {
+        if (impl_->has_small_nodes && ev.item.empty() && !ev.left &&
+            (ev.type == CanvasEventType::Move || ev.type == CanvasEventType::Down || ev.type == CanvasEventType::Click)) {
+            ev.item = impl_->nearby_card(ev.type == CanvasEventType::Click ? ev.start : ev.view);
+        }
         if (ev.item.empty()) continue;
         const auto hit = impl_->render_out.item_to_target.find(ev.item);
         if (hit != impl_->render_out.item_to_target.end()) snapshot_targets.insert(*hit);
@@ -777,10 +799,10 @@ void NodeGraphView::update() {
                 started_port_wire = true;
             } else if (impl_->options.allow_port_connect && impl_->options.show_ports) {
                 // Expanded socket targets must not consume the centre of a small card at fit.
-                const double grab_r = 12.0 / impl_->canvas.view().scale_x;
+                const double grab_r = design::pointer_target / (2 * impl_->canvas.view().scale_x);
                 const auto* card = hit != snapshot_targets.end() && hit->second.kind == HitTarget::Kind::Node
                                      ? find_graph_node(impl_->scene, hit->second.id) : nullptr;
-                if (!card || (card->width >= 2.0 * grab_r && card->height >= 2.0 * grab_r)) {
+                if (ev.item.empty() || (card && card->width >= 2.0 * grab_r && card->height >= 2.0 * grab_r)) {
                     const auto near = impl_->find_nearest_port({ev.content.x, ev.content.y}, grab_r, {});
                     if (near && (!card || card->id == near->node_id)) {
                         port_node_id = near->node_id;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "form_layout.hpp"
+
 #include <rmlui_visual/document_gui_model.hpp>
 #include <rmlui_visual/inspector.hpp>
 #include <rmlui_visual/rml_panes.hpp>
@@ -28,6 +30,7 @@ class InspectorModule::ControlsPane final : private Rml::EventListener {
     std::unique_ptr<EvaluatedView>& fallback_;
     const FilePickerHandler& file_picker_handler_;
     RmlPanes panes_;
+    inspector_detail::FormLayout layout_;
     Rml::Element* element_ = nullptr;
     const GuiStreamOverrides* stream_overrides_ = nullptr;
     std::uint64_t stream_revision_ = 0;

@@ -912,7 +912,7 @@
   position: absolute;
   inset-block: 0;
   left: 50%;
-  width: var(--space-icon);
+  width: var(--workbench-sash-hit, var(--space-icon));
   transform: translateX(-50%);
 }
 .workbench-panel-area--bottom .workbench-panel-sash {

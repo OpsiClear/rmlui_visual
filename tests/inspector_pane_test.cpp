@@ -298,6 +298,28 @@ void controls_pane_renders_and_commits_all_12_gui_types() {
 
     check(vec_y->Focus(), "vec3 y failed to focus");
     vec_y->SetValue("3.5");
+    vec_y->SetSelectionRange(1, 1);
+    const auto resize = [&](float fraction) {
+        p.layout.extent(ViewArea::SecondarySideBar).fraction = fraction;
+        p.settle();
+    };
+    const float saved = p.layout.extent(ViewArea::SecondarySideBar).fraction;
+    const auto axis = [&](const char* id) {
+        auto* edit = p.input(id);
+        check(edit != nullptr, "missing vector edit");
+        return edit->GetAbsoluteOffset(Rml::BoxArea::Border);
+    };
+    resize(.12f);
+    const auto narrow_x = axis("gui-ctrl-g-vec-x"), narrow_y = axis("gui-ctrl-g-vec-y"), narrow_z = axis("gui-ctrl-g-vec-z");
+    check(narrow_x.y < narrow_y.y && narrow_y.y < narrow_z.y && narrow_x.x == narrow_z.x,
+        "narrow vector edits should stack together");
+    resize(.4f);
+    const auto wide_x = axis("gui-ctrl-g-vec-x"), wide_y = axis("gui-ctrl-g-vec-y"), wide_z = axis("gui-ctrl-g-vec-z");
+    check(wide_x.x < wide_y.x && wide_y.x < wide_z.x && wide_x.y == wide_z.y,
+        "wide vector edits should share one row");
+    check(p.input("gui-ctrl-g-vec-y") == vec_y && p.focused(vec_y) && p.caret(*vec_y, 1) && vec_y->GetValue() == "3.5",
+        "vector reflow lost the focused edit");
+    resize(saved);
     vec_y->Blur();
     p.settle();
     check(std::get<Vec3>(*p.document.get("g-vec", "value")).y == 3.5, "vec3 y commit failed");

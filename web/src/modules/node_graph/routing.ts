@@ -1,3 +1,8 @@
+import { body, gap, radius } from "../../theme/generated/designScale.ts";
+import { text_width } from "../../theme/generated/fontAdvances.ts";
+import {
+  folder_tab_height, folder_tab_width, frame_tab, group_size, line_box,
+} from "../../theme/generated/visualLayout.ts";
 import { clamp } from "./camera.ts";
 import type { GraphEdge, GraphGroup, GraphNode, GraphPoint, GraphRect } from "./types.ts";
 
@@ -80,19 +85,44 @@ function horizontal(side: Side) {
   return side === "right" || side === "left";
 }
 
+const defaultHeaderHeight = group_size(0, 0, false).height;
+
+/** A routing obstacle is fixed in model space, independent of current disclosure. */
+export function groupHeaderBounds(g: GraphGroup): GraphRect {
+  const frame = g.shape === "frame" ? frame_tab(text_width(g.label, body)) : undefined;
+  return {
+    x: g.x, y: g.y, width: frame ? Math.min(g.width, frame.width) : g.width,
+    height: Math.min(g.height, frame?.height ?? g.headerHeight ?? defaultHeaderHeight),
+  };
+}
+
+function placeAnchor(n: GraphNode, side: Side, point: GraphPoint, offset: number) {
+  const { width: w, height: h, shape } = n;
+  const across = horizontal(side);
+  // Even a very short side must retain distinct slots for parallel links.
+  const margin = Math.min(0.25, (2 * radius + gap) / Math.max(1, across ? h : w));
+  const t = clamp(offset, margin, 1 - margin);
+  const distance = Math.abs(2 * t - 1), extent = across ? w : h;
+  const tab = shape === "folder" ? Math.min(folder_tab_height, h) : 0;
+  let cut = 0;
+  if (shape === "diamond") cut = extent * distance / 2;
+  else if (shape === "oval") cut = extent * (1 - Math.sqrt(1 - distance * distance)) / 2;
+  else if (shape === "hexagon") {
+    const bevel = Math.min(body, w / 2);
+    cut = across ? bevel * distance : bevel > 0 ? h / 2 * Math.max(0, 1 - w * Math.min(t, 1 - t) / bevel) : 0;
+  } else if (shape === "folder" && side === "top" && t * w >= folder_tab_width(w)) {
+    cut = tab;
+  }
+  point.x = n.x + (across ? (side === "left" ? cut : w - cut) : w * t);
+  point.y = n.y + (across ? tab + (h - tab) * t : side === "top" ? cut : h - cut);
+}
+
 function distribute(slots: Slot[]) {
   slots.sort((a, b) => a.other - b.other || Number(b.source) - Number(a.source) ||
     (a.edge.id < b.edge.id ? -1 : a.edge.id === b.edge.id ? 0 : 1));
   for (let i = 0; i < slots.length; ++i) {
     const { node, side, point } = slots[i];
-    const t = slots.length === 1 ? 0.5 : clamp(0.1 + 0.8 * i / (slots.length - 1), 0.12, 0.88);
-    if (horizontal(side)) {
-      point.x = node.x + (side === "right" ? node.width : 0);
-      point.y = node.y + node.height * t;
-    } else {
-      point.x = node.x + node.width * t;
-      point.y = node.y + (side === "bottom" ? node.height : node.shape === "folder" ? 18 : 0);
-    }
+    placeAnchor(node, side, point, slots.length === 1 ? 0.5 : 0.1 + 0.8 * i / (slots.length - 1));
   }
 }
 
@@ -117,7 +147,7 @@ function rounded(corners: GraphPoint[]) {
   return points;
 }
 
-function automatic(src: Slot, dst: Slot, index: number, bend: number, nodes: readonly GraphNode[], groups: readonly GraphGroup[]) {
+function automatic(src: Slot, dst: Slot, index: number, bend: number, nodes: readonly GraphNode[], headers: readonly GraphRect[]) {
   const { point: a, edge } = src, b = dst.point;
   if (edge.route === "polyline") return prepare(edge, [a, b], false);
   if (edge.route === "orthogonal") {
@@ -156,8 +186,8 @@ function automatic(src: Slot, dst: Slot, index: number, bend: number, nodes: rea
     corners = [a, { x, y: a.y }, { x, y: b.y }, b];
   } else if (across) {
     const x1 = a.x + start * (26 + offset), x2 = b.x + end * (26 + offset);
-    const cost = (y: number) => Math.abs(a.y - y) + Math.abs(b.y - y) + (groups.some((g) =>
-      y >= g.y - 6 && y <= g.y + (g.headerHeight ?? 40) + 6 &&
+    const cost = (y: number) => Math.abs(a.y - y) + Math.abs(b.y - y) + (headers.some((g) =>
+      y >= g.y - 6 && y <= g.y + g.height + 6 &&
       Math.max(x1, x2) >= g.x && Math.min(x1, x2) <= g.x + g.width) ? 260 : 0);
     const above = top - 26 - offset, below = bottom + 26 + offset;
     const y = cost(above) <= cost(below) ? above : below;
@@ -174,7 +204,7 @@ function automatic(src: Slot, dst: Slot, index: number, bend: number, nodes: rea
 
 /** Resolve once per layout. Changing visible links must not move shared lanes. */
 export function routeEdges(nodes: readonly GraphNode[], byId: ReadonlyMap<string, GraphNode>,
-  edges: readonly GraphEdge[], groups: readonly GraphGroup[]): GraphRoute[] {
+  edges: readonly GraphEdge[], headers: readonly GraphRect[]): GraphRoute[] {
   const slots = new Map<GraphNode, Map<Side, Slot[]>>();
   const directions = new Map<string, Set<string>>();
   const pairs = new Map<GraphEdge, [Slot, Slot]>();
@@ -224,13 +254,16 @@ export function routeEdges(nodes: readonly GraphNode[], byId: ReadonlyMap<string
       const n = byId.get(e.source);
       if (!n) continue;
       const x = n.x + n.width, y = n.y + n.height / 2;
-      routes.push(prepare(e, [{ x, y: y - 10 }, { x: x + 56, y: y - 42 },
-        { x: x + 56, y: y + 42 }, { x, y: y + 10 }], true));
+      const delta = Math.min(0.25, line_box(body) / (2 * Math.max(1, n.height)));
+      const a = { x, y }, b = { x, y };
+      placeAnchor(n, "right", a, 0.5 - delta);
+      placeAnchor(n, "right", b, 0.5 + delta);
+      routes.push(prepare(e, [a, { x: x + 56, y: y - 42 }, { x: x + 56, y: y + 42 }, b], true));
     } else {
       const pair = pairs.get(e);
       if (!pair) continue;
       const bend = directions.get(e.target)?.has(e.source) ? (e.source < e.target ? 20 : -20) : 0;
-      routes.push(automatic(pair[0], pair[1], routes.length, bend, nodes, groups));
+      routes.push(automatic(pair[0], pair[1], routes.length, bend, nodes, headers));
     }
   }
   return routes;

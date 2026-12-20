@@ -771,6 +771,7 @@ void InspectorModule::ControlsPane::clear() {
     if (event_root_) event_root_->RemoveEventListener("mouseup", this, true);
     event_root_ = {};
     active_range_ = {};
+    layout_.clear();
     panes_.clear();
     element_ = nullptr;
     shown_.clear();
@@ -840,8 +841,10 @@ bool InspectorModule::ControlsPane::take_view_moved() {
 
 void InspectorModule::ControlsPane::place(const Rect& box) {
     if (!element_) return;
-    panes_.place(pane_id, box, context_.frame ? context_.frame->framebuffer_scale : 1.f);
+    const float framebuffer = context_.frame ? context_.frame->framebuffer_scale : 1.f;
+    panes_.place(pane_id, box, framebuffer);
     panes_.set_visible(pane_id, true);
+    layout_.place(*element_, box.width * framebuffer, context_.frame ? context_.frame->scale * framebuffer : 1.f, false);
     placed_ = true;
     if (!built_) {
         rebuild(project_gui_tree(view(), stream_overrides_));
@@ -870,6 +873,7 @@ void InspectorModule::ControlsPane::rebuild(const std::vector<GuiControlNode>& t
     active_range_.reset();
 
     updating_ = true;
+    layout_.clear();
     while (auto* child = element_->GetFirstChild()) element_->RemoveChild(child);
     shown_.clear();
     color_swatches_.clear();
@@ -890,7 +894,7 @@ void InspectorModule::ControlsPane::rebuild(const std::vector<GuiControlNode>& t
         return;
     }
 
-    auto build_control = [&](auto& self, const GuiControlNode& node, Rml::Element& parent) -> void {
+    auto build_control = [&](auto& self, const GuiControlNode& node, Rml::Element& parent, int depth) -> void {
         if (node.type == gui_folder_type) {
             auto folder = doc->CreateElement("div");
             folder->SetId("gui-folder-" + node.id);
@@ -920,7 +924,8 @@ void InspectorModule::ControlsPane::rebuild(const std::vector<GuiControlNode>& t
             if (!expanded) body->SetClass("collapsed", true);
             auto* body_ptr = body.get();
             folder_bodies_[node.id] = body_ptr;
-            for (const auto& child : node.children) self(self, child, *body_ptr);
+            // The stylesheet stops indenting after the second folder.
+            for (const auto& child : node.children) self(self, child, *body_ptr, std::min(2, depth + 1));
             folder->AppendChild(std::move(body));
             parent.AppendChild(std::move(folder));
             return;
@@ -1005,6 +1010,7 @@ void InspectorModule::ControlsPane::rebuild(const std::vector<GuiControlNode>& t
                 shown_[cid] = draft;
                 vrow->AppendChild(std::move(input));
             }
+            layout_.add(*vrow, false, depth);
             row_ptr->AppendChild(std::move(vrow));
         } else if (node.type == gui_text_type) {
             auto input = doc->CreateElement("input");
@@ -1198,7 +1204,7 @@ void InspectorModule::ControlsPane::rebuild(const std::vector<GuiControlNode>& t
         parent.AppendChild(std::move(row));
     };
 
-    for (const auto& root : tree) build_control(build_control, root, *element_);
+    for (const auto& root : tree) build_control(build_control, root, *element_, 0);
     for (const auto& root : tree) apply_node_values(root, nullptr);
 
     updating_ = false;

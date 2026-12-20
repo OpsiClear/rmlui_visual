@@ -72,10 +72,31 @@ export function WorkbenchPanelArea(
     onCleanup(() => observer.disconnect());
   });
 
+  const bounds = createMemo(() => {
+    const { zoom, density, textSize } = props.store.preferences.values();
+    return panelResizeBounds(Math.max(0, available()), zoom, horizontal(), density, textSize);
+  });
+  createEffect(() => {
+    if (!horizontal()) return;
+    const workspace = panel.closest<HTMLElement>(".app-workspace-area");
+    if (!workspace) return;
+    const { style } = workspace;
+    createEffect(() => {
+      const { minimum, maximum, maximized } = bounds();
+      style.setProperty("--workbench-panel-min", `${minimum}px`);
+      style.setProperty("--workbench-panel-max", `${maximum}px`);
+      style.setProperty("--workbench-panel-maximized", `${maximized}px`);
+    });
+    onCleanup(() => {
+      style.removeProperty("--workbench-panel-min");
+      style.removeProperty("--workbench-panel-max");
+      style.removeProperty("--workbench-panel-maximized");
+    });
+  });
   const limits = createMemo(() => {
     const size = available();
     if (size <= 0) return { minimum: 0, maximum: 1 };
-    const { minimum, maximum } = panelResizeBounds(size, props.store.preferences.values().zoom, horizontal());
+    const { minimum, maximum } = bounds();
     return { minimum: minimum / size, maximum: maximum / size };
   });
   const clamp = (value: number) => Math.min(limits().maximum, Math.max(limits().minimum, value));

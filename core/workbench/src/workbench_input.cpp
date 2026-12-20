@@ -3,6 +3,8 @@
 #include "mounted_pane.hpp"
 #include "quick_pick_view.hpp"
 
+#include <rmlui_visual/design_scale.hpp>
+#include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/icon_names.hpp>
 
 #include <algorithm>
@@ -840,7 +842,7 @@ void Workbench::Impl::update_tooltip(bool dismiss) {
     float x = anchor.x * ratio;
     if (rail_item) x += sidebar_position == SideBarPosition::Left
         ? anchor.width * ratio + options.activity_tooltip_gap * scale : -size.x - options.activity_tooltip_gap * scale;
-    const float edge = 6.f * scale;
+    const float edge = design_metric(*tooltip, "--space-icon") * scale;
     const float min_x = (frame.width * ratio > size.x + 2.f * edge) ? edge : 0.f;
     const float max_x = std::max(min_x, frame.width * ratio - size.x - min_x);
     set_px(tooltip, "left", std::clamp(x, min_x, max_x));
@@ -923,7 +925,8 @@ void Workbench::input(const Input& input, const ViewLayout* views) {
         const bool detach = !inside && input.up && input.outside_editor_drop &&
             std::isfinite(input.x) && std::isfinite(input.y);
         if (!drag.moved && (inside || detach)) {
-            const float dx = input.x - drag.x, dy = input.y - drag.y, threshold = 6 * p.frame.scale;
+            const float dx = input.x - drag.x, dy = input.y - drag.y;
+            const float threshold = float(design::sash_hit) * p.frame.scale;
             drag.moved = dx * dx + dy * dy >= threshold * threshold;
         }
         if (auto* dock = p.dock_drag()) {

@@ -1,3 +1,4 @@
+import { focus_zoom } from "../../theme/generated/visualLayout.ts";
 import type { GraphCamera, GraphPoint, GraphRect } from "./types.ts";
 
 export function clamp(value: number, low: number, high: number) {
@@ -83,7 +84,7 @@ export class GraphNavigation {
     this.view.y = y;
   }
 
-  flyTo(point: GraphPoint, zoom = clamp(this.view.zoom < 0.7 ? 1 : this.view.zoom, 0.8, 1.4)) {
+  flyTo(point: GraphPoint, zoom = Math.max(this.view.zoom, focus_zoom)) {
     this.autoFit = false;
     this.target = { x: point.x, y: point.y, zoom };
   }

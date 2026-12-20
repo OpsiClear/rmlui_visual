@@ -1,31 +1,144 @@
+#include <rmlui_visual/font_advances.hpp>
 #include <rmlui_visual/node_graph_model.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <unordered_set>
 
 namespace rmlui_visual {
 namespace {
 
-double header_offset_for_style(const GraphNode& node) {
-    double base = 26.0;
-    switch (node.style) {
-    case NodeCardStyle::WorkflowCard:
-    case NodeCardStyle::DocumentCard:
-    case NodeCardStyle::SystemBox:
-        base = node.header_tag.empty() ? 34.0 : 44.0;
-        break;
-    case NodeCardStyle::PackageFolder:
-        base = 52.0;
-        break;
-    default:
-        break;
+namespace d = design;
+
+bool title_only(NodeCardStyle style) {
+    return style == NodeCardStyle::TimingBand || style == NodeCardStyle::ActorFigure ||
+           style == NodeCardStyle::UseCaseOval || style == NodeCardStyle::Diamond ||
+           style == NodeCardStyle::Lollipop || style == NodeCardStyle::LifelineBox;
+}
+
+bool has_sections(const GraphNode& n) {
+    return !title_only(n.style) && n.style != NodeCardStyle::Frame && n.style != NodeCardStyle::Hexagon &&
+           n.style != NodeCardStyle::Node3D && n.style != NodeCardStyle::CompactPill &&
+           n.style != NodeCardStyle::ArtifactDoc && !(n.style == NodeCardStyle::SystemBox && n.rows.empty());
+}
+
+bool has_inline_tag(const GraphNode& n) {
+    return !n.header_tag.empty() && !title_only(n.style) && n.style != NodeCardStyle::PackageFolder &&
+           n.style != NodeCardStyle::Frame;
+}
+
+double top_affordance(NodeCardStyle style) {
+    switch (style) {
+    case NodeCardStyle::ActorFigure: return d::actor_height;
+    case NodeCardStyle::Lollipop: return d::lollipop_height;
+    case NodeCardStyle::PackageFolder: return d::folder_tab_height;
+    case NodeCardStyle::Frame: return d::title + d::leading;
+    case NodeCardStyle::Node3D: return d::inset - d::unit / 2;
+    default: return 0;
     }
-    if (!node.subtitle.empty()) {
-        base += 18.0;
+}
+
+double tag_width(const std::string& tag) {
+    if (tag.find_first_of("abcdefghijklmnopqrstuvwxyz_") == std::string::npos)
+        return d::text_width(tag, d::body);
+    std::string label = tag;
+    for (char& c : label) {
+        if (c == '_') c = ' ';
+        else if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
     }
-    return base;
+    return d::text_width(label, d::body);
+}
+
+auto card_metrics(const GraphNode& n) {
+    const bool support = !title_only(n.style);
+    const bool tag = has_inline_tag(n);
+    const bool subtitle = support && !n.subtitle.empty();
+    const double toggle = n.collapsible && !n.rows.empty() ? d::pointer_target + d::gap : 0;
+    double title_width = d::text_width(n.title, d::title, true) + toggle;
+    double support_width = std::max(tag ? tag_width(n.header_tag) : 0.0,
+                                    subtitle ? d::text_width(n.subtitle, d::body) : 0.0);
+    int rows = 0, split = 0;
+    int section = 0;
+    if (support && !n.collapsed) {
+        for (const GraphRow& row : n.rows) {
+            if (row.key.empty() && row.value.empty()) continue;
+            if (rows && !split && section != row.section) split = rows;
+            section = row.section;
+            ++rows;
+            const double width = d::metric_width(d::text_width(row.key, d::body), d::text_width(row.value, d::body));
+            support_width = std::max(support_width, width);
+        }
+    }
+    // Only indexed sockets own a row. Normalized anchors attach to the existing card.
+    std::array<int, 4> slots{};
+    for (const GraphPort& port : n.ports) {
+        if (port.slot_index < 0) continue;
+        ++slots[static_cast<std::size_t>(port.side)];
+        if (!n.collapsed && (port.side == GraphPortSide::Left || port.side == GraphPortSide::Right))
+            title_width = std::max(title_width, 2 * (d::text_width(port.name, d::body) + d::gap));
+    }
+    const auto side_slots = std::max(slots[static_cast<int>(GraphPortSide::Left)],
+                                     slots[static_cast<int>(GraphPortSide::Right)]);
+    const auto end_slots = std::max(slots[static_cast<int>(GraphPortSide::Top)],
+                                    slots[static_cast<int>(GraphPortSide::Bottom)]);
+    const double depth = top_affordance(n.style);
+    double extra = 0;
+    if (n.style == NodeCardStyle::Hexagon) extra = 2 * d::body;
+    else if (n.style == NodeCardStyle::Node3D) extra = depth;
+    else if (n.style == NodeCardStyle::ArtifactDoc) extra = d::inset;
+    else if (n.style == NodeCardStyle::SystemBox && n.rows.empty()) extra = d::gap;
+    auto size = d::card_size(title_width + extra, support_width + extra, rows, tag, subtitle, has_sections(n),
+                             split, d::text_width(n.badge, d::body));
+    if (n.style == NodeCardStyle::Diamond || n.style == NodeCardStyle::UseCaseOval) {
+        const double t = d::line_box(d::title) / size.height;
+        const double span = n.style == NodeCardStyle::Diamond ? 1 - t : std::sqrt(1 - t * t);
+        size.width = std::min(d::card_max_width, d::grid_ceil(size.width / span));
+    }
+    size.width = std::max(size.width, end_slots * d::pointer_target + 2 * d::inset);
+    size.height += depth;
+    if (!n.collapsed) size.height += side_slots * d::pointer_target;
+    return size;
+}
+
+bool fixed_geometry(const GraphScene& scene) {
+    for (const auto& e : scene.edges)
+        if (!e.waypoints.empty() || e.style == GraphEdgeStyle::TimelineStep) return true;
+    for (const auto& n : scene.nodes)
+        if (n.style == NodeCardStyle::TimingBand || n.style == NodeCardStyle::LifelineBox) return true;
+    for (const auto& g : scene.guides)
+        if (g.kind == GraphGuideKind::Lifeline || g.kind == GraphGuideKind::StateGuide ||
+            g.kind == GraphGuideKind::TimeTick || g.kind == GraphGuideKind::TimeAxis ||
+            g.kind == GraphGuideKind::ActivationBar) return true;
+    return false;
+}
+
+auto group_metrics(const GraphGroup& group, std::size_t count) {
+    const double name = d::text_width(group.title, d::title, true);
+    const double badge = count ? d::text_width(std::to_string(count), d::body) : 0;
+    return d::group_size(name, badge, group.collapsible);
+}
+
+// Follow the actual outline, not the corners of the rectangular content box.
+GraphPoint perimeter(const GraphNode& n, GraphPortSide side, double t) {
+    const bool horizontal = side == GraphPortSide::Left || side == GraphPortSide::Right;
+    const double w = n.width, h = n.height;
+    const double extent = horizontal ? w : h;
+    const double distance = std::abs(2 * t - 1);
+    double cut = 0;
+    if (n.style == NodeCardStyle::Diamond) cut = extent * distance / 2;
+    else if (n.style == NodeCardStyle::UseCaseOval) cut = extent * (1 - std::sqrt(1 - distance * distance)) / 2;
+    else if (n.style == NodeCardStyle::Hexagon) {
+        const double bevel = std::min(d::body, w / 2);
+        cut = horizontal ? bevel * distance : (bevel > 0 ? h / 2 * std::max(0.0, 1 - w * std::min(t, 1 - t) / bevel) : 0);
+    } else if (n.style == NodeCardStyle::PackageFolder) {
+        const double tab = std::min(d::folder_tab_height, h);
+        if (horizontal) return {n.x + (side == GraphPortSide::Right ? w : 0), n.y + tab + (h - tab) * t};
+        if (side == GraphPortSide::Top && t * w >= d::folder_tab_width(w)) cut = tab;
+    }
+    if (horizontal) return {n.x + (side == GraphPortSide::Left ? cut : w - cut), n.y + h * t};
+    return {n.x + w * t, n.y + (side == GraphPortSide::Top ? cut : h - cut)};
 }
 
 GraphPoint side_tangent(GraphPortSide side) {
@@ -40,51 +153,98 @@ GraphPoint side_tangent(GraphPortSide side) {
 
 } // namespace
 
-GraphPoint node_anchor_position(const GraphNode& node, GraphPortSide side) {
-    const double top_y = (node.style == NodeCardStyle::PackageFolder) ? (node.y + 18.0) : node.y;
-    const double cx = node.x + node.width * 0.5;
-    const double cy = node.y + node.height * 0.5;
-    switch (side) {
-    case GraphPortSide::Left: return {node.x, cy};
-    case GraphPortSide::Right: return {node.x + node.width, cy};
-    case GraphPortSide::Top: return {cx, top_y};
-    case GraphPortSide::Bottom: return {cx, node.y + node.height};
+void size_graph_node(GraphNode& node) {
+    const auto size = card_metrics(node);
+    node.width = size.width;
+    node.height = size.height;
+}
+
+void set_node_collapsed(GraphNode& node, bool collapsed) {
+    if (node.collapsed == collapsed || node.rows.empty()) return;
+    node.collapsed = collapsed;
+    if (collapsed) {
+        node.expanded_height = node.height;
+        node.height = std::min(node.height, card_metrics(node).height);
+    } else {
+        node.height = node.expanded_height > 0 ? node.expanded_height : card_metrics(node).height;
     }
-    return {cx, cy};
+}
+
+void layout_graph_scene(GraphScene& scene) {
+    if (!scene.groups.empty()) assign_groups_by_containment(scene);
+    if ((!scene.intrinsic_sizing && !scene.separate_rows) || fixed_geometry(scene)) return;
+    if (scene.intrinsic_sizing) {
+        for (auto& node : scene.nodes) size_graph_node(node);
+    }
+    if (scene.nodes.size() > 1) {
+        // Sort indices only: IDs, paint order and attachment references remain stable.
+        std::vector<std::size_t> order(scene.nodes.size());
+        std::iota(order.begin(), order.end(), 0u);
+        std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+            const auto& lhs = scene.nodes[a];
+            const auto& rhs = scene.nodes[b];
+            if (lhs.y != rhs.y) return lhs.y < rhs.y;
+            if (lhs.x != rhs.x) return lhs.x < rhs.x;
+            return a < b;
+        });
+        for (std::size_t i = 1; i < order.size(); ++i) {
+            auto& node = scene.nodes[order[i]];
+            for (std::size_t j = 0; j < i; ++j) {
+                const auto& prev = scene.nodes[order[j]];
+                if (node.x < prev.x + prev.width + d::inset && prev.x < node.x + node.width + d::inset)
+                    node.y = std::max(node.y, prev.y + prev.height + d::outer_gap);
+            }
+        }
+    }
+    for (const auto& group : scene.groups) {
+        if (group.auto_fit) refit_group_bounds(scene, group.id);
+    }
+}
+
+Rect group_header_bounds(const GraphGroup& group) {
+    double width = group.width, height = group.header_height;
+    if (group.kind == GraphGroupKind::Frame) {
+        double label = d::text_width(group.title, d::body);
+        if (!group.tag.empty()) label += d::text_width(group.tag, d::body) + d::text_width(" ", d::body);
+        const auto tab = d::frame_tab(label);
+        width = std::min(width, tab.width);
+        height = tab.height;
+    }
+    return {static_cast<float>(group.x), static_cast<float>(group.y), static_cast<float>(width),
+            static_cast<float>(std::min(group.height, height))};
+}
+
+GraphPoint node_anchor_position(const GraphNode& node, GraphPortSide side, double offset) {
+    const bool horizontal = side == GraphPortSide::Left || side == GraphPortSide::Right;
+    const double length = horizontal ? node.height : node.width;
+    // Even a very short side must retain distinct slots for parallel links.
+    const double margin = std::min(0.25, (2 * d::radius + d::gap) / std::max(1.0, length));
+    return perimeter(node, side, std::clamp(offset, margin, 1 - margin));
 }
 
 GraphPoint port_world_position(const GraphNode& node, const GraphPort& port) {
-    const double top_y = (node.style == NodeCardStyle::PackageFolder) ? (node.y + 18.0) : node.y;
-    if (port.slot_index < 0) {
-        const double t = std::clamp(port.offset, 0.05, 0.95);
-        switch (port.side) {
-        case GraphPortSide::Left: return {node.x, node.y + node.height * t};
-        case GraphPortSide::Right: return {node.x + node.width, node.y + node.height * t};
-        case GraphPortSide::Top: return {node.x + node.width * t, top_y};
-        case GraphPortSide::Bottom: return {node.x + node.width * t, node.y + node.height};
-        }
-    }
-
-    int count_on_side = 0;
+    if (port.slot_index < 0) return perimeter(node, port.side, std::clamp(port.offset, 0.05, 0.95));
+    int count = 0;
     for (const auto& candidate : node.ports) {
-        if (candidate.side == port.side && candidate.slot_index >= 0) ++count_on_side;
+        if (candidate.side == port.side && candidate.slot_index >= 0) ++count;
     }
-    const int n = std::max(1, count_on_side);
+    const int n = std::max(1, count);
     const int idx = std::clamp(port.slot_index, 0, n - 1);
     if (port.side == GraphPortSide::Left || port.side == GraphPortSide::Right) {
-        const double top_pad = std::min(header_offset_for_style(node), node.height * 0.48);
-        const double avail = std::max(16.0, node.height - top_pad - 12.0);
-        const double step = std::min(22.0, avail / static_cast<double>(n));
-        const double py = node.y + top_pad + 10.0 + step * static_cast<double>(idx);
-        const double px = (port.side == GraphPortSide::Left) ? node.x : (node.x + node.width);
-        return {px, py};
+        static const auto p = d::projection(d::focus_zoom);
+        const double tab = node.style == NodeCardStyle::PackageFolder ? d::folder_tab_height : 0;
+        const double height = std::max(0.0, node.height - tab);
+        const double header = top_affordance(node.style) - tab + p.title_height + d::gap +
+                              (has_inline_tag(node) ? p.line_height : 0) +
+                              (node.subtitle.empty() ? 0 : p.line_height) + (has_sections(node) ? p.section_gap : 0);
+        const double top = std::min(header, std::max(0.0, height - n * d::pointer_target));
+        const double step = std::min(d::pointer_target, (height - top) / n);
+        const double t = height > 0 ? (top + (idx + 0.5) * step) / height : 0.5;
+        return perimeter(node, port.side, t);
     }
-    const double pad = 16.0;
-    const double avail = std::max(20.0, node.width - 2.0 * pad);
-    const double step = avail / static_cast<double>(n + 1);
-    const double px = node.x + pad + step * static_cast<double>(idx + 1);
-    const double py = (port.side == GraphPortSide::Top) ? top_y : (node.y + node.height);
-    return {px, py};
+    const double pad = std::min(d::inset, node.width / (n + 1));
+    const double x = pad + (node.width - 2 * pad) * (idx + 1) / (n + 1);
+    return perimeter(node, port.side, node.width > 0 ? x / node.width : 0.5);
 }
 
 std::array<GraphPoint, 4> route_smooth_bezier(GraphPoint a, GraphPortSide side_a, GraphPoint b, GraphPortSide side_b) {
@@ -319,8 +479,11 @@ void refit_group_bounds(GraphScene& scene, std::string_view group_id) {
         double min_y = std::numeric_limits<double>::infinity();
         double max_x = -std::numeric_limits<double>::infinity();
         double max_y = -std::numeric_limits<double>::infinity();
+        std::size_t count = 0;
+        bool nested = false;
         for (const auto& n : scene.nodes) {
             if (n.parent_group_id == grp->id) {
+                ++count;
                 min_x = std::min(min_x, n.x);
                 min_y = std::min(min_y, n.y);
                 max_x = std::max(max_x, n.x + n.width);
@@ -329,6 +492,7 @@ void refit_group_bounds(GraphScene& scene, std::string_view group_id) {
         }
         for (const auto& sg : scene.groups) {
             if (sg.parent_group_id == grp->id) {
+                nested = true;
                 min_x = std::min(min_x, sg.x);
                 min_y = std::min(min_y, sg.y);
                 max_x = std::max(max_x, sg.x + sg.width);
@@ -336,16 +500,14 @@ void refit_group_bounds(GraphScene& scene, std::string_view group_id) {
             }
         }
         if (std::isfinite(min_x)) {
-            const double pad = std::max(12.0, grp->padding);
-            const double hdr = std::max(28.0, grp->header_height);
-            const double min_hdr_w = grp->title.empty()
-                                         ? 180.0
-                                         : std::clamp(static_cast<double>(grp->title.size()) * 8.2 + 128.0, 220.0, 440.0);
-            const double w_final = std::max(min_hdr_w, (max_x - min_x) + 2.0 * pad);
-            grp->x = 0.5 * (min_x + max_x) - 0.5 * w_final;
-            grp->y = min_y - hdr - 10.0;
-            grp->width = w_final;
-            grp->height = std::max(84.0, (max_y - min_y) + hdr + 10.0 + pad);
+            if (nested) count = group_descendant_nodes(scene, grp->id).size();
+            const auto header = group_metrics(*grp, count);
+            const double pad = std::max(d::inset, grp->padding);
+            grp->header_height = std::max(header.height, grp->header_height);
+            grp->width = std::max(header.width, max_x - min_x + 2 * pad);
+            grp->x = (min_x + max_x - grp->width) / 2;
+            grp->y = min_y - grp->header_height - d::inset;
+            grp->height = max_y - grp->y + pad;
             grp->expanded_width = grp->width;
             grp->expanded_height = grp->height;
         }
@@ -357,26 +519,24 @@ void set_group_collapsed(GraphScene& scene, std::string_view group_id, bool coll
     GraphGroup* grp = find_graph_group_mut(scene, group_id);
     if (!grp || grp->collapsed == collapsed) return;
     if (collapsed) {
-        const double min_hdr_w = grp->title.empty()
-                                     ? 250.0
-                                     : std::clamp(static_cast<double>(grp->title.size()) * 8.2 + 128.0, 250.0, 440.0);
-        const double old_w = grp->width;
-        grp->expanded_width = old_w;
+        const std::size_t count = group_descendant_nodes(scene, grp->id).size();
+        const auto header = group_metrics(*grp, count);
+        const auto label = std::to_string(count) + (count == 1 ? " item collapsed" : " items collapsed");
+        grp->expanded_width = grp->width;
         grp->expanded_height = grp->height;
         grp->collapsed = true;
-        grp->width = std::clamp(old_w, min_hdr_w, 440.0);
-        grp->height = 84.0;
-        grp->x += 0.5 * (old_w - grp->width);
-    } else {
-        const double old_w = grp->width;
-        grp->collapsed = false;
-        if (grp->expanded_width > 40.0) grp->width = grp->expanded_width;
-        if (grp->expanded_height > 40.0) grp->height = grp->expanded_height;
-        grp->x -= 0.5 * (grp->width - old_w);
-        refit_group_bounds(scene, grp->id);
-    }
-    if (!grp->parent_group_id.empty()) {
+        grp->width = std::max(header.width, d::surface_width(d::text_width(label, d::body)));
+        grp->height = std::max(grp->header_height, header.height) + d::line_box(d::body) + 2 * d::gap;
+        grp->x += (grp->expanded_width - grp->width) / 2;
         refit_group_bounds(scene, grp->parent_group_id);
+    } else {
+        grp->collapsed = false;
+        if (grp->expanded_width > 0) {
+            grp->x += (grp->width - grp->expanded_width) / 2;
+            grp->width = grp->expanded_width;
+        }
+        if (grp->expanded_height > 0) grp->height = grp->expanded_height;
+        refit_group_bounds(scene, grp->id);
     }
 }
 

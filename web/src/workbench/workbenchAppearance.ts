@@ -1,31 +1,19 @@
 import { createMemo, createRenderEffect, onCleanup } from "solid-js";
-import { DESIGN_METRIC_TOKENS } from "../theme/generated/designTokens.generated.ts";
+import {
+  line_boxes,
+  logical_lengths as pixels,
+  resolve_length,
+  sash_hit,
+  screen_em_max,
+  text_extra,
+} from "../theme/generated/designScale.ts";
 import { watchControlFrames } from "./controlFrames.ts";
 import { COMPACT_ACTIVITY_BAR_WIDTH_PX } from "./layout/responsiveLayout.ts";
 import type { WorkbenchStore } from "./workbenchStore.ts";
 import { watchChromeFocus } from "./chromeFocus.ts";
 
-const pixels: Record<string, number> = {};
-for (const [name, value] of Object.entries(DESIGN_METRIC_TOKENS)) {
-  // Relative lengths already inherit the adjusted font size.
-  if (value.endsWith("px")) pixels[name] = Number.parseFloat(value);
-}
-// Inset roles share one em per line ratio. Unlike layout boxes, their
-// logical line sizes follow text scaling even below 100%.
 const insetEm = pixels["--font-body"] / pixels["--line-tight"];
-pixels["--font-inset-body"] = pixels["--line-tight"];
-pixels["--font-inset-caption"] = pixels["--line-badge"];
-
-// Match the native workbench's reductions from the generated logical sizes.
-const compactReduction: Record<string, number> = {
-  "--size-row": 2,
-  "--size-control": 2,
-  "--size-header": 5,
-  "--size-view-header": 4,
-  "--size-input": 4,
-  "--size-menu-item": 2,
-  "--size-quick-pick-separator": 4,
-};
+const pitchedBoxes = new Set([...Object.values(line_boxes), "--size-input"]);
 // Chrome lays out the controls at their natural pitch, then snaps the
 // boundary shared with the next pane (not every control in the row).
 const naturalSizes: Record<string, string> = {
@@ -33,18 +21,6 @@ const naturalSizes: Record<string, string> = {
   "--size-control": "--workbench-control-size",
   "--size-header": "--workbench-header-size",
   "--size-view-header": "--workbench-view-header-size",
-};
-const lineBoxes: Record<string, string> = {
-  "--line-row": "--size-row",
-  "--line-detail": "--size-row",
-  "--line-control": "--size-control",
-  "--line-header": "--size-header",
-  "--line-view-header": "--size-view-header",
-  "--line-tab": "--size-header",
-  "--line-editor-tab": "--size-header",
-  "--line-menu-item": "--size-menu-item",
-  "--line-quick-pick-separator": "--size-quick-pick-separator",
-  "--line-rail": "--size-rail",
 };
 
 const zoomCommands = [
@@ -105,7 +81,7 @@ export function useWorkbenchAppearance(store: WorkbenchStore) {
   override("--workbench-inset-scale", String(insetEm));
   const zoomLevel = createMemo(() => preferences.values().zoom);
   const textScale = createMemo(() => preferences.values().textSize);
-  const textExtra = createMemo(() => Math.max(0, Math.round(pixels["--line-body"] * (textScale() - 1))));
+  const textExtra = createMemo(() => text_extra(textScale()));
   const barHeight = (dp: number) => dp ? `${Math.round((dp + textExtra()) * zoomLevel())}px` : undefined;
   createRenderEffect(() => {
     override("--workbench-titlebar-height", barHeight(store.titleBarHeightDp()));
@@ -118,19 +94,22 @@ export function useWorkbenchAppearance(store: WorkbenchStore) {
     const text = textScale();
     const compact = compactRows();
     const rail = compactRail();
-    const extra = textExtra();
     const borderScale = Math.max(1, zoom);
-    root.toggleAttribute(screenType, windows && text * zoom <= 1.5);
+    const logical = (name: string) => resolve_length(name, pixels[name], compact, text);
+    root.toggleAttribute(screenType, windows && logical("--font-body") * zoom <= screen_em_max);
     override("--workbench-zoom", zoom === 1 ? undefined : String(zoom));
+    override("--workbench-sash-hit", `${sash_hit * zoom}px`);
     for (const name in pixels) {
       const base = pixels[name];
-      const box = lineBoxes[name] ?? name;
-      let size = base * zoom;
-      if (compactReduction[box] !== undefined) {
-        const height = pixels[box] + extra - (compact ? compactReduction[box] : 0);
+      const box = line_boxes[name] ?? name;
+      let size: number;
+      if (box === "--size-rail") {
+        const width = rail ? COMPACT_ACTIVITY_BAR_WIDTH_PX : pixels[box];
+        size = width * zoom - (pixels[box] - base) * borderScale;
+      } else if (pitchedBoxes.has(box)) {
         // Table virtualization measures integer offsetHeight. Keep the line
         // inside the rounded box, reserving both borders even below 100%.
-        const scaled = Math.round(height * zoom * 1000) / 1000;
+        const scaled = Math.round(logical(box) * zoom * 1000) / 1000;
         const rounded = Math.round(scaled);
         const natural = naturalSizes[name];
         if (natural) override(natural, scaled === rounded ? undefined : `${scaled}px`);
@@ -143,9 +122,6 @@ export function useWorkbenchAppearance(store: WorkbenchStore) {
           override(property, inset === rounded ? undefined : `${inset}px`);
         }
         size = rounded - (pixels[box] - base) * borderScale;
-      } else if (box === "--size-rail") {
-        const width = rail ? COMPACT_ACTIVITY_BAR_WIDTH_PX : pixels[box];
-        size = width * zoom - (pixels[box] - base) * borderScale;
       } else if (name.startsWith("--border-")) {
         size = base * borderScale;
         if (name === "--border-width") {
@@ -153,9 +129,8 @@ export function useWorkbenchAppearance(store: WorkbenchStore) {
           const snapped = Math.round(size);
           override("--workbench-border-width", snapped === size ? undefined : `${snapped}px`);
         }
-      } else if (name.startsWith("--font-") || name === "--size-icon-s" ||
-        name === "--size-icon-search" || name === "--size-icon-toast") {
-        size *= text;
+      } else {
+        size = logical(name) * zoom;
         // Enlarged retained labels use the whole-pixel em of the native face.
         // Keep fractional advances for inset text and sub-default text sizes.
         if (name === "--font-body" || name === "--font-caption") {
@@ -163,16 +138,6 @@ export function useWorkbenchAppearance(store: WorkbenchStore) {
           // whole pixel to truncation when text scaling and zoom combine.
           override(`--workbench-grid${name.slice(1)}`, size > base ? `${Math.ceil(size - 0.5)}px` : undefined);
         }
-      } else if (name === "--size-editor-tab") {
-        size = (base * Math.max(1, text) - (compact ? 12 : 0)) * zoom;
-      } else if (name === "--size-tab-close" || name === "--size-tab-min" || name === "--line-tight") {
-        size = (base + extra) * zoom;
-      } else if (name === "--line-body") {
-        size = (base + extra - (compact ? compactReduction["--size-row"] : 0)) * zoom;
-      } else if (name.startsWith("--size-badge") || name.startsWith("--line-badge")) {
-        size = (base + Math.round(extra * 0.6)) * zoom;
-      } else if (compact && name.startsWith("--space-") && name !== "--space-menu-separator") {
-        size = Math.round(base * 0.8) * zoom;
       }
       size = Math.round(size * 1000) / 1000;
       override(name, size === base ? undefined : `${size}px`);

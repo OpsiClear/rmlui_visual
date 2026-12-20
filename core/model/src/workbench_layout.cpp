@@ -7,7 +7,7 @@ namespace rmlui_visual {
 
 std::array<Rect, 2> workbench_editor_columns(Rect editor, bool left, bool right, float scale) {
     if (!left || !right) return {left ? editor : Rect{}, right ? editor : Rect{}};
-    const float gap = std::clamp(4 * scale, 0.f, std::max(0.f, editor.width - 2));
+    const float gap = std::clamp(static_cast<float>(design::gap) * scale, 0.f, std::max(0.f, editor.width - 2));
     const float width = (editor.width - gap) / 2;
     return {Rect{editor.x, editor.y, width, editor.height},
             Rect{editor.x + width + gap, editor.y, editor.width - width - gap, editor.height}};
@@ -41,32 +41,13 @@ float nonnegative(float size) {
     return std::isfinite(size) && size > 0 ? size : 0;
 }
 
-constexpr float panel_minimum = 164.f;
-constexpr float compact_panel_height = 72.f;
-constexpr float panel_zoom_start = 1.5f, panel_zoom_end = 2.f;
-constexpr float panel_minimum_share_limit = .45f;
-
-// Match the default design metrics in shellLayoutState without depending on the renderer:
-// inset tabs and sash, two tool rows, a summary, then a heading, two data rows and a scrollbar.
-constexpr float panel_chrome = 32.f + 3 * 4.f + 6.f;
-constexpr float readable_panel_height = panel_chrome + 2 * 35.f + (22.f + 4.f) + 3 * (22.f + 1.f) + 10.f;
-
-float panel_height_floor(float available, float editor, float scale) {
-    const float spare = available - editor;
-    const float compact = compact_panel_height * scale;
-    const float normal = std::clamp(spare * .5f, compact, panel_minimum * scale);
-    if (scale <= panel_zoom_start) return normal;
-
-    // Only borrow spare space beyond a compact strip for the editor. Short windows
-    // keep the original split, and fitting the panel never rewrites its saved share.
-    const float progress = std::min(1.f, (scale - panel_zoom_start) / (panel_zoom_end - panel_zoom_start));
-    const float room = normal * (1 - progress) + (spare - compact) * progress;
-    return std::max(normal, std::min({room, available * panel_minimum_share_limit, readable_panel_height * scale}));
+float clamp_sidebar(float width, float remaining) {
+    return std::clamp(width, remaining * static_cast<float>(design::sidebar_min_share),
+        remaining * static_cast<float>(design::sidebar_max_share));
 }
 
 float sidebar_width(std::optional<float> fraction, float full_width, float remaining) {
-    if (!fraction) return 0;
-    return std::clamp(nonnegative(*fraction) * full_width, remaining * .1f, remaining * .43f);
+    return fraction ? clamp_sidebar(nonnegative(*fraction) * full_width, remaining) : 0;
 }
 void exclude_panel(Rect& rect, const Rect& panel, bool top) {
     if (top) {
@@ -93,14 +74,17 @@ WorkbenchLayout::WorkbenchLayout(Rect viewport, WorkbenchInsets insets) {
 }
 
 WorkbenchLayout WorkbenchLayout::compose(Rect viewport, WorkbenchInsets insets, const ViewLayout& views,
-        float scale, bool show_primary, bool show_secondary, bool show_panel, float minimum_editor) {
+        float scale, bool show_primary, bool show_secondary, bool show_panel, float minimum_editor,
+        bool compact, float text_size) {
     const float width = nonnegative(viewport.width), height = nonnegative(viewport.height);
     const float top = std::min(nonnegative(insets.command_height), height);
     const float status = std::min(nonnegative(insets.status_height), height - top);
     const float main_height = height - top - status;
 
     WorkbenchLayout result({viewport.x, viewport.y, width, height}, {top, 0.f, status});
-    result.minimum_editor_ = minimum_editor;
+    result.minimum_editor_ = nonnegative(minimum_editor);
+    result.compact_ = compact;
+    result.text_size_ = text_size;
     result.sidebar_position = views.sidebar_position();
     result.panel_position = views.panel_position();
     result.activity_position = views.activity_bar_position();
@@ -133,12 +117,9 @@ WorkbenchLayout WorkbenchLayout::compose(Rect viewport, WorkbenchInsets insets, 
     if (panel_visible && !horizontal_panel(result.panel_position)) {
         const auto& size = views.extent(ViewArea::Panel);
         const auto work = result.work_area;
-        const float minimum = size.maximized ? std::min(52.f, minimum_editor) : minimum_editor;
-        const float min_editor = std::min(nonnegative(minimum) * scale, work.width * .5f);
-        const float max_panel = work.width - min_editor;
-        const float min_panel = std::min(max_panel, panel_minimum * scale);
-        const float requested = work.width * (std::isfinite(size.fraction) ? size.fraction : .3f);
-        const float width = size.maximized ? max_panel : std::clamp(requested, min_panel, max_panel);
+        const auto bounds = design::panel_bounds(work.width, scale, false, result.minimum_editor_, compact, text_size);
+        const float width = size.maximized ? static_cast<float>(bounds.maximized) :
+            std::clamp(size.height(work.width, 0, 0), static_cast<float>(bounds.minimum), static_cast<float>(bounds.maximum));
         const bool left = result.panel_position == PanelPosition::Left;
         if (left) result.dock_area.x += width;
         result.dock_area.width -= width;
@@ -165,7 +146,7 @@ WorkbenchLayout WorkbenchLayout::compose(Rect viewport, WorkbenchInsets insets, 
         const auto alignment = views.panel_alignment();
         const float available = result.panel_space(alignment).height;
         result.place_panel(alignment,
-            workbench_panel_height(views.extent(ViewArea::Panel), available, scale, minimum_editor));
+            workbench_panel_height(views.extent(ViewArea::Panel), available, scale, minimum_editor, compact, text_size));
     }
     return result;
 }
@@ -223,14 +204,14 @@ Rect WorkbenchLayout::view_drop_area(ViewArea area, PanelAlignment alignment, fl
     Rect target = panel;
     if (target.height <= 0 || target.width <= 0) {
         if (panel_position == PanelPosition::Left) {
-            const float strip = std::min(work_area.width * .25f, 56.f * scale);
+            const float strip = std::min(work_area.width * .25f, static_cast<float>(design::panel_drop_strip) * scale);
             target = {work_area.x, work_area.y, strip, work_area.height};
         } else if (panel_position == PanelPosition::Right) {
-            const float strip = std::min(work_area.width * .25f, 56.f * scale);
+            const float strip = std::min(work_area.width * .25f, static_cast<float>(design::panel_drop_strip) * scale);
             target = {work_area.x + work_area.width - strip, work_area.y, strip, work_area.height};
         } else {
             target = panel_space(alignment);
-            const auto strip = std::min(target.height * .3f, 56.f * scale);
+            const auto strip = std::min(target.height * .3f, static_cast<float>(design::panel_drop_strip) * scale);
             if (panel_position == PanelPosition::Bottom) target.y += target.height - strip;
             target.height = strip;
         }
@@ -240,7 +221,8 @@ Rect WorkbenchLayout::view_drop_area(ViewArea area, PanelAlignment alignment, fl
     const bool primary = area == ViewArea::PrimarySideBar;
     const bool on_right = primary ? (sidebar_position == SideBarPosition::Right) : (sidebar_position == SideBarPosition::Left);
     const float measured = (primary ? primary_sidebar : secondary_sidebar).width;
-    const float width = measured > 0 ? std::min(measured, dock_area.width) : std::min(dock_area.width * .25f, 64.f * scale);
+    const float width = measured > 0 ? std::min(measured, dock_area.width) :
+        std::min(dock_area.width * .25f, static_cast<float>(design::sidebar_drop_strip) * scale);
     Rect drop{on_right ? dock_area.x + dock_area.width - width : dock_area.x, work_area.y, width, work_area.height};
     if (horizontal_panel(panel_position) && (alignment == PanelAlignment::FullWidth ||
             alignment == (on_right ? PanelAlignment::Right : PanelAlignment::Left)))
@@ -250,8 +232,8 @@ Rect WorkbenchLayout::view_drop_area(ViewArea area, PanelAlignment alignment, fl
 
 std::vector<SashDescriptor> WorkbenchLayout::sashes(const ViewLayout& views, float scale) const {
     std::vector<SashDescriptor> out;
-    const float hit = std::max(4.f, 6.f * scale);
-    const float line = std::max(1.f, scale);
+    const float hit = static_cast<float>(std::max(design::unit, design::sash_hit * scale));
+    const float line = std::max(1.f, static_cast<float>(design::stroke) * scale);
     auto add_vertical = [&](std::string id, float x, float y, float h) {
         if (h <= 0.f) return;
         out.push_back({std::move(id), Orientation::Vertical,
@@ -289,16 +271,14 @@ bool WorkbenchLayout::apply_sash_delta(ViewLayout& views, std::string_view sash_
     if (sash_id == "sash.primary" && primary_sidebar.width > 0.f) {
         const float signed_delta = sidebar_position == SideBarPosition::Right ? -delta : delta;
         const float available = dock_area.width - (sidebar_position == SideBarPosition::Right ? secondary_sidebar.width : 0.f);
-        const float next = std::clamp(primary_sidebar.width + signed_delta,
-            available * 0.1f, available * 0.43f);
+        const float next = clamp_sidebar(primary_sidebar.width + signed_delta, available);
         views.extent(ViewArea::PrimarySideBar).resize(next, work_area.width);
         return true;
     }
     if (sash_id == "sash.secondary" && secondary_sidebar.width > 0.f) {
         const float signed_delta = sidebar_position == SideBarPosition::Left ? -delta : delta;
         const float available = dock_area.width - (sidebar_position == SideBarPosition::Left ? primary_sidebar.width : 0.f);
-        const float next = std::clamp(secondary_sidebar.width + signed_delta,
-            available * 0.1f, available * 0.43f);
+        const float next = clamp_sidebar(secondary_sidebar.width + signed_delta, available);
         views.extent(ViewArea::SecondarySideBar).resize(next, work_area.width);
         return true;
     }
@@ -307,33 +287,26 @@ bool WorkbenchLayout::apply_sash_delta(ViewLayout& views, std::string_view sash_
             const float avail = editor.height + panel.height;
             if (avail <= 0.f) return false;
             const float signed_delta = panel_position == PanelPosition::Top ? delta : -delta;
-            const float next = workbench_panel_height({(panel.height + signed_delta) / avail},
-                avail, scale, minimum_editor_);
+            const auto next = static_cast<float>(design::panel_height(avail, panel.height + signed_delta, scale,
+                false, minimum_editor_, compact_, text_size_));
             if (next != panel.height) views.extent(ViewArea::Panel).resize(next, avail);
         } else {
             const float signed_delta = panel_position == PanelPosition::Right ? -delta : delta;
-            const float min_editor = std::min(nonnegative(minimum_editor_) * scale, work_area.width * .5f);
-            const float max_panel = std::max(0.f, work_area.width - min_editor);
-            const float min_panel = std::min(max_panel, panel_minimum * scale);
-            const float next = std::clamp(panel.width + signed_delta, min_panel, max_panel);
-            views.extent(ViewArea::Panel).resize(next, work_area.width);
+            const auto bounds = design::panel_bounds(work_area.width, scale, false, minimum_editor_, compact_, text_size_);
+            const float next = std::clamp(panel.width + signed_delta,
+                static_cast<float>(bounds.minimum), static_cast<float>(bounds.maximum));
+            if (next != panel.width) views.extent(ViewArea::Panel).resize(next, work_area.width);
         }
         return true;
     }
     return false;
 }
 
-float workbench_panel_height(const PanelSize& size, float available, float scale, float minimum_editor) {
+float workbench_panel_height(const PanelSize& size, float available, float scale, float minimum_editor,
+        bool compact, float text_size) {
     available = nonnegative(available);
-    scale = nonnegative(scale);
-    const float editor = nonnegative(minimum_editor) * scale;
-    if (size.maximized)
-        return std::min(available, std::round(available - std::min({52.f * scale, editor, available * .5f})));
-    const float minimum = panel_height_floor(available, editor, scale);
-    // Keep two thirds for the editor when even its minimum won't fit.
-    const float height = size.height(available, minimum, std::min(editor, available * 2.f / 3.f));
-    // Snap before dividing the dock so the editor and panel share one edge.
-    return std::min(available, std::round(height));
+    return static_cast<float>(design::panel_height(available, size.height(available, 0, 0), nonnegative(scale),
+        size.maximized, nonnegative(minimum_editor), compact, text_size));
 }
 
 Rect workbench_view_body(Rect slot, float header_height) {

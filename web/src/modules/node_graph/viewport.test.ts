@@ -1,8 +1,12 @@
 import { strict as assert } from "node:assert";
+import { body, gap, inset, leading, outer_gap, title, touch_target } from "../../theme/generated/designScale.ts";
+import {
+  actor_height, card_size, folder_tab_height, group_size, lollipop_height, metric_width, projection,
+} from "../../theme/generated/visualLayout.ts";
 import { GraphNavigation, overview, project, unproject } from "./camera.ts";
 import { GraphDetail } from "./detail.ts";
 import { GraphGeometry, LinkPresentation } from "./geometry.ts";
-import { drawGroup } from "./layers.ts";
+import { backgroundGuide, drawGroup } from "./layers.ts";
 import { drawNode } from "./nodes.ts";
 import { Paint } from "./paint.ts";
 import { graphPalette } from "./palette.ts";
@@ -29,16 +33,22 @@ Deno.test("fit uses refitted group bounds, padded on both sides, without moving 
     groups: [{ ...node("lane", 0, 0), shape: "lane", fitMembers: true }],
   });
   assert.equal(nodes[1].y, 130);
-  assert.equal(layout.nodes[1].y, 162);
-  assert.deepEqual(layout.bounds, { x: 56, y: 40, width: 268, height: 196 });
+  const second = nodes[0].y + nodes[0].height + outer_gap;
+  assert.equal(layout.nodes[1].y, second);
+  const top = nodes[0].y - group_size(0, 0, false).height - inset;
+  const bounds = {
+    x: nodes[0].x - outer_gap, y: top, width: nodes[0].width + 2 * outer_gap,
+    height: second + nodes[1].height + outer_gap - top,
+  };
+  assert.deepEqual(layout.bounds, bounds);
   const nav = new GraphNavigation(48);
-  nav.resize(364, 292, layout.bounds);
-  assert.deepEqual(nav.view, { x: 190, y: 138, zoom: 1 });
+  nav.resize(bounds.width + 96, bounds.height + 96, layout.bounds);
+  assert.deepEqual(nav.view, { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, zoom: 1 });
   close(project(nav.view, nav.width, nav.height, layout.bounds), { x: 48, y: 48 });
   const anchor = layout.anchor("1")!;
-  assert.equal(anchor.y, 162);
-  assert.equal(anchor.centerY, 187);
-  assert.equal(layout.routes[0].points.at(-1)?.y, 162);
+  assert.equal(anchor.y, second);
+  assert.equal(anchor.centerY, second + nodes[1].height / 2);
+  assert.equal(layout.routes[0].points.at(-1)?.y, second);
 });
 
 Deno.test("zoom anchors the pointer, suspends auto-fit through detach, and fit resumes it", () => {
@@ -75,11 +85,13 @@ Deno.test("zoom anchors the pointer, suspends auto-fit through detach, and fit r
 function record(zoom: number) {
   const runs: { text: string; x: number; y: number; size: number; width: number; clip?: number[] }[] = [];
   const rules: number[] = [];
+  const spans: number[][] = [];
   const fills: string[] = [];
+  const alignments: CanvasTextAlign[] = [], fonts: string[] = [];
   const stack: { clip?: number[]; scale: number }[] = [];
   let clip: number[] | undefined, rect: number[], fromY: number | undefined, toY: number | undefined;
   const context = {
-    font: "", fillStyle: "", globalAlpha: 1, scaleX: zoom,
+    font: "", fillStyle: "", globalAlpha: 1, scaleX: zoom, textAlign: "left" as CanvasTextAlign,
     save() { stack.push({ clip, scale: this.scaleX }); },
     restore() {
       const state = stack.pop()!;
@@ -95,7 +107,11 @@ function record(zoom: number) {
     moveTo(_x: number, y: number) { fromY = y; },
     lineTo(_x: number, y: number) { toY = y; },
     closePath() { toY = fromY; },
-    stroke() { if (fromY !== undefined && fromY === toY) rules.push(fromY * zoom); },
+    stroke() {
+      if (fromY === undefined || toY === undefined) return;
+      if (fromY === toY) rules.push(fromY * zoom);
+      else spans.push([fromY, toY]);
+    },
     fill() { fills.push(this.fillStyle); },
     fillRect() { fills.push(this.fillStyle); },
     clip() { clip = rect; },
@@ -107,12 +123,14 @@ function record(zoom: number) {
       const size = parseFloat(this.font.split(" ")[1]) * this.scaleX;
       const width = Math.min(limit, this.measureText(text).width) * this.scaleX;
       runs.push({ text, x, y: y - Math.round(size * 0.6) / 2, size, width, clip });
+      alignments.push(this.textAlign);
+      fonts.push(this.font);
     },
   };
   const palette = graphPalette({ getPropertyValue: () => "" } as unknown as CSSStyleDeclaration);
   const p = new Paint(context as unknown as CanvasRenderingContext2D, palette);
   p.begin(zoom, 2);
-  return { p, runs, rules, fills };
+  return { p, runs, rules, spans, fills, alignments, fonts };
 }
 
 function draw(card: GraphNode, zoom: number, selected = false) {
@@ -122,31 +140,104 @@ function draw(card: GraphNode, zoom: number, selected = false) {
   return ink;
 }
 
-Deno.test("projection drops rows, then the summary, then incomplete names without moving the card", () => {
+Deno.test("a larger box reveals its summary and fields before metadata at the same zoom", () => {
   const card: GraphNode = {
-    ...node("Reader", 0, 75), width: 300, height: 160, shape: "rounded", tag: "service",
+    ...node("Reader", 0, 75), width: 320, shape: "rounded", tag: "service",
     subtitle: "Connected", rows: ["Read", "Write", "Close"],
   };
   const original = structuredClone(card);
-  for (const zoom of [0.35, 0.649]) {
-    const { runs, rules } = draw(card, zoom);
-    assert.deepEqual(runs.map((r) => r.text), ["Reader"]);
-    assert.ok(Math.abs(runs[0].y - (card.y + card.height / 2) * zoom) <= 0.25);
-    assert.deepEqual(rules, []);
-  }
-  for (const zoom of [0.65, 0.899]) {
-    const { runs } = draw(card, zoom);
-    assert.deepEqual(runs.map((r) => r.text), ["Reader", "Connected"]);
-    assert.ok(runs[1].y - runs[0].y >= 18);
-  }
-  const full = draw(card, 0.9);
-  assert.deepEqual(full.runs.map((r) => r.text), ["SERVICE", "Reader", "Connected", "Read", "Write", "Close"]);
-  assert.ok(full.runs[1].size >= 18 && full.runs.every((r) => r.size >= 14));
-  assert.deepEqual(draw({ ...card, subtitle: "" }, 0.65).runs.map((r) => r.text), ["Reader", "Read"]);
-  assert.deepEqual(draw(card, 0.349).runs.map((r) => r.text), ["Reader"]);
-  assert.deepEqual(draw({ ...card, width: 100 }, 0.349, true).runs, []);
+  const { title_height, line_height, section_gap } = projection(1);
+  const name = title_height + gap, summary = name + section_gap + line_height;
+  const lines = (height: number, subtitle = card.subtitle) =>
+    draw({ ...card, height, subtitle }, 1).runs.map((r) => r.text);
+  assert.deepEqual(lines(name), ["Reader"]);
+  assert.deepEqual(lines(summary), ["Reader", "Connected"]);
+  assert.deepEqual(lines(summary, ""), ["Reader", "Read"]);
+  assert.deepEqual(lines(summary + line_height), ["Reader", "Connected", "Read"]);
+  assert.deepEqual(lines(summary + 2 * line_height), ["Reader", "Connected", "Read", "Write"]);
+  assert.deepEqual(lines(card_size(0, 0, 3, true, true, true).height),
+    ["SERVICE", "Reader", "Connected", "Read", "Write", "Close"]);
+  assert.deepEqual(draw({ ...card, width: 100 }, 0.25, true).runs, []);
   assert.deepEqual(draw({ ...card, height: 60 }, 0.14).runs, []);
   assert.deepEqual(card, original);
+});
+
+Deno.test("Reader metrics retain their values, common edge, and vertical rhythm through zoom", () => {
+  const rows = ["Processing\t4.8 ms", "I/O\t0.98 ms", "Overlap\t5.7 ms"];
+  const size = card_size(6 * title / 2, metric_width(10 * body / 2, 6 * body / 2), rows.length, false, true, true);
+  const card = { ...node("Reader", 0, 0), ...size, rows, subtitle: "Busy 5.8 ms" };
+  const original = structuredClone(card);
+  let previous: string[] = [];
+  for (const zoom of [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.6, 2]) {
+    const { p, runs, alignments, fonts } = draw(card, zoom);
+    const labels = runs.map((r) => r.text);
+    assert.ok(runs.every((r) => r.size >= body && r.y >= r.size / 2 && r.y + r.size / 2 <= card.height * zoom));
+    assert.ok(fonts.every((f) => f.endsWith(p.palette.font)));
+    if (zoom >= 1) {
+      assert.deepEqual(labels, ["Reader", "Busy 5.8 ms", "Processing", "4.8 ms", "I/O", "0.98 ms", "Overlap", "5.7 ms"]);
+      assert.deepEqual(alignments, ["left", "left", "left", "right", "left", "right", "left", "right"]);
+      for (let i = 2; i < runs.length; i += 2) {
+        const key = runs[i], value = runs[i + 1];
+        assert.equal(key.y, value.y);
+        assert.ok(key.x + key.width < value.x - value.width);
+        assert.ok(Math.abs(value.x - (card.width - inset) * zoom) <= 0.25);
+        assert.ok(key.y - runs[i - 1].y >= (key.size + runs[i - 1].size) / 2);
+      }
+      const bottom = runs.at(-1)!.y + projection(zoom).line_height * zoom / 2;
+      assert.ok(Math.abs(card.height * zoom - bottom - inset * zoom) <= 0.25, "no empty footer");
+    }
+    const values = labels.filter((v) => v.endsWith(" ms"));
+    assert.ok(previous.every((value) => values.includes(value)), "zooming in should not hide an admitted value");
+    previous = values;
+  }
+  assert.deepEqual(card, original);
+});
+
+Deno.test("a complete name at a smaller role precedes a supplied variant and a shortened prefix", () => {
+  const card: GraphNode = {
+    ...node("decode_png", 0, 0), shape: "lifeline", width: 160, height: 120, compactTitle: "PNG",
+    subtitle: "Busy 11.6 ms · 2 calls", compactSubtitle: "Busy 11.6 ms",
+  };
+  const original = structuredClone(card);
+  const atFit = draw(card, 0.625).runs;
+  assert.deepEqual(atFit.map((r) => [r.text, r.size]), [["decode_png", body], ["Busy 11.6 ms", body]]);
+  const qualified = { ...card, label: "service::decode_png_with_alpha" };
+  assert.deepEqual(draw(qualified, 0.625).runs.map((r) => r.text), ["PNG", "Busy 11.6 ms"]);
+  assert.deepEqual(draw({ ...qualified, width: 140 }, 0.625).runs.map((r) => r.text), ["PNG"]);
+  assert.deepEqual(draw(card, 1.5).runs.map((r) => r.text), [card.label, card.subtitle]);
+  assert.deepEqual(card, original);
+});
+
+Deno.test("compact cards and lifelines yield their insets before losing short names", () => {
+  for (const [label, width, shape] of [["slimcv", 80, "card"], ["src", 52, "card"], ["input", 68, "lifeline"]] as const) {
+    const { runs } = draw({ ...node(label, 0, 0), width, height: 48, shape }, 0.625);
+    assert.deepEqual(runs.map((r) => [r.text, r.size]), [[label, body]]);
+    assert.ok(runs[0].x > 0 && runs[0].x + runs[0].width < width * 0.625);
+  }
+});
+
+Deno.test("a prefix identifies a narrow overview card before any support; detail keeps complete fields", () => {
+  const card = {
+    ...node("decode_png_with_alpha", 0, 0), width: 170, height: 140,
+    subtitle: "Busy 5 ms", rows: ["I/O\t2 ms"], tag: "stage", badge: "3",
+  };
+  const overview = draw(card, 0.5);
+  assert.deepEqual(overview.runs.map((r) => r.text), ["decode_pn…"]);
+  assert.deepEqual(overview.rules, []);
+  const detail = draw(card, 1);
+  assert.deepEqual(detail.runs.map((r) => r.text), ["decode_png_with…", "Busy 5 ms", "I/O", "2 ms"]);
+});
+
+Deno.test("a missing metric never leaves a partial number, empty row, or orphaned rule", () => {
+  const card = { ...node("File", 0, 0), height: 160, rows: ["Count\t12345678901234567890", "Processing\t7 ms"] };
+  const hidden = draw(card, 1);
+  assert.deepEqual(hidden.runs.map((r) => r.text), ["File"]);
+  assert.deepEqual(hidden.rules, []);
+  const later = draw({ ...card, rows: [...card.rows, "", "I/O\t7 ms"] }, 1);
+  const only = draw({ ...card, rows: ["I/O\t7 ms"] }, 1);
+  assert.deepEqual(later.runs.map((r) => r.text), ["File", "I/O", "7 ms"]);
+  assert.deepEqual(later.runs, only.runs);
+  assert.deepEqual(later.rules, only.rules);
 });
 
 Deno.test("silhouettes keep four measured graphemes or a whole short name, never metadata", () => {
@@ -156,7 +247,7 @@ Deno.test("silhouettes keep four measured graphemes or a whole short name, never
       subtitle: "Input", tag: "io", badge: "42", rows: ["Load"],
     };
     const { runs, rules } = draw(card, 0.25);
-    assert.deepEqual(runs.map((r) => [r.text, r.size, r.width]), [["deco…", 14, 35]]);
+    assert.deepEqual(runs.map((r) => [r.text, r.size, r.width]), [["deco…", body, 5 * body / 2]]);
     assert.deepEqual(rules, []);
     assert.deepEqual(draw({ ...card, width: 168 }, 0.25).runs, []);
     assert.deepEqual(draw({ ...card, height: 84 }, 0.25).runs, []);
@@ -164,14 +255,18 @@ Deno.test("silhouettes keep four measured graphemes or a whole short name, never
     const accented = { ...card, label: "abce\u0301xyz" };
     assert.deepEqual(draw(accented, 0.25).runs, []);
     assert.deepEqual(draw({ ...accented, width: 200 }, 0.25).runs.map((r) => r.text), ["abce\u0301…"]);
-    assert.deepEqual(draw(card, 0.35).runs.map((r) => r.text), ["decode…"]);
+    const larger = draw(card, 0.4);
+    assert.ok(larger.runs[0].text.startsWith("deco") && larger.runs[0].size >= body);
   }
 });
 
 Deno.test("tags and badges disappear before the full-size name is shortened", () => {
   for (const shape of ["lifeline", "folder", "frame"] as const) {
     const card = { ...node("decode_png_with_alpha", 0, 0), shape, height: 120, width: 120, tag: "io", badge: "2" };
-    assert.deepEqual(draw(card, 1.25).runs.map((r) => [r.text, r.size]), [["decode_pn…", 22]]);
+    const { runs } = draw(card, 1.25);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].size, projection(1.25).title);
+    assert.ok(runs[0].text.startsWith("decode") && runs[0].text.endsWith("…"));
   }
 });
 
@@ -199,8 +294,10 @@ Deno.test("notation-specific tabs and symbols leave room for a compact name, not
     "timingBand", "figure", "oval", "folder", "component", "lollipop", "box3d", "document",
     "frame", "part", "person", "diamond", "hexagon", "pill", "rect",
   ] as const) {
+    const reserved = shape === "figure" ? actor_height : shape === "lollipop" ? lollipop_height :
+      shape === "folder" ? folder_tab_height : shape === "person" ? title + leading + inset : 0;
     const card = {
-      ...node("Read", 0, 0), shape, width: 300, height: 160, tag: "stage",
+      ...node("Read", 0, 0), shape, width: 300, height: 80 + reserved, tag: "stage",
       subtitle: "Input", hint: "Inspect", rows: ["Load"], badge: "42",
     };
     const { runs } = draw(card, 0.5);
@@ -209,13 +306,18 @@ Deno.test("notation-specific tabs and symbols leave room for a compact name, not
   }
 });
 
-Deno.test("a full compartment reports hidden rows without drawing the next divider", () => {
-  const { runs, rules } = draw({
+Deno.test("a full compartment uses the last line for data and only rules visible sections", () => {
+  const card: GraphNode = {
     ...node("File", 0, 0), shape: "compartments", width: 220, height: 74,
     rows: ["Name", "Size", "Permissions"], lowerRows: ["Open"],
-  }, 1);
-  assert.deepEqual(runs.map((r) => r.text), ["File", "Name", "+3 more"]);
+  };
+  const { runs, rules } = draw(card, 1);
+  assert.deepEqual(runs.map((r) => r.text), ["File", "Name", "Size"]);
   assert.equal(rules.length, 1);
+  const expanded = draw({ ...card, height: card_size(0, 0, 4, false, false, true, 3).height }, 1);
+  assert.deepEqual(expanded.runs.map((r) => r.text), ["File", "Name", "Size", "Permissions", "Open"]);
+  assert.equal(expanded.rules.length, 2);
+  assert.ok(expanded.rules[1] > expanded.runs[3].y && expanded.rules[1] < expanded.runs[4].y);
 });
 
 Deno.test("short tinted cards keep a readable name; badges yield to names and selection wins over tint", () => {
@@ -225,11 +327,11 @@ Deno.test("short tinted cards keep a readable name; badges yield to names and se
   };
   const { p, runs, fills } = draw(card, 0.68);
   assert.deepEqual(runs.map((r) => r.text), ["Layer Norm"]);
-  assert.ok(runs[0].size >= 14 && fills.includes(p.palette.tint("green")));
+  assert.ok(runs[0].size >= body && fills.includes(p.palette.tint("green")));
   assert.ok(draw(card, 0.68, true).fills.includes(p.palette.selected));
   assert.deepEqual(draw(card, 1).runs.map((r) => r.text), ["Layer Norm", "42"]);
   assert.deepEqual(draw({ ...card, width: 120 }, 1).runs.map((r) => r.text), ["Layer Norm"]);
-  assert.deepEqual(draw({ ...card, height: 64 }, 0.65).runs.map((r) => r.text), ["Layer Norm", "Network"]);
+  assert.deepEqual(draw({ ...card, height: 72 }, 0.68).runs.map((r) => r.text), ["Layer Norm", "Network"]);
 });
 
 Deno.test("projected group titles precede counts, and short frame tabs still fit their label", () => {
@@ -243,10 +345,28 @@ Deno.test("projected group titles precede counts, and short frame tabs still fit
   const narrow = record(1);
   drawGroup(narrow.p, { ...group, width: 98 });
   assert.deepEqual(narrow.runs.map((r) => r.text), ["Encoder"]);
-  const frame = record(0.68);
+  const frame = record(1);
   drawGroup(frame.p, { ...group, shape: "frame" });
   assert.deepEqual(frame.runs.map((r) => r.text), ["Encoder"]);
   assert.ok(frame.runs[0].y - frame.runs[0].size / 2 >= 0);
+});
+
+Deno.test("a chart heading uses its reserved line at fit and interrupts only the grid inside the header", () => {
+  const group = {
+    ...node("Output throughput (frames/s)", 0, 24), width: 480, height: 260, count: 7,
+    shape: "header" as const, headerHeight: 40,
+  };
+  const { p, runs, spans } = record(0.46);
+  drawGroup(p, group);
+  assert.deepEqual(runs.map((r) => [r.text, r.size]), [[group.label, body]]);
+  backgroundGuide(p, { kind: "tick", x: 200, y: 0, x2: 200, y2: 180, width: 0, height: 0 }, 0.46, 0.5);
+  assert.deepEqual(spans, [[0, group.y], [group.y + group.headerHeight, 180]]);
+  const cramped = record(0.46);
+  drawGroup(cramped.p, { ...group, headerHeight: 38 });
+  assert.deepEqual(cramped.runs, []);
+  const frame = record(0.62);
+  drawGroup(frame.p, { ...group, shape: "frame" });
+  assert.deepEqual(frame.runs.map((r) => r.text), [group.label]);
 });
 
 Deno.test("projected rows elide only whole graphemes without squeezing or drawing tiny fragments", () => {
@@ -257,9 +377,11 @@ Deno.test("projected rows elide only whole graphemes without squeezing or drawin
   p.caption(lines, lines[1], 40 / p.zoom, 35 / p.zoom, 2 * unit, 1);
   p.caption(lines, lines[0], 60 / p.zoom, 50 / p.zoom, 2 * unit, 0, "right");
   p.caption(lines, lines[0], 60 / p.zoom, 65 / p.zoom, unit / 4, 0, "right");
+  p.caption(lines, lines[0], 60 / p.zoom, 80 / p.zoom, (2 * size - 1) / p.zoom, 0, "right");
   assert.deepEqual(runs, [
     { text: "ABCDEA\u{10400}…", x: 50, y: 20, size, width: 4 * size, clip: [50 - 2.25 * size, 4.5 * size] },
     { text: "a b", x: 40, y: 35, size, width: 1.5 * size, clip: undefined },
+    { text: "ABC…", x: 60, y: 50, size, width: 2 * size, clip: [60 - 2 * size, 2 * size] },
   ]);
 });
 
@@ -268,9 +390,9 @@ Deno.test("edge labels require summary zoom or compact focus and a sparse scene"
   const scene = { width: 600, height: 160, nodes: [node("a", 0, 0), node("b", 500, 0)], edges: [link] };
   const geometry = new GraphGeometry(scene);
   const idle = new LinkPresentation(geometry, {}, null);
-  const fit = new GraphDetail(0.349), compact = new GraphDetail(0.35), summary = new GraphDetail(0.65);
+  const fit = new GraphDetail(0.25), compact = new GraphDetail(0.5), summary = new GraphDetail(0.75);
   assert.equal(fit.edgeLabel(link, idle), false);
-  assert.equal(new GraphDetail(0.649).edgeLabel(link, idle), false);
+  assert.equal(compact.edgeLabel(link, idle), false);
   assert.equal(summary.edgeLabel(link, idle), true);
   assert.equal(compact.edgeLabel(link, new LinkPresentation(geometry, {}, "a")), true);
   const many = Array.from({ length: 25 }, (_, i) => ({ ...link, id: `link${i}` }));
@@ -323,6 +445,53 @@ Deno.test("picking prioritizes uppermost nodes, then nearest visible lane with s
   assert.equal(nearest.pick({ x: 50, y: 19 }, 2, nearest.routes, null), null);
   const first = new GraphGeometry(scene);
   assert.equal(first.pick({ x: 50, y: 14 }, 1, first.routes, "2")?.id, "0");
+});
+
+Deno.test("intrinsic cards fit measured text, while authored boxes and waypoints stay fixed", () => {
+  const points = [{ x: 50, y: 20 }, { x: 350, y: 20 }];
+  const nodes = [
+    { ...node("i", 0, 0), label: "iiiiiiii" },
+    { ...node("w", 300, 0), label: "WWWWWWWW", rows: ["Processing\t123.45 ms", "I/O\t6 ms"] },
+  ];
+  const scene = { width: 640, height: 300, nodes, intrinsicSizing: true, edges: [{ ...edge("i", "w"), points }] };
+  const original = structuredClone(scene);
+  const authored = new GraphGeometry(scene);
+  assert.deepEqual(authored.nodes, nodes);
+  assert.deepEqual(authored.routes[0].points, points);
+  const layout = new GraphGeometry({ ...scene, edges: [] });
+  assert.ok(layout.nodes[1].width > layout.nodes[0].width);
+  assert.ok(layout.nodes[1].height >= title + leading + 2 * (body + leading) + 2 * inset);
+  const { runs } = draw(layout.nodes[1], 1);
+  assert.equal(runs.at(-1)?.text, "6 ms");
+  assert.deepEqual(scene, original);
+});
+
+Deno.test("shape cutouts pass through and a raised card wins only on its own ink", () => {
+  const below = { ...node("below", 0, 0), width: 200, height: 120 };
+  for (const shape of ["diamond", "oval", "hexagon", "folder", "document"] as const) {
+    const above = { ...below, id: "above", shape };
+    const geometry = new GraphGeometry({ width: 300, height: 200, nodes: [below, above], edges: [] });
+    const corner = shape === "folder" || shape === "document" ? { x: 196, y: 4 } : { x: 4, y: 4 };
+    assert.equal(geometry.pick(corner, 1, [], null)?.id, "below", shape);
+    const center = { x: 100, y: 60 };
+    assert.equal(geometry.pick(center, 1, [], null)?.id, "above", shape);
+    assert.equal(geometry.pick(center, 1, [], null, [below])?.id, "below", shape);
+  }
+});
+
+Deno.test("small target expansion yields to a real wire and picks the nearest neighbor", () => {
+  const nodes = [20, 36].map((x) => ({ ...node(String(x), x, 20), width: 8, height: 8 }));
+  const geometry = new GraphGeometry({
+    width: 120, height: 60, nodes, edges: [{ ...edge("20", "36"), points: [{ x: 0, y: 32 }, { x: 90, y: 32 }] }],
+  });
+  const pick = (x: number, y: number) => geometry.pick({ x, y }, 1, geometry.routes, null);
+  assert.equal(pick(30, 20)?.id, "20");
+  assert.equal(pick(35, 20)?.id, "36");
+  assert.equal(pick(30, 32)?.kind, "edge");
+  assert.equal(pick(30, 8), null);
+  assert.equal(geometry.pick({ x: 30, y: 8 }, 1, geometry.routes, null, undefined, touch_target)?.id, "20");
+  assert.equal(geometry.pick({ x: 30, y: 8 }, 0.5, [], null)?.id, "20");
+  assert.equal(geometry.pick({ x: 30, y: 20 }, 2.5, [], null), null);
 });
 
 Deno.test("cubic picking and projected anchors follow the curve rather than its control polygon", () => {

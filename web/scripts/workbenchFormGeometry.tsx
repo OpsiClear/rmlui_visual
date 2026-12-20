@@ -278,7 +278,9 @@ function checkVector(columns: 1 | 3) {
     const start = bounds.left + index % columns * pitch;
     near(`${axis} label start`, title.left, start);
     near(`${axis} key end`, action.right, start + pitch - gap);
-    near(`${axis} key width`, action.width, metric("--size-row"));
+    const target = Math.max(metric("--size-row"), metric("--size-pointer-target"));
+    near(`${axis} key width`, action.width, target);
+    near(`${axis} key height`, action.height, target);
     near(`${axis} key center`, action.top + action.height / 2, value.top + value.height / 2);
     if (label.textContent !== axis || (columns === 1 ? title.right > value.left : title.bottom > value.top) ||
         value.right > action.left || input.scrollWidth > input.clientWidth + 1) {
@@ -559,6 +561,18 @@ async function exercise(sample: typeof cases[number], forced: boolean) {
   try {
     await document.defaultView!.workbenchTextReady!();
     checkVector(sample.axisColumns);
+    if (sample.axisColumns === 3) {
+      const group = find(".app-right-panel-area .workbench-property-controls--vector");
+      const edit = find('input[aria-label="Offset X"]', group);
+      edit.focus();
+      group.style.maxWidth = `${box(group).width / 2}px`;
+      await document.defaultView!.workbenchTextReady!();
+      checkVector(1);
+      group.style.removeProperty("max-width");
+      await document.defaultView!.workbenchTextReady!();
+      checkVector(3);
+      if (document.activeElement !== edit) throw new Error("Vector reflow replaced the focused edit");
+    }
     await checkPanels(store);
     const { control, label } = field(find(".gui-controls"), "input", long);
     const title = box(find(".workbench-property-label", label));

@@ -41,9 +41,9 @@ body { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0
 .properties-pane .property-vector .property-controls { gap: var(--property-gap); }
 .properties-pane .property-axis { flex: none; min-width: var(--property-axis-width); max-width: 30%;
     margin-right: var(--property-gap); font-size: var(--font-caption); line-height: var(--property-row); }
-.properties-stacked .property-vector .property-controls { flex-direction: column; align-items: stretch;
+.properties-pane .property-vector .property-controls.axes-stacked { flex-direction: column; align-items: stretch;
     gap: var(--property-inset); }
-.properties-stacked .property-component { flex: none; }
+.property-controls.axes-stacked .property-component { flex: none; }
 .properties-pane .property-key .icon { width: var(--property-icon); height: var(--property-icon); }
 .properties-pane .property-key { flex: none; box-sizing: border-box; width: var(--property-row); height: var(--property-row);
     border: var(--border-width) transparent; border-radius: var(--radius-s); color: var(--vscode-icon-foreground);

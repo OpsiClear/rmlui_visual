@@ -1,15 +1,15 @@
-import { clamp } from "./camera.ts";
-import { GraphDetail } from "./detail.ts";
+import { body, gap, leading, radius, stroke, title } from "../../theme/generated/designScale.ts";
+import { badge_width, type Metric, metric, project_stroke } from "../../theme/generated/visualLayout.ts";
+import { GraphDetail, worldRadius } from "./detail.ts";
 import type { GraphPalette } from "./palette.ts";
-import type { GraphMarker, GraphPoint } from "./types.ts";
+import type { GraphMarker, GraphPoint, GraphRect } from "./types.ts";
 
-const mono = "ui-monospace, Menlo, Consolas, monospace";
 // Both workbench inset faces share Plex Sans's 1000-unit em. Measure them
 // at design size before the browser rounds the font box to CSS pixels.
 const insetFace = /^["']?(?:IBM Plex Sans|Workbench Screen) Inset\b/;
 const unitsPerEm = 1000;
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-type CaptionRole = "title" | "compact" | "tag" | "subtitle" | "badge" | "hint" | "micro" | "tick" | number;
+type CaptionRole = "title" | "floor" | "compact" | "tag" | "subtitle" | "badge" | "hint" | "micro" | "tick" | number;
 type LineAlign = "left" | "center" | "right";
 
 interface Caption {
@@ -63,8 +63,14 @@ export class Paint {
   private dpr = 1;
   // Each placed tick occupies [left, right, centerY] in projected pixels.
   private readonly ticks: number[] = [];
-  // Named roles use the owning node/group/guide. Monospace rows use their array and index.
+  readonly groupHeaders: GraphRect[] = [];
+  // Each row array owns its indexed label and value runs. Reuse the fitted cells for one card at a time.
   private captions: Partial<Record<CaptionRole, WeakMap<object, Caption>>> = {};
+  private alternatives: Partial<Record<CaptionRole, WeakMap<object, Caption>>> = {};
+  private cells?: Metric;
+  private readonly rows: {
+    label?: Caption; value?: Caption; labelWidth: number; valueWidth: number; center: boolean; color: string;
+  }[] = [];
 
   constructor(readonly ctx: CanvasRenderingContext2D, readonly palette: GraphPalette) {}
 
@@ -75,18 +81,19 @@ export class Paint {
     if (dpr !== this.dpr) {
       this.dpr = dpr;
       this.captions = {};
+      this.alternatives = {};
     }
-    this.ticks.length = 0;
+    this.ticks.length = this.groupHeaders.length = 0;
     this.ctx.textBaseline = "alphabetic";
     this.ctx.textAlign = "left";
   }
 
   stroke(dp: number) {
-    return Math.max(0.75, dp * clamp(this.zoom, 0.38, 1.35)) / this.zoom;
+    return project_stroke(dp, this.zoom) / this.zoom;
   }
 
   radius(dp: number) {
-    return dp * clamp(this.zoom, 0.3, 1.25) / this.zoom;
+    return worldRadius(dp, this.zoom);
   }
 
   line(x: number, y: number, x2: number, y2: number, color: string, width: number) {
@@ -139,18 +146,18 @@ export class Paint {
     return Math.round(x * px) / px;
   }
 
-  private measure(key: object, text: string, role: CaptionRole) {
-    const cache = this.captions[role] ??= new WeakMap<object, Caption>();
-    const size = role === "title" ? this.detail.title : role === "compact" ? 14 : this.detail.micro;
+  private measure(key: object, text: string, role: CaptionRole, alternate = false) {
+    const cache = (alternate ? this.alternatives : this.captions)[role] ??= new WeakMap<object, Caption>();
+    const size = role === "title" ? this.detail.title : role === "floor" ? title : role === "compact" ? body : this.detail.micro;
     let layout = cache.get(key);
     if (layout && layout.text === text && layout.size === size) return layout;
-    const weight = role === "title" && size >= 18 ? 700 : 400;
-    const family = typeof role === "number" ? mono : this.palette.font;
+    const weight = (role === "title" || role === "floor") && size >= title ? 700 : 400;
+    const family = this.palette.font;
     const font = `${weight} ${size}px ${family}`;
     const inset = insetFace.test(family);
     const measureFont = inset ? `${weight} ${unitsPerEm}px ${family}` : font;
     const scale = inset ? size / unitsPerEm : 1;
-    const source = role === "tag" ? text.replace(/_/g, " ").toUpperCase() : text;
+    const source = role === "tag" ? text.replace(/[a-z_]/g, (ch) => ch === "_" ? " " : ch.toUpperCase()) : text;
     const line = source.replace(/\r\n|[\r\n\t\u2028\u2029]/g, " ");
     this.ctx.font = measureFont;
     const m = this.ctx.measureText(line);
@@ -160,29 +167,41 @@ export class Paint {
     const ascent = inset ? Math.ceil(m.fontBoundingBoxAscent * pixels / unitsPerEm) : Math.round(m.fontBoundingBoxAscent * pixels);
     const descent = inset ? Math.ceil(m.fontBoundingBoxDescent * pixels / unitsPerEm) : Math.round(m.fontBoundingBoxDescent * pixels);
     const baseline = (ascent - descent) / (2 * this.dpr);
-    const half = (size + 4) / 2;
+    const half = (size + leading) / 2;
     const clip = m.actualBoundingBoxLeft > 0 || m.actualBoundingBoxRight > m.width ||
       m.actualBoundingBoxAscent * scale - baseline > half || m.actualBoundingBoxDescent * scale + baseline > half;
     layout = { text, line, size, font, measureFont, scale, advance: m.width * scale,
-      extent: extent(m) * scale, baseline, clip, limit: 0, fitted: line };
+      extent: extent(m) * scale, baseline, clip, limit: -1, fitted: line };
     cache.set(key, layout);
     return layout;
   }
 
-  captionWidth(key: object, text: string, role: CaptionRole) {
-    return Math.ceil(this.measure(key, text, role).advance * this.dpr) / (this.zoom * this.dpr);
+  advance(layout: Caption) {
+    return Math.ceil(layout.advance * this.dpr) / (this.zoom * this.dpr);
   }
 
-  private fit(key: object, text: string | undefined, width: number, role: CaptionRole) {
-    if (!text || width * this.zoom < 6) return;
-    const limit = Math.floor(width * this.zoom * this.dpr) / this.dpr;
-    const layout = this.measure(key, text, role);
+  captionWidth(key: object, text: string, role: CaptionRole) {
+    return this.advance(this.measure(key, text, role));
+  }
+
+  private textSpan(width: number) {
+    // An already snapped metric advance can round just below an integer after unprojection.
+    const pixels = width * this.zoom * this.dpr;
+    return Math.floor(pixels + Number.EPSILON * pixels) / this.dpr;
+  }
+
+  private fit(key: object, text: string | undefined, width: number, role: CaptionRole, whole = false, alternate = false) {
+    if (!text || width <= 0) return;
+    return this.fitMeasured(this.measure(key, text, role, alternate), width, role, whole);
+  }
+
+  private fitMeasured(layout: Caption, width: number, role: CaptionRole, whole = false) {
+    const limit = this.textSpan(width);
     if (layout.extent > limit) {
+      if (whole || role === "subtitle" || role === "badge" || role === "hint" || role === "tick") return;
       // Small headings use measured graphemes, not an em estimate. Keep that
       // policy through compact/summary so zooming in never erases a fitted name.
-      const identity = role === "title" && !this.detail.full;
-      if ((!identity && (this.detail.tier === "silhouette" || limit < 4 * layout.size)) ||
-        role === "badge" || role === "hint" || role === "tick") return;
+      const identity = (role === "title" || role === "floor" || role === "compact") && !this.detail.full;
       if (layout.limit !== limit) {
         this.ctx.font = layout.measureFont;
         layout.fitted = elide(this.ctx, layout.line, limit / layout.scale, identity ? 4 : 3);
@@ -199,25 +218,83 @@ export class Paint {
     return !!this.fit(key, text, width, role);
   }
 
-  heading(key: object, text: string, width: number, height: number, group = false) {
-    const slot = this.detail.titleSlot(height, group);
-    if (!slot) return;
-    if (slot === this.detail.title && this.canCaption(key, text, width, "title")) return "title";
-    if (this.detail.title > 14 && this.canCaption(key, text, width, "compact")) return "compact";
+  heading(key: object, text: string, width: number, height: number, group = false,
+    alternative?: string, compactWidth = width) {
+    // A group already reserves the band; leading clears the strokes without a second inset.
+    const available = group ? height : height - gap / this.zoom;
+    if (!text || compactWidth <= 0 || available < (body + leading) / this.zoom) return;
+    const primary = available >= (this.detail.title + leading) / this.zoom;
+    const floor = this.detail.title > title && available >= (title + leading) / this.zoom;
+    // Whole name, then whole host alternative, then a measured prefix of the name.
+    for (let pass = 0; pass < 3; ++pass) {
+      const alternate = pass === 1, whole = pass !== 2;
+      const label = alternate ? alternative : text;
+      if (!label) continue;
+      const emphasis = whole || this.detail.full;
+      const heading = (emphasis && primary && this.fit(key, label, width, "title", whole, alternate)) ||
+        (emphasis && floor && this.fit(key, label, width, "floor", whole, alternate)) ||
+        this.fit(key, label, compactWidth, "compact", whole, alternate);
+      if (heading) return heading;
+    }
+  }
+
+  subtitle(key: object, text: string | undefined, alternative: string | undefined, width: number) {
+    if (!text) return;
+    return this.fit(key, text, width, "subtitle") ?? this.fit(key, alternative, width, "subtitle", true, true);
+  }
+
+  /** Fit before planning: an empty or unreadable row must not reserve a line or a rule. */
+  prepareRow(index: number, lines: readonly string[], slot: number, width: number, center: boolean, color: string) {
+    const text = lines[slot];
+    const tab = text.indexOf("\t");
+    const key = tab < 0 ? text : text.slice(0, tab);
+    const val = tab < 0 ? "" : text.slice(tab + 1);
+    if ((!key && !val) || width <= 0) return false;
+    const valueSlot = -slot - 1;
+    const label = key ? this.measure(lines, key, slot) : undefined;
+    const value = val ? this.measure(lines, val, valueSlot) : undefined;
+    let labelWidth = width, valueWidth = width;
+    if (label && value) {
+      this.cells = metric(width, this.advance(label), this.advance(value), undefined, this.cells);
+      labelWidth = this.cells.label_width;
+      valueWidth = this.cells.value_width;
+      if (labelWidth <= 0 || valueWidth <= 0) return false;
+    }
+    // A key and value form one metric. Only single-column prose may elide.
+    if (label && !this.fitMeasured(label, labelWidth, slot, !!value)) return false;
+    if (value && !this.fitMeasured(value, valueWidth, valueSlot, true)) return false;
+    const row = this.rows[index] ??= { labelWidth, valueWidth, center, color };
+    row.label = label;
+    row.value = value;
+    row.labelWidth = labelWidth;
+    row.valueWidth = valueWidth;
+    row.center = center && !value;
+    row.color = color;
+    return true;
+  }
+
+  row(index: number, left: number, mid: number, width: number) {
+    const { label, value, labelWidth, valueWidth, center, color } = this.rows[index];
+    if (label) this.ink(label, center ? left + width / 2 : left, mid, labelWidth, center ? "center" : "left", color);
+    if (value) this.ink(value, left + width, mid, valueWidth, "right", this.palette.text);
   }
 
   /** Render at the chosen physical slot. Never use fillText's horizontal compression. */
   caption(key: object, text: string | undefined, x: number, y: number, width: number, role: CaptionRole,
     align: LineAlign = "left", color = this.palette.text) {
     const layout = this.fit(key, text, width, role);
-    if (!layout) return;
+    if (layout) this.ink(layout, x, y, width, align, color, role === "tick");
+  }
+
+  ink(layout: Caption, x: number, y: number, width: number, align: LineAlign = "left", color = this.palette.text,
+    tick = false) {
     const c = this.ctx, px = this.dpr * this.zoom;
     const sx = Math.round(x * px) / this.dpr, sy = y * this.zoom;
-    if (role === "tick") {
+    if (tick) {
       const left = sx - layout.advance / 2, right = sx + layout.advance / 2;
       for (let i = 0; i < this.ticks.length; i += 3) {
-        if (left < this.ticks[i + 1] + 4 && right > this.ticks[i] - 4 &&
-          Math.abs(sy - this.ticks[i + 2]) < layout.size + 8) return;
+        if (left < this.ticks[i + 1] + gap && right > this.ticks[i] - gap &&
+          Math.abs(sy - this.ticks[i + 2]) < layout.size + leading + gap) return;
       }
       this.ticks.push(left, right, sy);
     }
@@ -227,9 +304,9 @@ export class Paint {
     c.fillStyle = color;
     c.textAlign = align;
     if (layout.clip || layout.fitted !== layout.line || layout.advance > width * this.zoom) {
-      const limit = Math.floor(width * px) / this.dpr;
+      const limit = this.textSpan(width);
       const left = align === "center" ? limit / 2 : align === "right" ? limit : 0;
-      const half = (layout.size + 4) / 2;
+      const half = (layout.size + leading) / 2;
       c.beginPath();
       c.rect(sx - left, sy - half, limit, 2 * half);
       c.clip();
@@ -241,12 +318,16 @@ export class Paint {
 
   /** Badges use only spare space. A count never shortens its owner's title. */
   badge(key: object, text: string, right: number, mid: number, space: number, border = this.palette.border) {
-    if (!this.detail.full || space * this.zoom < 30) return;
-    const width = Math.max(24 / this.zoom, this.captionWidth(key, text, "badge") + 12 / this.zoom);
-    if (width + 6 / this.zoom > space) return;
-    const height = this.detail.lineHeight + 2 / this.zoom;
-    this.box(right - width, mid - height / 2, width, height, this.radius(7), this.palette.alt, border, this.stroke(1));
-    this.caption(key, text, right - width / 2, mid, width - 8 / this.zoom, "badge", "center", this.palette.secondary);
+    if (!text || space <= 0) return;
+    const badge = this.measure(key, text, "badge");
+    const used = badge_width(this.advance(badge) * this.zoom) / this.zoom;
+    if (used > space) return;
+    const width = used - gap / this.zoom;
+    const height = (this.detail.micro + leading + 2 * stroke) / this.zoom;
+    this.box(right - width, mid - height / 2, width, height, this.radius(radius), this.palette.alt, border, this.stroke(stroke));
+    if (this.fitMeasured(badge, width, "badge")) {
+      this.ink(badge, right - width / 2, mid, width, "center", this.palette.secondary);
+    }
   }
 
   marker(from: GraphPoint, tip: GraphPoint, kind: GraphMarker, color: string, size: number, pull = 0) {

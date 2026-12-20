@@ -1,3 +1,4 @@
+#include <rmlui_visual/design_scale.hpp>
 #include <rmlui_visual/widget_manager.hpp>
 
 #include <algorithm>
@@ -296,7 +297,8 @@ WorkbenchLayout WorkbenchController::present(Workbench& workbench, const Frame& 
 
     // Resize from the saved split, not the rounded content width, so subpixel drags accumulate.
     last_layout_ = WorkbenchLayout::compose(viewport_, insets, layout_, frame.scale,
-        show_sidebars, show_sidebars, !suppressed);
+        show_sidebars, show_sidebars, !suppressed, design::editor_minimum,
+        frame.appearance.compact, frame.appearance.text_size);
     auto geometry = last_layout_;
     const auto sashes = workbench.snap_docks(geometry, layout_);
 
@@ -322,7 +324,8 @@ WorkbenchLayout WorkbenchController::present(Workbench& workbench, const Frame& 
         Rect box = area_rect(part.area());
         const auto& items = part.header().present(translate, frame.blocked || zen_mode());
         if (box.width > 0.f && box.height > 0.f) {
-            const float body_min = part.header().content_view().empty() ? 0.f : std::min(box.height / 3.f, 24.f * frame.scale);
+            const float body_min = part.header().content_view().empty() ? 0.f :
+                std::min(box.height / 3.f, static_cast<float>(design::pointer_target) * frame.scale);
             const float h = workbench.place_view_header(items, box.x, box.y,
                 box.width, std::min(box.height - body_min, frame.height * .6f), part.mount(), true,
                 part.area());
@@ -444,9 +447,7 @@ void WorkbenchController::dispatch(Workbench& workbench) {
             layout_.extent(*area).fraction = sash_rollback_->fraction;
             sash_rollback_.reset();
         } else if (delta.reset) {
-            if (delta.id == "sash.primary") layout_.extent(ViewArea::PrimarySideBar).fraction = .25f;
-            else if (delta.id == "sash.secondary") layout_.extent(ViewArea::SecondarySideBar).fraction = .25f;
-            else if (delta.id == "sash.panel") layout_.extent(ViewArea::Panel).fraction = .3f;
+            if (area) layout_.extent(*area).fraction = *area == ViewArea::Panel ? PanelSize{}.fraction : .25f;
             sash_rollback_.reset();
         } else {
             if (!delta.cancel && area && (!sash_rollback_ || sash_rollback_->id != delta.id))

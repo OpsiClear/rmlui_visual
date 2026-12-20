@@ -17,9 +17,9 @@ import {
   type ShellLayoutStateInput,
   type ViewportLayoutMetrics,
 } from "./shellLayoutState.ts";
-import { DESIGN_METRIC_TOKENS } from "../../theme/generated/designTokens.generated.ts";
+import { logical_lengths } from "../../theme/generated/designScale.ts";
 
-const separatorWidth = Number.parseFloat(DESIGN_METRIC_TOKENS["--border-indicator"]);
+const separatorWidth = logical_lengths["--border-indicator"];
 
 type WorkspaceGeometry = Pick<
   ShellLayoutStateInput,

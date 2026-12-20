@@ -12,6 +12,7 @@ import {
   Switch,
 } from "solid-js";
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
+import { field_width, vector_fits } from "../../theme/generated/designScale.ts";
 import type {
   ActionPresentation,
   PropertyField,
@@ -622,6 +623,54 @@ function PropertyImage(props: { image: PropertyImagePreview }) {
   );
 }
 
+// Measure the actual control group, not its pane: embedded forms, folders and
+// scrollbars consume different amounts of space. The browser has already
+// applied zoom and density, including any local CSS overrides.
+export function watchPropertyVector(group: HTMLDivElement) {
+  onCleanup(onElementWindow(group, (view) => {
+    // Fit on the first paint. Waiting for ResizeObserver's initial delivery
+    // and then another frame would briefly expose the unfitted grid.
+    let frame = view.requestAnimationFrame(fit);
+    function fit() {
+      frame = 0;
+      const available = group.getBoundingClientRect().width;
+      if (!available) return;
+      const axis = view.getComputedStyle(group.querySelector(".workbench-property-axis")!);
+      const input = view.getComputedStyle(group.querySelector("input")!);
+      const target = Number.parseFloat(input.minHeight);
+      const key = group.querySelector(".workbench-property-key");
+      const gap = Number.parseFloat(view.getComputedStyle(group).columnGap);
+      // Only the object inspector puts the axis beside its edit in the wide layout.
+      const axisGap = Number.parseFloat(axis.marginInlineEnd);
+      const field = field_width(
+        axisGap ? Number.parseFloat(axis.minWidth) : 0,
+        axisGap,
+        Number.parseFloat(input.paddingInlineStart),
+        Number.parseFloat(input.borderInlineStartWidth),
+        target,
+      ) + (key ? target : 0);
+      const count = group.childElementCount;
+      let columns = Math.min(3, count);
+      if (!vector_fits(available, columns, field, gap)) {
+        // Keep XYZ triples together, including the three rows of a transform.
+        columns = count % 3 && vector_fits(available, 2, field, gap) ? 2 : 1;
+      }
+      if (group.dataset.axisColumns !== String(columns)) group.dataset.axisColumns = String(columns);
+    }
+    const observer = new view.ResizeObserver(() => {
+      // Changing the grid can resize its inputs; write outside the observer's delivery loop.
+      if (!frame) frame = view.requestAnimationFrame(fit);
+    });
+    observer.observe(group);
+    for (const input of group.querySelectorAll("input")) observer.observe(input);
+    return () => {
+      observer.disconnect();
+      if (frame) view.cancelAnimationFrame(frame);
+      delete group.dataset.axisColumns;
+    };
+  }));
+}
+
 function FieldRow(props: PropertyPanelProps & { field: PropertyField; sectioned: boolean }) {
   const field = () => props.field;
   const disabled = () => !!props.readOnly || field().enabled === false;
@@ -637,6 +686,11 @@ function FieldRow(props: PropertyPanelProps & { field: PropertyField; sectioned:
     ? `${field().label} (${props.timeUnit ?? "frame"})`
     : field().label;
 
+  let controls!: HTMLDivElement;
+  const axes = createMemo(() => vector() && field().components?.length);
+  createEffect(() => {
+    if (axes()) watchPropertyVector(controls);
+  });
   let checkboxRef: HTMLInputElement | undefined;
   createEffect(() => {
     const f = field();
@@ -663,6 +717,7 @@ function FieldRow(props: PropertyPanelProps & { field: PropertyField; sectioned:
         </label>
       </Show>
       <div
+        ref={controls}
         class="workbench-property-controls"
         classList={{ "workbench-property-controls--vector": vector() }}
         role={vector() && field().components?.length ? "group" : undefined}

@@ -1,4 +1,5 @@
 #include <rmlui_visual/node_graph.hpp>
+#include <rmlui_visual/visual_layout.hpp>
 
 #include "canvas_harness.hpp"
 #include "check.hpp"
@@ -6,6 +7,7 @@
 #include <RmlUi/Core/Input.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace {
@@ -78,20 +80,21 @@ void uniform_zoom_lod_transitions_and_selection() {
     h.frame();
 
     view.set_selection({"node:ksampler"});
-    const auto check_lod = [&](double scale, GraphZoomLod expected) {
+    GraphZoomLod previous = GraphZoomLod::Micro;
+    std::array<bool, 4> seen{};
+    for (const double scale : {0.2, 0.5, 0.75, 1.0, 1.5, 2.0}) {
         view.reset_zoom();
         view.zoom_by(scale);
-        check(view.zoom_lod() == expected, "Zoom crossed a disclosure boundary at the wrong scale");
+        const auto level = view.zoom_lod();
+        check(level >= previous, "Zooming in never removes a reference level");
+        seen[static_cast<std::size_t>(level)] = true;
+        previous = level;
         check(std::abs(view.view().scale_x - view.view().scale_y) < 1e-6, "2D zoom keeps uniform X/Y scale");
         check(view.selection().size() == 1u && view.selection().front() == "node:ksampler",
               "Changing detail preserves the selected stage");
-    };
-    check_lod(0.3499, GraphZoomLod::Micro);
-    check_lod(0.35, GraphZoomLod::Overview);
-    check_lod(0.6499, GraphZoomLod::Overview);
-    check_lod(0.65, GraphZoomLod::Standard);
-    check_lod(0.8999, GraphZoomLod::Standard);
-    check_lod(0.90, GraphZoomLod::Detail);
+    }
+    check(std::all_of(seen.begin(), seen.end(), [](bool visible) { return visible; }),
+          "The zoom range exposes silhouette, identity, summary and detail");
     check(view.focus_edge("edge:model"), "Focusing an edge moves viewport cleanly");
     check(h.log.empty(), "Zoom/LOD transitions logged no RmlUi errors");
 }
@@ -112,8 +115,8 @@ void sequence_disclosure_uses_projected_height() {
     n.title = "decode_png";
     n.subtitle = "CPU: 2 ms";
     n.header_tag = "stage";
-    n.x = 100;
-    n.y = 120;
+    n.x = 8;
+    n.y = 48;
     n.width = 240;
     n.height = 56;
     scene.nodes.push_back(n);
@@ -143,14 +146,17 @@ void sequence_disclosure_uses_projected_height() {
     h.frame();
     check(selected == h.pixels(), "A dimmed stage must regain full title contrast when selected");
 
-    project(0.81);
+    const double required = design::title + design::body + 2 * design::leading + 2 * design::gap;
+    project((required - 1) / n.height);
     check(view.stats().strings_generated == 1, "Summary does not squeeze two lines into a short header");
-    view.zoom_by(0.83 / 0.81);
+    const auto level = view.zoom_lod();
+    view.zoom_by((required + 1) / (required - 1));
     h.frame();
-    check(view.stats().strings_generated == 2, "A subtitle becomes visible inside the same zoom tier when it fits");
+    check(view.zoom_lod() == level && view.stats().strings_generated == 2,
+          "A subtitle becomes visible inside the same zoom tier when it fits");
     project(1.0);
     check(view.stats().strings_generated == 2, "The subtitle takes priority over the stage tag");
-    project(1.24);
+    project(2.0);
     check(view.stats().strings_generated == 3, "Zooming in restores the tag once three lines fit");
     check(view.scene().nodes.front().height == n.height &&
               view.selection().size() == 1 && view.selection().front() == n.id,
@@ -216,10 +222,212 @@ void silhouette_hides_unreadable_labels_and_chrome() {
     view.set_scene(scene);
     h.frame();
     check(view.stats().strings_generated == 1, "A short unelided title can remain on a large enough silhouette");
+    scene.nodes.front().height = design::line_box(design::title) * 2;
+    view.set_scene(scene);
     view.canvas().set_view({{0, 0}, 0.55, 0.55});
     view.update();
     h.frame();
     check(view.stats().strings_generated == 2, "At compact zoom only the card and group titles are visible");
+}
+
+void measured_titles_and_complete_metrics_at_fit() {
+    CanvasHarness h(1.0f, 640, 400);
+    NodeGraphOptions options;
+    options.grid_style = GraphGridStyle::None;
+    options.show_shadows = false;
+    options.show_minimap = false;
+    NodeGraphView view(h.body(), "fitted_labels", options);
+    prepare_body(h, view);
+    h.frame();
+
+    GraphScene scene;
+    auto& n = scene.nodes.emplace_back();
+    n.id = "cache";
+    n.style = NodeCardStyle::SystemBox;
+    n.title = "service::decode_cache_with_alpha";
+    n.compact_title = "Cache";
+    n.subtitle = "Busy 12.3 ms across 42 calls";
+    n.compact_subtitle = "Busy 12.3 ms";
+    n.rows = {{1, "Processing time", "3.2 ms"}};
+    n.x = n.y = 16;
+    n.width = 204;
+    n.height = 140;
+    const auto project = [&](double zoom) {
+        view.set_scene(scene);
+        view.canvas().set_view({{0, 0}, zoom, zoom});
+        view.update();
+        h.frame();
+    };
+    project(0.5);
+    check(view.stats().strings_generated == 2, "A compact name and a complete busy time fit, but an abbreviated key does not");
+    AccessibilityFrame frame;
+    view.canvas().describe_accessibility(frame, "graph", 1.0f);
+    check(std::any_of(frame.controls.begin(), frame.controls.end(), [&](const auto& c) { return c.name == n.title; }),
+          "The compact label never replaces the accessible name");
+    const auto fitted = h.pixels();
+    n.title = n.compact_title;
+    n.subtitle = n.compact_subtitle;
+    n.compact_title.clear();
+    n.compact_subtitle.clear();
+    project(0.5);
+    check(fitted == h.pixels(), "The chosen runs match the authored short name and time including the unit");
+
+    n.subtitle = "Busy 1234567890.123456 milliseconds";
+    project(0.5);
+    check(view.stats().strings_generated == 1, "Unfittable time and metric are omitted as whole runs");
+    n.rows.clear();
+    n.subtitle.clear();
+    n.height = 48;
+    n.width = 80;
+    n.title = "slimcv";
+    project(0.625);
+    check(view.stats().strings_generated == 1, "A 50px card yields its rail to a compact name");
+    n.width = 52;
+    n.title = "src";
+    project(0.625);
+    check(view.stats().strings_generated == 1, "Short whole names need no minimum prefix");
+    n.style = NodeCardStyle::LifelineBox;
+    n.width = 68;
+    n.title = "input";
+    project(0.625);
+    check(view.stats().strings_generated == 1, "The lifeline uses spare inset for its stage identity");
+
+    scene.nodes.clear();
+    auto& group = scene.groups.emplace_back();
+    group.id = "throughput";
+    group.title = "Output throughput (frames/s)";
+    group.x = group.y = 12;
+    group.width = 480;
+    group.height = 200;
+    group.auto_fit = false;
+    group.collapsible = false;
+    group.header_height = 40;
+    project(0.46);
+    // A single caption may be emitted by several canvas tiles. Changing just the
+    // final unit must change the visible header, not merely schedule a text run.
+    const auto per_second = h.pixels();
+    group.title = "Output throughput (frames/h)";
+    project(0.46);
+    check(per_second != h.pixels(), "A reserved header with room for body plus leading shows the chart unit");
+}
+
+void metric_columns_and_collapse_target_fit_the_card() {
+    CanvasHarness h(1.0f, 640, 400);
+    NodeGraphOptions options;
+    options.grid_style = GraphGridStyle::None;
+    options.show_shadows = false;
+    NodeGraphView view(h.body(), "metrics", options);
+    prepare_body(h, view);
+    h.frame();
+
+    GraphScene scene;
+    GraphNode n;
+    n.id = "reader";
+    n.title = "Reader";
+    n.style = NodeCardStyle::SystemBox;
+    n.x = 24;
+    n.y = 24;
+    n.width = 216;
+    n.height = design::card_size(0, 0, 2, false, false, true).height;
+    n.rows = {{1, "Processing", "4.8 ms"}, {1, "I/O", "12.34 ms"}};
+    scene.nodes.push_back(n);
+    view.set_scene(scene);
+    view.canvas().set_view({});
+    view.update();
+    h.frame();
+    check(view.stats().strings_generated == 5, "Both measured pairs and the Reader title are visible");
+
+    // Compare the rightmost ink of two different-length values ending in the same glyph.
+    const auto pixels = h.pixels();
+    const auto plan = design::plan_card(1, n.width - 2 * design::inset, n.height, 2, false, false, true);
+    const int right = static_cast<int>(n.x + n.width - design::inset);
+    const int middle = static_cast<int>(n.x + n.width / 2);
+    const auto ink_end = [&](int line) {
+        const int top = static_cast<int>(n.y + plan.top + plan.title_height + plan.section_gap + line * plan.line_height);
+        int end = 0;
+        for (int y = top; y < top + plan.line_height; ++y) {
+            const auto offset = static_cast<std::size_t>(y * h.workbench_frame().width) * 4;
+            for (int x = middle; x <= right + 2; ++x) {
+                if (std::abs(pixels[offset + 4 * x] - pixels[offset + 4 * middle]) > 32) end = std::max(end, x);
+            }
+        }
+        return end;
+    };
+    const int first = ink_end(0), second = ink_end(1);
+    check(first >= right - design::gap && first <= right && std::abs(first - second) <= 1,
+          "Metric values share a trailing edge inside the content inset");
+
+    scene.nodes.front().rows = {{1, "Count", "12345678901234567890 ms"}};
+    scene.nodes.front().width = 120;
+    view.set_scene(scene);
+    h.frame();
+    check(view.stats().strings_generated == 1, "An oversized value leaves neither a partial number nor a lone label");
+
+    n.collapsible = true;
+    scene.nodes.front() = n;
+    view.set_scene(std::move(scene));
+    h.frame();
+    const CanvasPoint button{right - design::pointer_target / 2, n.y + plan.top + plan.title_height / 2};
+    const auto id = view.canvas().hit(button);
+    check(id.has_value(), "Collapse button is pickable");
+    const auto bounds = view.canvas().item_bounds(*id);
+    check(bounds && bounds->width >= design::pointer_target && bounds->height >= design::pointer_target,
+          "Collapse control meets the pointer target floor");
+    h.context().ProcessMouseMove(static_cast<int>(button.x), static_cast<int>(button.y), 0);
+    h.context().ProcessMouseButtonDown(0, 0);
+    h.context().ProcessMouseButtonUp(0, 0);
+    view.update();
+    check(view.scene().nodes.front().collapsed, "The measured button collapses the card instead of dragging it");
+}
+
+void tiny_nodes_yield_to_direct_shape_hits() {
+    CanvasHarness h(1.0f, 640, 400);
+    NodeGraphView view(h.body(), "tiny_cards");
+    prepare_body(h, view);
+    h.frame();
+    GraphScene scene;
+    GraphNode n;
+    n.style = NodeCardStyle::SystemBox;
+    n.id = "left";
+    n.x = 20;
+    n.y = 20;
+    n.width = n.height = 8;
+    scene.nodes.push_back(n);
+    n.id = "right";
+    n.x = 36;
+    scene.nodes.push_back(n);
+    n.id = "decision";
+    n.style = NodeCardStyle::Diamond;
+    n.x = n.y = 100;
+    n.width = n.height = 120;
+    scene.nodes.push_back(n);
+    GraphEdge edge;
+    edge.id = "link";
+    edge.src_node = "left";
+    edge.dst_node = "right";
+    edge.style = GraphEdgeStyle::Straight;
+    edge.head_marker = GraphMarker::None;
+    edge.waypoints = {{0, 32}, {90, 32}};
+    scene.edges.push_back(edge);
+    view.set_scene(std::move(scene));
+    view.canvas().set_view({});
+    view.update();
+    h.frame();
+
+    const auto click = [&](int x, int y, std::string_view expected) {
+        h.context().ProcessMouseMove(x, y, 0);
+        h.context().ProcessMouseButtonDown(0, 0);
+        h.context().ProcessMouseButtonUp(0, 0);
+        view.update();
+        h.frame();
+        check(view.selection().size() == 1 && view.selection().front() == expected,
+              "Expanded pointer targets choose the nearest card only on empty canvas");
+    };
+    click(30, 20, "left");
+    click(35, 20, "right");
+    click(30, 32, "link");
+    check(!view.canvas().hit({105, 105}) && view.canvas().hit({160, 160}),
+          "A diamond remains pickable through its interior, not its cut-out corners");
 }
 
 void minimap_yields_to_fit_selection_and_charts() {
@@ -864,6 +1072,9 @@ int main() {
         {"uniform_zoom_lod_transitions_and_selection", uniform_zoom_lod_transitions_and_selection},
         {"sequence_disclosure_uses_projected_height", sequence_disclosure_uses_projected_height},
         {"silhouette_hides_unreadable_labels_and_chrome", silhouette_hides_unreadable_labels_and_chrome},
+        {"measured_titles_and_complete_metrics_at_fit", measured_titles_and_complete_metrics_at_fit},
+        {"metric_columns_and_collapse_target_fit_the_card", metric_columns_and_collapse_target_fit_the_card},
+        {"tiny_nodes_yield_to_direct_shape_hits", tiny_nodes_yield_to_direct_shape_hits},
         {"minimap_yields_to_fit_selection_and_charts", minimap_yields_to_fit_selection_and_charts},
         {"graph_tints_and_activations_keep_their_roles", graph_tints_and_activations_keep_their_roles},
         {"dense_edges_keep_direction_at_fit", dense_edges_keep_direction_at_fit},

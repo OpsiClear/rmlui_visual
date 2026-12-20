@@ -145,6 +145,16 @@ Deno.test("horizontal sash leaves room to resize a zoomed panel above and below 
   }
 });
 
+Deno.test("horizontal panel fits equivalent logical space and responds to the content's actual pitch", () => {
+  const normal = panelResizeBounds(650, 1, true);
+  const compact = panelResizeBounds(650, 1, true, "compact");
+  const large = panelResizeBounds(650, 1, true, "default", 1.3);
+  assertEquals(compact.minimum < normal.minimum && normal.minimum < large.minimum, true);
+  assertEquals(large.maximum, normal.maximum);
+  assertEquals(large.maximized, normal.maximized);
+  assertEquals(panelResizeBounds(1300, 2, true).minimum, 2 * normal.minimum);
+});
+
 Deno.test("enlarged horizontal panel leaves the editor accessible and releases its floor in short windows", () => {
   for (const [available, zoom, minimum] of [[1022, 1.75, 394], [1008, 2, 450], [968, 2, 436], [608, 2, 144]]) {
     const bounds = panelResizeBounds(available, zoom, true);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rmlui_visual/accessibility.hpp>
+#include <rmlui_visual/visual_layout.hpp>
 
 #include <array>
 #include <cstddef>
@@ -59,7 +60,7 @@ struct GraphPort {
     std::string type_tag;
     GraphColorRole color_role = GraphColorRole::Blue;
     std::optional<GraphColor> custom_color;
-    // Normalized offset [0, 1] along side when slot_count == 0; otherwise indexed slot position.
+    // Normalized offset [0, 1] along the side when slot_index < 0; otherwise an indexed slot.
     double offset = 0.5;
     int slot_index = -1;
     bool connected = false;
@@ -101,6 +102,11 @@ struct GraphNode {
     std::string accessible_name;
     // Tint the ordinary card surface with the resolved accent, not the selection.
     bool tint_surface = false;
+    // Stored with the scene so undo/redo can restore an authored expanded box exactly.
+    double expanded_height = 0;
+    // Optional, paint-only alternatives. Sizing and accessibility use the original strings.
+    std::string compact_title;
+    std::string compact_subtitle;
 };
 
 struct GraphEdge {
@@ -133,8 +139,8 @@ struct GraphGroup {
     GraphColorRole color_role = GraphColorRole::Neutral;
     double x = 0, y = 0;
     double width = 0, height = 0;
-    double header_height = 40.0;
-    double padding = 24.0;
+    double header_height = design::group_size(0, 0, false).height;
+    double padding = design::outer_gap;
     double expanded_width = 0.0;
     double expanded_height = 0.0;
     bool dashed_border = false;
@@ -160,12 +166,22 @@ struct GraphScene {
     std::vector<GraphGroup> groups;
     std::vector<GraphGuide> guides;
     double width = 1200, height = 800;
-    double grid_spacing = 24.0;
+    double grid_spacing = design::outer_gap;
+    // Opt into measured cards and collision separation before automatic routing.
+    // With neither flag, positions and dimensions are authored. A timeline or any
+    // authored route locks the scene even when these options are requested.
+    bool intrinsic_sizing = false;
+    bool separate_rows = false; // Separation only, retaining authored sizes.
 };
 
-// Geometry & routing utilities used by both GraphView and headless layout tests.
+// Model-space operations. NodeGraphView calls layout_graph_scene once on install,
+// never on zoom, selection or DPR changes. size_graph_node sizes a single new card.
+void size_graph_node(GraphNode& node);
+void layout_graph_scene(GraphScene& scene);
+void set_node_collapsed(GraphNode& node, bool collapsed);
+Rect group_header_bounds(const GraphGroup& group);
 GraphPoint port_world_position(const GraphNode& node, const GraphPort& port);
-GraphPoint node_anchor_position(const GraphNode& node, GraphPortSide side);
+GraphPoint node_anchor_position(const GraphNode& node, GraphPortSide side, double offset = 0.5);
 std::array<GraphPoint, 4> route_smooth_bezier(GraphPoint a, GraphPortSide side_a, GraphPoint b, GraphPortSide side_b);
 GraphPoint cubic_bezier_point(const std::array<GraphPoint, 4>& curve, double t);
 GraphPoint cubic_bezier_tangent(const std::array<GraphPoint, 4>& curve, double t);

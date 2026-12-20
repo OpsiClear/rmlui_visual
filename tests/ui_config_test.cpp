@@ -324,8 +324,21 @@ int main(int argc, char** argv) {
                 desktop.panel.y + desktop.panel.height == desktop.status_bar.y, "desktop dock has a fractional seam");
             const auto compact = place(480, 1.5f);
             check(compact.panel.height == 119 && compact.editor.height == 277 &&
-                place(550, 1.5f).panel.height == 140 && place(900, 1.5f).panel.height == 246,
-                "zoomed panel crowds out the editor or loses its desktop size");
+                place(550, 1.5f).panel.height == 140, "zoomed panel crowds out the editor");
+            const auto medium = place(900, 1.5f);
+            check(std::abs(medium.panel.height - place(600, 1).panel.height * 1.5f) <= 1 &&
+                medium.editor.height > medium.panel.height, "the same logical space should fit the same panel rows");
+            const auto with_text = [&](bool dense, float text_size) {
+                return WorkbenchLayout::compose({0, 0, 900, 650}, {}, layout, 1, true, true, true,
+                    design::editor_minimum, dense, text_size);
+            };
+            const auto normal = with_text(false, 1);
+            const auto large = with_text(false, 1.3f);
+            check(with_text(true, 1).panel.height < normal.panel.height && large.panel.height > normal.panel.height,
+                "panel content did not respond to density and text size");
+            const auto prior = layout.serialize();
+            check(large.apply_sash_delta(layout, "sash.panel", 10, 1) && layout.serialize() == prior,
+                "sash lost the displayed panel's text reserve");
             const auto original = layout.serialize();
             const auto enlarged = place(1120, 2);
             check(place(1120, 1.75f).panel.height == 394 && enlarged.panel.height == 450 &&

@@ -41,7 +41,7 @@ inline constexpr char inspector_stylesheet[] = R"rcss(
     border-color: var(--vscode-contrastActiveBorder); }
 .gui-button:focus-visible { border-color: var(--vscode-focusBorder); }
 .gui-button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; tab-index: none; }
-.gui-checkbox-row { display: flex; flex-direction: row; align-items: center; min-height: var(--size-icon-l); cursor: pointer; }
+.gui-checkbox-row { display: flex; flex-direction: row; align-items: center; min-height: var(--size-pointer-target); cursor: pointer; }
 .gui-checkbox-row .gui-label { flex: 1 1 auto; min-width: 0; margin-bottom: 0; }
 .gui-checkbox { display: inline-block; flex: none; position: relative; box-sizing: border-box; width: var(--line-body);
     height: var(--line-body); margin-right: var(--space-3); border: var(--border-width) var(--workbench-contrast-checkbox-border);
@@ -91,9 +91,11 @@ body.contrast .gui-check-focus { border-color: var(--vscode-contrastActiveBorder
 .gui-slider:disabled sliderbar { background-color: var(--workbench-contrast-property-disabled); }
 .gui-slider-row .gui-number { flex: 0 1 var(--size-rail); min-width: 0; height: var(--size-input); text-align: center; }
 .gui-slider-row .gui-number:focus { border-width: var(--border-indicator); }
-.gui-vec3 { display: flex; flex-direction: row; align-items: center; }
-.gui-vec3 input { flex: 1 1 0; min-width: 0; }
-.gui-vec3 input + input { margin-left: var(--space-1); }
+.gui-vec3 { display: flex; flex-direction: row; align-items: center; gap: var(--property-gap); }
+.gui-vec3 input { flex: 1 1 0; min-width: 0; height: var(--property-row);
+    padding: 0 var(--property-inset); line-height: var(--property-line); }
+.gui-vec3.axes-stacked { flex-direction: column; align-items: stretch; }
+.gui-vec3.axes-stacked input { flex: none; }
 .gui-dropdown { display: block; box-sizing: border-box; width: 100%; height: var(--size-row);
     line-height: var(--line-row); padding: 0 var(--space-2);
     border: var(--border-width) var(--workbench-contrast-property-border);

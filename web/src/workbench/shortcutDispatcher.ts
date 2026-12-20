@@ -179,9 +179,11 @@ export function bindWorkbenchShortcuts(
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !/^F\d+$/.test(event.key);
       const palette = id === "workbench.action.showCommands";
       if (capture) {
+        // Modified zoom resizes the focused workbench dialog itself. Menus,
+        // host modals and overlays in the parent window still own their keys.
         if (
-          (!access && (
-            overlayOwnsShortcut(doc) ||
+          (zoom && (
+            (overlayOwnsShortcut(doc) && !target?.closest?.(".rvis-dialog-overlay")) ||
             (doc !== globalThis.document && overlayOwnsShortcut(globalThis.document))
           )) ||
           (plain && isEditableKeyboardContext(focused))

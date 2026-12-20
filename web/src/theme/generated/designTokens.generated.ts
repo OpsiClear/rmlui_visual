@@ -33,6 +33,8 @@ export const DESIGN_METRIC_TOKENS: Record<string, string> = {
   "--size-rail": "48px",
   "--size-rail-compact": "36px",
   "--line-rail": "46px",
+  "--size-pointer-target": "24px",
+  "--size-touch-target": "44px",
   "--size-icon-s": "16px",
   "--size-icon-m": "20px",
   "--size-icon-l": "24px",
@@ -88,6 +90,9 @@ export const DESIGN_METRIC_TOKENS: Record<string, string> = {
   "--opacity-disabled": "0.45",
   "--opacity-secondary": "0.82",
   "--opacity-description": "0.7",
+  "--font-card-body": "14px",
+  "--font-card-title": "18px",
+  "--size-card-max-width": "360px",
 };
 
 export const DESIGN_SHADOW_TOKENS: Record<string, string> = {

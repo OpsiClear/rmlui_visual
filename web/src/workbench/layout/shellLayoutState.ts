@@ -1,4 +1,11 @@
-import { DESIGN_METRIC_TOKENS } from "../../theme/generated/designTokens.generated.ts";
+import { appearanceSettings } from "../../theme/generated/appearanceContract.ts";
+import {
+  editor_minimum,
+  editor_strip,
+  panel_bounds,
+  sidebar_max_share,
+  sidebar_min_share,
+} from "../../theme/generated/designScale.ts";
 import type {
   ActivityBarPosition,
   PanelAlignment,
@@ -40,64 +47,31 @@ export function isHorizontalPanel(position: PanelPosition) {
   return position === "Bottom" || position === "Top";
 }
 
-const editorHeight = 180;
-const compactPanelHeight = 72;
-const panelMinimum = 164;
-const maximizedEditor = 52;
-const panelZoomStart = 1.5, panelZoomEnd = 2;
-const panelMinimumShareLimit = 0.45;
-
-const metric = (name: string) => Number.parseFloat(DESIGN_METRIC_TOKENS[name]);
-const gap = metric("--space-2"), row = metric("--size-row");
-const panelChrome = metric("--size-view-header") + 3 * gap + metric("--space-icon");
-// Inset tabs and sash, two tools, a summary, then a heading and two rows above the scrollbar.
-const readablePanelHeight = panelChrome + 2 * metric("--size-header") + row + gap +
-  3 * (row + metric("--border-width")) + metric("--size-scrollbar");
-
-function panelExpansion(zoom: number) {
-  return Math.min(1, Math.max(0, (zoom - panelZoomStart) / (panelZoomEnd - panelZoomStart)));
+// The horizontal grid and its sash share one snapped edge. Side docks stay
+// fractional until the renderer snaps the two sidebar dividers.
+export function panelResizeBounds(
+  available: number, zoom: number, horizontal: boolean,
+  density: (typeof appearanceSettings.density.choices)[number] = appearanceSettings.density.default,
+  textSize: number = appearanceSettings.textSize.default,
+) {
+  const bounds = panel_bounds(available, zoom, horizontal, editor_minimum, density === "compact", textSize);
+  if (!horizontal) return bounds;
+  return {
+    minimum: Math.min(available, Math.round(bounds.minimum)),
+    maximum: Math.min(available, Math.round(bounds.maximum)),
+    maximized: Math.min(available, Math.round(bounds.maximized)),
+  };
 }
 
-// The sash works within the same limits as the grid, rather than starting
-// from an unconstrained fraction saved on a larger monitor.
-export function panelResizeBounds(available: number, zoom: number, horizontal: boolean) {
-  if (!horizontal) {
-    const maximum = available - Math.min(180 * zoom, available / 2);
-    return { minimum: Math.min(panelMinimum * zoom, maximum), maximum };
-  }
-  const spare = available - editorHeight * zoom;
-  const maximum = Math.max(available / 3, spare);
-  const compact = compactPanelHeight * zoom;
-  const normal = Math.min(panelMinimum * zoom, Math.max(compact, spare / 2));
-  const progress = panelExpansion(zoom);
-  const room = normal * (1 - progress) + (spare - compact) * progress;
-  const enlarged = Math.min(room, available * panelMinimumShareLimit, readablePanelHeight * zoom);
-  const minimum = Math.min(maximum, Math.max(normal, enlarged));
-  return { minimum: Math.round(minimum), maximum: Math.round(maximum) };
-}
-
-function panelRow(input: WorkspaceGridInput, horizontalBar: boolean, zoom: number) {
+function panelRow(input: WorkspaceGridInput, horizontalBar: boolean) {
   const available = horizontalBar ? "max(0px, 100% - var(--size-rail-compact))" : "100%";
-  if (input.panelMaximized) {
-    const editor = `min(${maximizedEditor * zoom}px, ${available} / 2)`;
-    return `round(nearest, ${available} - ${editor}, 1px)`;
-  }
+  if (input.panelMaximized) return `var(--workbench-panel-maximized, ${available})`;
   const requested = horizontalBar && input.panelSize.endsWith("%")
     ? `calc(${available} * ${Number.parseFloat(input.panelSize) / 100})`
     : input.panelSize;
-  // Match panelResizeBounds and workbench_panel_height. The grid knows its own
-  // height; fit the shared edge here without writing back a new sash fraction.
-  const spare = `calc(${available} - ${editorHeight * zoom}px)`;
-  const compact = `${compactPanelHeight * zoom}px`;
-  let minimum = `clamp(${compact}, ${spare} / 2, ${panelMinimum * zoom}px)`;
-  const progress = panelExpansion(zoom);
-  if (progress > 0) {
-    const room = `${minimum} * ${1 - progress} + (${spare} - ${compact}) * ${progress}`;
-    const enlarged = `min(${room}, ${available} * ${panelMinimumShareLimit}, ${readablePanelHeight * zoom}px)`;
-    minimum = `max(${minimum}, ${enlarged})`;
-  }
-  const maximum = `max(${available} / 3, ${spare})`;
-  return `round(nearest, min(${maximum}, max(${minimum}, ${requested})), 1px)`;
+  // WorkbenchPanelArea measures the workspace minus its actual activity strip.
+  // The host's requested CSS length or percentage remains intact across reflows.
+  return `clamp(var(--workbench-panel-min, 0px), round(nearest, ${requested}, 1px), var(--workbench-panel-max, ${available}))`;
 }
 
 /** Compose the workspace tracks around the primary and secondary sidebar slots. */
@@ -117,7 +91,7 @@ export function resolveWorkspaceGrid(input: WorkspaceGridInput) {
   const maximized = hasPanel && input.panelMaximized;
   const flexible = "minmax(0, 1fr)";
   const zoom = input.zoom ?? 1;
-  const compactEditor = `min(${maximizedEditor * zoom}px, 50%)`;
+  const compactEditor = `min(${editor_strip * zoom}px, 50%)`;
   const columns = [
     leftWidth,
     maximized && sidePanel ? compactEditor : flexible,
@@ -128,7 +102,7 @@ export function resolveWorkspaceGrid(input: WorkspaceGridInput) {
 
   if (horizontalPanel) {
     const index = input.panelPosition === "Top" ? 0 : 1;
-    rows.splice(index, 0, panelRow(input, horizontalBar, zoom));
+    rows.splice(index, 0, panelRow(input, horizontalBar));
     areas.splice(index, 0, [
       input.panelAlignment === "FullWidth" || input.panelAlignment === "Left"
         ? "panel"
@@ -237,11 +211,10 @@ export function resolveShellLayoutState(
   // As in WorkbenchLayout::compose, a side-positioned Panel takes its
   // share before either sidebar, and fractions are relative to the work area.
   let sidePanelWidthPx = 0;
-  if (sidePanel?.maximized) {
-    sidePanelWidthPx = workAreaWidthPx - Math.min(maximizedEditor * zoom, workAreaWidthPx / 2);
-  } else if (sidePanel) {
-    const { minimum, maximum } = panelResizeBounds(workAreaWidthPx, zoom, false);
-    sidePanelWidthPx = Math.min(maximum, Math.max(minimum, workAreaWidthPx * sidePanel.fraction));
+  if (sidePanel) {
+    const { minimum, maximum, maximized } = panelResizeBounds(workAreaWidthPx, zoom, false);
+    sidePanelWidthPx = sidePanel.maximized ? maximized :
+      Math.min(maximum, Math.max(minimum, workAreaWidthPx * sidePanel.fraction));
   }
   const leftPanelBaseWidthPx = typeof input.leftPanelWidth === "number"
     ? workAreaWidthPx * input.leftPanelWidth
@@ -290,10 +263,10 @@ export function resolveShellLayoutState(
     : 1;
   const trailingPx = (width: number) => trailingSash ? Math.ceil(width * trailingScale) : width;
   presentation[last] = trailingPx(trailing);
-  const minLeading = leadingPx(dockWidth * 0.1);
-  const minTrailing = trailingPx(trailingRoom * 0.1);
-  const maxLeading = leadingPx(Math.max(0, Math.min(dockWidth * 0.43, remaining - trailing)));
-  const maxTrailing = trailingPx(Math.max(0, Math.min(trailingRoom * 0.43, remaining - leading)));
+  const minLeading = leadingPx(dockWidth * sidebar_min_share);
+  const minTrailing = trailingPx(trailingRoom * sidebar_min_share);
+  const maxLeading = leadingPx(Math.max(0, Math.min(dockWidth * sidebar_max_share, remaining - trailing)));
+  const maxTrailing = trailingPx(Math.max(0, Math.min(trailingRoom * sidebar_max_share, remaining - leading)));
 
   return {
     viewportMetrics: input.viewportMetrics,

@@ -1,3 +1,4 @@
+import { outer_gap, pointer_target, touch_target } from "../../theme/generated/designScale.ts";
 import { GraphNavigation, minimapPadding, overview, project, unproject } from "./camera.ts";
 import { GraphGeometry, LinkPresentation } from "./geometry.ts";
 import { GraphRenderer } from "./renderer.ts";
@@ -18,7 +19,8 @@ export function createNodeGraphViewport(options: NodeGraphViewportOptions): Node
   let state: GraphPresentation = {};
   let links: LinkPresentation | undefined;
   let grid = options.grid ?? "dots";
-  const step = options.gridStep ?? 24;
+  const step = options.gridStep ?? outer_gap;
+  let targetSize: number = pointer_target;
   let frame: number | undefined;
   let notify = false;
   let painted: GraphGeometry | undefined;
@@ -76,7 +78,7 @@ export function createNodeGraphViewport(options: NodeGraphViewportOptions): Node
 
   function pick(event: MouseEvent) {
     // Never dispatch a stale ID after replacing a scene between frames.
-    return painted === geometry ? renderer.pick(local(event)) : null;
+    return painted === geometry ? renderer.pick(local(event), targetSize) : null;
   }
 
   function endDrag() {
@@ -85,6 +87,12 @@ export function createNodeGraphViewport(options: NodeGraphViewportOptions): Node
   }
 
   canvas.style.cursor = "grab";
+  // Pointer events identify the source of the compatibility mouse sequence.
+  function setPointerTarget(event: PointerEvent) {
+    targetSize = event.pointerType === "touch" ? touch_target : pointer_target;
+  }
+  canvas.addEventListener("pointerdown", setPointerTarget, { signal });
+  canvas.addEventListener("pointermove", setPointerTarget, { signal });
   canvas.addEventListener("mousedown", (event) => {
     if (event.button !== 0 || !geometry) return;
     nav.target = null;

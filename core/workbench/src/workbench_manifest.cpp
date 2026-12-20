@@ -1,5 +1,6 @@
 #include <rmlui_visual/workbench_manifest.hpp>
 
+#include <rmlui_visual/design_scale.hpp>
 #include <rmlui_visual/icon_names.hpp>
 #include <rmlui_visual/ui_config_contract.hpp>
 
@@ -673,12 +674,22 @@ bool WorkbenchRegistration::present_popups(Workbench& workbench, const ActionReg
         }
     }
     const float width = static_cast<float>(frame.width), height = static_cast<float>(frame.height);
+    const auto metric = [&](std::string_view name) {
+        return static_cast<float>(design::resolve_length(name, design::base_length(name),
+            frame.appearance.compact, frame.appearance.text_size)) * frame.scale;
+    };
     if (menu) {
-        workbench.place_view_menu(items, menu->anchor, {8, 8, std::max(0.f, width - 16), std::max(0.f, height - 16)});
+        const float edge = metric("--space-3");
+        workbench.place_view_menu(items, menu->anchor,
+            {edge, edge, std::max(0.f, width - 2 * edge), std::max(0.f, height - 2 * edge)});
     } else {
-        const float picker_width = std::min(560.f * frame.scale, std::max(0.f, width - 32.f));
-        const float picker_height = std::min(380.f * frame.scale, std::max(0.f, height - title_height - 40.f));
-        workbench.place_quick_pick(items, {(width - picker_width) * .5f, title_height + 6.f, picker_width, picker_height});
+        // As in the web backdrop, give the picker priority over the title in a short window.
+        // QuickPickView measures and centers its own surface within these limits.
+        const float inset = metric("--space-4"), gap = metric("--space-icon");
+        const float room = std::max(0.f, height - 2 * gap);
+        const float picker_height = std::min(room, std::max(.65f * height, 4 * metric("--size-row") + inset));
+        const float top = gap + std::min(title_height, room - picker_height);
+        workbench.place_quick_pick(items, {inset, top, std::max(0.f, width - 2 * inset), picker_height});
     }
     const auto result = workbench.take_quick_pick_result();
     if (!result) return true;

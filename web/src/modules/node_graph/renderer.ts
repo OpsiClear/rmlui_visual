@@ -1,3 +1,4 @@
+import { project_dash } from "../../theme/generated/visualLayout.ts";
 import {
   clamp,
   type GraphNavigation,
@@ -263,12 +264,9 @@ export class GraphRenderer {
     for (const g of groups) if (onScreen(g, visible)) drawGroup(p, g);
     const guideAlpha = (palette.light ? 110 : 96) / 255;
     if (scene.lifelines) {
-      const dash = clamp(zoom, 0.35, 1.35), stroke = p.stroke(1.3);
+      const stroke = p.stroke(1.3);
       c.save();
-      c.setLineDash([
-        Math.max(1.5, 5 * dash) / zoom,
-        Math.max(1.5, 4 * dash) / zoom,
-      ]);
+      c.setLineDash([project_dash(5, zoom) / zoom, project_dash(4, zoom) / zoom]);
       c.globalAlpha = guideAlpha;
       for (const n of nodes) {
         const x = n.x + n.width / 2, y = n.y + n.height;
@@ -277,6 +275,7 @@ export class GraphRenderer {
       c.restore();
     }
     if (scene.guides) {
+      p.groupHeaders.sort((a, b) => a.y - b.y);
       for (const guide of scene.guides) {
         backgroundGuide(p, guide, scale, guideAlpha);
       }
@@ -327,7 +326,7 @@ export class GraphRenderer {
     return pulsing;
   }
 
-  pick(at: GraphPoint) {
+  pick(at: GraphPoint, targetSize: number) {
     if (!this.links) return null;
     const world = unproject(this.camera, this.width, this.height, at);
     return this.links.geometry.pick(
@@ -335,6 +334,8 @@ export class GraphRenderer {
       this.camera.zoom,
       this.drawnEdges,
       this.links.hover,
+      this.activeNodes,
+      targetSize,
     );
   }
 

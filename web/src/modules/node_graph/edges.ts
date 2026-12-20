@@ -1,3 +1,5 @@
+import { card_max_width, gap, inset, leading, pointer_target, radius, stroke } from "../../theme/generated/designScale.ts";
+import { project_dash } from "../../theme/generated/visualLayout.ts";
 import { clamp } from "./camera.ts";
 import type { LinkPresentation } from "./geometry.ts";
 import type { Paint } from "./paint.ts";
@@ -108,9 +110,12 @@ function drawLabel(p: Paint, links: LinkPresentation, route: GraphRoute, placed:
   const { label } = route.edge;
   const { palette, zoom, detail } = p;
   if (!label || !detail.edgeLabel(route.edge, links)) return;
-  const width = clamp(p.captionWidth(route, label, "micro") + 16 / zoom, 40, 180);
-  const height = Math.max(16, (detail.micro + 4) / zoom);
-  if (!p.canCaption(route, label, width - 8, "micro")) return;
+  const text = p.captionWidth(route, label, "micro");
+  const width = clamp(text + (inset + gap) / zoom, (pointer_target + inset + gap) / zoom, card_max_width / (2 * zoom));
+  const height = (detail.micro + leading + gap) / zoom;
+  const inner = width - 2 * gap / zoom;
+  if (!route.edge.labelMode && !links.active.has(route.edge.id) && text > inner) return;
+  if (!p.canCaption(route, label, inner, "micro")) return;
   const box = { x: 0, y: 0, width, height };
   for (const t of positions) {
     const point = routePoint(route, t);
@@ -118,8 +123,8 @@ function drawLabel(p: Paint, links: LinkPresentation, route: GraphRoute, placed:
     box.y = point.y - height / 2;
     if (!links.geometry.labelFits(box, placed)) continue;
     placed.push(box);
-    p.box(box.x, box.y, width, height, p.radius(7), palette.card, palette.border, p.stroke(1));
-    p.caption(route, label, point.x, point.y, width - 8, "micro", "center");
+    p.box(box.x, box.y, width, height, p.radius(radius), palette.card, palette.border, p.stroke(stroke));
+    p.caption(route, label, point.x, point.y, inner, "micro", "center");
     return;
   }
 }
@@ -183,11 +188,10 @@ export function drawEdge(p: Paint, links: LinkPresentation, route: GraphRoute, p
   c.strokeStyle = color;
   c.lineWidth = width;
   if (dashed) {
-    const scale = clamp(zoom, 0.35, 1.35);
     const dotted = !animated && stroke === "dotted";
-    const dash = Math.max(dotted ? 1.5 : 3, (animated ? 8 : dotted ? 2 : 6) * scale);
-    const gap = Math.max(overview ? (dotted ? 3.5 : 4) : 2, (animated ? 5 : dotted ? 3.4 : 4.2) * scale);
-    c.setLineDash([dash / zoom, gap / zoom]);
+    const dash = Math.max(dotted ? 1.5 : 3, project_dash(animated ? 8 : dotted ? 2 : 6, zoom));
+    const space = Math.max(overview ? (dotted ? 3.5 : 4) : 2, project_dash(animated ? 5 : dotted ? 3.4 : 4.2, zoom));
+    c.setLineDash([dash / zoom, space / zoom]);
     if (animated) c.lineDashOffset = -phase * 18 / zoom;
   }
   c.stroke();

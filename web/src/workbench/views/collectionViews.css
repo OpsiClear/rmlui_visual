@@ -398,13 +398,12 @@
   height: var(--size-icon-s);
   font-size: var(--size-icon-s);
 }
-/* Inset panes use a 16-unit line. Keep the same 240/160 and 220 breakpoints
-   as the native catalog while allowing larger text to claim space first. */
-@container gallery (width >= 15lh) {
-  .workbench-gallery--previews .workbench-gallery-body {
-    --gallery-preview: calc(2 * var(--size-icon-m) + var(--size-icon-l));
-    --gallery-row-size: calc(2 * max(var(--size-icon-l), var(--line-tight)) + 2 * var(--space-2));
-  }
+/* Give previews at most a quarter of the available track, keeping enough
+   height for either a 4:3 image or two lines of enlarged text. */
+.workbench-gallery--previews .workbench-gallery-body {
+  --gallery-preview: clamp(2 * var(--size-icon-m), 25cqi, 2 * var(--size-icon-m) + var(--size-icon-l));
+  --gallery-row-size: max(2 * var(--size-icon-m),
+    max(var(--gallery-preview) * 0.75, 2 * var(--line-tight)) + 2 * var(--space-2));
 }
 @container gallery (width < 10lh) {
   .workbench-gallery-thumbnail {

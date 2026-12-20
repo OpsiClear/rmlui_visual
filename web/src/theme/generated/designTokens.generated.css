@@ -32,6 +32,8 @@
   --size-rail: 48px;
   --size-rail-compact: 36px;
   --line-rail: 46px;
+  --size-pointer-target: 24px;
+  --size-touch-target: 44px;
   --size-icon-s: 16px;
   --size-icon-m: 20px;
   --size-icon-l: 24px;
@@ -87,6 +89,9 @@
   --opacity-disabled: 0.45;
   --opacity-secondary: 0.82;
   --opacity-description: 0.7;
+  --font-card-body: 14px;
+  --font-card-title: 18px;
+  --size-card-max-width: 360px;
   --vscode-shadow-lg: 0 0 12px rgba(0, 0, 0, 0.14);
   --vscode-shadow-xl: 0 0 20px rgba(0, 0, 0, 0.15);
 }

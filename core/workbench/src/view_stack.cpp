@@ -1,4 +1,5 @@
 #include <rmlui_visual/view_stack.hpp>
+#include <rmlui_visual/design_scale.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -61,10 +62,11 @@ const std::vector<StackSection>& ViewStack::present(Workbench& workbench, Rect b
         bounds.height / static_cast<float>(members.size()), "stack." + id_ + "." + std::string(members.front()), true);
     const float room = std::max(0.f, bounds.height - header * static_cast<float>(members.size()));
     const float gaps = static_cast<float>(std::max<std::ptrdiff_t>(0, count - 1));
-    const float sash = gaps > 0 ? std::min(6.f * scale, room / (2 * gaps)) : 0.f;
-    const float available = std::max(0.f, room);
-    minimum_ = count ? std::min(52.f * scale, available / static_cast<float>(count)) : 0.f;
-    const float extra = std::max(0.f, available - minimum_ * static_cast<float>(count));
+    const float sash = gaps > 0 ? std::min(float(design::sash_hit) * scale, room / (2 * gaps)) : 0.f;
+    // Each expanded section reserves one usable content row below its header.
+    const float row = std::max(header, float(design::pointer_target) * scale);
+    minimum_ = count ? std::min(row, room / static_cast<float>(count)) : 0.f;
+    const float extra = std::max(0.f, room - minimum_ * static_cast<float>(count));
     float weights = 0, y = bounds.y;
     for (auto view : members) if (expanded(view)) weights += layout_.stack_weight(view);
     auto remaining = count;
@@ -189,7 +191,7 @@ bool ViewStack::input(Workbench& workbench, const Input& input, int keyboard_res
             if (at->first != view && at->second != view) continue;
             workbench.set_focus_origin(FocusOrigin::Keyboard);
             const int direction = at->first == view ? keyboard_resize : -keyboard_resize;
-            if (!resize(*at, static_cast<float>(direction) * 18.f * scale_)) return false;
+            if (!resize(*at, static_cast<float>(direction) * float(design::text_line) * scale_)) return false;
             layout_.prefer(view);
             return true;
         }

@@ -204,8 +204,7 @@ void CollectionView::fit_row_details(bool width_changed) {
         }
         if (cleared) context->Update();
     }
-    const float dp_ratio = std::max(0.5f, context->GetDensityIndependentPixelRatio());
-    const float min_detail_px = 18.f * dp_ratio;
+    const float min_detail_px = design_metric(*root_, "--line-body") * context->GetDensityIndependentPixelRatio();
     bool any_changed = false;
     for (const auto& [index, item] : items_) {
         if (!item.detail || item.detail->IsClassSet("detail-hidden")) continue;
@@ -230,6 +229,7 @@ bool CollectionView::position(float ratio) {
     if (row_height_ != pitch) {
         restore_scroll_ = scroll_rows();
         row_height_ = pitch;
+        detail_fit_width_ = -1.f;
         for (const auto& [index, item] : items_) position_row(index, item.element);
     }
     changed |= set_px(content_, "height", row_height_ * float(snapshot_->rows.size()));

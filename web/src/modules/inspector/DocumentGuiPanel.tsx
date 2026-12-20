@@ -34,7 +34,7 @@ import {
   rgbaFromImageBlob,
 } from "./documentGuiModel.ts";
 import { WorkbenchIcon, IconLabel } from "../../icons/WorkbenchIcon.tsx";
-import { PropertyInput, PropertySlider } from "./PropertyPanelView.tsx";
+import { PropertyInput, PropertySlider, watchPropertyVector } from "./PropertyPanelView.tsx";
 import { InspectorChoice } from "../scene/CollectionInspector.tsx";
 
 export {
@@ -786,7 +786,10 @@ const GuiNodeItem: Component<{
             return (
               <>
                 <label class="workbench-property-label" for={`${controlId}-X`}>{current().label}</label>
-                <div class="workbench-property-controls workbench-property-controls--vector">
+                <div
+                  ref={(group) => onMount(() => watchPropertyVector(group))}
+                  class="workbench-property-controls workbench-property-controls--vector"
+                >
                   <For each={["X", "Y", "Z"]}>
                     {(axis, index) => (
                       <div class="workbench-property-component">

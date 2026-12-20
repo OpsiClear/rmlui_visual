@@ -32,8 +32,9 @@
 
 .workbench-view-container > .workbench-view-section.expanded {
   /* One header and one content row stay usable even at the smallest weight. */
-  min-height: calc(2 * var(--size-row));
-  flex-basis: calc(2 * var(--size-row));
+  --section-minimum: calc(var(--size-row) + max(var(--size-row), var(--size-pointer-target)));
+  min-height: var(--section-minimum);
+  flex-basis: var(--section-minimum);
 }
 
 .workbench-view-section:has(> .workbench-section-actions) > .workbench-section-header {
@@ -69,7 +70,7 @@
   inset-inline: 0;
   inset-block-start: 50%;
   transform: translateY(-50%);
-  height: var(--space-icon);
+  height: var(--workbench-sash-hit, var(--space-icon));
 }
 
 .workbench-stack-sash + .workbench-view-section > .workbench-section-header {

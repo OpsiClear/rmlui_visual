@@ -41,6 +41,9 @@ export interface GraphNode extends GraphRect {
   rows?: readonly string[];
   lowerRows?: readonly string[];
   details?: readonly string[];
+  /** Optional paint-only alternatives; label and subtitle retain their full identity. */
+  compactTitle?: string;
+  compactSubtitle?: string;
 }
 
 export type GraphMarker =
@@ -68,6 +71,8 @@ export interface GraphEdge {
 export interface GraphGroup extends GraphRect {
   id: string;
   label: string;
+  /** Parent group. Nested bounds are fitted from the leaves upward. */
+  groupId?: string;
   shape?: "backdrop" | "frame" | "lane" | "boundary" | "header";
   color?: GraphColor;
   dashed?: boolean;
@@ -98,6 +103,9 @@ export interface NodeGraphScene {
   guides?: readonly GraphGuide[];
   lifelines?: boolean;
   bounds?: "content" | "scene";
+  /** Measure cards and separate rows once, before automatic routing. Explicit
+   * routes and timelines always retain their authored coordinates and sizes. */
+  intrinsicSizing?: boolean;
   /** Separate overlapping rows before automatic edge routing. */
   separateRows?: boolean;
   edgePicking?: "first" | "nearest";

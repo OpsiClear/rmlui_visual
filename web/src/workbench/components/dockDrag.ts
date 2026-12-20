@@ -1,4 +1,5 @@
 import { createEffect, on, onCleanup } from "solid-js";
+import { panel_drop_strip, sash_hit, sidebar_drop_strip } from "../../theme/generated/designScale.ts";
 import { hasOpenKeyboardDialog } from "../../utils/keyboardEventUtils.ts";
 import { isHorizontalPanel } from "../layout/shellLayoutState.ts";
 import type { ViewArea } from "../types.ts";
@@ -99,8 +100,8 @@ function targetAt(
   const zoom = store.preferences.values().zoom;
   const edge = store.panelPosition();
   const alignment = store.panelAlignment();
-  const width = Math.min((right - left) / 4, 56 * zoom);
-  const height = Math.min((bottom - top) * 0.3, 56 * zoom);
+  const width = Math.min((right - left) / 4, panel_drop_strip * zoom);
+  const height = Math.min((bottom - top) * 0.3, panel_drop_strip * zoom);
   const panelBox = panel?.box ?? (isHorizontalPanel(edge) ? {
     left: alignment === "EditorWidth" || alignment === "Right" ? (swapped ? secondary : primary)?.box.right ?? left : left,
     right: alignment === "EditorWidth" || alignment === "Left" ? (swapped ? primary : secondary)?.box.left ?? right : right,
@@ -114,7 +115,7 @@ function targetAt(
 
   const dockLeft = edge === "Left" ? panelBox.right : left;
   const dockRight = edge === "Right" ? panelBox.left : right;
-  const side = Math.min((dockRight - dockLeft) / 4, 64 * zoom);
+  const side = Math.min((dockRight - dockLeft) / 4, sidebar_drop_strip * zoom);
   for (const area of ["PrimarySideBar", "SecondarySideBar"] as const) {
     if (area === "PrimarySideBar" ? primary : secondary) continue;
     const onRight = (area === "PrimarySideBar") === swapped;
@@ -217,7 +218,7 @@ export function createDockDrag(store: WorkbenchStore) {
     if (!scope || !area || area === "Editor" || area === "Floating" || active.has(doc) || blocked()) return;
 
     const { clientX, clientY, pointerId } = event;
-    const threshold = 6 * store.preferences.values().zoom;
+    const threshold = sash_hit * store.preferences.values().zoom;
     const moved = (pointer: PointerEvent) => Math.hypot(pointer.clientX - clientX, pointer.clientY - clientY) >= threshold;
     event.preventDefault();
     if (event.isTrusted) source.setPointerCapture(pointerId);

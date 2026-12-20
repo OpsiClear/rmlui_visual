@@ -1,4 +1,4 @@
-import { DESIGN_METRIC_TOKENS } from "../../theme/generated/designTokens.generated.ts";
+import { logical_lengths, sidebar_max_share, sidebar_min_share } from "../../theme/generated/designScale.ts";
 import type { SideBarPosition } from "../types.ts";
 
 export const MOBILE_LAYOUT_BREAKPOINT_PX = 768;
@@ -8,10 +8,8 @@ export const MIN_SIDEBAR_WIDTH_PX = 220;
 
 export type SideBarChoice = "PrimarySideBar" | "SecondarySideBar" | "none";
 
-export const ACTIVITY_BAR_WIDTH_PX = Number.parseFloat(DESIGN_METRIC_TOKENS["--size-rail"]);
-export const COMPACT_ACTIVITY_BAR_WIDTH_PX = Number.parseFloat(
-  DESIGN_METRIC_TOKENS["--size-rail-compact"],
-);
+export const ACTIVITY_BAR_WIDTH_PX = logical_lengths["--size-rail"];
+export const COMPACT_ACTIVITY_BAR_WIDTH_PX = logical_lengths["--size-rail-compact"];
 
 export type ViewportMode = "desktop" | "mobile";
 export type ResponsiveSideBarMode = "hidden" | "drawer" | "docked";
@@ -135,10 +133,10 @@ export function resolveResponsiveShellLayout(
   const rightRequest = swapped ? primaryWidth : secondaryWidth;
   const budget = available - (leftRequest === undefined ? 0 : sash) - (rightRequest === undefined ? 0 : sash);
   let left = leftRequest === undefined ? 0
-    : Math.min(budget, dockWidth * 0.43, Math.max(dockWidth * 0.1, leftRequest));
+    : Math.min(budget, dockWidth * sidebar_max_share, Math.max(dockWidth * sidebar_min_share, leftRequest));
   const remaining = dockWidth - left;
   let right = rightRequest === undefined ? 0
-    : Math.min(budget, remaining * 0.43, Math.max(remaining * 0.1, rightRequest));
+    : Math.min(budget, remaining * sidebar_max_share, Math.max(remaining * sidebar_min_share, rightRequest));
   if (bothFit && left + right > budget) {
     left = Math.min(left, Math.max(budget / 2, budget - right));
     right = budget - left;
